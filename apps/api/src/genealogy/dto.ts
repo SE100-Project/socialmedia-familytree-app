@@ -136,6 +136,15 @@ export class CreateClanDto {
   creator: CreatorProfileInputDto;
 }
 
+export class ListBranchesQueryDto extends CursorPaginationDto {
+  @ApiPropertyOptional({ description: 'Tìm kiếm theo tên chi (không phân biệt hoa thường)' })
+  @IsOptional()
+  @trimString()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
 export class CreateBranchDto {
   @ApiProperty({ example: 'Chi Ba', description: 'Tên chi trong dòng họ' })
   @trimString()
@@ -314,6 +323,31 @@ export class SoftDeleteProfileQueryDto {
   @IsOptional()
   @IsISO8601({}, { message: 'expectedUpdatedAt phải đúng định dạng ISO 8601' })
   expectedUpdatedAt?: string;
+}
+
+export class FindDuplicateProfilesQueryDto {
+  @ApiProperty({
+    example: 'Nguyễn Minh Quân',
+    description: 'Họ tên cần đối chiếu hồ sơ nghi trùng trong dòng họ (UC-10)',
+  })
+  @trimString()
+  @IsString()
+  @IsNotEmpty({ message: 'Họ tên thành viên không được để trống' })
+  @MaxLength(120)
+  fullName: string;
+
+  @ApiPropertyOptional({
+    example: '1999-09-20',
+    description: 'Ngày sinh (ISO 8601) để ưu tiên khớp chính xác',
+  })
+  @IsOptional()
+  @IsISO8601({}, { message: 'Ngày sinh phải đúng định dạng ISO 8601' })
+  birthDate?: string;
+
+  @ApiPropertyOptional({ description: 'Loại trừ ID hồ sơ đang sửa khỏi kết quả nghi trùng' })
+  @IsOptional()
+  @IsUUID('all', { message: 'excludeProfileId phải là UUID hợp lệ' })
+  excludeProfileId?: string;
 }
 
 export class ListProfilesQueryDto extends CursorPaginationDto {

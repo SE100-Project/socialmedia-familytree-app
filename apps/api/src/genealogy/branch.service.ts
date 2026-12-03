@@ -9,9 +9,9 @@ import { AccountStatus, Branch, MemberStatus, Prisma, RoleType } from '@prisma/c
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
-import { CursorPaginationDto, PaginatedResult } from '../common/pagination.dto';
+import { PaginatedResult } from '../common/pagination.dto';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateBranchDto, UpdateBranchDto } from './dto';
+import { CreateBranchDto, ListBranchesQueryDto, UpdateBranchDto } from './dto';
 import { AUDIT_ENTITY_TYPES, isPrismaUniqueError, resolveMemberClanId } from './genealogy.helpers';
 
 export interface BranchHeadSummary {
@@ -42,13 +42,24 @@ export class BranchService {
    */
   async listBranches(
     user: AuthUser,
-    query: CursorPaginationDto,
+    query: ListBranchesQueryDto,
   ): Promise<PaginatedResult<BranchView>> {
     const clanId = resolveMemberClanId(this.policy, user);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const search = query.search?.trim();
 
     const branches = await this.prisma.branch.findMany({
-      where: { clanId },
+      where: {
+        clanId,
+        ...(search
+          ? {
+              name: {
+                contains: search,
+                mode: 'insensitive',
+              },
+            }
+          : {}),
+      },
       take: limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
       orderBy: [{ name: 'asc' }, { id: 'asc' }],

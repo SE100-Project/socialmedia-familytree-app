@@ -20,8 +20,8 @@ import {
 import { TREE_ANCESTOR_CHECKER, TreeAncestorChecker } from './tree-ancestor.port';
 
 /**
- * Service chuyên trách quản lý Quan hệ phả hệ (`UC-10` — `B2-04`).
- * Tuân thủ SRP, DIP & GRASP Protected Variations: tách biệt kiểm tra vòng tổ tiên qua cổng `TREE_ANCESTOR_CHECKER`.
+ * Domain service managing genealogy relationships (UC-10 / B2-04).
+ * Delegates ancestor-cycle verification through the TREE_ANCESTOR_CHECKER port (B3-01).
  */
 @Injectable()
 export class RelationshipService {
@@ -34,8 +34,8 @@ export class RelationshipService {
   ) {}
 
   /**
-   * UC-10 (`B2-04`): Tạo quan hệ `PARENT_CHILD` hoặc `SPOUSE` giữa hai hồ sơ trong cùng dòng họ.
-   * Chặn tự tham chiếu, khác dòng họ, hồ sơ đã xóa mềm, quan hệ trùng và vòng tổ tiên.
+   * UC-10 (B2-04): Creates a PARENT_CHILD or SPOUSE edge between two profiles in the same clan.
+   * Rejects self-reference, cross-clan links, REMOVED profiles, duplicates, contradictory edges, and ancestor cycles.
    */
   async createRelationship(user: AuthUser, dto: CreateRelationshipDto): Promise<Relationship> {
     const clanId = resolveMemberClanId(this.policy, user);
@@ -84,7 +84,7 @@ export class RelationshipService {
   }
 
   /**
-   * Logic tạo quan hệ dùng chung trong transaction (sẵn sàng cho Giai đoạn 2 `UC-13` / `UC-05`).
+   * Executes relationship creation inside an existing Prisma transaction (reusable by Phase 2 UC-13 / UC-05).
    */
   async applyCreateRelationshipInTx(
     tx: Prisma.TransactionClient,
@@ -164,7 +164,7 @@ export class RelationshipService {
   }
 
   /**
-   * Liệt kê các quan hệ phả hệ đang hoạt động trong dòng họ (có thể lọc theo một `profileId`).
+   * Lists active genealogy relationships in the caller's clan (optionally filtered by profileId).
    */
   async listRelationships(
     user: AuthUser,
@@ -231,7 +231,7 @@ export class RelationshipService {
         );
       }
 
-      // Gọi cổng B3-01 (TreeRepository.isAncestor): nếu người nhận vai "con" (toId) đã là tổ tiên của "cha/mẹ" (fromId) -> vòng tổ tiên
+      // Check B3-01 port (TreeRepository.isAncestor): if child (toId) is already an ancestor of parent (fromId), reject cycle.
       const createsCycle = await this.treeAncestorChecker.isAncestor(dto.toId, dto.fromId);
       if (createsCycle) {
         throw new BadRequestException('Quan hệ tạo vòng lặp tổ tiên');

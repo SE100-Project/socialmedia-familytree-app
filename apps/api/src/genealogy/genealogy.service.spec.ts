@@ -104,7 +104,15 @@ function makeGenealogyMockDb() {
         async ({ where }: any) => store.branches.find((b) => b.id === where.id) ?? null,
       ),
       findMany: jest.fn(async ({ where }: any) =>
-        store.branches.filter((b) => (!where?.clanId ? true : b.clanId === where.clanId)),
+        store.branches.filter((b) => {
+          if (where?.clanId && b.clanId !== where.clanId) return false;
+          if (where?.name?.contains) {
+            if (!b.name.toLowerCase().includes(String(where.name.contains).toLowerCase())) {
+              return false;
+            }
+          }
+          return true;
+        }),
       ),
       create: jest.fn(async ({ data }: any) => {
         const row: Branch = {
@@ -209,6 +217,18 @@ function makeGenealogyMockDb() {
               (!where?.status?.not || p.status !== where.status.not),
           ).length,
       ),
+    },
+    account: {
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const current = store.accountStatuses.get(where.id) ?? AccountStatus.ACTIVE;
+        if (where.status && current !== where.status) {
+          return { count: 0 };
+        }
+        if (data.status) {
+          store.accountStatuses.set(where.id, data.status);
+        }
+        return { count: 1 };
+      }),
     },
     accountProfileLink: {
       findFirst: jest.fn(
@@ -540,6 +560,42 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         }),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('reports init-status availability before showing the UC-07 form (Sequence Diagram Fig. 13)', async () => {
+      const unlinked = unlinkedUser('acc-check');
+      const tech = unlinkedUser('acc-tech', true);
+
+      await expect(service.getInitStatus(unlinked)).resolves.toEqual({
+        initialized: false,
+        canInitialize: true,
+        reason: null,
+      });
+      await expect(service.getInitStatus(tech)).resolves.toMatchObject({
+        initialized: false,
+        canInitialize: false,
+      });
+
+      const created = await service.createClan(unlinked, {
+        name: 'Dòng họ Kiểm Tra',
+        ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+        creator: { fullName: 'Trưởng Họ', gender: Gender.MALE },
+      });
+
+      await expect(service.getInitStatus(unlinkedUser('acc-other'))).resolves.toMatchObject({
+        initialized: true,
+        canInitialize: false,
+      });
+      await expect(
+        service.getInitStatus(
+          memberUser('acc-check', created.clan.id, created.creatorProfile.id, [
+            { type: RoleType.CLAN_HEAD, clanId: created.clan.id, branchId: null },
+          ]),
+        ),
+      ).resolves.toMatchObject({
+        initialized: true,
+        canInitialize: false,
+      });
+    });
   });
 
   describe('B2-02: Quản lý chi (GET/POST/PATCH /branches - UC-08)', () => {
@@ -615,9 +671,14 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         service.updateBranch(branchHead1, chi1.id, { name: 'Tự Đổi Tên' }),
       ).rejects.toThrow(ForbiddenException);
 
-      // Trưởng chi xem được danh sách các chi qua GET /branches
+      // Trưởng chi xem được danh sách các chi qua GET /branches (bao gồm tìm kiếm theo tên chi UI-06)
       const listResult = await service.listBranches(branchHead1, { limit: 20 });
       expect(listResult.items).toHaveLength(2);
+      const filteredBranches = await service.listBranches(branchHead1, {
+        limit: 20,
+        search: 'thứ',
+      });
+      expect(filteredBranches.items.map((b) => b.name)).toEqual(['Chi Thứ']);
 
       // CLAN_HEAD bỏ trống Trưởng chi (null) và đổi tên chi -> quan hệ huyết thống vẫn nguyên vẹn (BR-04)
       const clearedChi1 = await service.updateBranch(clanHead, chi1.id, {
