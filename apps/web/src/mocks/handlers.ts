@@ -2,8 +2,10 @@ import { ApiError } from '../lib/api';
 import type {
   BranchView,
   CreateClanPayload,
+  CreateJoinRequestPayload,
   CreateProfilePayload,
   CreateRelationshipPayload,
+  JoinRequestItem,
   MemberProfile,
   UpdateProfilePayload,
 } from '../lib/genealogy-api';
@@ -20,6 +22,7 @@ export function resetMockDb(options?: { emptyClan?: boolean }) {
     db.branches = [];
     db.profiles = [];
     db.relationships = [];
+    db.joinRequests = [];
     db.accounts = db.accounts.map((acc) => ({
       ...acc,
       clanId: null,
@@ -46,8 +49,8 @@ function getCurrentAccount(token: string | null): MockAccount {
   }
   const accId = token.replace(/^mock-token:/, '');
   const account = db.accounts.find((a) => a.id === accId);
-  if (!account) {
-    throw new ApiError('Phiên đăng nhập không hợp lệ', 401);
+  if (!account || account.status !== 'ACTIVE') {
+    throw new ApiError('Tài khoản đã bị khóa hoặc không tồn tại', 401);
   }
   return account;
 }
@@ -135,6 +138,9 @@ async function executeMockApi<T>(
     if (!account || account.password !== body.password) {
       throw new ApiError('Sai số điện thoại/email hoặc mật khẩu', 401);
     }
+    if (account.status !== 'ACTIVE') {
+      throw new ApiError('Tài khoản đã bị khóa', 403);
+    }
     return { accessToken: `mock-token:${account.id}`, user: account } as T;
   }
 
@@ -172,6 +178,96 @@ async function executeMockApi<T>(
   }
 
   const user = getCurrentAccount(token);
+
+  if (pathname === '/clans/init-status' && method === 'GET') {
+    const initialized = Boolean(db.clan);
+    if (user.roles.some((r) => r.type === 'TECH_SUPPORT')) {
+      return {
+        initialized,
+        canInitialize: false,
+        reason: 'Tài khoản kỹ thuật viên không được phép khởi tạo dòng họ',
+      } as T;
+    }
+    if (user.profileId || user.profileLinks?.length || user.roles.length > 0) {
+      return {
+        initialized,
+        canInitialize: false,
+        reason: 'Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm',
+      } as T;
+    }
+    if (initialized) {
+      return {
+        initialized: true,
+        canInitialize: false,
+        reason: 'Hệ thống đã có dữ liệu dòng họ. Vui lòng gửi yêu cầu xin gia nhập gia phả.',
+      } as T;
+    }
+    return { initialized: false, canInitialize: true, reason: null } as T;
+  }
+
+  if (pathname === '/join-requests' && method === 'GET') {
+    const items = db.joinRequests.filter(
+      (req) => req.requesterId === user.id || (user.clanId && req.clanId === user.clanId),
+    );
+    return items as T;
+  }
+
+  if (pathname === '/join-requests' && method === 'POST') {
+    if (user.profileId || user.clanId) {
+      throw new ApiError('Tài khoản của bạn đã liên kết với một dòng họ', 409);
+    }
+    const body = parseBody<CreateJoinRequestPayload>(init);
+    const refCode = (body.referenceCode ?? '').trim().toUpperCase();
+    if (!refCode) {
+      throw new ApiError('Vui lòng cung cấp mã tham chiếu (mã gia phả hoặc mã tài khoản)', 400);
+    }
+    if (db.joinRequests.some((r) => r.requesterId === user.id && r.status === 'PENDING')) {
+      throw new ApiError('Bạn đã có một yêu cầu xin gia nhập đang chờ duyệt', 409);
+    }
+    if (!db.clan) {
+      throw new ApiError('Hệ thống chưa có dòng họ nào để xin gia nhập', 404);
+    }
+    if (body.kind === 'BY_CLAN_CODE') {
+      if (db.clan.clanCode.toUpperCase() !== refCode) {
+        throw new ApiError('Mã gia phả không tồn tại', 404);
+      }
+    } else {
+      const relative = db.accounts.find(
+        (a) => a.accountCode?.toUpperCase() === refCode && a.clanId === db.clan?.id,
+      );
+      if (!relative) {
+        throw new ApiError('Mã tài khoản người thân không tồn tại trong gia phả', 404);
+      }
+    }
+    const now = new Date().toISOString();
+    const created: JoinRequestItem = {
+      id: nextUuid(),
+      clanId: db.clan.id,
+      requesterId: user.id,
+      kind: body.kind,
+      referenceCode: refCode,
+      declaredRelation: body.declaredRelation?.trim() || null,
+      status: 'PENDING',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.joinRequests.unshift(created);
+    return created as T;
+  }
+
+  const cancelJoinMatch = pathname.match(/^\/join-requests\/([^/]+)\/cancel$/);
+  if (cancelJoinMatch && method === 'POST') {
+    const reqItem = db.joinRequests.find((r) => r.id === cancelJoinMatch[1]);
+    if (!reqItem || reqItem.requesterId !== user.id) {
+      throw new ApiError('Không tìm thấy yêu cầu xin gia nhập', 404);
+    }
+    if (reqItem.status !== 'PENDING') {
+      throw new ApiError('Chỉ có thể hủy yêu cầu đang ở trạng thái Chờ duyệt', 400);
+    }
+    reqItem.status = 'CANCELLED';
+    reqItem.updatedAt = new Date().toISOString();
+    return { ...reqItem } as T;
+  }
 
   if (pathname === '/clans' && method === 'POST') {
     const body = parseBody<CreateClanPayload>(init);
@@ -243,20 +339,54 @@ async function executeMockApi<T>(
   }
 
   if (pathname === '/branches' && method === 'GET') {
-    return { items: db.branches.map(toBranchView), nextCursor: null } as T;
+    const search = url.searchParams.get('search')?.trim().toLowerCase();
+    const filtered = search
+      ? db.branches.filter((b) => b.name.toLowerCase().includes(search))
+      : db.branches;
+    return { items: filtered.map(toBranchView), nextCursor: null } as T;
   }
 
   if (pathname === '/branches' && method === 'POST') {
     if (!isClanHeadAccount(user)) {
       throw new ApiError('Chỉ Trưởng họ mới có quyền tạo chi mới', 403);
     }
-    const body = parseBody<{ name?: string }>(init);
+    const body = parseBody<{ name?: string; branchHeadProfileId?: string }>(init);
     const name = (body.name ?? '').trim();
     if (!name) throw new ApiError('Tên chi không được để trống', 400);
     if (db.branches.some((b) => b.name.toLowerCase() === name.toLowerCase())) {
       throw new ApiError(`Chi "${name}" đã tồn tại trong dòng họ`, 409);
     }
-    const created = { id: nextUuid(), clanId: user.clanId, name, headAccountId: null };
+    const created = {
+      id: nextUuid(),
+      clanId: user.clanId,
+      name,
+      headAccountId: null as string | null,
+    };
+    if (body.branchHeadProfileId) {
+      const target = db.profiles.find((p) => p.id === body.branchHeadProfileId);
+      if (!target) throw new ApiError('Không tìm thấy hồ sơ Trưởng chi được chỉ định', 404);
+      if (target.status !== 'ALIVE') {
+        throw new ApiError('Chỉ có thể chỉ định thành viên đang còn sống làm Trưởng chi', 400);
+      }
+      if (!target.accountId) {
+        throw new ApiError('Hồ sơ được chỉ định Trưởng chi phải đã liên kết tài khoản', 400);
+      }
+      if (target.branchId) {
+        throw new ApiError(
+          'Thành viên đang thuộc chi khác, không thể chỉ định làm Trưởng chi',
+          400,
+        );
+      }
+      if (db.branches.some((b) => b.headAccountId === target.accountId)) {
+        throw new ApiError('Thành viên này đang giữ vai trò Trưởng chi ở một chi khác', 400);
+      }
+      target.branchId = created.id;
+      created.headAccountId = target.accountId;
+      const nextAcc = db.accounts.find((a) => a.id === target.accountId);
+      if (nextAcc) {
+        nextAcc.roles.push({ type: 'BRANCH_HEAD', clanId: user.clanId, branchId: created.id });
+      }
+    }
     db.branches.push(created);
     return toBranchView(created) as T;
   }
@@ -381,6 +511,29 @@ async function executeMockApi<T>(
     return created as T;
   }
 
+  if (pathname === '/profiles/duplicates' && method === 'GET') {
+    const fullName = url.searchParams.get('fullName')?.trim().toLowerCase() ?? '';
+    const birthDate = url.searchParams.get('birthDate')?.slice(0, 10) ?? '';
+    const excludeProfileId = url.searchParams.get('excludeProfileId') ?? '';
+    if (!fullName) {
+      throw new ApiError('Họ tên thành viên không được để trống', 400);
+    }
+    const candidates = db.profiles.filter(
+      (p) =>
+        p.status !== 'REMOVED' &&
+        p.id !== excludeProfileId &&
+        p.fullName.trim().toLowerCase() === fullName,
+    );
+    if (birthDate) {
+      candidates.sort((a, b) => {
+        const aExact = a.birthDate?.slice(0, 10) === birthDate ? 0 : 1;
+        const bExact = b.birthDate?.slice(0, 10) === birthDate ? 0 : 1;
+        return aExact - bExact;
+      });
+    }
+    return candidates.slice(0, 10) as T;
+  }
+
   const profileMatch = pathname.match(/^\/profiles\/([^/]+)$/);
   if (profileMatch && method === 'GET') {
     const found = db.profiles.find((p) => p.id === profileMatch[1]);
@@ -401,28 +554,24 @@ async function executeMockApi<T>(
     if (body.expectedUpdatedAt !== found.updatedAt) {
       throw new ApiError('Hồ sơ đã được người khác cập nhật, vui lòng tải lại trước khi lưu', 409);
     }
-    if (body.branchId !== undefined && body.branchId !== found.branchId) {
-      if (!canManageBranchAccount(user, body.branchId)) {
-        throw new ApiError('Bạn không có quyền chuyển hồ sơ sang chi khác', 403);
-      }
-      found.branchId = body.branchId;
+    const prevBranchId = found.branchId;
+    const prevStatus = found.status;
+    const nextBranchId = body.branchId !== undefined ? body.branchId : found.branchId;
+    if (nextBranchId !== prevBranchId && !canManageBranchAccount(user, nextBranchId)) {
+      throw new ApiError('Bạn không có quyền chuyển hồ sơ sang chi khác', 403);
     }
-    if (body.fullName !== undefined) found.fullName = body.fullName.trim();
-    if (body.gender !== undefined) found.gender = body.gender;
-    if (body.birthDate !== undefined) found.birthDate = body.birthDate;
-    if (body.deathDate !== undefined) found.deathDate = body.deathDate;
+    const nextBirthDate = body.birthDate !== undefined ? body.birthDate : found.birthDate;
     const nextStatus = body.status ?? found.status;
-    if (nextStatus === 'ALIVE' && found.deathDate && body.deathDate === undefined) {
-      found.deathDate = null;
-    }
-    if (nextStatus === 'ALIVE' && found.deathDate) {
+    const nextDeathDate =
+      nextStatus === 'ALIVE' && body.deathDate === undefined
+        ? null
+        : body.deathDate !== undefined
+          ? body.deathDate
+          : found.deathDate;
+    if (nextStatus === 'ALIVE' && nextDeathDate) {
       throw new ApiError('Hồ sơ còn sống (ALIVE) không thể có ngày mất', 400);
     }
-    if (
-      found.birthDate &&
-      found.deathDate &&
-      found.deathDate.slice(0, 10) < found.birthDate.slice(0, 10)
-    ) {
+    if (nextBirthDate && nextDeathDate && nextDeathDate.slice(0, 10) < nextBirthDate.slice(0, 10)) {
       throw new ApiError('Ngày mất không được nhỏ hơn ngày sinh', 400);
     }
     if (
@@ -438,9 +587,12 @@ async function executeMockApi<T>(
       );
     }
 
-    const prevBranchId = found.branchId;
-    if (body.branchId !== undefined) found.branchId = body.branchId;
-    const branchChanged = body.branchId !== undefined && body.branchId !== prevBranchId;
+    if (body.fullName !== undefined) found.fullName = body.fullName.trim();
+    if (body.gender !== undefined) found.gender = body.gender;
+    found.branchId = nextBranchId;
+    found.birthDate = nextBirthDate;
+    found.deathDate = nextDeathDate;
+    const branchChanged = nextBranchId !== prevBranchId;
     if (found.accountId && (nextStatus === 'DECEASED' || branchChanged)) {
       const targetAcc = db.accounts.find((a) => a.id === found.accountId);
       for (const b of db.branches) {
@@ -459,6 +611,9 @@ async function executeMockApi<T>(
               (nextStatus === 'DECEASED' || r.branchId === prevBranchId)
             ),
         );
+        if (prevStatus !== 'DECEASED' && nextStatus === 'DECEASED') {
+          targetAcc.status = 'LOCKED';
+        }
       }
     }
 

@@ -1,24 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import { Clan, Relationship } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
-import { CursorPaginationDto, PaginatedResult } from '../common/pagination.dto';
+import { PaginatedResult } from '../common/pagination.dto';
 import { BranchService, BranchView } from './branch.service';
-import { ClanService, InitClanResult } from './clan.service';
+import { ClanInitStatus, ClanService, InitClanResult } from './clan.service';
 import {
   CreateBranchDto,
   CreateClanDto,
   CreateRelationshipDto,
+  ListBranchesQueryDto,
   ListRelationshipsQueryDto,
   UpdateBranchDto,
 } from './dto';
 import { RelationshipService } from './relationship.service';
 
 export type { BranchHeadSummary, BranchView } from './branch.service';
-export type { InitClanResult } from './clan.service';
+export type { ClanInitStatus, InitClanResult } from './clan.service';
 
 /**
- * Facade điều phối nhóm nghiệp vụ phả hệ (GRASP Facade / Indirection).
- * Nhận trực tiếp các NestJS singleton `ClanService`, `BranchService`, `RelationshipService` qua DI.
+ * Facade delegating genealogy operations to ClanService, BranchService, and RelationshipService.
  */
 @Injectable()
 export class GenealogyService {
@@ -28,6 +28,10 @@ export class GenealogyService {
     private readonly relationshipService: RelationshipService,
   ) {}
 
+  getInitStatus(user: AuthUser): Promise<ClanInitStatus> {
+    return this.clanService.getInitStatus(user);
+  }
+
   createClan(user: AuthUser, dto: CreateClanDto): Promise<InitClanResult> {
     return this.clanService.createClan(user, dto);
   }
@@ -36,7 +40,7 @@ export class GenealogyService {
     return this.clanService.getCurrentClan(user);
   }
 
-  listBranches(user: AuthUser, query: CursorPaginationDto): Promise<PaginatedResult<BranchView>> {
+  listBranches(user: AuthUser, query: ListBranchesQueryDto): Promise<PaginatedResult<BranchView>> {
     return this.branchService.listBranches(user, query);
   }
 

@@ -7,6 +7,7 @@ export function RegisterPage() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [successCode, setSuccessCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -21,6 +22,10 @@ export function RegisterPage() {
     }
     if (password.length < 8) {
       setError('Mật khẩu phải có ít nhất 8 ký tự.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Mật khẩu xác nhận không khớp.');
       return;
     }
     setSubmitting(true);
@@ -82,6 +87,16 @@ export function RegisterPage() {
               placeholder="Nhập mật khẩu"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+            />
+          </FormField>
+
+          <FormField label="Xác nhận mật khẩu" required>
+            <Input
+              type="password"
+              placeholder="Nhập lại mật khẩu"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
               autoComplete="new-password"
             />
           </FormField>

@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { BranchView, MemberProfile, Relationship } from '../lib/genealogy-api';
+import type {
+  BranchView,
+  ClanInitStatus,
+  JoinRequestItem,
+  MemberProfile,
+  Relationship,
+} from '../lib/genealogy-api';
 import type { Me } from '../lib/me';
 import { mockApi, resetMockDb } from './handlers';
 
@@ -120,7 +126,7 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     );
     expect(edge.active).toBe(true);
 
-    // Chặn vòng lặp tổ tiên ngược lại
+    // Block reverse ancestor cycle
     await expect(
       mockApi(
         '/relationships',
@@ -135,5 +141,80 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
         accessToken,
       ),
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('supports UC-07 init-status pre-check, UI-07 join request + cancel, UI-06 search, UC-10 duplicate check, and BR-16 account lock on DECEASED', async () => {
+    const loginNew = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000099', password: 'Dev@123456' }),
+    });
+    const newToken = loginNew.accessToken;
+
+    const statusWhenPopulated = await mockApi<ClanInitStatus>('/clans/init-status', {}, newToken);
+    expect(statusWhenPopulated.initialized).toBe(true);
+    expect(statusWhenPopulated.canInitialize).toBe(false);
+
+    const joinReq = await mockApi<JoinRequestItem>(
+      '/join-requests',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'BY_CLAN_CODE',
+          referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: 'Cháu ngoại',
+        }),
+      },
+      newToken,
+    );
+    expect(joinReq.status).toBe('PENDING');
+
+    const cancelled = await mockApi<JoinRequestItem>(
+      `/join-requests/${joinReq.id}/cancel`,
+      { method: 'POST' },
+      newToken,
+    );
+    expect(cancelled.status).toBe('CANCELLED');
+
+    const loginHead = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+    });
+    const headToken = loginHead.accessToken;
+
+    const searchedBranches = await mockApi<{ items: BranchView[] }>(
+      '/branches?search=Th%E1%BB%A9',
+      {},
+      headToken,
+    );
+    expect(searchedBranches.items.map((b) => b.name)).toEqual(['Chi Thứ']);
+
+    const duplicates = await mockApi<MemberProfile[]>(
+      `/profiles/duplicates?fullName=${encodeURIComponent('Nguyễn Quốc Hưng')}`,
+      {},
+      headToken,
+    );
+    expect(duplicates).toHaveLength(1);
+    const branchHeadProfile = duplicates[0];
+
+    // Marking a linked profile DECEASED locks its account immediately (BR-16)
+    await mockApi<MemberProfile>(
+      `/profiles/${branchHeadProfile.id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          expectedUpdatedAt: branchHeadProfile.updatedAt,
+          status: 'DECEASED',
+          deathDate: '2026-10-01',
+        }),
+      },
+      headToken,
+    );
+
+    await expect(
+      mockApi('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000002', password: 'Dev@123456' }),
+      }),
+    ).rejects.toMatchObject({ status: 403 });
   });
 });

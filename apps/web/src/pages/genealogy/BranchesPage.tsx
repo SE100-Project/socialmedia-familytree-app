@@ -10,22 +10,29 @@ export function BranchesPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
 
+  const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newHeadProfileId, setNewHeadProfileId] = useState('');
   const [editing, setEditing] = useState<BranchView | null>(null);
   const [editName, setEditName] = useState('');
   const [editHeadProfileId, setEditHeadProfileId] = useState<string>('');
   const [formError, setFormError] = useState('');
 
   const branchesQuery = useQuery({
-    queryKey: ['branches'],
-    queryFn: () => genealogyApi.listBranches(50),
+    queryKey: ['branches', { search }],
+    queryFn: () => genealogyApi.listBranches({ limit: 50, search: search || undefined }),
   });
 
   const profilesQuery = useQuery({
     queryKey: ['profiles', 'all'],
     queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
   });
+
+  const createEligibleCandidates = useMemo(() => {
+    const items = profilesQuery.data?.items ?? [];
+    return items.filter((p) => p.status === 'ALIVE' && Boolean(p.accountId) && p.branchId === null);
+  }, [profilesQuery.data]);
 
   const eligibleCandidates = useMemo(() => {
     const items = profilesQuery.data?.items ?? [];
@@ -39,11 +46,16 @@ export function BranchesPage() {
   }, [profilesQuery.data, editing]);
 
   const createMutation = useMutation({
-    mutationFn: (name: string) => genealogyApi.createBranch(name),
+    mutationFn: ({ name, headId }: { name: string; headId?: string }) =>
+      genealogyApi.createBranch(name, headId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['branches'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['branches'] }),
+        queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+      ]);
       toast.show('success', 'Đã tạo chi mới thành công.');
       setNewName('');
+      setNewHeadProfileId('');
       setFormError('');
       setCreateOpen(false);
     },
@@ -84,7 +96,10 @@ export function BranchesPage() {
       setFormError('Vui lòng nhập tên chi.');
       return;
     }
-    createMutation.mutate(newName.trim());
+    createMutation.mutate({
+      name: newName.trim(),
+      headId: newHeadProfileId || undefined,
+    });
   }
 
   function handleUpdate(e: FormEvent) {
@@ -120,6 +135,7 @@ export function BranchesPage() {
             onClick={() => {
               setFormError('');
               setNewName('');
+              setNewHeadProfileId('');
               setCreateOpen(true);
             }}
             style={{ background: '#8f1d2c' }}
@@ -135,6 +151,16 @@ export function BranchesPage() {
           <strong>Trưởng họ (CLAN_HEAD)</strong> mới được tạo chi, đổi tên hoặc chỉ định Trưởng chi.
         </div>
       )}
+
+      <section className="card filter-bar">
+        <FormField label="Tìm kiếm chi phái">
+          <Input
+            placeholder="Nhập tên chi cần tìm..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </FormField>
+      </section>
 
       <div className="card">
         <Table
@@ -209,6 +235,23 @@ export function BranchesPage() {
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
             />
+          </FormField>
+          <FormField
+            label="Trưởng chi (tùy chọn)"
+            hint="Có thể để trống nếu chi chưa có Trưởng chi."
+          >
+            <select
+              className="select-input"
+              value={newHeadProfileId}
+              onChange={(e) => setNewHeadProfileId(e.target.value)}
+            >
+              <option value="">— Chưa chỉ định Trưởng chi —</option>
+              {createEligibleCandidates.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.fullName} (Đời {p.generation ?? '?'})
+                </option>
+              ))}
+            </select>
           </FormField>
           {formError && (
             <div role="alert" className="alert alert-error">

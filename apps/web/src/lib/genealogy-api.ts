@@ -4,12 +4,21 @@ export type Gender = 'MALE' | 'FEMALE' | 'OTHER';
 export type MemberStatus = 'ALIVE' | 'DECEASED' | 'REMOVED';
 export type CalendarType = 'SOLAR' | 'LUNAR';
 export type RelationType = 'PARENT_CHILD' | 'SPOUSE';
+export type JoinRequestKind = 'BY_CLAN_CODE' | 'BY_ACCOUNT_CODE';
+export type JoinRequestStatus =
+  'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'NEED_MORE_INFO';
 
 export interface Clan {
   id: string;
   clanCode: string;
   name: string;
   createdAt: string;
+}
+
+export interface ClanInitStatus {
+  initialized: boolean;
+  canInitialize: boolean;
+  reason: string | null;
 }
 
 export interface BranchHeadSummary {
@@ -50,6 +59,18 @@ export interface Relationship {
   toId: string;
   startDate: string | null;
   active: boolean;
+}
+
+export interface JoinRequestItem {
+  id: string;
+  clanId: string;
+  requesterId: string;
+  kind: JoinRequestKind;
+  referenceCode: string;
+  declaredRelation: string | null;
+  status: JoinRequestStatus;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface PaginatedResult<T> {
@@ -110,7 +131,15 @@ export interface CreateRelationshipPayload {
   startDate?: string;
 }
 
+export interface CreateJoinRequestPayload {
+  kind: JoinRequestKind;
+  referenceCode: string;
+  declaredRelation?: string;
+}
+
 export const genealogyApi = {
+  getClanInitStatus: () => api<ClanInitStatus>('/clans/init-status'),
+
   getCurrentClan: () => api<Clan>('/clans/current'),
 
   createClan: (payload: CreateClanPayload) =>
@@ -124,12 +153,24 @@ export const genealogyApi = {
       body: JSON.stringify(payload),
     }),
 
-  listBranches: (limit = 50) => api<PaginatedResult<BranchView>>(`/branches?limit=${limit}`),
+  listBranches: (params: number | { limit?: number; search?: string } = 50) => {
+    const qs = new URLSearchParams();
+    if (typeof params === 'number') {
+      qs.set('limit', String(params));
+    } else {
+      qs.set('limit', String(params.limit ?? 50));
+      if (params.search?.trim()) qs.set('search', params.search.trim());
+    }
+    return api<PaginatedResult<BranchView>>(`/branches?${qs.toString()}`);
+  },
 
-  createBranch: (name: string) =>
+  createBranch: (name: string, branchHeadProfileId?: string) =>
     api<BranchView>('/branches', {
       method: 'POST',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({
+        name,
+        ...(branchHeadProfileId ? { branchHeadProfileId } : {}),
+      }),
     }),
 
   updateBranch: (id: string, payload: { name?: string; branchHeadProfileId?: string | null }) =>
@@ -154,6 +195,18 @@ export const genealogyApi = {
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
     return api<PaginatedResult<MemberProfile>>(`/profiles?${qs.toString()}`);
+  },
+
+  findDuplicateProfiles: (params: {
+    fullName: string;
+    birthDate?: string;
+    excludeProfileId?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('fullName', params.fullName.trim());
+    if (params.birthDate) qs.set('birthDate', params.birthDate);
+    if (params.excludeProfileId) qs.set('excludeProfileId', params.excludeProfileId);
+    return api<MemberProfile[]>(`/profiles/duplicates?${qs.toString()}`);
   },
 
   getProfile: (id: string) => api<MemberProfile>(`/profiles/${id}`),
@@ -186,5 +239,18 @@ export const genealogyApi = {
     api<Relationship>('/relationships', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  createJoinRequest: (payload: CreateJoinRequestPayload) =>
+    api<JoinRequestItem>('/join-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listJoinRequests: () => api<JoinRequestItem[]>('/join-requests'),
+
+  cancelJoinRequest: (id: string) =>
+    api<JoinRequestItem>(`/join-requests/${id}/cancel`, {
+      method: 'POST',
     }),
 };

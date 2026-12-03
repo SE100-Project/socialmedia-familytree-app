@@ -4,7 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Gender, MemberProfile, MemberStatus, RoleType } from '@prisma/client';
+import { AccountStatus, Gender, MemberProfile, MemberStatus, RoleType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
@@ -34,6 +34,7 @@ function makeStatefulPrismaMock() {
   ]);
 
   const profiles = new Map<string, MemberProfile>();
+  const accountStatuses = new Map<string, AccountStatus>();
   const roleAssignments: Array<{
     id: string;
     accountId: string;
@@ -97,9 +98,25 @@ function makeStatefulPrismaMock() {
         findMany: jest.fn(async ({ where, take }: { where: any; take?: number }) => {
           let list = Array.from(profiles.values()).filter((p) => {
             if (where.clanId && p.clanId !== where.clanId) return false;
+            if (where.id?.not && p.id === where.id.not) return false;
             if (where.branchId !== undefined && p.branchId !== where.branchId) return false;
             if (where.generation !== undefined && p.generation !== where.generation) return false;
-            if (where.status !== undefined && p.status !== where.status) return false;
+            if (where.status !== undefined) {
+              if (
+                typeof where.status === 'object' &&
+                where.status !== null &&
+                'not' in where.status
+              ) {
+                if (p.status === where.status.not) return false;
+              } else if (p.status !== where.status) {
+                return false;
+              }
+            }
+            if (where.fullName?.equals) {
+              if (p.fullName.toLowerCase() !== String(where.fullName.equals).toLowerCase()) {
+                return false;
+              }
+            }
             if (where.fullName?.contains) {
               if (
                 !p.fullName.toLowerCase().includes(String(where.fullName.contains).toLowerCase())
@@ -133,6 +150,18 @@ function makeStatefulPrismaMock() {
         }),
         delete: jest.fn(),
         deleteMany: jest.fn(),
+      },
+      account: {
+        updateMany: jest.fn(async ({ where, data }: { where: any; data: any }) => {
+          const current = accountStatuses.get(where.id) ?? AccountStatus.ACTIVE;
+          if (where.status && current !== where.status) {
+            return { count: 0 };
+          }
+          if (data.status) {
+            accountStatuses.set(where.id, data.status);
+          }
+          return { count: 1 };
+        }),
       },
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: { where: any }) => {
@@ -181,7 +210,7 @@ function makeStatefulPrismaMock() {
   };
 
   const prisma = createTxClient();
-  return { prisma, profiles, roleAssignments };
+  return { prisma, profiles, roleAssignments, accountStatuses };
 }
 
 describe('ProfileService (B2-03 & B2-05)', () => {
@@ -189,6 +218,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
   let prisma: ReturnType<typeof makeStatefulPrismaMock>['prisma'];
   let profiles: Map<string, MemberProfile>;
   let roleAssignments: ReturnType<typeof makeStatefulPrismaMock>['roleAssignments'];
+  let accountStatuses: Map<string, AccountStatus>;
   let auditMock: { log: jest.Mock };
 
   beforeEach(() => {
@@ -196,6 +226,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     prisma = state.prisma;
     profiles = state.profiles;
     roleAssignments = state.roleAssignments;
+    accountStatuses = state.accountStatuses;
     auditMock = { log: jest.fn().mockResolvedValue(undefined) };
 
     service = new ProfileService(
@@ -577,6 +608,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
       validTo: null,
     });
 
+    accountStatuses.set('acc-bh-dec', AccountStatus.ACTIVE);
     const markedDeceased = await service.updateProfile(clanHead, bhDeceasedProfile.id, {
       expectedUpdatedAt: bhDeceasedProfile.updatedAt.toISOString(),
       status: MemberStatus.DECEASED,
@@ -584,5 +616,41 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     });
     expect(markedDeceased.status).toBe(MemberStatus.DECEASED);
     expect(roleAssignments.find((r) => r.id === 'role-bh-dec')!.validTo).toBeInstanceOf(Date);
+    expect(accountStatuses.get('acc-bh-dec')).toBe(AccountStatus.LOCKED);
+  });
+
+  it('detects suspected duplicate profiles by fullName and prioritizes exact birthDate matches (UC-10 Fig. 15)', async () => {
+    const clanHead = makeUser();
+    const p1 = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Nguyễn Minh Tâm',
+      gender: Gender.MALE,
+      birthDate: '1985-04-12',
+    });
+    const p2 = await service.createProfile(clanHead, {
+      branchId: BRANCH_2_ID,
+      fullName: 'Nguyễn Minh Tâm',
+      gender: Gender.MALE,
+      birthDate: '1992-08-20',
+    });
+    const pRemoved = await service.createProfile(clanHead, {
+      branchId: BRANCH_2_ID,
+      fullName: 'Nguyễn Minh Tâm',
+      gender: Gender.MALE,
+      birthDate: '1992-08-20',
+    });
+    await service.softDeleteProfile(clanHead, pRemoved.id);
+
+    const matches = await service.findPotentialDuplicates(clanHead, {
+      fullName: 'nguyễn minh tâm',
+      birthDate: '1992-08-20',
+    });
+    expect(matches.map((m) => m.id)).toEqual([p2.id, p1.id]);
+
+    const excludingP2 = await service.findPotentialDuplicates(clanHead, {
+      fullName: 'Nguyễn Minh Tâm',
+      excludeProfileId: p2.id,
+    });
+    expect(excludingP2.map((m) => m.id)).toEqual([p1.id]);
   });
 });

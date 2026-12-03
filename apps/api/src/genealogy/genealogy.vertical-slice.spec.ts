@@ -119,9 +119,15 @@ function createVerticalSliceDb() {
         async ({ where }: any) => store.branches.find((b) => b.id === where.id) ?? null,
       ),
       findMany: jest.fn(async ({ where, take }: any) => {
-        let rows = store.branches.filter((b) =>
-          !where?.clanId ? true : b.clanId === where.clanId,
-        );
+        let rows = store.branches.filter((b) => {
+          if (where?.clanId && b.clanId !== where.clanId) return false;
+          if (where?.name?.contains) {
+            if (!b.name.toLowerCase().includes(String(where.name.contains).toLowerCase())) {
+              return false;
+            }
+          }
+          return true;
+        });
         if (take) rows = rows.slice(0, take);
         return rows.map((b) => ({ ...b }));
       }),
@@ -191,6 +197,7 @@ function createVerticalSliceDb() {
       findMany: jest.fn(async ({ where, take }: any) => {
         let rows = store.profiles.filter((p) => {
           if (where?.id?.in && !where.id.in.includes(p.id)) return false;
+          if (where?.id?.not && p.id === where.id.not) return false;
           if (where?.clanId && p.clanId !== where.clanId) return false;
           if (where?.branchId !== undefined && p.branchId !== where.branchId) return false;
           if (where?.generation !== undefined && p.generation !== where.generation) return false;
@@ -207,6 +214,11 @@ function createVerticalSliceDb() {
           }
           if (where?.accountId?.in && (!p.accountId || !where.accountId.in.includes(p.accountId))) {
             return false;
+          }
+          if (where?.fullName?.equals) {
+            if (p.fullName.toLowerCase() !== String(where.fullName.equals).toLowerCase()) {
+              return false;
+            }
           }
           if (where?.fullName?.contains) {
             if (!p.fullName.toLowerCase().includes(String(where.fullName.contains).toLowerCase())) {
@@ -251,6 +263,18 @@ function createVerticalSliceDb() {
               (!where?.status?.not || p.status !== where.status.not),
           ).length,
       ),
+    },
+    account: {
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const current = store.accountStatuses.get(where.id) ?? AccountStatus.ACTIVE;
+        if (where.status && current !== where.status) {
+          return { count: 0 };
+        }
+        if (data.status) {
+          store.accountStatuses.set(where.id, data.status);
+        }
+        return { count: 1 };
+      }),
     },
     accountProfileLink: {
       findFirst: jest.fn(
@@ -474,7 +498,7 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
   });
 
   it('chạy trọn vẹn lát cắt dọc UC-07 → UC-08 → UC-10 → dữ liệu cây (UC-16) + B2-05 createUnlinkedProfile + AuditLog', async () => {
-    // 1. UC-07: Tài khoản mới khởi tạo dòng họ qua ValidationPipe + ClansController
+    // 1. UC-07: Pre-check init-status (Fig. 13) then initialize clan via ValidationPipe + ClansController
     const founderAccount: AuthUser = {
       id: randomUUID(),
       profileId: null,
@@ -482,6 +506,13 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
       profileLinks: [],
       roles: [],
     };
+
+    const statusBeforeInit = await clansController.getInitStatus(founderAccount);
+    expect(statusBeforeInit).toEqual({
+      initialized: false,
+      canInitialize: true,
+      reason: null,
+    });
 
     const createClanDto = await pipe.transform(
       {

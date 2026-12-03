@@ -46,12 +46,14 @@ describe('GenealogyModule & Swagger Contract', () => {
       .build();
     const doc = SwaggerModule.createDocument(app, config);
 
+    expect(doc.paths['/clans/init-status']?.get).toBeDefined();
     expect(doc.paths['/clans']?.post).toBeDefined();
     expect(doc.paths['/clans/current']?.get).toBeDefined();
     expect(doc.paths['/branches']?.get).toBeDefined();
     expect(doc.paths['/branches']?.post).toBeDefined();
     expect(doc.paths['/branches/{id}']?.patch).toBeDefined();
     expect(doc.paths['/profiles']?.get).toBeDefined();
+    expect(doc.paths['/profiles/duplicates']?.get).toBeDefined();
     expect(doc.paths['/profiles']?.post).toBeDefined();
     expect(doc.paths['/profiles/{id}']?.get).toBeDefined();
     expect(doc.paths['/profiles/{id}']?.patch).toBeDefined();

@@ -47,6 +47,9 @@ export function ProfilesPage() {
   const [deathCalendar, setDeathCalendar] = useState<CalendarType>('LUNAR');
   const [bio, setBio] = useState('');
   const [formError, setFormError] = useState('');
+  const [suspectedDuplicates, setSuspectedDuplicates] = useState<MemberProfile[]>([]);
+  const [duplicateConfirmed, setDuplicateConfirmed] = useState(false);
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [deletingProfile, setDeletingProfile] = useState<MemberProfile | null>(null);
 
   const branchesQuery = useQuery({
@@ -155,6 +158,8 @@ export function ProfilesPage() {
 
   function openCreate() {
     setFormError('');
+    setSuspectedDuplicates([]);
+    setDuplicateConfirmed(false);
     setEditingProfile(null);
     setFullName('');
     setGender('MALE');
@@ -170,6 +175,8 @@ export function ProfilesPage() {
 
   function openEdit(profile: MemberProfile) {
     setFormError('');
+    setSuspectedDuplicates([]);
+    setDuplicateConfirmed(false);
     setEditingProfile(profile);
     setFullName(profile.fullName);
     setGender(profile.gender);
@@ -183,7 +190,7 @@ export function ProfilesPage() {
     setModalMode('edit');
   }
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError('');
     if (!fullName.trim()) {
@@ -198,6 +205,28 @@ export function ProfilesPage() {
       setFormError('Ngày mất không được nhỏ hơn ngày sinh.');
       return;
     }
+
+    // UC-10 Sequence Diagram (Fig. 15 steps 7-13): check suspected duplicates and require confirmation
+    if (!duplicateConfirmed) {
+      setCheckingDuplicates(true);
+      try {
+        const matches = await genealogyApi.findDuplicateProfiles({
+          fullName: fullName.trim(),
+          birthDate: birthDate || undefined,
+          excludeProfileId: editingProfile?.id,
+        });
+        if (matches.length > 0) {
+          setSuspectedDuplicates(matches);
+          setDuplicateConfirmed(true);
+          return;
+        }
+      } catch {
+        // Proceed with normal submit if duplicate pre-check fails transiently
+      } finally {
+        setCheckingDuplicates(false);
+      }
+    }
+
     if (modalMode === 'create') {
       createMutation.mutate();
     } else if (modalMode === 'edit') {
@@ -362,17 +391,28 @@ export function ProfilesPage() {
             <Button
               type="submit"
               form="profile-form"
-              isLoading={createMutation.isPending || updateMutation.isPending}
+              isLoading={createMutation.isPending || updateMutation.isPending || checkingDuplicates}
               style={{ background: '#8f1d2c' }}
             >
-              {modalMode === 'create' ? 'Tạo hồ sơ' : 'Lưu cập nhật'}
+              {duplicateConfirmed
+                ? 'Xác nhận vẫn lưu'
+                : modalMode === 'create'
+                  ? 'Tạo hồ sơ'
+                  : 'Lưu cập nhật'}
             </Button>
           </div>
         }
       >
         <form id="profile-form" onSubmit={handleSubmit} className="stack-sm">
           <FormField label="Họ và tên" required>
-            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} />
+            <Input
+              value={fullName}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                setSuspectedDuplicates([]);
+                setDuplicateConfirmed(false);
+              }}
+            />
           </FormField>
 
           <div className="grid-2">
@@ -429,7 +469,15 @@ export function ProfilesPage() {
 
           <div className="grid-2">
             <FormField label="Ngày sinh">
-              <Input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
+              <Input
+                type="date"
+                value={birthDate}
+                onChange={(e) => {
+                  setBirthDate(e.target.value);
+                  setSuspectedDuplicates([]);
+                  setDuplicateConfirmed(false);
+                }}
+              />
             </FormField>
 
             {status === 'DECEASED' && (
@@ -442,6 +490,16 @@ export function ProfilesPage() {
               </FormField>
             )}
           </div>
+
+          {status === 'DECEASED' &&
+            editingProfile?.accountId &&
+            editingProfile.status !== 'DECEASED' && (
+              <div className="alert alert-info">
+                Lưu ý (BR-16 / UI-15): Khi chuyển hồ sơ đã liên kết tài khoản sang trạng thái{' '}
+                <strong>Đã mất</strong>, hệ thống sẽ tự động khóa tài khoản và thu hồi vai trò quản
+                lý của tài khoản đó.
+              </div>
+            )}
 
           {status === 'DECEASED' && (
             <FormField label="Loại lịch ngày giỗ">
@@ -464,6 +522,29 @@ export function ProfilesPage() {
               onChange={(e) => setBio(e.target.value)}
             />
           </FormField>
+
+          {suspectedDuplicates.length > 0 && (
+            <div role="alert" className="alert alert-info">
+              <strong>
+                Phát hiện hồ sơ nghi trùng trong dòng họ (UC-10) — vui lòng đối chiếu:
+              </strong>
+              <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                {suspectedDuplicates.map((dup) => (
+                  <li key={dup.id}>
+                    {dup.fullName}
+                    {dup.generation ? ` · Đời ${dup.generation}` : ''}
+                    {dup.branchId
+                      ? ` · ${branchNameById.get(dup.branchId) ?? 'Chi'}`
+                      : ' · Toàn họ'}
+                    {dup.birthDate ? ` · Sinh ${dup.birthDate.slice(0, 10)}` : ''}
+                  </li>
+                ))}
+              </ul>
+              <div style={{ marginTop: 6 }}>
+                Nếu đúng là thành viên khác, bấm <strong>Xác nhận vẫn lưu</strong>.
+              </div>
+            </div>
+          )}
 
           {formError && (
             <div role="alert" className="alert alert-error">

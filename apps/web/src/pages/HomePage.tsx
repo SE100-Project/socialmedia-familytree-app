@@ -52,12 +52,14 @@ export function HomePage() {
         </div>
 
         <span className={`badge ${health.isError ? 'badge-danger' : 'badge-success'}`}>
-          API:{' '}
+          Trạng thái máy chủ:{' '}
           {health.isLoading
-            ? 'đang kiểm tra...'
+            ? 'Đang kiểm tra...'
             : health.isError
-              ? 'chưa kết nối'
-              : (health.data?.status ?? 'ok')}
+              ? 'Chưa kết nối'
+              : health.data?.status?.includes('mock')
+                ? 'Hoạt động (mô phỏng)'
+                : 'Hoạt động'}
         </span>
       </div>
 

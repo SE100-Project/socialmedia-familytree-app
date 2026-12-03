@@ -7,12 +7,13 @@ const DEMO_ACCOUNTS = [
   { phone: '0901000001', label: 'Trưởng họ · 0901000001' },
   { phone: '0901000002', label: 'Trưởng Chi Trưởng · 0901000002' },
   { phone: '0901000003', label: 'Thành viên · 0901000003' },
-  { phone: '0901000099', label: 'Tài khoản mới (Onboarding) · 0901000099' },
+  { phone: '0901000099', label: 'Tài khoản mới (chưa vào họ) · 0901000099' },
 ];
 
 export function LoginPage() {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
@@ -52,7 +53,7 @@ export function LoginPage() {
           </div>
           {isMockMode() && (
             <div className="alert alert-info">
-              Đang chạy chế độ <strong>Mock Demo</strong> (không cần PostgreSQL). Mật khẩu mẫu:{' '}
+              Đang chạy ở <strong>chế độ mô phỏng</strong> (không cần PostgreSQL). Mật khẩu mẫu:{' '}
               <code>Dev@123456</code>.
             </div>
           )}
@@ -69,13 +70,24 @@ export function LoginPage() {
           </FormField>
 
           <FormField label="Mật khẩu" required>
-            <Input
-              type="password"
-              placeholder="Nhập mật khẩu"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-            />
+            <div className="row-wrap" style={{ flexWrap: 'nowrap', gap: 8 }}>
+              <Input
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Nhập mật khẩu"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowPassword((prev) => !prev)}
+                style={{ flexShrink: 0 }}
+              >
+                {showPassword ? 'Ẩn' : 'Hiện'}
+              </Button>
+            </div>
           </FormField>
 
           {error && (

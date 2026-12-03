@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  AccountStatus,
   CalendarType,
   Gender,
   MemberProfile,
@@ -17,7 +18,12 @@ import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateProfileDto, ListProfilesQueryDto, UpdateProfileDto } from './dto';
+import {
+  CreateProfileDto,
+  FindDuplicateProfilesQueryDto,
+  ListProfilesQueryDto,
+  UpdateProfileDto,
+} from './dto';
 import {
   AUDIT_ENTITY_TYPES,
   parseOptionalDate,
@@ -39,6 +45,10 @@ export interface CreateUnlinkedProfileInput {
   accountId?: string | null;
 }
 
+/**
+ * Domain service managing MemberProfile lifecycle, branch-scoped RBAC, optimistic locking,
+ * suspected duplicate checks (UC-10), soft-delete preservation (BR-13), and deceased account locking (BR-16).
+ */
 @Injectable()
 export class ProfileService {
   constructor(
@@ -48,7 +58,7 @@ export class ProfileService {
   ) {}
 
   /**
-   * Tạo hồ sơ thành viên mới chưa gắn tài khoản (dùng trực tiếp ở Sprint 1 và cho `JoinService` B1-08 ở Sprint 2).
+   * Creates an unlinked member profile (used directly in Sprint 1 and by JoinService B1-08 in Sprint 2).
    */
   async createUnlinkedProfile(
     input: CreateUnlinkedProfileInput,
@@ -86,7 +96,7 @@ export class ProfileService {
   }
 
   /**
-   * Liệt kê hồ sơ trong dòng họ của người dùng hiện tại (phân trang theo con trỏ).
+   * Lists member profiles in the caller's clan using cursor pagination and optional filters.
    */
   async listProfiles(
     user: AuthUser,
@@ -126,7 +136,43 @@ export class ProfileService {
   }
 
   /**
-   * Lấy chi tiết một hồ sơ theo ID trong cùng dòng họ (trả kèm `updatedAt` cho khóa lạc quan).
+   * UC-10 suspected duplicate detection (Sequence Diagram Fig. 15 steps 7-10):
+   * returns non-removed profiles in the same clan sharing the same full name (case-insensitive),
+   * prioritizing profiles with matching birthDate when provided.
+   */
+  async findPotentialDuplicates(
+    user: AuthUser,
+    query: FindDuplicateProfilesQueryDto,
+  ): Promise<MemberProfile[]> {
+    const clanId = resolveMemberClanId(this.policy, user);
+    const normalizedName = query.fullName.trim();
+    const targetBirthDate = parseOptionalDate(query.birthDate, 'Ngày sinh') ?? null;
+    const targetBirthKey = targetBirthDate ? toUtcDateKey(targetBirthDate) : null;
+
+    const candidates = await this.prisma.memberProfile.findMany({
+      where: {
+        clanId,
+        status: { not: MemberStatus.REMOVED },
+        fullName: { equals: normalizedName, mode: 'insensitive' },
+        ...(query.excludeProfileId ? { id: { not: query.excludeProfileId } } : {}),
+      },
+      take: 10,
+      orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }],
+    });
+
+    if (!targetBirthKey) {
+      return candidates;
+    }
+
+    return [...candidates].sort((a, b) => {
+      const aExact = a.birthDate && toUtcDateKey(a.birthDate) === targetBirthKey ? 0 : 1;
+      const bExact = b.birthDate && toUtcDateKey(b.birthDate) === targetBirthKey ? 0 : 1;
+      return aExact - bExact;
+    });
+  }
+
+  /**
+   * Returns a single profile in the caller's clan (including updatedAt for optimistic locking).
    */
   async getProfileById(user: AuthUser, profileId: string): Promise<MemberProfile> {
     const clanId = resolveMemberClanId(this.policy, user);
@@ -138,7 +184,7 @@ export class ProfileService {
   }
 
   /**
-   * Tạo hồ sơ thành viên mới trực tiếp (`B2-03` - tạm thời cho Trưởng họ / Trưởng chi trong phạm vi chi).
+   * Creates a member profile directly within the caller's authorized branch scope (B2-03 / UC-10).
    */
   async createProfile(user: AuthUser, dto: CreateProfileDto): Promise<MemberProfile> {
     const clanId = resolveMemberClanId(this.policy, user);
@@ -177,7 +223,8 @@ export class ProfileService {
   }
 
   /**
-   * Cập nhật hồ sơ thành viên với kiểm tra phạm vi chi, khóa lạc quan (`expectedUpdatedAt`) và audit trước/sau.
+   * Updates a member profile with branch-scope RBAC, optimistic locking (expectedUpdatedAt -> 409),
+   * deceased account locking & role revocation (BR-16), and before/after audit logging.
    */
   async updateProfile(
     user: AuthUser,
@@ -196,7 +243,7 @@ export class ProfileService {
         throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
       }
 
-      // Kiểm tra quyền trên chi hiện tại trước khi tiết lộ trạng thái vòng đời hồ sơ
+      // Check branch scope before disclosing profile lifecycle state (prevents leaking REMOVED status).
       this.policy.assertCanManageMember(user, existing.clanId, existing.branchId);
 
       if (dto.branchId !== undefined && dto.branchId !== existing.branchId) {
@@ -215,7 +262,7 @@ export class ProfileService {
   }
 
   /**
-   * Thực thi cập nhật hồ sơ bên trong một transaction có sẵn (tái sử dụng cho Giai đoạn 2: `UC-13`, `UC-14`).
+   * Executes a profile update inside an existing Prisma transaction (reusable by Phase 2 UC-13 / UC-14).
    */
   async applyProfileUpdateInTx(
     tx: Prisma.TransactionClient,
@@ -271,7 +318,7 @@ export class ProfileService {
     const parsedDeath = parseOptionalDate(dto.deathDate, 'Ngày mất');
 
     const effectiveBirth = parsedBirth !== undefined ? parsedBirth : existing.birthDate;
-    // Khi chuyển từ DECEASED sang ALIVE mà không gửi deathDate mới, tự động xóa ngày mất cũ
+    // Automatically clear previous deathDate when reverting DECEASED -> ALIVE without an explicit deathDate.
     const effectiveDeath =
       nextStatus === MemberStatus.ALIVE && dto.deathDate === undefined
         ? null
@@ -330,6 +377,21 @@ export class ProfileService {
       });
     }
 
+    // Data Design §3.5 / BR-16 / UI-15: lock linked account immediately when member is marked DECEASED.
+    if (
+      existing.accountId &&
+      existing.status !== MemberStatus.DECEASED &&
+      nextStatus === MemberStatus.DECEASED
+    ) {
+      await tx.account.updateMany({
+        where: {
+          id: existing.accountId,
+          status: AccountStatus.ACTIVE,
+        },
+        data: { status: AccountStatus.LOCKED },
+      });
+    }
+
     const after = await tx.memberProfile.findUniqueOrThrow({ where: { id: profileId } });
 
     await this.audit.log({
@@ -346,7 +408,8 @@ export class ProfileService {
   }
 
   /**
-   * Xóa mềm hồ sơ thành viên (`status = REMOVED`), giữ nguyên nút và các cạnh quan hệ để cây hiển thị `Khuyết danh` (BR-13).
+   * Soft-deletes a member profile (status = REMOVED), preserving its node and edges
+   * so the family tree renders "Khuyết danh" without breaking ancestry (BR-13).
    */
   async softDeleteProfile(
     user: AuthUser,
@@ -381,7 +444,7 @@ export class ProfileService {
   }
 
   /**
-   * Thực thi xóa mềm bên trong một transaction có sẵn (tái sử dụng cho Giai đoạn 2).
+   * Executes soft-delete inside an existing Prisma transaction (reusable by Phase 2).
    */
   async applySoftDeleteInTx(
     tx: Prisma.TransactionClient,

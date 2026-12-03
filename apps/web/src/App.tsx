@@ -44,10 +44,11 @@ function AppShell() {
           </nav>
 
           <div className="app-user-bar">
-            {isMockMode() && <span className="badge badge-accent">Mock Demo</span>}
+            {isMockMode() && <span className="badge badge-accent">Chế độ mô phỏng</span>}
             <span className="badge badge-brand">{formatRoleLabel(user)}</span>
             <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-              {user?.phone ?? user?.email ?? user?.accountCode}
+              {user?.phone ?? user?.email ?? user?.id}
+              {user?.accountCode ? ` · ${user.accountCode}` : ''}
             </span>
             <Button size="sm" variant="ghost" onClick={logout}>
               Đăng xuất
