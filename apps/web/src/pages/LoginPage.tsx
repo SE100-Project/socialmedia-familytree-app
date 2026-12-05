@@ -1,7 +1,14 @@
-import { FormEvent, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { FormEvent, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
 import { Button, FormField, Input } from '../components/ui';
 import { api, isMockMode, setToken } from '../lib/api';
+import {
+  formatAuthError,
+  normalizePhone,
+  validateIdentifier,
+  validatePassword,
+} from '../lib/authValidation';
 
 const DEMO_ACCOUNTS = [
   { phone: '0901000001', label: 'Trưởng họ · 0901000001' },
@@ -10,30 +17,53 @@ const DEMO_ACCOUNTS = [
   { phone: '0901000099', label: 'Tài khoản mới (Onboarding) · 0901000099' },
 ];
 
+type LoginFieldErrors = {
+  identifier?: string;
+  password?: string;
+};
+
 export function LoginPage() {
-  const [identifier, setIdentifier] = useState('');
+  const location = useLocation();
+  const initialIdentifier =
+    (location.state as { identifier?: string } | null)?.identifier ?? '';
+
+  const [identifier, setIdentifier] = useState(initialIdentifier);
   const [password, setPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const identifierRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    if (!identifier.trim() || !password) {
-      setError('Vui lòng nhập số điện thoại/email và mật khẩu.');
+    const identifierError = validateIdentifier(identifier) ?? undefined;
+    const passwordError = validatePassword(password, 1) ?? undefined;
+
+    if (identifierError || passwordError) {
+      setFieldErrors({ identifier: identifierError, password: passwordError });
+      if (identifierError) identifierRef.current?.focus();
+      else if (passwordError) passwordRef.current?.focus();
       return;
     }
+
+    setFieldErrors({});
+    const normalizedIdentifier = identifier.includes('@')
+      ? identifier.trim()
+      : normalizePhone(identifier);
+
     setSubmitting(true);
     try {
       const { accessToken } = await api<{ accessToken: string }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ identifier: identifier.trim(), password }),
+        body: JSON.stringify({ identifier: normalizedIdentifier, password }),
       });
       setToken(accessToken);
-      navigate('/');
+      navigate('/', { replace: true });
     } catch (err) {
-      setError((err as Error).message);
+      setError(formatAuthError(err, 'login'));
     } finally {
       setSubmitting(false);
     }
@@ -43,13 +73,10 @@ export function LoginPage() {
     <div className="auth-wrapper">
       <main className="auth-card">
         <div className="stack-sm">
-          <div className="row-wrap">
-            <span className="app-brand-crest">GP</span>
-            <div>
-              <h1 style={{ fontSize: '1.35rem', lineHeight: 1.2 }}>Gia Phả Dòng Họ</h1>
-              <p className="page-subtitle">Cổng kết nối và quản trị gia phả nội bộ</p>
-            </div>
-          </div>
+          <AuthBrandHeader
+            title="Gia Phả Dòng Họ"
+            subtitle="Cổng kết nối và quản trị gia phả nội bộ"
+          />
           {isMockMode() && (
             <div className="alert alert-info">
               Đang chạy chế độ <strong>Mock Demo</strong> (không cần PostgreSQL). Mật khẩu mẫu:{' '}
@@ -58,22 +85,53 @@ export function LoginPage() {
           )}
         </div>
 
-        <form onSubmit={onSubmit} className="stack-md">
-          <FormField label="Số điện thoại hoặc Email" required>
+        <form onSubmit={onSubmit} noValidate className="stack-md">
+          <FormField
+            label="Số điện thoại hoặc Email"
+            htmlFor="login-identifier"
+            errorId="login-identifier-error"
+            required
+            error={fieldErrors.identifier}
+          >
             <Input
+              ref={identifierRef}
+              id="login-identifier"
               placeholder="Ví dụ: 0901000001"
               value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
+              hasError={Boolean(fieldErrors.identifier)}
+              aria-invalid={Boolean(fieldErrors.identifier)}
+              aria-describedby={fieldErrors.identifier ? 'login-identifier-error' : undefined}
+              onChange={(e) => {
+                setIdentifier(e.target.value);
+                if (fieldErrors.identifier) {
+                  setFieldErrors((prev) => ({ ...prev, identifier: undefined }));
+                }
+              }}
               autoComplete="username"
             />
           </FormField>
 
-          <FormField label="Mật khẩu" required>
-            <Input
-              type="password"
+          <FormField
+            label="Mật khẩu"
+            htmlFor="login-password"
+            errorId="login-password-error"
+            required
+            error={fieldErrors.password}
+          >
+            <PasswordInput
+              ref={passwordRef}
+              id="login-password"
               placeholder="Nhập mật khẩu"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              hasError={Boolean(fieldErrors.password)}
+              aria-invalid={Boolean(fieldErrors.password)}
+              aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
               autoComplete="current-password"
             />
           </FormField>
@@ -95,20 +153,25 @@ export function LoginPage() {
               Điền nhanh tài khoản mẫu:
             </span>
             <div className="stack-sm">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.phone}
-                  type="button"
-                  className="demo-chip"
-                  onClick={() => {
-                    setIdentifier(acc.phone);
-                    setPassword('Dev@123456');
-                    setError('');
-                  }}
-                >
-                  {acc.label}
-                </button>
-              ))}
+              {DEMO_ACCOUNTS.map((acc) => {
+                const isSelected = normalizePhone(identifier) === acc.phone;
+                return (
+                  <button
+                    key={acc.phone}
+                    type="button"
+                    className="demo-chip"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      setIdentifier(acc.phone);
+                      setPassword('Dev@123456');
+                      setFieldErrors({});
+                      setError('');
+                    }}
+                  >
+                    {acc.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

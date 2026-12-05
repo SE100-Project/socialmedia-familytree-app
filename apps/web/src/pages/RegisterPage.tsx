@@ -1,41 +1,75 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
 import { Button, FormField, Input } from '../components/ui';
 import { api } from '../lib/api';
+import {
+  formatAuthError,
+  normalizePhone,
+  validateEmailOptional,
+  validatePassword,
+  validatePhone,
+} from '../lib/authValidation';
+
+type RegisterFieldErrors = {
+  phone?: string;
+  email?: string;
+  password?: string;
+};
 
 export function RegisterPage() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
   const [error, setError] = useState('');
-  const [successCode, setSuccessCode] = useState('');
+  const [successInfo, setSuccessInfo] = useState<{
+    accountCode: string;
+    phone: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    setSuccessCode('');
-    if (!phone.trim()) {
-      setError('Vui lòng nhập số điện thoại.');
+    setSuccessInfo(null);
+
+    const phoneError = validatePhone(phone) ?? undefined;
+    const emailError = validateEmailOptional(email) ?? undefined;
+    const passwordError = validatePassword(password, 8) ?? undefined;
+
+    if (phoneError || emailError || passwordError) {
+      setFieldErrors({
+        phone: phoneError,
+        email: emailError,
+        password: passwordError,
+      });
+      if (phoneError) phoneRef.current?.focus();
+      else if (emailError) emailRef.current?.focus();
+      else if (passwordError) passwordRef.current?.focus();
       return;
     }
-    if (password.length < 8) {
-      setError('Mật khẩu phải có ít nhất 8 ký tự.');
-      return;
-    }
+
+    setFieldErrors({});
+    const normalizedPhone = normalizePhone(phone);
     setSubmitting(true);
     try {
       const res = await api<{ accountCode: string }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify({
-          phone: phone.trim(),
+          phone: normalizedPhone,
           password,
           ...(email.trim() ? { email: email.trim() } : {}),
         }),
       });
-      setSuccessCode(res.accountCode);
+      setSuccessInfo({ accountCode: res.accountCode, phone: normalizedPhone });
+      setPassword('');
     } catch (err) {
-      setError((err as Error).message);
+      setError(formatAuthError(err, 'register'));
     } finally {
       setSubmitting(false);
     }
@@ -44,44 +78,88 @@ export function RegisterPage() {
   return (
     <div className="auth-wrapper">
       <main className="auth-card">
-        <div className="row-wrap">
-          <span className="app-brand-crest">GP</span>
-          <div>
-            <h1 style={{ fontSize: '1.35rem', lineHeight: 1.2 }}>Đăng ký tài khoản</h1>
-            <p className="page-subtitle">Tạo tài khoản mới để khởi tạo hoặc gia nhập dòng họ</p>
-          </div>
-        </div>
+        <AuthBrandHeader
+          title="Đăng ký tài khoản"
+          subtitle="Tạo tài khoản mới để khởi tạo hoặc gia nhập dòng họ"
+        />
 
-        <form onSubmit={onSubmit} className="stack-md">
+        <form onSubmit={onSubmit} noValidate className="stack-md">
           <FormField
             label="Số điện thoại"
+            htmlFor="register-phone"
+            errorId="register-phone-error"
             required
             hint="Định dạng SĐT Việt Nam (ví dụ: 0901234567)"
+            error={fieldErrors.phone}
           >
             <Input
+              ref={phoneRef}
+              id="register-phone"
+              type="tel"
+              inputMode="tel"
               placeholder="0901234567"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              hasError={Boolean(fieldErrors.phone)}
+              aria-invalid={Boolean(fieldErrors.phone)}
+              aria-describedby={fieldErrors.phone ? 'register-phone-error' : undefined}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                if (fieldErrors.phone) {
+                  setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                }
+              }}
               autoComplete="tel"
             />
           </FormField>
 
-          <FormField label="Email" hint="Tùy chọn — có thể dùng để đăng nhập">
+          <FormField
+            label="Email"
+            htmlFor="register-email"
+            errorId="register-email-error"
+            hint="Tùy chọn — có thể dùng để đăng nhập"
+            error={fieldErrors.email}
+          >
             <Input
+              ref={emailRef}
+              id="register-email"
               type="email"
               placeholder="ban@example.com"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              hasError={Boolean(fieldErrors.email)}
+              aria-invalid={Boolean(fieldErrors.email)}
+              aria-describedby={fieldErrors.email ? 'register-email-error' : undefined}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (fieldErrors.email) {
+                  setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                }
+              }}
               autoComplete="email"
             />
           </FormField>
 
-          <FormField label="Mật khẩu" required hint="Tối thiểu 8 ký tự">
-            <Input
-              type="password"
+          <FormField
+            label="Mật khẩu"
+            htmlFor="register-password"
+            errorId="register-password-error"
+            required
+            hint="Tối thiểu 8 ký tự"
+            error={fieldErrors.password}
+          >
+            <PasswordInput
+              ref={passwordRef}
+              id="register-password"
               placeholder="Nhập mật khẩu"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              hasError={Boolean(fieldErrors.password)}
+              aria-invalid={Boolean(fieldErrors.password)}
+              aria-describedby={fieldErrors.password ? 'register-password-error' : undefined}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
               autoComplete="new-password"
             />
           </FormField>
@@ -92,14 +170,17 @@ export function RegisterPage() {
             </div>
           )}
 
-          {successCode && (
+          {successInfo && (
             <div role="status" className="alert alert-success">
-              Đăng ký thành công! Mã tài khoản của bạn là <strong>{successCode}</strong>.{' '}
-              <Link to="/login">Đăng nhập ngay</Link>
+              Đăng ký thành công! Mã tài khoản của bạn là <strong>{successInfo.accountCode}</strong>
+              .{' '}
+              <Link to="/login" state={{ identifier: successInfo.phone }}>
+                Đăng nhập ngay
+              </Link>
             </div>
           )}
 
-          <Button type="submit" isLoading={submitting} fullWidth style={{ background: '#8f1d2c' }}>
+          <Button type="submit" isLoading={submitting} fullWidth size="lg">
             Đăng ký
           </Button>
         </form>

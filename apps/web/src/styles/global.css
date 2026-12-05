@@ -190,6 +190,7 @@ p {
 .auth-card {
   width: 100%;
   max-width: 440px;
+  min-width: 0;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -197,6 +198,50 @@ p {
   box-shadow: var(--shadow-md);
   display: grid;
   gap: 18px;
+}
+
+.auth-brand-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.auth-title {
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+
+.password-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  min-height: 32px;
+  min-width: 44px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.password-toggle:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.auth-card :is(input, button, a):focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
 }
 
 .onboarding-card {
@@ -480,9 +525,16 @@ p {
   text-align: left;
 }
 
-.demo-chip:hover {
+.demo-chip:hover,
+.demo-chip[aria-pressed='true'] {
   border-color: var(--brand-primary);
   background: var(--brand-primary-soft);
+}
+
+.demo-chip[aria-pressed='true'] {
+  border-style: solid;
+  font-weight: 600;
+  color: var(--brand-primary);
 }
 
 @media (max-width: 640px) {
@@ -501,5 +553,16 @@ p {
 
   .page-title {
     font-size: 1.32rem;
+  }
+}
+
+@media (max-width: 420px) {
+  .auth-wrapper {
+    padding: 16px 12px;
+  }
+
+  .auth-card {
+    padding: 20px 16px;
+    gap: 14px;
   }
 }

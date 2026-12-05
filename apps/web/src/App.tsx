@@ -79,13 +79,36 @@ function OnboardingGuard() {
   return <OnboardingPage />;
 }
 
+function GuestGuard({ children }: { children: React.ReactElement }) {
+  const { user, loading } = useMe();
+  if (loading) return <Spinner fullPage />;
+  if (user) {
+    return <Navigate to={user.profileId ? '/' : '/onboarding'} replace />;
+  }
+  return children;
+}
+
 export function App() {
   return (
     <ToastProvider>
       <MeProvider>
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+          <Route
+            path="/login"
+            element={
+              <GuestGuard>
+                <LoginPage />
+              </GuestGuard>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <GuestGuard>
+                <RegisterPage />
+              </GuestGuard>
+            }
+          />
           <Route path="/ui-kit" element={<UiKitPreviewPage />} />
           <Route path="/onboarding" element={<OnboardingGuard />} />
           <Route element={<MemberGuard />}>
