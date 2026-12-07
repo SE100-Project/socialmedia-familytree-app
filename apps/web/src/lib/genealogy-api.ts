@@ -4,6 +4,37 @@ export type Gender = 'MALE' | 'FEMALE' | 'OTHER';
 export type MemberStatus = 'ALIVE' | 'DECEASED' | 'REMOVED';
 export type CalendarType = 'SOLAR' | 'LUNAR';
 export type RelationType = 'PARENT_CHILD' | 'SPOUSE';
+export type JoinRequestKind = 'BY_CLAN_CODE' | 'BY_ACCOUNT_CODE';
+export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+
+export interface CreateJoinRequestPayload {
+  kind: JoinRequestKind;
+  referenceCode: string;
+  declaredRelation?: string;
+  branchId?: string;
+  targetProfileId?: string;
+}
+
+export interface JoinRequestRecord {
+  id: string;
+  requesterId: string;
+  kind: JoinRequestKind;
+  referenceCode: string;
+  declaredRelation: string | null;
+  targetProfileId: string | null;
+  status: RequestStatus;
+  createdAt: string;
+}
+
+export interface CreateJoinRequestResponse {
+  message: string;
+  data: JoinRequestRecord;
+  routing: {
+    clanId: string;
+    branchId: string | null;
+    routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD';
+  };
+}
 
 export interface Clan {
   id: string;
@@ -186,5 +217,16 @@ export const genealogyApi = {
     api<Relationship>('/relationships', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  createJoinRequest: (payload: CreateJoinRequestPayload) =>
+    api<CreateJoinRequestResponse>('/join-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cancelJoinRequest: (id: string) =>
+    api<{ success: boolean; message: string }>(`/join-requests/${id}/cancel`, {
+      method: 'POST',
     }),
 };
