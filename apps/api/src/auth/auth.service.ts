@@ -4,6 +4,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -14,6 +15,7 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
 import { generateAccountCode } from '../common/account-code';
+import { TokenRevocationService } from './token-revocation.service';
 import {
   decryptTotpSecret,
   encryptTotpSecret,
@@ -39,6 +41,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    @Optional() private readonly tokenRevocation?: TokenRevocationService,
   ) {
     this.totpEncryptionKey =
       this.config.get<string>('TOTP_ENCRYPTION_KEY') ??
@@ -51,12 +54,14 @@ export class AuthService {
     if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ');
     const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
 
+    const normalizedEmail = dto.email?.trim().toLowerCase() || null;
+
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const acc = await this.prisma.account.create({
           data: {
             phone,
-            email: dto.email ? dto.email.trim().toLowerCase() : null,
+            email: normalizedEmail,
             passwordHash,
             accountCode: generateAccountCode(),
           },
@@ -96,6 +101,13 @@ export class AuthService {
 
   recordLoginFailure(identifierKey: string) {
     const now = Date.now();
+    if (this.loginAttempts.size > 1000) {
+      for (const [key, rec] of this.loginAttempts.entries()) {
+        if (rec.blockedUntil && rec.blockedUntil <= now) {
+          this.loginAttempts.delete(key);
+        }
+      }
+    }
     const record = this.loginAttempts.get(identifierKey) ?? { attempts: 0 };
     record.attempts += 1;
     if (record.attempts >= 5) {
@@ -106,6 +118,13 @@ export class AuthService {
 
   resetLoginRateLimit(identifierKey: string) {
     this.loginAttempts.delete(identifierKey);
+  }
+
+  /** UC-02 / FR-02 / NFR-02: Đăng xuất và thu hồi JWT hiện tại ngay ở request kế tiếp */
+  logout(token: string) {
+    const decoded = this.jwt.decode(token) as { exp?: number } | null;
+    this.tokenRevocation?.revoke(token, decoded?.exp);
+    return { success: true, message: 'Đăng xuất thành công' };
   }
 
   /** UC-02. Đăng nhập bằng Số điện thoại hoặc Email (CSDL v1.2 §6.2) */
@@ -129,8 +148,11 @@ export class AuthService {
       }
     }
 
-    // NFR-02 / B1-05: Giới hạn tần suất đăng nhập (Rate Limiting / Brute-force protection)
-    this.checkLoginRateLimit(normalizedKey);
+    // NFR-02 / B1-05: Giới hạn tần suất đăng nhập theo cả định danh lẫn tài khoản (chống lách qua cặp SĐT/Email)
+    const rateLimitKeys = acc ? [normalizedKey, `acc:${acc.id}`] : [normalizedKey];
+    for (const key of rateLimitKeys) {
+      this.checkLoginRateLimit(key);
+    }
 
     const isPasswordValid =
       acc &&
@@ -139,7 +161,9 @@ export class AuthService {
       (await verify(acc.passwordHash, dto.password));
 
     if (!acc || !isPasswordValid) {
-      this.recordLoginFailure(normalizedKey);
+      for (const key of rateLimitKeys) {
+        this.recordLoginFailure(key);
+      }
       throw new UnauthorizedException('Sai số điện thoại/email hoặc mật khẩu');
     }
 
@@ -150,8 +174,12 @@ export class AuthService {
       throw new UnauthorizedException('Tài khoản không ở trạng thái hoạt động');
     }
 
-    // Đăng nhập thành công -> xóa bỏ đếm lỗi
-    this.resetLoginRateLimit(normalizedKey);
+    // Đăng nhập thành công -> xóa bỏ đếm lỗi của cả định danh và tài khoản
+    for (const key of rateLimitKeys) {
+      this.resetLoginRateLimit(key);
+    }
+    if (acc.phone) this.resetLoginRateLimit(acc.phone);
+    if (acc.email) this.resetLoginRateLimit(acc.email.toLowerCase());
 
     return {
       accessToken: await this.jwt.signAsync({ sub: acc.id }),

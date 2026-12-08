@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './auth.guard';
 import { PolicyService } from './policy.service';
 import { RolesGuard } from './roles.guard';
+import { TokenRevocationService } from './token-revocation.service';
 
 @Module({
   imports: [
@@ -19,7 +20,7 @@ import { RolesGuard } from './roles.guard';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard, PolicyService, RolesGuard],
-  exports: [JwtAuthGuard, PolicyService, RolesGuard],
+  providers: [AuthService, JwtAuthGuard, PolicyService, RolesGuard, TokenRevocationService],
+  exports: [JwtAuthGuard, PolicyService, RolesGuard, TokenRevocationService],
 })
 export class AuthModule {}

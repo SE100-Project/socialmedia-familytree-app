@@ -1,0 +1,145 @@
+import { ValidationPipe } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { Test } from '@nestjs/testing';
+import { AuditModule } from '../audit/audit.module';
+import { GenealogyModule } from '../genealogy/genealogy.module';
+import { JoinController } from '../join/join.controller';
+import { JoinModule } from '../join/join.module';
+import {
+  ApproveJoinRequestDto,
+  CreateJoinRequestDto,
+  RejectJoinRequestDto,
+} from '../join/dto';
+import { PrismaModule } from '../prisma/prisma.module';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuthController } from './auth.controller';
+import { AuthModule } from './auth.module';
+import { LoginDto, RegisterDto } from './dto';
+
+describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..08)', () => {
+  it('sinh đầy đủ đặc tả Swagger OpenAPI cho /auth/* và /join-requests/* cùng schema DTO', async () => {
+    process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test-jwt-secret-key';
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true }),
+        PrismaModule,
+        AuditModule,
+        AuthModule,
+        GenealogyModule,
+        JoinModule,
+      ],
+    })
+      .overrideProvider(PrismaService)
+      .useValue({
+        $connect: jest.fn(),
+        $disconnect: jest.fn(),
+      })
+      .compile();
+
+    const app = moduleRef.createNestApplication();
+    await app.init();
+
+    expect(moduleRef.get(AuthController)).toBeDefined();
+    expect(moduleRef.get(JoinController)).toBeDefined();
+
+    const doc = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().setTitle('Gia phả API').setVersion('0.1').addBearerAuth().build(),
+    );
+
+    // Kiểm tra các endpoint Auth & Join
+    expect(doc.paths['/auth/register']?.post).toBeDefined();
+    expect(doc.paths['/auth/login']?.post).toBeDefined();
+    expect(doc.paths['/auth/logout']?.post).toBeDefined();
+    expect(doc.paths['/auth/me']?.get).toBeDefined();
+    expect(doc.paths['/join-requests']?.post).toBeDefined();
+    expect(doc.paths['/join-requests']?.get).toBeDefined();
+    expect(doc.paths['/join-requests/me']?.get).toBeDefined();
+    expect(doc.paths['/join-requests/{id}/approve']?.post).toBeDefined();
+    expect(doc.paths['/join-requests/{id}/reject']?.post).toBeDefined();
+    expect(doc.paths['/join-requests/{id}/cancel']?.post).toBeDefined();
+
+    // Kiểm tra Swagger schemas đã có đủ thuộc tính (không bị rỗng {})
+    const schemas = doc.components?.schemas as Record<string, { properties?: Record<string, unknown> }>;
+    expect(Object.keys(schemas?.RegisterDto?.properties ?? {})).toEqual(
+      expect.arrayContaining(['phone', 'email', 'password']),
+    );
+    expect(Object.keys(schemas?.LoginDto?.properties ?? {})).toEqual(
+      expect.arrayContaining(['identifier', 'phone', 'password']),
+    );
+    expect(Object.keys(schemas?.CreateJoinRequestDto?.properties ?? {})).toEqual(
+      expect.arrayContaining(['kind', 'referenceCode', 'declaredRelation']),
+    );
+    expect(Object.keys(schemas?.ApproveJoinRequestDto?.properties ?? {})).toEqual(
+      expect.arrayContaining(['profileId', 'newProfileData', 'reason']),
+    );
+    expect(Object.keys(schemas?.RejectJoinRequestDto?.properties ?? {})).toEqual(
+      expect.arrayContaining(['reason']),
+    );
+
+    await app.close();
+  });
+
+  it('ValidationPipe (NFR-08) kiểm tra đúng RegisterDto, LoginDto và các DTO JoinRequest', async () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    });
+
+    // FR-01: email rỗng/khoảng trắng được chuyển thành undefined và hợp lệ
+    const regOk = await pipe.transform(
+      { phone: ' 0901234567 ', email: '   ', password: 'Password123!' },
+      { type: 'body', metatype: RegisterDto },
+    );
+    expect(regOk.phone).toBe('0901234567');
+    expect(regOk.email).toBeUndefined();
+
+    // Email sai định dạng bị từ chối
+    await expect(
+      pipe.transform(
+        { phone: '0901234567', email: 'sai-dinh-dang', password: 'Password123!' },
+        { type: 'body', metatype: RegisterDto },
+      ),
+    ).rejects.toThrow();
+
+    // LoginDto thiếu mật khẩu bị từ chối
+    await expect(
+      pipe.transform({ identifier: '0901000001', password: '' }, { type: 'body', metatype: LoginDto }),
+    ).rejects.toThrow();
+
+    // CreateJoinRequestDto chỉ có khoảng trắng ở referenceCode bị từ chối
+    await expect(
+      pipe.transform(
+        { kind: 'BY_CLAN_CODE', referenceCode: '   ' },
+        { type: 'body', metatype: CreateJoinRequestDto },
+      ),
+    ).rejects.toThrow();
+
+    // ApproveJoinRequestDto: generation âm hoặc fullName chỉ khoảng trắng bị từ chối
+    await expect(
+      pipe.transform(
+        {
+          newProfileData: { fullName: 'Nguyễn Văn A', gender: 'MALE', generation: -2 },
+        },
+        { type: 'body', metatype: ApproveJoinRequestDto },
+      ),
+    ).rejects.toThrow();
+
+    await expect(
+      pipe.transform(
+        {
+          newProfileData: { fullName: '   ', gender: 'MALE', generation: 4 },
+        },
+        { type: 'body', metatype: ApproveJoinRequestDto },
+      ),
+    ).rejects.toThrow();
+
+    // RejectJoinRequestDto: lý do toàn khoảng trắng bị từ chối ngay tại pipe
+    await expect(
+      pipe.transform({ reason: '    ' }, { type: 'body', metatype: RejectJoinRequestDto }),
+    ).rejects.toThrow();
+  });
+});

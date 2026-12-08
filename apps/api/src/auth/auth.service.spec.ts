@@ -1,9 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
-import { HttpException, HttpStatus, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
-import { JwtAuthGuard } from './auth.guard';
+import { AuthUser, JwtAuthGuard } from './auth.guard';
+import { TokenRevocationService } from './token-revocation.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateTotpCode } from '../common/totp';
@@ -12,6 +19,7 @@ describe('AuthService Integration Test', () => {
   let service: AuthService;
   let prisma: PrismaService;
   let jwt: JwtService;
+  let tokenRevocation: TokenRevocationService;
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -26,15 +34,17 @@ describe('AuthService Integration Test', () => {
         }),
         PrismaModule,
       ],
-      providers: [AuthService],
+      providers: [AuthService, TokenRevocationService],
     }).compile();
 
     service = module.get<AuthService>(AuthService);
     prisma = module.get<PrismaService>(PrismaService);
     jwt = module.get<JwtService>(JwtService);
+    tokenRevocation = module.get<TokenRevocationService>(TokenRevocationService);
   });
 
   const lockedPhone = '0966554433';
+  const emptyEmailPhone = '0966554499';
 
   const testPhone = '0988776655';
   const testEmail = 'authtest@giapha.vn';
@@ -48,7 +58,7 @@ describe('AuthService Integration Test', () => {
 
   afterAll(async () => {
     // Cleanup test data
-    const phones = [testPhone, googlePhone, lockedPhone];
+    const phones = [testPhone, googlePhone, lockedPhone, emptyEmailPhone];
     for (const p of phones) {
       const acc = await prisma.account.findUnique({ where: { phone: p } });
       if (acc) {
@@ -70,6 +80,34 @@ describe('AuthService Integration Test', () => {
     expect(res).toBeDefined();
     expect(res.phone).toBe(testPhone);
     expect(res.accountCode).toHaveLength(8);
+  });
+
+  it('UC-01 / B1-05: Chặn đăng ký trùng số điện thoại hoặc email (409 Conflict)', async () => {
+    await expect(
+      service.register({
+        phone: testPhone,
+        email: 'another-email@giapha.vn',
+        password: testPass,
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    await expect(
+      service.register({
+        phone: '0988776600',
+        email: testEmail.toUpperCase(),
+        password: testPass,
+      }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('UC-01 / FR-01: Đăng ký với email trống/chỉ khoảng trắng lưu email = null', async () => {
+    const res = await service.register({
+      phone: emptyEmailPhone,
+      email: '   ',
+      password: testPass,
+    });
+    const acc = await prisma.account.findUniqueOrThrow({ where: { id: res.id } });
+    expect(acc.email).toBeNull();
   });
 
   it('UC-02: Đăng nhập thành công bằng Số điện thoại', async () => {
@@ -276,5 +314,117 @@ describe('AuthService Integration Test', () => {
       where: { id: acc.id },
       data: { status: 'ACTIVE' },
     });
+  });
+
+  it('B1-05: GET /auth/me trả đủ hợp đồng FE-1 (profileId, clanId, profileLinks, roles[]) cho cả người mới và Trưởng họ', async () => {
+    const guard = new JwtAuthGuard(jwt, prisma);
+    const controller = new AuthController(service);
+
+    // 1. Tài khoản mới đăng ký (chưa liên kết hồ sơ) -> profileId=null, clanId=null, roles=[]
+    const unlinkedAcc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
+    const unlinkedToken = await jwt.signAsync({ sub: unlinkedAcc.id });
+    const unlinkedReq: { headers: { authorization: string }; user?: AuthUser } = {
+      headers: { authorization: `Bearer ${unlinkedToken}` },
+    };
+    await expect(
+      guard.canActivate({
+        switchToHttp: () => ({ getRequest: () => unlinkedReq }),
+      } as any),
+    ).resolves.toBe(true);
+
+    const unlinkedMe = controller.me(unlinkedReq.user!);
+    expect(unlinkedMe.id).toBe(unlinkedAcc.id);
+    expect(unlinkedMe.accountCode).toBe(unlinkedAcc.accountCode);
+    expect(unlinkedMe.phone).toBe(testPhone);
+    expect(unlinkedMe.status).toBe('ACTIVE');
+    expect(unlinkedMe.profileId).toBeNull();
+    expect(unlinkedMe.clanId).toBeNull();
+    expect(unlinkedMe.profileLinks).toEqual([]);
+    expect(unlinkedMe.roles).toEqual([]);
+
+    // 2. Tài khoản Trưởng họ từ seed (đã liên kết hồ sơ + có vai trò CLAN_HEAD)
+    const headAcc = await prisma.account.findUniqueOrThrow({ where: { phone: '0901000001' } });
+    const headToken = await jwt.signAsync({ sub: headAcc.id });
+    const headReq: { headers: { authorization: string }; user?: AuthUser } = {
+      headers: { authorization: `Bearer ${headToken}` },
+    };
+    await expect(
+      guard.canActivate({
+        switchToHttp: () => ({ getRequest: () => headReq }),
+      } as any),
+    ).resolves.toBe(true);
+
+    const headMe = controller.me(headReq.user!);
+    expect(headMe.id).toBe(headAcc.id);
+    expect(headMe.profileId).toBeTruthy();
+    expect(headMe.clanId).toBeTruthy();
+    expect(headMe.profileLinks.length).toBeGreaterThanOrEqual(1);
+    expect(headMe.roles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'CLAN_HEAD',
+          clanId: headMe.clanId,
+          branchId: null,
+        }),
+      ]),
+    );
+  });
+
+  it('NFR-02: Chống lách rate-limit bằng cách thử sai đan xen giữa SĐT và Email của cùng một tài khoản', async () => {
+    const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
+    service.resetLoginRateLimit(testPhone);
+    service.resetLoginRateLimit(testEmail);
+    service.resetLoginRateLimit(`acc:${acc.id}`);
+
+    // 3 lần sai bằng SĐT + 2 lần sai bằng Email = 5 lần sai cho cùng tài khoản
+    for (let i = 0; i < 3; i++) {
+      await expect(
+        service.login({ identifier: testPhone, password: 'WrongPassword!' }),
+      ).rejects.toThrow(UnauthorizedException);
+    }
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        service.login({ identifier: testEmail, password: 'WrongPassword!' }),
+      ).rejects.toThrow(UnauthorizedException);
+    }
+
+    // Lần thứ 6 bằng Email vẫn phải bị chặn 429
+    try {
+      await service.login({ identifier: testEmail, password: 'WrongPassword!' });
+      throw new Error('Mong đợi HTTP 429 nhưng không ném lỗi');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      expect((err as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    service.resetLoginRateLimit(testPhone);
+    service.resetLoginRateLimit(testEmail);
+    service.resetLoginRateLimit(`acc:${acc.id}`);
+  });
+
+  it('UC-02 / FR-02 / NFR-02: Đăng xuất (logout) thu hồi JWT hiện tại ngay lập tức ở request kế tiếp', async () => {
+    const guard = new JwtAuthGuard(jwt, prisma, tokenRevocation);
+    const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
+    const token = await jwt.signAsync({ sub: acc.id });
+
+    const mockCtx = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          headers: { authorization: `Bearer ${token}` },
+        }),
+      }),
+    } as any;
+
+    // Trước khi đăng xuất -> hợp lệ
+    await expect(guard.canActivate(mockCtx)).resolves.toBe(true);
+
+    // Gọi logout để thu hồi token
+    const logoutRes = service.logout(token);
+    expect(logoutRes.success).toBe(true);
+
+    // Sau khi đăng xuất -> JwtAuthGuard từ chối ngay ở request kế tiếp
+    await expect(guard.canActivate(mockCtx)).rejects.toThrow(
+      new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại'),
+    );
   });
 });

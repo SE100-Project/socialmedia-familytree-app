@@ -1,7 +1,14 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  Optional,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { RoleType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { TokenRevocationService } from './token-revocation.service';
 
 export interface AuthUser {
   id: string;
@@ -24,12 +31,16 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
+    @Optional() private readonly tokenRevocation?: TokenRevocationService,
   ) {}
 
   async canActivate(ctx: ExecutionContext) {
     const req = ctx.switchToHttp().getRequest();
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     if (!token) throw new UnauthorizedException();
+    if (this.tokenRevocation?.isRevoked(token)) {
+      throw new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại');
+    }
     let sub: string;
     try {
       sub = (await this.jwt.verifyAsync<{ sub: string }>(token)).sub;
@@ -39,7 +50,7 @@ export class JwtAuthGuard implements CanActivate {
     const acc = await this.prisma.account.findUnique({
       where: { id: sub },
       include: {
-        profile: { select: { id: true } },
+        profile: { select: { id: true, clanId: true } },
         accountProfileLinks: { select: { clanId: true, profileId: true } },
         roles: { where: { OR: [{ validTo: null }, { validTo: { gt: new Date() } }] } },
       },
@@ -50,7 +61,7 @@ export class JwtAuthGuard implements CanActivate {
 
     const primaryLink = acc.accountProfileLinks[0];
     const primaryProfileId = acc.profile?.id ?? primaryLink?.profileId ?? null;
-    const primaryClanId = primaryLink?.clanId ?? acc.roles[0]?.clanId ?? null;
+    const primaryClanId = acc.profile?.clanId ?? primaryLink?.clanId ?? acc.roles[0]?.clanId ?? null;
 
     const user: AuthUser = {
       id: acc.id,
