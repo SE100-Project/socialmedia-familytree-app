@@ -19,6 +19,7 @@ Tất cả các lỗi (HttpException 4xx, 5xx) đều được xử lý qua `Htt
 {
   "statusCode": 400,
   "error": "Bad Request",
+  "code": "Bad Request",
   "message": "Số điện thoại không hợp lệ",
   "timestamp": "2026-10-29T12:00:00.000Z",
   "path": "/api/auth/register"
