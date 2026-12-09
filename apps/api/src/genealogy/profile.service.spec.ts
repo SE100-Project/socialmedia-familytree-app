@@ -101,6 +101,7 @@ function makeStatefulPrismaMock() {
             if (where.id?.not && p.id === where.id.not) return false;
             if (where.branchId !== undefined && p.branchId !== where.branchId) return false;
             if (where.generation !== undefined && p.generation !== where.generation) return false;
+            if (where.accountId === null && p.accountId !== null) return false;
             if (where.status !== undefined) {
               if (
                 typeof where.status === 'object' &&
@@ -652,5 +653,38 @@ describe('ProfileService (B2-03 & B2-05)', () => {
       excludeProfileId: p2.id,
     });
     expect(excludingP2.map((m) => m.id)).toEqual([p1.id]);
+  });
+
+  it('filters unlinked active profiles for join approval linking (B2-05 / UC-05 / UI-08)', async () => {
+    const clanHead = makeUser();
+    const unlinkedAlive = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Nguyễn Chưa Liên Kết',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    const linkedAlive = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Nguyễn Đã Có Tài Khoản',
+      gender: Gender.FEMALE,
+      generation: 4,
+    });
+    profiles.set(linkedAlive.id, {
+      ...profiles.get(linkedAlive.id)!,
+      accountId: 'acc-already-linked',
+    });
+    const unlinkedRemoved = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Nguyễn Đã Xóa Mềm',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    await service.softDeleteProfile(clanHead, unlinkedRemoved.id);
+
+    const res = await service.listProfiles(clanHead, {
+      branchId: BRANCH_1_ID,
+      unlinkedOnly: true,
+    });
+    expect(res.items.map((p) => p.id)).toEqual([unlinkedAlive.id]);
   });
 });

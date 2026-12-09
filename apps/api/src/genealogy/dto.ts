@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CalendarType, Gender, MemberStatus, RelationType } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -21,6 +22,18 @@ import { CursorPaginationDto } from '../common/pagination.dto';
 
 const trimString = () =>
   Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
+
+const parseOptionalBoolean = () =>
+  Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === 'true' || normalized === '1') return true;
+      if (normalized === 'false' || normalized === '0') return false;
+    }
+    return value;
+  });
 
 export class AncestorProfileInputDto {
   @ApiProperty({ example: 'Nguyễn Văn Tổ', description: 'Họ tên cụ tổ (thế hệ 1)' })
@@ -378,6 +391,15 @@ export class ListProfilesQueryDto extends CursorPaginationDto {
   @IsString()
   @MaxLength(120)
   search?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Chỉ lấy các hồ sơ chưa liên kết tài khoản (phục vụ hộp duyệt gia nhập UC-05 / B2-05)',
+  })
+  @IsOptional()
+  @parseOptionalBoolean()
+  @IsBoolean({ message: 'unlinkedOnly phải là giá trị boolean (true/false)' })
+  unlinkedOnly?: boolean;
 }
 
 export class CreateRelationshipDto {

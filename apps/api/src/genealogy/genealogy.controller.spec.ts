@@ -60,6 +60,12 @@ describe('GenealogyModule & Swagger Contract', () => {
     expect(doc.paths['/profiles/{id}']?.delete).toBeDefined();
     expect(doc.paths['/relationships']?.get).toBeDefined();
     expect(doc.paths['/relationships']?.post).toBeDefined();
+    expect(doc.paths['/relationships/{id}']?.delete).toBeDefined();
+
+    const listProfilesParams = (doc.paths['/profiles']?.get?.parameters ?? []) as Array<{
+      name?: string;
+    }>;
+    expect(listProfilesParams.some((p) => p.name === 'unlinkedOnly')).toBe(true);
 
     await app.close();
   });

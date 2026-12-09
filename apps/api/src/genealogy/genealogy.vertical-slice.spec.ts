@@ -28,6 +28,7 @@ import {
   CreateClanDto,
   CreateProfileDto,
   CreateRelationshipDto,
+  ListProfilesQueryDto,
   SoftDeleteProfileQueryDto,
   UpdateBranchDto,
   UpdateProfileDto,
@@ -177,7 +178,20 @@ function createVerticalSliceDb() {
         if (!match) return null;
         const result: any = { ...match };
         if (include?.accountProfileLink) {
-          result.accountProfileLink = store.links.find((l) => l.profileId === match.id) ?? null;
+          const link = store.links.find((l) => l.profileId === match.id) ?? null;
+          result.accountProfileLink = link
+            ? {
+                ...link,
+                ...(include.accountProfileLink?.include?.account
+                  ? {
+                      account: {
+                        id: link.accountId,
+                        status: store.accountStatuses.get(link.accountId) ?? AccountStatus.ACTIVE,
+                      },
+                    }
+                  : {}),
+              }
+            : null;
         }
         if (include?.account) {
           result.account = match.accountId
@@ -211,6 +225,15 @@ function createVerticalSliceDb() {
             } else if (p.status !== where.status) {
               return false;
             }
+          }
+          if (where?.accountId === null && p.accountId !== null) {
+            return false;
+          }
+          if (
+            where?.accountProfileLink === null &&
+            store.links.some((l) => l.profileId === p.id)
+          ) {
+            return false;
           }
           if (where?.accountId?.in && (!p.accountId || !where.accountId.in.includes(p.accountId))) {
             return false;
@@ -354,6 +377,18 @@ function createVerticalSliceDb() {
       }),
     },
     relationship: {
+      findUnique: jest.fn(async ({ where, include }: any) => {
+        const match = store.relationships.find((rel) => rel.id === where.id);
+        if (!match) return null;
+        const result: any = { ...match };
+        if (include?.from) {
+          result.from = store.profiles.find((p) => p.id === match.fromId) ?? null;
+        }
+        if (include?.to) {
+          result.to = store.profiles.find((p) => p.id === match.toId) ?? null;
+        }
+        return result;
+      }),
       findFirst: jest.fn(async ({ where }: any) => {
         return (
           store.relationships.find((rel) => {
@@ -390,6 +425,12 @@ function createVerticalSliceDb() {
         };
         store.relationships.push(row);
         return { ...row };
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const idx = store.relationships.findIndex((rel) => rel.id === where.id);
+        if (idx === -1) throw new Error('Relationship not found');
+        store.relationships[idx] = { ...store.relationships[idx], ...data };
+        return { ...store.relationships[idx] };
       }),
     },
     auditLog: {
@@ -772,5 +813,143 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
         'CREATE_RELATIONSHIP:RELATIONSHIP',
       ]),
     );
+  });
+
+  it('kiểm chứng hợp đồng Sprint 2: PR #13 (B1-08/B2-05 unlinkedOnly + liên kết ADR-0002), PR #14 (init-status), và kết thúc quan hệ mềm', async () => {
+    // 1. PR #14 OnboardingPage: init-status -> createClan -> init-status chuyển initialized = true
+    const founderAccount: AuthUser = {
+      id: randomUUID(),
+      profileId: null,
+      clanId: null,
+      profileLinks: [],
+      roles: [],
+    };
+    const techSupport: AuthUser = {
+      id: randomUUID(),
+      profileId: null,
+      clanId: null,
+      profileLinks: [],
+      roles: [{ type: RoleType.TECH_SUPPORT, clanId: randomUUID(), branchId: null }],
+    };
+
+    expect(await clansController.getInitStatus(techSupport)).toMatchObject({
+      initialized: false,
+      canInitialize: false,
+    });
+
+    const initDto = await pipe.transform(
+      {
+        name: 'Dòng họ Nguyễn',
+        clanCode: 'CLAN-NGUYEN-S2',
+        ancestor: {
+          fullName: 'Nguyễn Thủy Tổ',
+          gender: Gender.MALE,
+          status: MemberStatus.DECEASED,
+        },
+        creator: {
+          fullName: 'Nguyễn Trưởng Họ',
+          gender: Gender.MALE,
+          generation: 3,
+        },
+      },
+      { type: 'body', metatype: CreateClanDto },
+    );
+    const initResult = await clansController.createClan(founderAccount, initDto);
+
+    const outsiderAccount: AuthUser = {
+      id: randomUUID(),
+      profileId: null,
+      clanId: null,
+      profileLinks: [],
+      roles: [],
+    };
+    expect(await clansController.getInitStatus(outsiderAccount)).toMatchObject({
+      initialized: true,
+      canInitialize: false,
+    });
+
+    const clanHead: AuthUser = {
+      id: founderAccount.id,
+      profileId: initResult.creatorProfile.id,
+      clanId: initResult.clan.id,
+      profileLinks: [{ clanId: initResult.clan.id, profileId: initResult.creatorProfile.id }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId: initResult.clan.id, branchId: null }],
+    };
+
+    const branch1 = await branchesController.createBranch(
+      clanHead,
+      await pipe.transform({ name: 'Chi Một' }, { type: 'body', metatype: CreateBranchDto }),
+    );
+
+    // 2. PR #13 JoinService (B1-08) gọi ProfileService.createUnlinkedProfile() trong transaction
+    const unlinkedProfile = await db.prisma.$transaction(async (tx: any) =>
+      profileService.createUnlinkedProfile(
+        {
+          clanId: initResult.clan.id,
+          branchId: branch1.id,
+          fullName: 'Nguyễn Thành Viên Mới',
+          gender: Gender.FEMALE,
+          generation: 4,
+          status: MemberStatus.ALIVE,
+        },
+        tx,
+      ),
+    );
+
+    // UI-08 Hộp duyệt lọc đúng hồ sơ chưa liên kết tài khoản (loại trừ Trưởng họ đã có tài khoản)
+    const unlinkedQuery = await pipe.transform(
+      { branchId: branch1.id, unlinkedOnly: 'true' },
+      { type: 'query', metatype: ListProfilesQueryDto },
+    );
+    const candidatesBeforeLink = await profilesController.listProfiles(clanHead, unlinkedQuery);
+    expect(candidatesBeforeLink.items.map((p) => p.id)).toEqual([unlinkedProfile.id]);
+
+    // Mô phỏng bước liên kết ADR-0002 trong JoinService.approveJoinRequest
+    const joinedAccountId = outsiderAccount.id;
+    db.store.profiles.find((p) => p.id === unlinkedProfile.id)!.accountId = joinedAccountId;
+    db.store.links.push({
+      id: randomUUID(),
+      accountId: joinedAccountId,
+      clanId: initResult.clan.id,
+      profileId: unlinkedProfile.id,
+      linkedAt: new Date(),
+    });
+
+    const candidatesAfterLink = await profilesController.listProfiles(clanHead, unlinkedQuery);
+    expect(candidatesAfterLink.items).toHaveLength(0);
+
+    // 3. Tạo quan hệ vợ/chồng rồi kết thúc mềm (DELETE /relationships/:id) -> biến mất khỏi danh sách hiệu lực & có AuditLog
+    const spouseProfile = await profilesController.createProfile(
+      clanHead,
+      await pipe.transform(
+        {
+          branchId: branch1.id,
+          fullName: 'Trần Rể Chi Một',
+          gender: Gender.MALE,
+          generation: 4,
+        },
+        { type: 'body', metatype: CreateProfileDto },
+      ),
+    );
+    const rel = await relationshipsController.createRelationship(
+      clanHead,
+      await pipe.transform(
+        {
+          type: RelationType.SPOUSE,
+          fromId: unlinkedProfile.id,
+          toId: spouseProfile.id,
+        },
+        { type: 'body', metatype: CreateRelationshipDto },
+      ),
+    );
+
+    const ended = await relationshipsController.deactivateRelationship(clanHead, rel.id);
+    expect(ended.active).toBe(false);
+    expect(await relationshipsController.listRelationships(clanHead, {})).toHaveLength(0);
+    expect(
+      db.store.auditLogs.some(
+        (a) => a.action === 'DEACTIVATE_RELATIONSHIP' && a.entityId === rel.id,
+      ),
+    ).toBe(true);
   });
 });

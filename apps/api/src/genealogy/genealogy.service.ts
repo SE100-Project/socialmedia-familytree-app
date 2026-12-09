@@ -59,4 +59,8 @@ export class GenealogyService {
   listRelationships(user: AuthUser, query: ListRelationshipsQueryDto): Promise<Relationship[]> {
     return this.relationshipService.listRelationships(user, query);
   }
+
+  deactivateRelationship(user: AuthUser, relationshipId: string): Promise<Relationship> {
+    return this.relationshipService.deactivateRelationship(user, relationshipId);
+  }
 }

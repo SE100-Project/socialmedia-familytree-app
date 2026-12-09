@@ -223,7 +223,11 @@ export class BranchService {
       where: { id: branchHeadProfileId },
       include: {
         account: { select: { id: true, status: true } },
-        accountProfileLink: true,
+        accountProfileLink: {
+          include: {
+            account: { select: { id: true, status: true } },
+          },
+        },
       },
     });
 
@@ -239,15 +243,17 @@ export class BranchService {
       );
     }
 
-    const linkedAccountId =
+    const linkedAccount =
       targetProfile.accountProfileLink?.clanId === clanId
-        ? targetProfile.accountProfileLink.accountId
+        ? targetProfile.accountProfileLink
         : null;
-    const targetAccountId = targetProfile.accountId ?? linkedAccountId;
+    const targetAccountId = targetProfile.accountId ?? linkedAccount?.accountId ?? null;
     if (!targetAccountId) {
       throw new BadRequestException('Hồ sơ được chỉ định Trưởng chi phải đã liên kết tài khoản');
     }
-    if (targetProfile.account && targetProfile.account.status !== AccountStatus.ACTIVE) {
+    const targetAccountStatus =
+      targetProfile.account?.status ?? linkedAccount?.account?.status ?? null;
+    if (targetAccountStatus && targetAccountStatus !== AccountStatus.ACTIVE) {
       throw new BadRequestException(
         'Tài khoản của hồ sơ được chỉ định không ở trạng thái hoạt động',
       );

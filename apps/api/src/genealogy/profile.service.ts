@@ -110,7 +110,12 @@ export class ProfileService {
       clanId,
       ...(query.branchId !== undefined ? { branchId: query.branchId } : {}),
       ...(query.generation !== undefined ? { generation: query.generation } : {}),
-      ...(query.status !== undefined ? { status: query.status } : {}),
+      ...(query.status !== undefined
+        ? { status: query.status }
+        : query.unlinkedOnly
+          ? { status: { not: MemberStatus.REMOVED } }
+          : {}),
+      ...(query.unlinkedOnly ? { accountId: null, accountProfileLink: null } : {}),
       ...(search
         ? {
             fullName: {

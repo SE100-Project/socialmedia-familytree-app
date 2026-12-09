@@ -127,17 +127,34 @@ export class RelationshipService {
 
     await this.assertNoDuplicateOrCycleInTx(tx, dto);
 
+    const existingInactiveSameEdge = await tx.relationship.findFirst({
+      where: {
+        type: dto.type,
+        fromId: dto.fromId,
+        toId: dto.toId,
+        active: false,
+      },
+    });
+
     let created: Relationship;
     try {
-      created = await tx.relationship.create({
-        data: {
-          type: dto.type,
-          fromId: dto.fromId,
-          toId: dto.toId,
-          startDate,
-          active: true,
-        },
-      });
+      created = existingInactiveSameEdge
+        ? await tx.relationship.update({
+            where: { id: existingInactiveSameEdge.id },
+            data: {
+              active: true,
+              startDate,
+            },
+          })
+        : await tx.relationship.create({
+            data: {
+              type: dto.type,
+              fromId: dto.fromId,
+              toId: dto.toId,
+              startDate,
+              active: true,
+            },
+          });
     } catch (err) {
       if (isPrismaUniqueError(err)) {
         throw new ConflictException('Quan hệ này đã tồn tại');
@@ -155,12 +172,108 @@ export class RelationshipService {
       action: 'CREATE_RELATIONSHIP',
       entityType: AUDIT_ENTITY_TYPES.RELATIONSHIP,
       entityId: created.id,
-      before: null,
+      before: existingInactiveSameEdge ?? null,
       after: created,
       tx,
     });
 
     return created;
+  }
+
+  /**
+   * UC-10 (B2-04 / Data Model Table 8): Soft-deactivates an active relationship (`active = false`)
+   * instead of hard-deleting it, enforcing branch-scoped RBAC on both endpoints and writing AuditLog.
+   */
+  async deactivateRelationship(user: AuthUser, relationshipId: string): Promise<Relationship> {
+    const clanId = resolveMemberClanId(this.policy, user);
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.relationship.findUnique({
+        where: { id: relationshipId },
+        include: {
+          from: { select: { id: true, clanId: true, branchId: true } },
+          to: { select: { id: true, clanId: true, branchId: true } },
+        },
+      });
+
+      if (!existing || existing.from.clanId !== clanId || existing.to.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+      }
+
+      this.policy.assertCanManageMember(user, clanId, existing.from.branchId);
+      this.policy.assertCanManageMember(user, clanId, existing.to.branchId);
+
+      return this.applyDeactivateRelationshipInTx(tx, {
+        clanId,
+        relationshipId,
+        actorId: user.id,
+        existing,
+      });
+    });
+  }
+
+  /**
+   * Executes relationship soft-deactivation inside an existing Prisma transaction
+   * (reusable by Phase 2 UC-13 relationship-ending approvals).
+   */
+  async applyDeactivateRelationshipInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      clanId: string;
+      relationshipId: string;
+      actorId: string;
+      existing?: Relationship & {
+        from?: { clanId: string };
+        to?: { clanId: string };
+      };
+    },
+  ): Promise<Relationship> {
+    const { clanId, relationshipId, actorId } = params;
+    const existing =
+      params.existing ??
+      (await tx.relationship.findUnique({
+        where: { id: relationshipId },
+        include: {
+          from: { select: { clanId: true } },
+          to: { select: { clanId: true } },
+        },
+      }));
+
+    if (
+      !existing ||
+      (existing.from && existing.from.clanId !== clanId) ||
+      (existing.to && existing.to.clanId !== clanId)
+    ) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
+
+    if (!existing.active) {
+      throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
+    }
+
+    const updated = await tx.relationship.update({
+      where: { id: relationshipId },
+      data: { active: false },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'DEACTIVATE_RELATIONSHIP',
+      entityType: AUDIT_ENTITY_TYPES.RELATIONSHIP,
+      entityId: updated.id,
+      before: {
+        id: existing.id,
+        type: existing.type,
+        fromId: existing.fromId,
+        toId: existing.toId,
+        startDate: existing.startDate,
+        active: existing.active,
+      },
+      after: updated,
+      tx,
+    });
+
+    return updated;
   }
 
   /**
@@ -197,6 +310,7 @@ export class RelationshipService {
           type: RelationType.PARENT_CHILD,
           fromId: dto.fromId,
           toId: dto.toId,
+          active: true,
         },
       });
       if (duplicateParentChild) {
@@ -242,6 +356,7 @@ export class RelationshipService {
     const duplicateSpouse = await tx.relationship.findFirst({
       where: {
         type: RelationType.SPOUSE,
+        active: true,
         OR: [
           { fromId: dto.fromId, toId: dto.toId },
           { fromId: dto.toId, toId: dto.fromId },

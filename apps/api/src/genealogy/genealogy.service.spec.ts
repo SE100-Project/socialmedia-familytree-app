@@ -26,6 +26,7 @@ import {
   CreateClanDto,
   CreateProfileDto,
   CreateRelationshipDto,
+  ListProfilesQueryDto,
   SoftDeleteProfileQueryDto,
   UpdateBranchDto,
 } from './dto';
@@ -160,7 +161,20 @@ function makeGenealogyMockDb() {
         if (!match) return null;
         const result: any = { ...match };
         if (include?.accountProfileLink) {
-          result.accountProfileLink = store.links.find((l) => l.profileId === match.id) ?? null;
+          const link = store.links.find((l) => l.profileId === match.id) ?? null;
+          result.accountProfileLink = link
+            ? {
+                ...link,
+                ...(include.accountProfileLink?.include?.account
+                  ? {
+                      account: {
+                        id: link.accountId,
+                        status: store.accountStatuses.get(link.accountId) ?? AccountStatus.ACTIVE,
+                      },
+                    }
+                  : {}),
+              }
+            : null;
         }
         if (include?.account) {
           result.account = match.accountId
@@ -257,6 +271,18 @@ function makeGenealogyMockDb() {
         store.roles.push(row);
         return { ...row };
       }),
+      findUnique: jest.fn(async ({ where, include }: any) => {
+        const match = store.relationships.find((rel) => rel.id === where.id);
+        if (!match) return null;
+        const result: any = { ...match };
+        if (include?.from) {
+          result.from = store.profiles.find((p) => p.id === match.fromId) ?? null;
+        }
+        if (include?.to) {
+          result.to = store.profiles.find((p) => p.id === match.toId) ?? null;
+        }
+        return result;
+      }),
       findFirst: jest.fn(async ({ where }: any) => {
         return (
           store.roles.find((r) => {
@@ -307,6 +333,18 @@ function makeGenealogyMockDb() {
       }),
     },
     relationship: {
+      findUnique: jest.fn(async ({ where, include }: any) => {
+        const match = store.relationships.find((rel) => rel.id === where.id);
+        if (!match) return null;
+        const result: any = { ...match };
+        if (include?.from) {
+          result.from = store.profiles.find((p) => p.id === match.fromId) ?? null;
+        }
+        if (include?.to) {
+          result.to = store.profiles.find((p) => p.id === match.toId) ?? null;
+        }
+        return result;
+      }),
       findFirst: jest.fn(async ({ where }: any) => {
         return (
           store.relationships.find((rel) => {
@@ -345,6 +383,12 @@ function makeGenealogyMockDb() {
         };
         store.relationships.push(row);
         return { ...row };
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const idx = store.relationships.findIndex((rel) => rel.id === where.id);
+        if (idx === -1) throw new Error('Relationship not found');
+        store.relationships[idx] = { ...store.relationships[idx], ...data };
+        return { ...store.relationships[idx] };
       }),
     },
     $transaction: jest.fn(async (cb: (tx: any) => Promise<any>) => {
@@ -387,7 +431,9 @@ function makeGenealogyMockDb() {
 function makeInMemoryAncestorChecker(getStore: () => InMemoryStore): TreeAncestorChecker {
   return {
     async isAncestor(ancestorId: string, descendantId: string): Promise<boolean> {
-      const edges = getStore().relationships.filter((r) => r.type === RelationType.PARENT_CHILD);
+      const edges = getStore().relationships.filter(
+        (r) => r.type === RelationType.PARENT_CHILD && r.active,
+      );
       const parentsOf = new Map<string, string[]>();
       for (const e of edges) {
         const list = parentsOf.get(e.toId) ?? [];
@@ -1073,6 +1119,123 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
       expect(activeList).toHaveLength(3);
       expect(activeList.some((r) => r.id === 'rel-inactive')).toBe(false);
     });
+
+    it('rejects assigning a LOCKED account as Branch Head even when linked only via AccountProfileLink (NFR-02 / BR-04)', async () => {
+      const init = await service.createClan(unlinkedUser('acc-lock-head'), {
+        name: 'Dòng họ Vũ',
+        ancestor: { fullName: 'Vũ Tổ', gender: Gender.MALE },
+        creator: { fullName: 'Vũ Trưởng Họ', gender: Gender.MALE },
+      });
+      const clanId = init.clan.id;
+      const clanHead = memberUser('acc-lock-head', clanId, init.creatorProfile.id, [
+        { type: RoleType.CLAN_HEAD, clanId, branchId: null },
+      ]);
+      const chi2 = await service.createBranch(clanHead, { name: 'Chi Hai' });
+
+      const linkedOnlyProfile = await profileService.createProfile(clanHead, {
+        branchId: chi2.id,
+        fullName: 'Thành Viên Tài Khoản Bị Khóa',
+        gender: Gender.MALE,
+      });
+
+      const lockedAccountId = 'acc-locked-via-link';
+      db.getStore().accountStatuses.set(lockedAccountId, AccountStatus.LOCKED);
+      db.getStore().links.push({
+        id: 'link-locked-1',
+        accountId: lockedAccountId,
+        clanId,
+        profileId: linkedOnlyProfile.id,
+        linkedAt: new Date(),
+      });
+
+      await expect(
+        service.updateBranch(clanHead, chi2.id, { branchHeadProfileId: linkedOnlyProfile.id }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('soft-deactivates active relationships with branch-scope RBAC, audit logging, and allows re-creating same edge (UC-10 / Data Model Table 8)', async () => {
+      const init = await service.createClan(unlinkedUser('acc-deact-head'), {
+        name: 'Dòng họ Đỗ',
+        ancestor: { fullName: 'Đỗ Tổ', gender: Gender.MALE },
+        creator: { fullName: 'Đỗ Trưởng Họ', gender: Gender.MALE },
+      });
+      const clanId = init.clan.id;
+      const clanHead = memberUser('acc-deact-head', clanId, init.creatorProfile.id, [
+        { type: RoleType.CLAN_HEAD, clanId, branchId: null },
+      ]);
+      const chi1 = await service.createBranch(clanHead, { name: 'Chi 1' });
+      const chi2 = await service.createBranch(clanHead, { name: 'Chi 2' });
+
+      const p1 = await profileService.createProfile(clanHead, {
+        branchId: chi1.id,
+        fullName: 'Ông A Chi 1',
+        gender: Gender.MALE,
+        generation: 2,
+      });
+      const p2 = await profileService.createProfile(clanHead, {
+        branchId: chi1.id,
+        fullName: 'Bà B Chi 1',
+        gender: Gender.FEMALE,
+        generation: 2,
+      });
+      const p3 = await profileService.createProfile(clanHead, {
+        branchId: chi2.id,
+        fullName: 'Ông C Chi 2',
+        gender: Gender.MALE,
+        generation: 2,
+      });
+
+      const branchHead1 = memberUser('acc-deact-bh1', clanId, p1.id, [
+        { type: RoleType.BRANCH_HEAD, clanId, branchId: chi1.id },
+      ]);
+
+      const spouseRel = await service.createRelationship(branchHead1, {
+        type: RelationType.SPOUSE,
+        fromId: p1.id,
+        toId: p2.id,
+        startDate: '1995-05-01',
+      });
+      const crossBranchRel = await service.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: p1.id,
+        toId: p3.id,
+      });
+
+      // Trưởng chi 1 không được kết thúc quan hệ chạm tới hồ sơ Chi 2 -> 403
+      await expect(
+        service.deactivateRelationship(branchHead1, crossBranchRel.id),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trưởng chi 1 được vô hiệu hóa mềm quan hệ trong phạm vi Chi 1
+      const deactivated = await service.deactivateRelationship(branchHead1, spouseRel.id);
+      expect(deactivated.active).toBe(false);
+      expect(auditMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'DEACTIVATE_RELATIONSHIP',
+          entityType: 'RELATIONSHIP',
+          entityId: spouseRel.id,
+        }),
+      );
+
+      // Gọi vô hiệu hóa lần 2 -> 400
+      await expect(service.deactivateRelationship(branchHead1, spouseRel.id)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      // Không còn xuất hiện trong danh sách quan hệ hiệu lực
+      const activeEdges = await service.listRelationships(clanHead, {});
+      expect(activeEdges.some((r) => r.id === spouseRel.id)).toBe(false);
+
+      // Tạo lại đúng quan hệ vợ/chồng cùng chiều -> tái kích hoạt active = true thay vì vướng unique key
+      const reactivated = await service.createRelationship(branchHead1, {
+        type: RelationType.SPOUSE,
+        fromId: p1.id,
+        toId: p2.id,
+        startDate: '2000-01-01',
+      });
+      expect(reactivated.id).toBe(spouseRel.id);
+      expect(reactivated.active).toBe(true);
+    });
   });
 
   describe('DTO ValidationPipe kiểm tra hợp đồng API', () => {
@@ -1140,6 +1303,25 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         pipe.transform(
           { type: 'INVALID', fromId: 'not-uuid', toId: 'not-uuid' },
           { type: 'body', metatype: CreateRelationshipDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const unlinkedQueryTrue = await pipe.transform(
+        { unlinkedOnly: 'true' },
+        { type: 'query', metatype: ListProfilesQueryDto },
+      );
+      expect(unlinkedQueryTrue.unlinkedOnly).toBe(true);
+
+      const unlinkedQueryFalse = await pipe.transform(
+        { unlinkedOnly: 'false' },
+        { type: 'query', metatype: ListProfilesQueryDto },
+      );
+      expect(unlinkedQueryFalse.unlinkedOnly).toBe(false);
+
+      await expect(
+        pipe.transform(
+          { unlinkedOnly: 'not-a-bool' },
+          { type: 'query', metatype: ListProfilesQueryDto },
         ),
       ).rejects.toThrow(BadRequestException);
     });
