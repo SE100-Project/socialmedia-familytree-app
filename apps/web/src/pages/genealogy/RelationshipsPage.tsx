@@ -1,5 +1,6 @@
 import { FormEvent, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
 import { Button, FormField, Input, Spinner, Table, useToast } from '../../components/ui';
 import { genealogyApi, type MemberProfile, type RelationType } from '../../lib/genealogy-api';
 import { canManageBranch, getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
@@ -67,6 +68,7 @@ export function RelationshipsPage() {
       map.set(p.id, { parents: [], spouses: [], childrenCount: 0 });
     }
     for (const r of relationships) {
+      if (!r.active) continue;
       const fromEntry = map.get(r.fromId);
       const toEntry = map.get(r.toId);
       const fromName =
@@ -136,15 +138,39 @@ export function RelationshipsPage() {
         </div>
       </div>
 
+      { (profilesQuery.isError || relationshipsQuery.isError) && (
+        <div
+          role="alert"
+          className="alert alert-error row-wrap"
+          style={{ justifyContent: 'space-between' }}
+        >
+          <span>
+            Không tải được dữ liệu phả hệ:{' '}
+            {((profilesQuery.error ?? relationshipsQuery.error) as Error)?.message}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              void profilesQuery.refetch();
+              void relationshipsQuery.refetch();
+            }}
+          >
+            Thử lại
+          </Button>
+        </div>
+      )}
+
       {canWrite && (
         <section className="card stack-md">
           <h2 className="card-title" style={{ marginBottom: 0 }}>
             Thêm quan hệ phả hệ mới
           </h2>
-          <form onSubmit={handleSubmit} className="stack-sm">
-            <div className="filter-bar">
-              <FormField label="Loại quan hệ" required>
+          <form onSubmit={handleSubmit} noValidate className="stack-sm">
+            <div className="grid-2">
+              <FormField label="Loại quan hệ" htmlFor="rel-type" required>
                 <select
+                  id="rel-type"
                   className="select-input"
                   value={type}
                   onChange={(e) => setType(e.target.value as RelationType)}
@@ -154,57 +180,54 @@ export function RelationshipsPage() {
                 </select>
               </FormField>
 
-              <FormField label={type === 'PARENT_CHILD' ? 'Cha / Mẹ' : 'Người thứ nhất'} required>
-                <select
-                  className="select-input"
-                  value={fromId}
-                  onChange={(e) => setFromId(e.target.value)}
-                >
-                  <option value="">— Chọn hồ sơ —</option>
-                  {manageableProfiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.fullName} ·{' '}
-                      {p.branchId ? (branchNameById.get(p.branchId) ?? 'Chi') : 'Toàn họ'} · Đời{' '}
-                      {p.generation ?? '?'}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-
-              <FormField label={type === 'PARENT_CHILD' ? 'Con' : 'Người thứ hai'} required>
-                <select
-                  className="select-input"
-                  value={toId}
-                  onChange={(e) => setToId(e.target.value)}
-                >
-                  <option value="">— Chọn hồ sơ —</option>
-                  {manageableProfiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.fullName} ·{' '}
-                      {p.branchId ? (branchNameById.get(p.branchId) ?? 'Chi') : 'Toàn họ'} · Đời{' '}
-                      {p.generation ?? '?'}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-
-              <FormField label="Ngày bắt đầu" hint="Tùy chọn (ngày cưới...)">
+              <FormField
+                label="Ngày bắt đầu"
+                htmlFor="rel-start-date"
+                hint="Tùy chọn (ngày cưới...)"
+              >
                 <Input
+                  id="rel-start-date"
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                 />
               </FormField>
+            </div>
 
-              <div>
-                <Button
-                  type="submit"
-                  isLoading={createMutation.isPending}
-                  style={{ background: '#8f1d2c', width: '100%' }}
-                >
-                  + Liên kết
-                </Button>
-              </div>
+            <div className="grid-2">
+              <ProfilePicker
+                id="rel-from-id"
+                label={type === 'PARENT_CHILD' ? 'Cha / Mẹ' : 'Người thứ nhất'}
+                required
+                profiles={manageableProfiles}
+                branchNameById={branchNameById}
+                value={fromId}
+                excludeId={toId}
+                onChange={(val) => {
+                  setFromId(val);
+                  if (formError) setFormError('');
+                }}
+              />
+
+              <ProfilePicker
+                id="rel-to-id"
+                label={type === 'PARENT_CHILD' ? 'Con' : 'Người thứ hai'}
+                required
+                profiles={manageableProfiles}
+                branchNameById={branchNameById}
+                value={toId}
+                excludeId={fromId}
+                onChange={(val) => {
+                  setToId(val);
+                  if (formError) setFormError('');
+                }}
+              />
+            </div>
+
+            <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+              <Button type="submit" isLoading={createMutation.isPending}>
+                + Liên kết
+              </Button>
             </div>
 
             {formError && (

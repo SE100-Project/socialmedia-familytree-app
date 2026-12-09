@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
 import { ApiError } from '../../lib/api';
@@ -46,22 +46,32 @@ export function ProfilesPage() {
   const [deathDate, setDeathDate] = useState('');
   const [deathCalendar, setDeathCalendar] = useState<CalendarType>('LUNAR');
   const [bio, setBio] = useState('');
+  const [nameError, setNameError] = useState<string | undefined>();
+  const [conflictDetected, setConflictDetected] = useState(false);
+  const [reloadingLatest, setReloadingLatest] = useState(false);
   const [formError, setFormError] = useState('');
   const [deletingProfile, setDeletingProfile] = useState<MemberProfile | null>(null);
+  const fullNameRef = useRef<HTMLInputElement>(null);
 
   const branchesQuery = useQuery({
     queryKey: ['branches'],
     queryFn: () => genealogyApi.listBranches(50),
   });
 
+  const parsedGenerationFilter = useMemo(() => {
+    if (!generationFilter.trim()) return undefined;
+    const num = Number(generationFilter);
+    return Number.isInteger(num) && num >= 1 && num <= 50 ? num : undefined;
+  }, [generationFilter]);
+
   const profilesQuery = useQuery({
-    queryKey: ['profiles', { search, branchFilter, generationFilter, statusFilter }],
+    queryKey: ['profiles', { search, branchFilter, generationFilter: parsedGenerationFilter, statusFilter }],
     queryFn: () =>
       genealogyApi.listProfiles({
         limit: 100,
         search: search || undefined,
         branchId: branchFilter || undefined,
-        generation: generationFilter ? Number(generationFilter) : undefined,
+        generation: parsedGenerationFilter,
         status: statusFilter || undefined,
       }),
   });
@@ -130,11 +140,13 @@ export function ProfilesPage() {
     onError: async (err: Error) => {
       if (err instanceof ApiError && err.status === 409) {
         await queryClient.invalidateQueries({ queryKey: ['profiles'] });
+        setConflictDetected(true);
         setFormError(
-          'Xung đột phiên bản (409): Hồ sơ vừa được người khác cập nhật. Dữ liệu mới đã được tải lại, vui lòng mở lại để sửa.',
+          'Xung đột phiên bản (409): Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại bản mới nhất" bên dưới để cập nhật dữ liệu mới trước khi lưu.',
         );
         return;
       }
+      setConflictDetected(false);
       setFormError(err.message);
     },
   });
@@ -155,6 +167,8 @@ export function ProfilesPage() {
 
   function openCreate() {
     setFormError('');
+    setNameError(undefined);
+    setConflictDetected(false);
     setEditingProfile(null);
     setFullName('');
     setGender('MALE');
@@ -170,6 +184,8 @@ export function ProfilesPage() {
 
   function openEdit(profile: MemberProfile) {
     setFormError('');
+    setNameError(undefined);
+    setConflictDetected(false);
     setEditingProfile(profile);
     setFullName(profile.fullName);
     setGender(profile.gender);
@@ -183,15 +199,50 @@ export function ProfilesPage() {
     setModalMode('edit');
   }
 
+  async function reloadLatestProfile() {
+    if (!editingProfile) return;
+    setReloadingLatest(true);
+    try {
+      const fresh = await genealogyApi.getProfile(editingProfile.id);
+      if (fresh.status === 'REMOVED') {
+        setModalMode(null);
+        toast.show('info', 'Hồ sơ này đã bị xóa mềm trước đó.');
+        return;
+      }
+      openEdit(fresh);
+      toast.show('info', 'Đã tải lại phiên bản hồ sơ mới nhất.');
+    } catch (err) {
+      setFormError((err as Error).message);
+    } finally {
+      setReloadingLatest(false);
+    }
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError('');
-    if (!fullName.trim()) {
-      setFormError('Vui lòng nhập họ tên thành viên.');
+    setConflictDetected(false);
+    const trimmedName = fullName.trim();
+    if (!trimmedName) {
+      setNameError('Vui lòng nhập họ tên thành viên.');
+      fullNameRef.current?.focus();
       return;
     }
-    if (status === 'ALIVE' && deathDate) {
-      setFormError('Hồ sơ còn sống không được nhập ngày mất.');
+    if (trimmedName.length > 120) {
+      setNameError('Họ và tên không được vượt quá 120 ký tự.');
+      fullNameRef.current?.focus();
+      return;
+    }
+    setNameError(undefined);
+    if (generation.trim()) {
+      const genNum = Number(generation);
+      if (!Number.isInteger(genNum) || genNum < 1 || genNum > 50) {
+        setFormError('Đời / thế hệ phải là số nguyên từ 1 đến 50.');
+        return;
+      }
+    }
+    if (bio.trim().length > 1000) {
+      setFormError('Tiểu sử ngắn không được vượt quá 1000 ký tự.');
       return;
     }
     if (status === 'DECEASED' && birthDate && deathDate && deathDate < birthDate) {
@@ -217,11 +268,22 @@ export function ProfilesPage() {
         </div>
 
         {canCreateAny && (
-          <Button onClick={openCreate} style={{ background: '#8f1d2c' }}>
-            + Thêm hồ sơ mới
-          </Button>
+          <Button onClick={openCreate}>+ Thêm hồ sơ mới</Button>
         )}
       </div>
+
+      {profilesQuery.isError && (
+        <div
+          role="alert"
+          className="alert alert-error row-wrap"
+          style={{ justifyContent: 'space-between' }}
+        >
+          <span>Không tải được danh sách hồ sơ: {(profilesQuery.error as Error).message}</span>
+          <Button size="sm" variant="secondary" onClick={() => void profilesQuery.refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
 
       <section className="card filter-bar">
         <FormField label="Tìm theo họ tên">
@@ -363,16 +425,33 @@ export function ProfilesPage() {
               type="submit"
               form="profile-form"
               isLoading={createMutation.isPending || updateMutation.isPending}
-              style={{ background: '#8f1d2c' }}
             >
               {modalMode === 'create' ? 'Tạo hồ sơ' : 'Lưu cập nhật'}
             </Button>
           </div>
         }
       >
-        <form id="profile-form" onSubmit={handleSubmit} className="stack-sm">
-          <FormField label="Họ và tên" required>
-            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} />
+        <form id="profile-form" onSubmit={handleSubmit} noValidate className="stack-sm">
+          <FormField
+            label="Họ và tên"
+            htmlFor="profile-full-name"
+            errorId="profile-full-name-error"
+            required
+            error={nameError}
+          >
+            <Input
+              ref={fullNameRef}
+              id="profile-full-name"
+              maxLength={120}
+              value={fullName}
+              hasError={Boolean(nameError)}
+              aria-invalid={Boolean(nameError)}
+              aria-describedby={nameError ? 'profile-full-name-error' : undefined}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                if (nameError) setNameError(undefined);
+              }}
+            />
           </FormField>
 
           <div className="grid-2">
@@ -419,7 +498,11 @@ export function ProfilesPage() {
               <select
                 className="select-input"
                 value={status}
-                onChange={(e) => setStatus(e.target.value as 'ALIVE' | 'DECEASED')}
+                onChange={(e) => {
+                  const next = e.target.value as 'ALIVE' | 'DECEASED';
+                  setStatus(next);
+                  if (next === 'ALIVE') setDeathDate('');
+                }}
               >
                 <option value="ALIVE">Còn sống</option>
                 <option value="DECEASED">Đã mất</option>
@@ -459,6 +542,7 @@ export function ProfilesPage() {
           <FormField label="Tiểu sử ngắn">
             <textarea
               className="textarea-input"
+              maxLength={1000}
               placeholder="Ghi chú ngắn về vai vế, quê quán..."
               value={bio}
               onChange={(e) => setBio(e.target.value)}
@@ -466,8 +550,21 @@ export function ProfilesPage() {
           </FormField>
 
           {formError && (
-            <div role="alert" className="alert alert-error">
-              {formError}
+            <div role="alert" className="alert alert-error stack-sm">
+              <span>{formError}</span>
+              {conflictDetected && (
+                <div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    isLoading={reloadingLatest}
+                    onClick={() => void reloadLatestProfile()}
+                  >
+                    Tải lại bản mới nhất
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </form>
