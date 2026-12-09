@@ -2,8 +2,10 @@ import { ApiError } from '../lib/api';
 import type {
   BranchView,
   CreateClanPayload,
+  CreateJoinRequestPayload,
   CreateProfilePayload,
   CreateRelationshipPayload,
+  JoinRequestRecord,
   MemberProfile,
   UpdateProfilePayload,
 } from '../lib/genealogy-api';
@@ -20,6 +22,7 @@ export function resetMockDb(options?: { emptyClan?: boolean }) {
     db.branches = [];
     db.profiles = [];
     db.relationships = [];
+    db.joinRequests = [];
     db.accounts = db.accounts.map((acc) => ({
       ...acc,
       clanId: null,
@@ -232,6 +235,101 @@ async function executeMockApi<T>(
       creatorProfile,
       role: 'CLAN_HEAD',
     } as T;
+  }
+
+  if (pathname === '/join-requests' && method === 'POST') {
+    const body = parseBody<CreateJoinRequestPayload>(init);
+    const refCode = (body.referenceCode ?? '').trim().toUpperCase();
+    if (!refCode) {
+      throw new ApiError('Vui lòng cung cấp mã tham chiếu (mã gia phả hoặc mã tài khoản)', 400);
+    }
+
+    let targetClanId = '';
+    let targetBranchId: string | null = null;
+    let targetProfileId: string | null = body.targetProfileId ?? null;
+
+    if (body.kind === 'BY_CLAN_CODE') {
+      if (!db.clan || db.clan.clanCode.toUpperCase() !== refCode) {
+        throw new ApiError('Mã gia phả không tồn tại', 400);
+      }
+      targetClanId = db.clan.id;
+      if (body.branchId) {
+        const branch = db.branches.find((b) => b.id === body.branchId && b.clanId === targetClanId);
+        if (!branch) throw new ApiError('Chi nhánh không thuộc dòng họ này', 400);
+        targetBranchId = branch.id;
+      }
+    } else if (body.kind === 'BY_ACCOUNT_CODE') {
+      const relAcc = db.accounts.find((a) => a.accountCode?.toUpperCase() === refCode);
+      if (!relAcc) throw new ApiError('Mã tài khoản người thân không tồn tại', 400);
+      if (relAcc.id === user.id) {
+        throw new ApiError('Không thể tự nhập mã tài khoản của chính mình', 400);
+      }
+      if (!relAcc.clanId || !relAcc.profileId) {
+        throw new ApiError('Tài khoản người thân chưa liên kết với hồ sơ gia phả nào', 400);
+      }
+      targetClanId = relAcc.clanId;
+      const relProfile = db.profiles.find((p) => p.id === relAcc.profileId);
+      targetBranchId = relProfile?.branchId ?? null;
+      targetProfileId = targetProfileId ?? relAcc.profileId;
+    } else {
+      throw new ApiError('Hình thức xin gia nhập không hợp lệ', 400);
+    }
+
+    if (user.clanId === targetClanId && user.profileId) {
+      throw new ApiError('Bạn đã liên kết với một hồ sơ trong dòng họ này rồi', 400);
+    }
+
+    const pending = db.joinRequests.find(
+      (r) => r.requesterId === user.id && r.status === 'PENDING',
+    );
+    if (pending) {
+      throw new ApiError(
+        'Bạn đã có một yêu cầu gia nhập đang chờ duyệt. Vui lòng đợi người quản lý xử lý hoặc hủy yêu cầu trước.',
+        409,
+      );
+    }
+
+    const routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD' =
+      targetBranchId && db.branches.find((b) => b.id === targetBranchId)?.headAccountId
+        ? 'BRANCH_HEAD'
+        : 'CLAN_HEAD';
+
+    const joinRequest: JoinRequestRecord = {
+      id: nextUuid(),
+      requesterId: user.id,
+      kind: body.kind,
+      referenceCode: refCode,
+      declaredRelation: body.declaredRelation?.trim() || null,
+      targetProfileId,
+      status: 'PENDING',
+      createdAt: new Date().toISOString(),
+    };
+    db.joinRequests.push(joinRequest);
+
+    return {
+      message: 'Gửi yêu cầu xin gia nhập thành công. Yêu cầu đang chờ duyệt.',
+      data: joinRequest,
+      routing: {
+        clanId: targetClanId,
+        branchId: targetBranchId,
+        routedToRole,
+      },
+    } as T;
+  }
+
+  const cancelMatch = pathname.match(/^\/join-requests\/([^/]+)\/cancel$/);
+  if (cancelMatch && method === 'POST') {
+    const reqId = cancelMatch[1];
+    const req = db.joinRequests.find((r) => r.id === reqId);
+    if (!req) throw new ApiError('Không tìm thấy yêu cầu gia nhập', 404);
+    if (req.requesterId !== user.id) {
+      throw new ApiError('Bạn không có quyền hủy yêu cầu của người khác', 403);
+    }
+    if (req.status !== 'PENDING') {
+      throw new ApiError('Không thể hủy yêu cầu đã được xử lý hoặc đã bị hủy trước đó', 400);
+    }
+    req.status = 'CANCELLED';
+    return { success: true, message: 'Đã hủy yêu cầu xin gia nhập thành công' } as T;
   }
 
   if (!user.clanId || !user.profileId || !db.clan) {

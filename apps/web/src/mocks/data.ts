@@ -1,5 +1,5 @@
 import type { Me } from '../lib/me';
-import type { Clan, MemberProfile, Relationship } from '../lib/genealogy-api';
+import type { Clan, JoinRequestRecord, MemberProfile, Relationship } from '../lib/genealogy-api';
 
 export type MockTableRow = { id: number; name: string; status: string };
 export const mockRows: MockTableRow[] = [
@@ -29,6 +29,7 @@ export function createInitialMockState(): {
   profiles: MemberProfile[];
   relationships: Relationship[];
   accounts: MockAccount[];
+  joinRequests: JoinRequestRecord[];
 } {
   const now = '2026-10-25T08:00:00.000Z';
 
@@ -299,5 +300,5 @@ export function createInitialMockState(): {
     },
   ];
 
-  return { clan, branches, profiles, relationships, accounts };
+  return { clan, branches, profiles, relationships, accounts, joinRequests: [] };
 }

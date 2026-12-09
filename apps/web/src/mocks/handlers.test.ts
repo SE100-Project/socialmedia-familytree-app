@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { BranchView, MemberProfile, Relationship } from '../lib/genealogy-api';
+import type {
+  BranchView,
+  CreateJoinRequestResponse,
+  MemberProfile,
+  Relationship,
+} from '../lib/genealogy-api';
 import type { Me } from '../lib/me';
 import { mockApi, resetMockDb } from './handlers';
 
@@ -134,6 +139,57 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
         },
         accessToken,
       ),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('cho phép gửi yêu cầu xin gia nhập (UC-04), chặn trùng 409 và tự hủy khi còn PENDING', async () => {
+    const { accessToken } = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000099', password: 'Dev@123456' }),
+    });
+
+    const created = await mockApi<CreateJoinRequestResponse>(
+      '/join-requests',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'BY_CLAN_CODE',
+          referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: 'Cháu nội',
+        }),
+      },
+      accessToken,
+    );
+    expect(created.data.status).toBe('PENDING');
+    expect(created.data.referenceCode).toBe('CLAN-NGUYEN-DG');
+    expect(created.routing.routedToRole).toBe('CLAN_HEAD');
+
+    // Chặn gửi trùng khi còn yêu cầu PENDING -> 409
+    await expect(
+      mockApi(
+        '/join-requests',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            kind: 'BY_ACCOUNT_CODE',
+            referenceCode: 'ACC00001',
+          }),
+        },
+        accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Hủy yêu cầu khi còn PENDING thành công
+    const cancelled = await mockApi<{ success: boolean; message: string }>(
+      `/join-requests/${created.data.id}/cancel`,
+      { method: 'POST' },
+      accessToken,
+    );
+    expect(cancelled.success).toBe(true);
+
+    // Hủy lại lần nữa -> 400
+    await expect(
+      mockApi(`/join-requests/${created.data.id}/cancel`, { method: 'POST' }, accessToken),
     ).rejects.toMatchObject({ status: 400 });
   });
 });
