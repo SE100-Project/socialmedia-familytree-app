@@ -19,10 +19,13 @@ type StoredJoinState = {
 
 type CreateClanErrors = {
   clanName?: string;
+  clanCode?: string;
   ancestorName?: string;
   creatorName?: string;
   creatorGeneration?: string;
 };
+
+const CLAN_CODE_REGEX = /^[A-Za-z0-9_-]{1,40}$/;
 
 function getPendingKey(userId: string) {
   return `onboarding:pendingJoin:${userId}`;
@@ -96,6 +99,7 @@ export function OnboardingPage() {
   const [createSubmitting, setCreateSubmitting] = useState(false);
 
   const clanNameRef = useRef<HTMLInputElement>(null);
+  const clanCodeRef = useRef<HTMLInputElement>(null);
   const ancestorNameRef = useRef<HTMLInputElement>(null);
   const creatorNameRef = useRef<HTMLInputElement>(null);
   const creatorGenerationRef = useRef<HTMLInputElement>(null);
@@ -164,6 +168,16 @@ export function OnboardingPage() {
       saveStoredJoin(user?.id, null);
       toast.show('info', res.message);
     } catch (err) {
+      if (err instanceof ApiError && [400, 404, 409].includes(err.status)) {
+        setPendingJoin(null);
+        saveStoredJoin(user?.id, null);
+        await refreshMe();
+        toast.show(
+          'info',
+          'Yêu cầu này đã được xử lý hoặc không còn ở trạng thái chờ duyệt.',
+        );
+        return;
+      }
       setJoinError(formatOnboardingError(err));
     } finally {
       setCancelling(false);
@@ -186,6 +200,9 @@ export function OnboardingPage() {
 
     const nextErrors: CreateClanErrors = {};
     if (!clanName.trim()) nextErrors.clanName = 'Vui lòng nhập tên dòng họ.';
+    if (clanCode.trim() && !CLAN_CODE_REGEX.test(clanCode.trim())) {
+      nextErrors.clanCode = 'Mã gia phả chỉ gồm chữ, số, "_" hoặc "-" (tối đa 40 ký tự).';
+    }
     if (!ancestorName.trim()) nextErrors.ancestorName = 'Vui lòng nhập họ tên cụ tổ.';
     if (!creatorName.trim()) nextErrors.creatorName = 'Vui lòng nhập họ tên của bạn.';
 
@@ -197,6 +214,7 @@ export function OnboardingPage() {
     if (Object.keys(nextErrors).length > 0) {
       setCreateErrors(nextErrors);
       if (nextErrors.clanName) clanNameRef.current?.focus();
+      else if (nextErrors.clanCode) clanCodeRef.current?.focus();
       else if (nextErrors.ancestorName) ancestorNameRef.current?.focus();
       else if (nextErrors.creatorName) creatorNameRef.current?.focus();
       else if (nextErrors.creatorGeneration) creatorGenerationRef.current?.focus();
@@ -490,13 +508,24 @@ export function OnboardingPage() {
                   <FormField
                     label="Mã gia phả"
                     htmlFor="init-clan-code"
+                    errorId="init-clan-code-error"
                     hint="Tùy chọn (chữ in hoa, số, dấu gạch ngang)"
+                    error={createErrors.clanCode}
                   >
                     <Input
+                      ref={clanCodeRef}
                       id="init-clan-code"
                       placeholder="Ví dụ: CLAN-NGUYEN-01"
                       value={clanCode}
-                      onChange={(e) => setClanCode(e.target.value)}
+                      hasError={Boolean(createErrors.clanCode)}
+                      aria-invalid={Boolean(createErrors.clanCode)}
+                      aria-describedby={createErrors.clanCode ? 'init-clan-code-error' : undefined}
+                      onChange={(e) => {
+                        setClanCode(e.target.value);
+                        if (createErrors.clanCode) {
+                          setCreateErrors((prev) => ({ ...prev, clanCode: undefined }));
+                        }
+                      }}
                     />
                   </FormField>
                 </div>
