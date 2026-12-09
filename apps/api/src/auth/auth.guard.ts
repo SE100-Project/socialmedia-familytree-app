@@ -38,7 +38,7 @@ export class JwtAuthGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest();
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     if (!token) throw new UnauthorizedException();
-    if (this.tokenRevocation?.isRevoked(token)) {
+    if (this.tokenRevocation && (await this.tokenRevocation.isRevoked(token))) {
       throw new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại');
     }
     let sub: string;

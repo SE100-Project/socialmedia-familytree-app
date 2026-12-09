@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import {
   ConflictException,
@@ -10,6 +10,7 @@ import {
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { AuthUser, JwtAuthGuard } from './auth.guard';
+import { LoginRateLimitService } from './login-rate-limit.service';
 import { TokenRevocationService } from './token-revocation.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,7 +20,9 @@ describe('AuthService Integration Test', () => {
   let service: AuthService;
   let prisma: PrismaService;
   let jwt: JwtService;
+  let config: ConfigService;
   let tokenRevocation: TokenRevocationService;
+  let loginRateLimit: LoginRateLimitService;
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -34,13 +37,15 @@ describe('AuthService Integration Test', () => {
         }),
         PrismaModule,
       ],
-      providers: [AuthService, TokenRevocationService],
+      providers: [AuthService, TokenRevocationService, LoginRateLimitService],
     }).compile();
 
     service = module.get<AuthService>(AuthService);
     prisma = module.get<PrismaService>(PrismaService);
     jwt = module.get<JwtService>(JwtService);
+    config = module.get<ConfigService>(ConfigService);
     tokenRevocation = module.get<TokenRevocationService>(TokenRevocationService);
+    loginRateLimit = module.get<LoginRateLimitService>(LoginRateLimitService);
   });
 
   const lockedPhone = '0966554433';
@@ -67,6 +72,8 @@ describe('AuthService Integration Test', () => {
         await prisma.account.delete({ where: { id: acc.id } });
       }
     }
+    await prisma.revokedToken.deleteMany({});
+    await prisma.loginRateLimit.deleteMany({});
     await prisma.$disconnect();
   });
 
@@ -253,7 +260,7 @@ describe('AuthService Integration Test', () => {
 
   it('NFR-02 / B1-05: Giới hạn tần suất đăng nhập (HTTP 429 sau 5 lần nhập sai)', async () => {
     const brutePhone = '0911223344';
-    service.resetLoginRateLimit(brutePhone);
+    await service.resetLoginRateLimit(brutePhone);
 
     // Thử sai 5 lần
     for (let i = 0; i < 5; i++) {
@@ -277,7 +284,7 @@ describe('AuthService Integration Test', () => {
       expect((err as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    service.resetLoginRateLimit(brutePhone);
+    await service.resetLoginRateLimit(brutePhone);
   });
 
   it('B1-05 / NFR-02: JwtAuthGuard từ chối truy cập ngay lập tức nếu tài khoản bị khóa', async () => {
@@ -370,13 +377,22 @@ describe('AuthService Integration Test', () => {
     );
   });
 
-  it('NFR-02: Chống lách rate-limit bằng cách thử sai đan xen giữa SĐT và Email của cùng một tài khoản', async () => {
+  it('NFR-02: Chống lách rate-limit xuyên qua SĐT/Email và chia sẻ bền vững giữa nhiều API instance (PostgreSQL)', async () => {
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
-    service.resetLoginRateLimit(testPhone);
-    service.resetLoginRateLimit(testEmail);
-    service.resetLoginRateLimit(`acc:${acc.id}`);
+    await service.resetLoginRateLimit(testPhone);
+    await service.resetLoginRateLimit(testEmail);
+    await service.resetLoginRateLimit(`acc:${acc.id}`);
 
-    // 3 lần sai bằng SĐT + 2 lần sai bằng Email = 5 lần sai cho cùng tài khoản
+    // Mô phỏng instance B độc lập (sau load balancer hoặc sau restart) dùng chung PostgreSQL
+    const instanceBAuth = new AuthService(
+      prisma,
+      jwt,
+      config,
+      new TokenRevocationService(prisma),
+      new LoginRateLimitService(prisma),
+    );
+
+    // 3 lần sai bằng SĐT trên instance A + 2 lần sai bằng Email trên instance B = 5 lần sai
     for (let i = 0; i < 3; i++) {
       await expect(
         service.login({ identifier: testPhone, password: 'WrongPassword!' }),
@@ -384,26 +400,68 @@ describe('AuthService Integration Test', () => {
     }
     for (let i = 0; i < 2; i++) {
       await expect(
-        service.login({ identifier: testEmail, password: 'WrongPassword!' }),
+        instanceBAuth.login({ identifier: testEmail, password: 'WrongPassword!' }),
       ).rejects.toThrow(UnauthorizedException);
     }
 
-    // Lần thứ 6 bằng Email vẫn phải bị chặn 429
+    // Lần thứ 6 trên instance B vẫn phải bị chặn 429
     try {
-      await service.login({ identifier: testEmail, password: 'WrongPassword!' });
+      await instanceBAuth.login({ identifier: testEmail, password: 'WrongPassword!' });
       throw new Error('Mong đợi HTTP 429 nhưng không ném lỗi');
     } catch (err) {
       expect(err).toBeInstanceOf(HttpException);
       expect((err as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    service.resetLoginRateLimit(testPhone);
-    service.resetLoginRateLimit(testEmail);
-    service.resetLoginRateLimit(`acc:${acc.id}`);
+    await service.resetLoginRateLimit(testPhone);
+    await service.resetLoginRateLimit(testEmail);
+    await service.resetLoginRateLimit(`acc:${acc.id}`);
   });
 
-  it('UC-02 / FR-02 / NFR-02: Đăng xuất (logout) thu hồi JWT hiện tại ngay lập tức ở request kế tiếp', async () => {
-    const guard = new JwtAuthGuard(jwt, prisma, tokenRevocation);
+  it('NFR-02: Giới hạn tần suất theo IP client khi dò nhiều định danh khác nhau và dọn bản ghi dưới 5 lần theo TTL', async () => {
+    const sprayIp = '198.51.100.42';
+    await service.resetLoginRateLimit(`ip:${sprayIp}`);
+
+    // Thử sai 20 SĐT khác nhau từ cùng một IP (mỗi SĐT chỉ 1 lần < 5)
+    for (let i = 0; i < LoginRateLimitService.IP_MAX_ATTEMPTS; i++) {
+      const phone = `09180000${String(i).padStart(2, '0')}`;
+      await expect(
+        service.login({ identifier: phone, password: 'WrongPassword!' }, sprayIp),
+      ).rejects.toThrow(UnauthorizedException);
+    }
+
+    // Lần thứ 21 từ cùng IP bị chặn 429 dù là SĐT hoàn toàn mới
+    try {
+      await service.login({ identifier: '0918000099', password: 'WrongPassword!' }, sprayIp);
+      throw new Error('Mong đợi HTTP 429 theo IP nhưng không ném lỗi');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpException);
+      expect((err as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    // Kiểm chứng cơ chế TTL cleanup dọn cả các bản ghi có số lần thử < 5 (blockedUntil = null)
+    const staleKey = 'id:stale-sub-threshold-test';
+    const expiredAt = new Date(Date.now() - 60_000);
+    await prisma.loginRateLimit.upsert({
+      where: { key: staleKey },
+      create: { key: staleKey, attempts: 2, windowEndsAt: expiredAt, blockedUntil: null },
+      update: { attempts: 2, windowEndsAt: expiredAt, blockedUntil: null },
+    });
+
+    const deletedCount = await loginRateLimit.pruneExpired();
+    expect(deletedCount).toBeGreaterThanOrEqual(1);
+
+    const afterPrune = await prisma.loginRateLimit.findUnique({ where: { key: staleKey } });
+    expect(afterPrune).toBeNull();
+
+    await service.resetLoginRateLimit(`ip:${sprayIp}`);
+  });
+
+  it('UC-02 / FR-02 / NFR-02: Đăng xuất (logout) lưu hash token trong PostgreSQL và thu hồi JWT trên mọi instance', async () => {
+    const guardNodeA = new JwtAuthGuard(jwt, prisma, tokenRevocation);
+    // Mô phỏng instance B độc lập dùng chung PostgreSQL (không chia sẻ RAM)
+    const guardNodeB = new JwtAuthGuard(jwt, prisma, new TokenRevocationService(prisma));
+
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
     const token = await jwt.signAsync({ sub: acc.id });
 
@@ -415,15 +473,19 @@ describe('AuthService Integration Test', () => {
       }),
     } as any;
 
-    // Trước khi đăng xuất -> hợp lệ
-    await expect(guard.canActivate(mockCtx)).resolves.toBe(true);
+    // Trước khi đăng xuất -> hợp lệ trên cả 2 instance
+    await expect(guardNodeA.canActivate(mockCtx)).resolves.toBe(true);
+    await expect(guardNodeB.canActivate(mockCtx)).resolves.toBe(true);
 
-    // Gọi logout để thu hồi token
-    const logoutRes = service.logout(token);
+    // Gọi logout trên instance A
+    const logoutRes = await service.logout(token);
     expect(logoutRes.success).toBe(true);
 
-    // Sau khi đăng xuất -> JwtAuthGuard từ chối ngay ở request kế tiếp
-    await expect(guard.canActivate(mockCtx)).rejects.toThrow(
+    // Sau khi đăng xuất -> cả instance A và instance B đều từ chối 401 ngay ở request kế tiếp
+    await expect(guardNodeA.canActivate(mockCtx)).rejects.toThrow(
+      new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại'),
+    );
+    await expect(guardNodeB.canActivate(mockCtx)).rejects.toThrow(
       new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại'),
     );
   });

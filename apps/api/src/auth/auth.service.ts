@@ -15,6 +15,7 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
 import { generateAccountCode } from '../common/account-code';
+import { LoginRateLimitService } from './login-rate-limit.service';
 import { TokenRevocationService } from './token-revocation.service';
 import {
   decryptTotpSecret,
@@ -36,16 +37,21 @@ import {
 @Injectable()
 export class AuthService {
   private readonly totpEncryptionKey: string;
+  private readonly tokenRevocation: TokenRevocationService;
+  private readonly loginRateLimit: LoginRateLimitService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
-    @Optional() private readonly tokenRevocation?: TokenRevocationService,
+    @Optional() tokenRevocation?: TokenRevocationService,
+    @Optional() loginRateLimit?: LoginRateLimitService,
   ) {
     this.totpEncryptionKey =
       this.config.get<string>('TOTP_ENCRYPTION_KEY') ??
       this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
+    this.tokenRevocation = tokenRevocation ?? new TokenRevocationService(prisma);
+    this.loginRateLimit = loginRateLimit ?? new LoginRateLimitService(prisma);
   }
 
   /** UC-01. Tạo tài khoản; chưa liên kết gia phả => trạng thái "Người đăng ký". */
@@ -79,56 +85,39 @@ export class AuthService {
     throw new ConflictException('Không tạo được mã tài khoản, thử lại');
   }
 
-  private readonly loginAttempts = new Map<string, { attempts: number; blockedUntil?: number }>();
-
-  checkLoginRateLimit(identifierKey: string) {
-    const record = this.loginAttempts.get(identifierKey);
-    if (!record) return;
-
-    const now = Date.now();
-    if (record.blockedUntil && record.blockedUntil > now) {
-      const remainingMinutes = Math.ceil((record.blockedUntil - now) / 60000);
-      throw new HttpException(
-        `Bạn đã nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau ${remainingMinutes} phút.`,
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+  private toRateLimitKey(rawKey: string): string {
+    if (rawKey.startsWith('id:') || rawKey.startsWith('acc:') || rawKey.startsWith('ip:')) {
+      return rawKey;
     }
-
-    if (record.blockedUntil && record.blockedUntil <= now) {
-      this.loginAttempts.delete(identifierKey);
-    }
+    return `id:${rawKey.trim().toLowerCase()}`;
   }
 
-  recordLoginFailure(identifierKey: string) {
-    const now = Date.now();
-    if (this.loginAttempts.size > 1000) {
-      for (const [key, rec] of this.loginAttempts.entries()) {
-        if (rec.blockedUntil && rec.blockedUntil <= now) {
-          this.loginAttempts.delete(key);
-        }
-      }
-    }
-    const record = this.loginAttempts.get(identifierKey) ?? { attempts: 0 };
-    record.attempts += 1;
-    if (record.attempts >= 5) {
-      record.blockedUntil = now + 15 * 60 * 1000;
-    }
-    this.loginAttempts.set(identifierKey, record);
+  async checkLoginRateLimit(identifierKey: string) {
+    await this.loginRateLimit.assertAllowed([this.toRateLimitKey(identifierKey)]);
   }
 
-  resetLoginRateLimit(identifierKey: string) {
-    this.loginAttempts.delete(identifierKey);
+  async recordLoginFailure(
+    identifierKey: string,
+    maxAttempts = LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS,
+  ) {
+    await this.loginRateLimit.recordFailure([
+      { key: this.toRateLimitKey(identifierKey), maxAttempts },
+    ]);
   }
 
-  /** UC-02 / FR-02 / NFR-02: Đăng xuất và thu hồi JWT hiện tại ngay ở request kế tiếp */
-  logout(token: string) {
+  async resetLoginRateLimit(identifierKey: string) {
+    await this.loginRateLimit.reset([this.toRateLimitKey(identifierKey)]);
+  }
+
+  /** UC-02 / FR-02 / NFR-02: Đăng xuất và lưu hash JWT vào kho chia sẻ để thu hồi ngay ở mọi instance */
+  async logout(token: string) {
     const decoded = this.jwt.decode(token) as { exp?: number } | null;
-    this.tokenRevocation?.revoke(token, decoded?.exp);
+    await this.tokenRevocation.revoke(token, decoded?.exp);
     return { success: true, message: 'Đăng xuất thành công' };
   }
 
   /** UC-02. Đăng nhập bằng Số điện thoại hoặc Email (CSDL v1.2 §6.2) */
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, clientIp?: string) {
     const rawIdentifier = (dto.identifier ?? dto.phone ?? '').trim();
     if (!rawIdentifier) {
       throw new BadRequestException('Vui lòng nhập số điện thoại hoặc email');
@@ -148,11 +137,14 @@ export class AuthService {
       }
     }
 
-    // NFR-02 / B1-05: Giới hạn tần suất đăng nhập theo cả định danh lẫn tài khoản (chống lách qua cặp SĐT/Email)
-    const rateLimitKeys = acc ? [normalizedKey, `acc:${acc.id}`] : [normalizedKey];
-    for (const key of rateLimitKeys) {
-      this.checkLoginRateLimit(key);
-    }
+    const normalizedIp = clientIp?.trim();
+    const idKey = `id:${normalizedKey}`;
+    const accKey = acc ? `acc:${acc.id}` : null;
+    const ipKey = normalizedIp ? `ip:${normalizedIp}` : null;
+
+    // NFR-02 / B1-05: Giới hạn tần suất đăng nhập chia sẻ trên DB theo định danh, tài khoản và IP client
+    const checkKeys = [idKey, ...(accKey ? [accKey] : []), ...(ipKey ? [ipKey] : [])];
+    await this.loginRateLimit.assertAllowed(checkKeys);
 
     const isPasswordValid =
       acc &&
@@ -161,9 +153,14 @@ export class AuthService {
       (await verify(acc.passwordHash, dto.password));
 
     if (!acc || !isPasswordValid) {
-      for (const key of rateLimitKeys) {
-        this.recordLoginFailure(key);
-      }
+      const failureEntries = [
+        { key: idKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
+        ...(accKey
+          ? [{ key: accKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS }]
+          : []),
+        ...(ipKey ? [{ key: ipKey, maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS }] : []),
+      ];
+      await this.loginRateLimit.recordFailure(failureEntries);
       throw new UnauthorizedException('Sai số điện thoại/email hoặc mật khẩu');
     }
 
@@ -174,12 +171,12 @@ export class AuthService {
       throw new UnauthorizedException('Tài khoản không ở trạng thái hoạt động');
     }
 
-    // Đăng nhập thành công -> xóa bỏ đếm lỗi của cả định danh và tài khoản
-    for (const key of rateLimitKeys) {
-      this.resetLoginRateLimit(key);
-    }
-    if (acc.phone) this.resetLoginRateLimit(acc.phone);
-    if (acc.email) this.resetLoginRateLimit(acc.email.toLowerCase());
+    // Đăng nhập thành công -> xóa bộ đếm của định danh & tài khoản (giữ nguyên bộ đếm IP để tránh lách spray)
+    const keysToReset = [idKey];
+    if (accKey) keysToReset.push(accKey);
+    if (acc.phone) keysToReset.push(`id:${acc.phone}`);
+    if (acc.email) keysToReset.push(`id:${acc.email.toLowerCase()}`);
+    await this.loginRateLimit.reset(keysToReset);
 
     return {
       accessToken: await this.jwt.signAsync({ sub: acc.id }),

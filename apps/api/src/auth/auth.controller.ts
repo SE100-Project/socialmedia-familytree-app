@@ -34,8 +34,20 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Đăng nhập thành công, trả về accessToken và thông tin cơ bản' })
   @ApiResponse({ status: 401, description: 'Sai thông tin đăng nhập hoặc tài khoản đã bị khóa' })
   @ApiResponse({ status: 429, description: 'Vượt quá giới hạn số lần nhập sai mật khẩu (5 lần / 15 phút)' })
-  login(@Body() dto: LoginDto) {
-    return this.auth.login(dto);
+  login(@Body() dto: LoginDto, @Req() req?: Request) {
+    return this.auth.login(dto, this.extractClientIp(req));
+  }
+
+  private extractClientIp(req?: Request): string | undefined {
+    if (!req) return undefined;
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const firstForwarded = Array.isArray(forwarded)
+      ? forwarded[0]
+      : typeof forwarded === 'string'
+        ? forwarded.split(',')[0]
+        : undefined;
+    const raw = firstForwarded?.trim() || req.ip || req.socket?.remoteAddress;
+    return raw ? raw.replace(/^::ffff:/, '').trim() : undefined;
   }
 
   @Post('logout')
