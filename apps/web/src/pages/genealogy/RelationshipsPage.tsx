@@ -138,7 +138,7 @@ export function RelationshipsPage() {
         </div>
       </div>
 
-      { (profilesQuery.isError || relationshipsQuery.isError) && (
+      {(profilesQuery.isError || relationshipsQuery.isError) && (
         <div
           role="alert"
           className="alert alert-error row-wrap"

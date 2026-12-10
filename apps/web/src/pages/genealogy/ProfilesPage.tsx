@@ -63,9 +63,16 @@ export function ProfilesPage() {
     const num = Number(generationFilter);
     return Number.isInteger(num) && num >= 1 && num <= 50 ? num : undefined;
   }, [generationFilter]);
+  const generationFilterError =
+    generationFilter.trim() && parsedGenerationFilter === undefined
+      ? 'Đời phải là số nguyên từ 1 đến 50.'
+      : undefined;
 
   const profilesQuery = useQuery({
-    queryKey: ['profiles', { search, branchFilter, generationFilter: parsedGenerationFilter, statusFilter }],
+    queryKey: [
+      'profiles',
+      { search, branchFilter, generationFilter: parsedGenerationFilter, statusFilter },
+    ],
     queryFn: () =>
       genealogyApi.listProfiles({
         limit: 100,
@@ -267,9 +274,7 @@ export function ProfilesPage() {
           </p>
         </div>
 
-        {canCreateAny && (
-          <Button onClick={openCreate}>+ Thêm hồ sơ mới</Button>
-        )}
+        {canCreateAny && <Button onClick={openCreate}>+ Thêm hồ sơ mới</Button>}
       </div>
 
       {profilesQuery.isError && (
@@ -309,13 +314,22 @@ export function ProfilesPage() {
           </select>
         </FormField>
 
-        <FormField label="Lọc theo đời">
+        <FormField
+          label="Lọc theo đời"
+          htmlFor="profile-generation-filter"
+          errorId="profile-generation-filter-error"
+          error={generationFilterError}
+        >
           <Input
+            id="profile-generation-filter"
             type="number"
             min={1}
             max={50}
             placeholder="Tất cả đời"
             value={generationFilter}
+            hasError={Boolean(generationFilterError)}
+            aria-invalid={Boolean(generationFilterError)}
+            aria-describedby={generationFilterError ? 'profile-generation-filter-error' : undefined}
             onChange={(e) => setGenerationFilter(e.target.value)}
           />
         </FormField>
@@ -561,7 +575,7 @@ export function ProfilesPage() {
                     isLoading={reloadingLatest}
                     onClick={() => void reloadLatestProfile()}
                   >
-                    Tải lại bản mới nhất
+                    Tải lại và bỏ thay đổi chưa lưu
                   </Button>
                 </div>
               )}

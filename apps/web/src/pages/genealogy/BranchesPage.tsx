@@ -167,6 +167,19 @@ export function BranchesPage() {
         </div>
       )}
 
+      {clanQuery.isError && (
+        <div
+          role="alert"
+          className="alert alert-error row-wrap"
+          style={{ justifyContent: 'space-between' }}
+        >
+          <span>Không tải được thông tin dòng họ: {(clanQuery.error as Error).message}</span>
+          <Button size="sm" variant="secondary" onClick={() => void clanQuery.refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
+
       {branchesQuery.isError && (
         <div
           role="alert"
@@ -218,16 +231,16 @@ export function BranchesPage() {
             },
             ...(canEdit
               ? [
-                {
-                  key: 'actions',
-                  header: 'Thao tác',
-                  render: (b: BranchView) => (
-                    <Button size="sm" variant="ghost" onClick={() => openEdit(b)}>
-                      Sửa / Bổ nhiệm
-                    </Button>
-                  ),
-                },
-              ]
+                  {
+                    key: 'actions',
+                    header: 'Thao tác',
+                    render: (b: BranchView) => (
+                      <Button size="sm" variant="ghost" onClick={() => openEdit(b)}>
+                        Sửa / Bổ nhiệm
+                      </Button>
+                    ),
+                  },
+                ]
               : []),
           ]}
         />
@@ -242,11 +255,7 @@ export function BranchesPage() {
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
               Hủy
             </Button>
-            <Button
-              type="submit"
-              form="create-branch-form"
-              isLoading={createMutation.isPending}
-            >
+            <Button type="submit" form="create-branch-form" isLoading={createMutation.isPending}>
               Tạo chi
             </Button>
           </div>
@@ -293,11 +302,7 @@ export function BranchesPage() {
             <Button variant="secondary" onClick={() => setEditing(null)}>
               Hủy
             </Button>
-            <Button
-              type="submit"
-              form="edit-branch-form"
-              isLoading={updateMutation.isPending}
-            >
+            <Button type="submit" form="edit-branch-form" isLoading={updateMutation.isPending}>
               Lưu thay đổi
             </Button>
           </div>

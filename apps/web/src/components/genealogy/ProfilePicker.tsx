@@ -2,6 +2,14 @@ import { useMemo, useState } from 'react';
 import { FormField, Input } from '../ui';
 import type { MemberProfile } from '../../lib/genealogy-api';
 
+function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
 export type ProfilePickerProps = {
   id: string;
   label: string;
@@ -29,32 +37,30 @@ export function ProfilePicker({
 }: ProfilePickerProps) {
   const [keyword, setKeyword] = useState('');
 
-  const filteredProfiles = useMemo(() => {
-    const q = keyword.trim().toLowerCase();
-    return profiles.filter((p) => {
-      if (p.id === value) return true;
-      if (excludeId && p.id === excludeId) return false;
+  const { filteredProfiles, matchingCount } = useMemo(() => {
+    const q = normalizeSearchText(keyword.trim());
+    const matchingProfiles = profiles.filter((p) => {
+      if (excludeId && p.id === excludeId && p.id !== value) return false;
       if (!q) return true;
       const branchName = p.branchId ? (branchNameById.get(p.branchId) ?? '') : '';
       const genText = p.generation ? `đời ${p.generation}` : '';
-      return (
-        p.fullName.toLowerCase().includes(q) ||
-        branchName.toLowerCase().includes(q) ||
-        genText.includes(q)
+      return [p.fullName, branchName, genText].some((text) =>
+        normalizeSearchText(text).includes(q),
       );
     });
+    const selectedProfile = profiles.find((p) => p.id === value);
+    const filteredProfiles =
+      selectedProfile && !matchingProfiles.some((p) => p.id === selectedProfile.id)
+        ? [...matchingProfiles, selectedProfile]
+        : matchingProfiles;
+
+    return { filteredProfiles, matchingCount: matchingProfiles.length };
   }, [profiles, branchNameById, keyword, excludeId, value]);
 
   const errorId = `${id}-error`;
 
   return (
-    <FormField
-      label={label}
-      htmlFor={id}
-      errorId={errorId}
-      required={required}
-      error={error}
-    >
+    <FormField label={label} htmlFor={id} errorId={errorId} required={required} error={error}>
       <div className="stack-sm">
         <Input
           type="search"
@@ -72,9 +78,9 @@ export function ProfilePicker({
           onChange={(e) => onChange(e.target.value)}
         >
           <option value="">
-            {filteredProfiles.length === 0
+            {matchingCount === 0
               ? '— Không có hồ sơ khớp từ khóa —'
-              : `— Chọn hồ sơ (${filteredProfiles.length}) —`}
+              : `— Chọn hồ sơ (${matchingCount}) —`}
           </option>
           {filteredProfiles.map((p) => {
             const branchLabel = p.branchId ? (branchNameById.get(p.branchId) ?? '') : '';
