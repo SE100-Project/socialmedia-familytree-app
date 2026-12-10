@@ -457,6 +457,90 @@ describe('AuthService Integration Test', () => {
     await service.resetLoginRateLimit(`ip:${sprayIp}`);
   });
 
+  it('NFR-02: Giữ lượt thử nguyên tử trước khi kiểm tra mật khẩu — 10 request đồng thời chỉ 5 được thử', async () => {
+    // Dùng tài khoản có thật để mỗi request thực sự chạy argon2 verify (mở rộng cửa sổ race)
+    const racePhone = testPhone;
+    const raceAcc = await prisma.account.findUniqueOrThrow({ where: { phone: racePhone } });
+    const raceKeys = [`id:${racePhone}`, `id:${testEmail}`, `acc:${raceAcc.id}`];
+    await loginRateLimit.reset(raceKeys);
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () =>
+        service.login({ identifier: racePhone, password: 'WrongPassword!' }),
+      ),
+    );
+
+    const unauthorized = results.filter(
+      (r) => r.status === 'rejected' && r.reason instanceof UnauthorizedException,
+    );
+    const tooMany = results.filter(
+      (r) =>
+        r.status === 'rejected' &&
+        r.reason instanceof HttpException &&
+        r.reason.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
+    );
+    expect(unauthorized).toHaveLength(LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS);
+    expect(tooMany).toHaveLength(10 - LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS);
+
+    const rec = await prisma.loginRateLimit.findUniqueOrThrow({
+      where: { key: `id:${racePhone}` },
+    });
+    expect(rec.attempts).toBe(LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS);
+    expect(rec.blockedUntil).not.toBeNull();
+    // Thời điểm ghi bằng raw SQL phải khớp giờ UTC mà Prisma ORM đọc, bất kể múi giờ phiên PostgreSQL
+    const blockedMs = rec.blockedUntil!.getTime() - Date.now();
+    expect(blockedMs).toBeGreaterThan(0);
+    expect(blockedMs).toBeLessThanOrEqual(LoginRateLimitService.BLOCK_MS);
+
+    await loginRateLimit.reset(raceKeys);
+  });
+
+  it('NFR-02: reserveAttempt bị chặn ở một key thì rollback lượt đã giữ của các key khác', async () => {
+    const blockedIp = '198.51.100.77';
+    const freshKey = 'id:0918777002';
+    await loginRateLimit.reset([`ip:${blockedIp}`, freshKey]);
+    await prisma.loginRateLimit.create({
+      data: {
+        key: `ip:${blockedIp}`,
+        attempts: LoginRateLimitService.IP_MAX_ATTEMPTS,
+        windowEndsAt: new Date(Date.now() + 10 * 60_000),
+        blockedUntil: new Date(Date.now() + 10 * 60_000),
+      },
+    });
+
+    await expect(
+      service.login({ identifier: '0918777002', password: 'WrongPassword!' }, blockedIp),
+    ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
+
+    // Key định danh mới không bị cộng oan vì transaction đã rollback
+    await expect(
+      prisma.loginRateLimit.findUnique({ where: { key: freshKey } }),
+    ).resolves.toBeNull();
+
+    await loginRateLimit.reset([`ip:${blockedIp}`, freshKey]);
+  });
+
+  it('NFR-02: Đăng nhập thành công trả lại lượt đã giữ cho IP (IP chỉ đếm lần thất bại)', async () => {
+    const ip = '198.51.100.88';
+    const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
+    await loginRateLimit.reset([`ip:${ip}`, `id:${testPhone}`, `acc:${acc.id}`]);
+
+    await expect(
+      service.login({ identifier: testPhone, password: 'WrongPassword!' }, ip),
+    ).rejects.toThrow(UnauthorizedException);
+    const res = await service.login({ identifier: testPhone, password: 'BrandNewPass789@' }, ip);
+    expect(res.accessToken).toBeDefined();
+
+    const ipRec = await prisma.loginRateLimit.findUniqueOrThrow({ where: { key: `ip:${ip}` } });
+    expect(ipRec.attempts).toBe(1);
+    expect(ipRec.blockedUntil).toBeNull();
+    await expect(
+      prisma.loginRateLimit.findUnique({ where: { key: `id:${testPhone}` } }),
+    ).resolves.toBeNull();
+
+    await loginRateLimit.reset([`ip:${ip}`]);
+  });
+
   it('UC-02 / FR-02 / NFR-02: Đăng xuất (logout) lưu hash token trong PostgreSQL và thu hồi JWT trên mọi instance', async () => {
     const guardNodeA = new JwtAuthGuard(jwt, prisma, tokenRevocation);
     // Mô phỏng instance B độc lập dùng chung PostgreSQL (không chia sẻ RAM)
@@ -488,5 +572,44 @@ describe('AuthService Integration Test', () => {
     await expect(guardNodeB.canActivate(mockCtx)).rejects.toThrow(
       new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại'),
     );
+  });
+
+  it('UC-02 / FR-02: Mỗi phiên có jti riêng — 2 lần đăng nhập trong cùng một giây ra 2 JWT khác nhau, đăng xuất phiên này không thu hồi phiên kia', async () => {
+    const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
+    await loginRateLimit.reset([`id:${testPhone}`, `acc:${acc.id}`]);
+
+    // Cố định đồng hồ để iat/exp của hai token trùng nhau
+    const fixedNow = Date.now();
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedNow);
+    let tokenA: string;
+    let tokenB: string;
+    try {
+      tokenA = (await service.login({ identifier: testPhone, password: 'BrandNewPass789@' }))
+        .accessToken;
+      tokenB = (await service.login({ identifier: testPhone, password: 'BrandNewPass789@' }))
+        .accessToken;
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    const payloadA = jwt.decode(tokenA) as { sub: string; iat: number; jti?: string };
+    const payloadB = jwt.decode(tokenB) as { sub: string; iat: number; jti?: string };
+    expect(payloadA.iat).toBe(payloadB.iat);
+    expect(payloadA.jti).toEqual(expect.any(String));
+    expect(payloadB.jti).toEqual(expect.any(String));
+    expect(payloadA.jti).not.toBe(payloadB.jti);
+    expect(tokenA).not.toBe(tokenB);
+
+    const guard = new JwtAuthGuard(jwt, prisma, tokenRevocation);
+    const ctx = (token: string) =>
+      ({
+        switchToHttp: () => ({
+          getRequest: () => ({ headers: { authorization: `Bearer ${token}` } }),
+        }),
+      }) as any;
+
+    await service.logout(tokenA);
+    await expect(guard.canActivate(ctx(tokenA))).rejects.toThrow(UnauthorizedException);
+    await expect(guard.canActivate(ctx(tokenB))).resolves.toBe(true);
   });
 });

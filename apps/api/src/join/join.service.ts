@@ -643,17 +643,28 @@ export class JoinService {
           createdNewProfile = true;
         }
 
-        // 4. Liên kết nguyên tử MemberProfile.accountId (chỉ khi hồ sơ chưa có chủ và ALIVE)
+        // 4. Liên kết nguyên tử MemberProfile.accountId (chỉ khi hồ sơ chưa có chủ, ALIVE và vẫn ở đúng chi
+        //    đã dùng để kiểm tra quyền ngoài transaction — NFR-01)
         const linked = await tx.memberProfile.updateMany({
           where: {
             id: finalProfileId,
             clanId,
+            branchId: targetBranchId,
             accountId: null,
             status: MemberStatus.ALIVE,
           },
           data: { accountId: req.requesterId },
         });
         if (linked.count === 0) {
+          const current = await tx.memberProfile.findUnique({
+            where: { id: finalProfileId },
+            select: { branchId: true },
+          });
+          if (current && current.branchId !== targetBranchId) {
+            throw new ConflictException(
+              'Hồ sơ phả hệ đã được chuyển sang chi khác trong lúc duyệt, vui lòng tải lại và thử lại',
+            );
+          }
           throw new ConflictException(
             'Hồ sơ phả hệ này đã được liên kết với một tài khoản khác hoặc không còn hợp lệ',
           );

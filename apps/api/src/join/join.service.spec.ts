@@ -44,6 +44,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
   let outsider2: AuthUser;
   let outsider3: AuthUser;
   let outsider4: AuthUser;
+  let outsider5: AuthUser;
   let unlinkedBranch1ProfileId: string;
   let unlinkedBranch2ProfileId: string;
   let deceasedProfileId: string;
@@ -156,6 +157,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
     outsider2 = await createOutsider('0919999002', 'OUTSID02');
     outsider3 = await createOutsider('0919999003', 'OUTSID03');
     outsider4 = await createOutsider('0919999004', 'OUTSID04');
+    outsider5 = await createOutsider('0919999005', 'OUTSID05');
 
     // Tạo hồ sơ chưa có chủ để test B1-08 (liên kết hồ sơ có sẵn + kiểm tra phạm vi chi)
     const pBranch1 = await profileService.createUnlinkedProfile({
@@ -195,7 +197,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
   });
 
   afterAll(async () => {
-    const testAccountIds = [outsider1.id, outsider2.id, outsider3.id, outsider4.id];
+    const testAccountIds = [outsider1.id, outsider2.id, outsider3.id, outsider4.id, outsider5.id];
     const allReqIds: string[] = [];
 
     for (const accId of testAccountIds) {
@@ -615,6 +617,66 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       expect(me.clanId).toBe(clanId);
       expect(me.profileLinks).toEqual([{ clanId, profileId: unlinkedBranch1ProfileId }]);
       expect(() => policy.assertMember(mockReq.user!, clanId)).not.toThrow();
+    });
+
+    it('NFR-01: Hồ sơ bị chuyển sang chi khác giữa lúc kiểm tra quyền và lúc liên kết -> 409, không liên kết', async () => {
+      const req = await service.createJoinRequest(outsider5, {
+        kind: JoinRequestKind.BY_CLAN_CODE,
+        referenceCode: 'CLAN-NGUYEN-DG',
+        branchId: branchTruongId,
+        declaredRelation: 'Kiểm thử chuyển chi khi duyệt',
+      });
+
+      const movingProfile = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchTruongId,
+        fullName: 'Nguyễn Văn Bị Chuyển Chi',
+        gender: Gender.MALE,
+        generation: 5,
+        status: MemberStatus.ALIVE,
+      });
+      createdProfileIds.push(movingProfile.id);
+
+      // Mô phỏng thao tác chuyển chi xảy ra sau khi Trưởng chi Chi Trưởng đã qua kiểm tra quyền
+      // (đọc ngoài transaction) nhưng trước khi transaction liên kết hồ sơ chạy
+      const originalTransaction = prisma.$transaction.bind(prisma);
+      const txSpy = jest
+        .spyOn(prisma, '$transaction')
+        .mockImplementationOnce(async (...args: unknown[]) => {
+          await prisma.memberProfile.update({
+            where: { id: movingProfile.id },
+            data: { branchId: branchThuId },
+          });
+          return (originalTransaction as (...a: unknown[]) => Promise<unknown>)(...args);
+        });
+
+      try {
+        await expect(
+          service.approveJoinRequest(branchHeadUser, req.data.id, { profileId: movingProfile.id }),
+        ).rejects.toThrow(
+          new ConflictException(
+            'Hồ sơ phả hệ đã được chuyển sang chi khác trong lúc duyệt, vui lòng tải lại và thử lại',
+          ),
+        );
+      } finally {
+        txSpy.mockRestore();
+      }
+
+      // Transaction đã rollback: hồ sơ chưa có chủ, không có AccountProfileLink, yêu cầu vẫn PENDING
+      const profileAfter = await prisma.memberProfile.findUniqueOrThrow({
+        where: { id: movingProfile.id },
+      });
+      expect(profileAfter.accountId).toBeNull();
+      expect(profileAfter.branchId).toBe(branchThuId);
+      await expect(
+        prisma.accountProfileLink.findUnique({
+          where: { accountId_clanId: { accountId: outsider5.id, clanId } },
+        }),
+      ).resolves.toBeNull();
+      const reqAfter = await prisma.joinRequest.findUniqueOrThrow({ where: { id: req.data.id } });
+      expect(reqAfter.status).toBe(RequestStatus.PENDING);
+
+      await service.cancelJoinRequest(outsider5, req.data.id);
     });
 
     it('BR-05: Chặn duyệt liên kết vào hồ sơ đã có chủ sở hữu (409 Conflict) và chặn duyệt tài khoản đang bị khóa', async () => {

@@ -62,3 +62,9 @@
   - `POST /api/join-requests/:id/approve`: Duyệt & liên kết hồ sơ có sẵn (`profileId`) hoặc tạo mới (`newProfileData`).
   - `POST /api/join-requests/:id/reject`: Từ chối (bắt buộc `reason`).
   - `POST /api/join-requests/:id/cancel`: Người gửi tự hủy khi còn `PENDING` (`FR-52`).
+
+### Vận hành: IP client cho giới hạn đăng nhập (`NFR-02`)
+
+- API không tự đọc header `X-Forwarded-For`; IP dùng cho giới hạn đăng nhập là `req.ip` của Express.
+- Biến môi trường `TRUST_PROXY` (xem `.env.example`): để trống khi API nhận kết nối trực tiếp; khi chạy sau reverse proxy thì đặt số hop (vd `1`) hoặc dải IP proxy tin cậy (vd `loopback`, `10.0.0.0/8`). Giá trị `true` bị từ chối vì cho phép giả mạo IP.
+- Khi chạy qua Vite dev proxy hoặc Docker Compose (`web` → `api`), mọi request có cùng IP nguồn nên dùng chung hạn mức 20 lần sai / 15 phút theo IP.

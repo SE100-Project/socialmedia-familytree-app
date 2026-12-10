@@ -109,6 +109,15 @@ export class AuthService {
     await this.loginRateLimit.reset([this.toRateLimitKey(identifierKey)]);
   }
 
+  /**
+   * Cấp access token cho mọi luồng đăng nhập, kèm `jti` ngẫu nhiên để mỗi phiên có JWT riêng:
+   * hai phiên cùng tài khoản cấp trong cùng một giây không trùng token, nên đăng xuất (thu hồi theo hash
+   * token) một phiên không làm mất phiên còn lại.
+   */
+  private issueAccessToken(accountId: string): Promise<string> {
+    return this.jwt.signAsync({ sub: accountId }, { jwtid: crypto.randomUUID() });
+  }
+
   /** UC-02 / FR-02 / NFR-02: Đăng xuất và lưu hash JWT vào kho chia sẻ để thu hồi ngay ở mọi instance */
   async logout(token: string) {
     const decoded = this.jwt.decode(token) as { exp?: number } | null;
@@ -142,9 +151,18 @@ export class AuthService {
     const accKey = acc ? `acc:${acc.id}` : null;
     const ipKey = normalizedIp ? `ip:${normalizedIp}` : null;
 
-    // NFR-02 / B1-05: Giới hạn tần suất đăng nhập chia sẻ trên DB theo định danh, tài khoản và IP client
-    const checkKeys = [idKey, ...(accKey ? [accKey] : []), ...(ipKey ? [ipKey] : [])];
-    await this.loginRateLimit.assertAllowed(checkKeys);
+    // NFR-02 / B1-05: Giữ lượt thử nguyên tử trên DB theo định danh, tài khoản và IP client TRƯỚC khi
+    // kiểm tra mật khẩu, để các request đồng thời không cùng vượt qua giới hạn trước khi bộ đếm cập nhật
+    const ipEntry = ipKey
+      ? { key: ipKey, maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS }
+      : null;
+    await this.loginRateLimit.reserveAttempt([
+      { key: idKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
+      ...(accKey
+        ? [{ key: accKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS }]
+        : []),
+      ...(ipEntry ? [ipEntry] : []),
+    ]);
 
     const isPasswordValid =
       acc &&
@@ -153,14 +171,7 @@ export class AuthService {
       (await verify(acc.passwordHash, dto.password));
 
     if (!acc || !isPasswordValid) {
-      const failureEntries = [
-        { key: idKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
-        ...(accKey
-          ? [{ key: accKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS }]
-          : []),
-        ...(ipKey ? [{ key: ipKey, maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS }] : []),
-      ];
-      await this.loginRateLimit.recordFailure(failureEntries);
+      // Lượt thất bại đã được tính khi giữ lượt ở trên
       throw new UnauthorizedException('Sai số điện thoại/email hoặc mật khẩu');
     }
 
@@ -171,15 +182,19 @@ export class AuthService {
       throw new UnauthorizedException('Tài khoản không ở trạng thái hoạt động');
     }
 
-    // Đăng nhập thành công -> xóa bộ đếm của định danh & tài khoản (giữ nguyên bộ đếm IP để tránh lách spray)
+    // Đăng nhập thành công -> xóa bộ đếm của định danh & tài khoản; bộ đếm IP không bị xóa (tránh lách spray)
+    // mà chỉ trả lại lượt vừa giữ, để IP vẫn chỉ đếm các lần thất bại
     const keysToReset = [idKey];
     if (accKey) keysToReset.push(accKey);
     if (acc.phone) keysToReset.push(`id:${acc.phone}`);
     if (acc.email) keysToReset.push(`id:${acc.email.toLowerCase()}`);
     await this.loginRateLimit.reset(keysToReset);
+    if (ipEntry) {
+      await this.loginRateLimit.releaseAttempt([ipEntry]);
+    }
 
     return {
-      accessToken: await this.jwt.signAsync({ sub: acc.id }),
+      accessToken: await this.issueAccessToken(acc.id),
       user: {
         id: acc.id,
         accountCode: acc.accountCode,
@@ -240,7 +255,7 @@ export class AuthService {
         throw new UnauthorizedException('Tài khoản đã bị khóa');
       }
       return {
-        accessToken: await this.jwt.signAsync({ sub: acc.id }),
+        accessToken: await this.issueAccessToken(acc.id),
         user: {
           id: acc.id,
           accountCode: acc.accountCode,
@@ -313,7 +328,7 @@ export class AuthService {
     }
 
     return {
-      accessToken: await this.jwt.signAsync({ sub: acc.id }),
+      accessToken: await this.issueAccessToken(acc.id),
       user: {
         id: acc.id,
         accountCode: acc.accountCode,

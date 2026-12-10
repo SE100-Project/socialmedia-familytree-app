@@ -38,15 +38,13 @@ export class AuthController {
     return this.auth.login(dto, this.extractClientIp(req));
   }
 
+  /**
+   * NFR-02: Không đọc trực tiếp `X-Forwarded-For` (client tự giả được). `req.ip` chỉ lấy từ
+   * `X-Forwarded-For` khi Express được cấu hình `trust proxy` (biến TRUST_PROXY), ngược lại là IP kết nối.
+   */
   private extractClientIp(req?: Request): string | undefined {
     if (!req) return undefined;
-    const forwarded = req.headers?.['x-forwarded-for'];
-    const firstForwarded = Array.isArray(forwarded)
-      ? forwarded[0]
-      : typeof forwarded === 'string'
-        ? forwarded.split(',')[0]
-        : undefined;
-    const raw = firstForwarded?.trim() || req.ip || req.socket?.remoteAddress;
+    const raw = req.ip || req.socket?.remoteAddress;
     return raw ? raw.replace(/^::ffff:/, '').trim() : undefined;
   }
 
