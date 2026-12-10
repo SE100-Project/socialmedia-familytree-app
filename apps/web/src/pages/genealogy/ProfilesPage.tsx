@@ -149,7 +149,7 @@ export function ProfilesPage() {
         await queryClient.invalidateQueries({ queryKey: ['profiles'] });
         setConflictDetected(true);
         setFormError(
-          'Xung đột phiên bản (409): Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại bản mới nhất" bên dưới để cập nhật dữ liệu mới trước khi lưu.',
+          'Xung đột phiên bản (409): Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại và bỏ thay đổi chưa lưu" bên dưới để cập nhật dữ liệu mới trước khi lưu.',
         );
         return;
       }
