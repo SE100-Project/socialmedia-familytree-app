@@ -226,13 +226,21 @@ function createVerticalSliceDb() {
               return false;
             }
           }
+          if (where?.birthDate instanceof Date) {
+            if (
+              !p.birthDate ||
+              p.birthDate.toISOString().slice(0, 10) !== where.birthDate.toISOString().slice(0, 10)
+            ) {
+              return false;
+            }
+          }
+          if (where?.id?.notIn && where.id.notIn.includes(p.id)) {
+            return false;
+          }
           if (where?.accountId === null && p.accountId !== null) {
             return false;
           }
-          if (
-            where?.accountProfileLink === null &&
-            store.links.some((l) => l.profileId === p.id)
-          ) {
+          if (where?.accountProfileLink === null && store.links.some((l) => l.profileId === p.id)) {
             return false;
           }
           if (where?.accountId?.in && (!p.accountId || !where.accountId.in.includes(p.accountId))) {
@@ -301,8 +309,27 @@ function createVerticalSliceDb() {
     },
     accountProfileLink: {
       findFirst: jest.fn(
-        async ({ where }: any) => store.links.find((l) => l.accountId === where.accountId) ?? null,
+        async ({ where }: any) =>
+          store.links.find(
+            (l) =>
+              (!where.accountId || l.accountId === where.accountId) &&
+              (!where.profileId || l.profileId === where.profileId) &&
+              (!where.clanId || l.clanId === where.clanId),
+          ) ?? null,
       ),
+      findMany: jest.fn(async ({ where, include }: any) => {
+        const matched = store.links.filter((l) => {
+          if (where?.clanId && l.clanId !== where.clanId) return false;
+          if (where?.accountId?.in && !where.accountId.in.includes(l.accountId)) return false;
+          return true;
+        });
+        return matched.map((l) => ({
+          ...l,
+          ...(include?.profile
+            ? { profile: store.profiles.find((p) => p.id === l.profileId) ?? null }
+            : {}),
+        }));
+      }),
       create: jest.fn(async ({ data }: any) => {
         const row = { id: randomUUID(), ...data, linkedAt: nextDate() };
         store.links.push(row);
@@ -389,6 +416,11 @@ function createVerticalSliceDb() {
         }
         return result;
       }),
+      findUniqueOrThrow: jest.fn(async ({ where }: any) => {
+        const match = store.relationships.find((rel) => rel.id === where.id);
+        if (!match) throw new Error('Relationship not found');
+        return { ...match };
+      }),
       findFirst: jest.fn(async ({ where }: any) => {
         return (
           store.relationships.find((rel) => {
@@ -432,7 +464,22 @@ function createVerticalSliceDb() {
         store.relationships[idx] = { ...store.relationships[idx], ...data };
         return { ...store.relationships[idx] };
       }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (let i = 0; i < store.relationships.length; i++) {
+          const rel = store.relationships[i];
+          if (
+            (!where.id || rel.id === where.id) &&
+            (where.active === undefined || rel.active === where.active)
+          ) {
+            store.relationships[i] = { ...rel, ...data };
+            count++;
+          }
+        }
+        return { count };
+      }),
     },
+    $executeRaw: jest.fn(async () => 1),
     auditLog: {
       create: jest.fn(async ({ data }: any) => {
         const row = {
@@ -949,6 +996,77 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
     expect(
       db.store.auditLogs.some(
         (a) => a.action === 'DEACTIVATE_RELATIONSHIP' && a.entityId === rel.id,
+      ),
+    ).toBe(true);
+
+    // 4. Link-only Branch Head (accountId = null on profile, linked via AccountProfileLink) -> listBranches trả đúng tên & profileId
+    const branch2 = await branchesController.createBranch(
+      clanHead,
+      await pipe.transform({ name: 'Chi Hai' }, { type: 'body', metatype: CreateBranchDto }),
+    );
+    const linkOnlyBhProfile = await profilesController.createProfile(
+      clanHead,
+      await pipe.transform(
+        {
+          branchId: branch2.id,
+          fullName: 'Trưởng Chi Hai Link Only',
+          gender: Gender.MALE,
+          generation: 3,
+        },
+        { type: 'body', metatype: CreateProfileDto },
+      ),
+    );
+    const linkOnlyBhAccountId = randomUUID();
+    db.store.accountStatuses.set(linkOnlyBhAccountId, AccountStatus.ACTIVE);
+    db.store.links.push({
+      id: randomUUID(),
+      accountId: linkOnlyBhAccountId,
+      clanId: initResult.clan.id,
+      profileId: linkOnlyBhProfile.id,
+      linkedAt: new Date(),
+    });
+    await branchesController.updateBranch(
+      clanHead,
+      branch2.id,
+      await pipe.transform(
+        { branchHeadProfileId: linkOnlyBhProfile.id },
+        { type: 'body', metatype: UpdateBranchDto },
+      ),
+    );
+    const listedBranches = await branchesController.listBranches(clanHead, { limit: 20 });
+    const chiHaiView = listedBranches.items.find((b) => b.id === branch2.id);
+    expect(chiHaiView?.branchHead).toEqual({
+      accountId: linkOnlyBhAccountId,
+      profileId: linkOnlyBhProfile.id,
+      fullName: 'Trưởng Chi Hai Link Only',
+    });
+
+    // Đánh dấu link-only Trưởng Chi Hai là DECEASED -> thu hồi BRANCH_HEAD, khóa tài khoản & ghi LOCK_ACCOUNT:ACCOUNT
+    const markedDeceased = await profilesController.updateProfile(
+      clanHead,
+      linkOnlyBhProfile.id,
+      await pipe.transform(
+        {
+          expectedUpdatedAt: linkOnlyBhProfile.updatedAt.toISOString(),
+          status: MemberStatus.DECEASED,
+          deathDate: '2026-10-10',
+        },
+        { type: 'body', metatype: UpdateProfileDto },
+      ),
+    );
+    expect(markedDeceased.status).toBe(MemberStatus.DECEASED);
+    expect(db.store.accountStatuses.get(linkOnlyBhAccountId)).toBe(AccountStatus.LOCKED);
+    expect(
+      db.store.roles.find(
+        (r) => r.accountId === linkOnlyBhAccountId && r.type === RoleType.BRANCH_HEAD,
+      )?.validTo,
+    ).toBeInstanceOf(Date);
+    expect(
+      db.store.auditLogs.some(
+        (a) =>
+          a.action === 'LOCK_ACCOUNT' &&
+          a.entityType === 'ACCOUNT' &&
+          a.entityId === linkOnlyBhAccountId,
       ),
     ).toBe(true);
   });

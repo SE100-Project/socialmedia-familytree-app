@@ -153,27 +153,53 @@ export class ProfileService {
     const normalizedName = query.fullName.trim();
     const targetBirthDate = parseOptionalDate(query.birthDate, 'Ngày sinh') ?? null;
     const targetBirthKey = targetBirthDate ? toUtcDateKey(targetBirthDate) : null;
+    const baseWhere: Prisma.MemberProfileWhereInput = {
+      clanId,
+      status: { not: MemberStatus.REMOVED },
+      fullName: { equals: normalizedName, mode: 'insensitive' },
+    };
 
-    const candidates = await this.prisma.memberProfile.findMany({
+    if (!targetBirthKey) {
+      return this.prisma.memberProfile.findMany({
+        where: {
+          ...baseWhere,
+          ...(query.excludeProfileId ? { id: { not: query.excludeProfileId } } : {}),
+        },
+        take: 10,
+        orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }],
+      });
+    }
+
+    const exactBirthDate = new Date(`${targetBirthKey}T00:00:00.000Z`);
+    const exactMatches = await this.prisma.memberProfile.findMany({
       where: {
-        clanId,
-        status: { not: MemberStatus.REMOVED },
-        fullName: { equals: normalizedName, mode: 'insensitive' },
+        ...baseWhere,
+        birthDate: exactBirthDate,
         ...(query.excludeProfileId ? { id: { not: query.excludeProfileId } } : {}),
       },
       take: 10,
       orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }],
     });
 
-    if (!targetBirthKey) {
-      return candidates;
+    if (exactMatches.length >= 10) {
+      return exactMatches;
     }
 
-    return [...candidates].sort((a, b) => {
-      const aExact = a.birthDate && toUtcDateKey(a.birthDate) === targetBirthKey ? 0 : 1;
-      const bExact = b.birthDate && toUtcDateKey(b.birthDate) === targetBirthKey ? 0 : 1;
-      return aExact - bExact;
+    const excludedIds = [
+      ...(query.excludeProfileId ? [query.excludeProfileId] : []),
+      ...exactMatches.map((m) => m.id),
+    ];
+
+    const otherMatches = await this.prisma.memberProfile.findMany({
+      where: {
+        ...baseWhere,
+        ...(excludedIds.length > 0 ? { id: { notIn: excludedIds } } : {}),
+      },
+      take: 10 - exactMatches.length,
+      orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }],
     });
+
+    return [...exactMatches, ...otherMatches];
   }
 
   /**
@@ -302,12 +328,16 @@ export class ProfileService {
     }
 
     const nextStatus = dto.status ?? existing.status;
+    const linkedAccountId =
+      nextStatus === MemberStatus.DECEASED || branchChanged
+        ? await this.resolveLinkedAccountIdInTx(tx, clanId, existing)
+        : existing.accountId;
 
-    if (nextStatus === MemberStatus.DECEASED && existing.accountId) {
+    if (nextStatus === MemberStatus.DECEASED && linkedAccountId) {
       const activeHeadRole = await tx.roleAssignment.findFirst({
         where: {
           clanId,
-          accountId: existing.accountId,
+          accountId: linkedAccountId,
           type: RoleType.CLAN_HEAD,
           validTo: null,
         },
@@ -367,11 +397,11 @@ export class ProfileService {
       );
     }
 
-    if (existing.accountId && (nextStatus === MemberStatus.DECEASED || branchChanged)) {
+    if (linkedAccountId && (nextStatus === MemberStatus.DECEASED || branchChanged)) {
       await tx.roleAssignment.updateMany({
         where: {
           clanId,
-          accountId: existing.accountId,
+          accountId: linkedAccountId,
           type: RoleType.BRANCH_HEAD,
           ...(nextStatus === MemberStatus.DECEASED || existing.branchId === null
             ? {}
@@ -384,17 +414,29 @@ export class ProfileService {
 
     // Data Design §3.5 / BR-16 / UI-15: lock linked account immediately when member is marked DECEASED.
     if (
-      existing.accountId &&
+      linkedAccountId &&
       existing.status !== MemberStatus.DECEASED &&
       nextStatus === MemberStatus.DECEASED
     ) {
-      await tx.account.updateMany({
+      const lockResult = await tx.account.updateMany({
         where: {
-          id: existing.accountId,
+          id: linkedAccountId,
           status: AccountStatus.ACTIVE,
         },
         data: { status: AccountStatus.LOCKED },
       });
+
+      if (lockResult.count > 0) {
+        await this.audit.log({
+          actorId,
+          action: 'LOCK_ACCOUNT',
+          entityType: AUDIT_ENTITY_TYPES.ACCOUNT,
+          entityId: linkedAccountId,
+          before: { status: AccountStatus.ACTIVE },
+          after: { status: AccountStatus.LOCKED, triggerProfileId: profileId },
+          tx,
+        });
+      }
     }
 
     const after = await tx.memberProfile.findUniqueOrThrow({ where: { id: profileId } });
@@ -472,11 +514,13 @@ export class ProfileService {
       throw new BadRequestException('Hồ sơ đã được xóa mềm trước đó');
     }
 
-    if (existing.accountId) {
+    const linkedAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, existing);
+
+    if (linkedAccountId) {
       const activeHeadRole = await tx.roleAssignment.findFirst({
         where: {
           clanId,
-          accountId: existing.accountId,
+          accountId: linkedAccountId,
           type: RoleType.CLAN_HEAD,
           validTo: null,
         },
@@ -502,11 +546,11 @@ export class ProfileService {
       );
     }
 
-    if (existing.accountId) {
+    if (linkedAccountId) {
       await tx.roleAssignment.updateMany({
         where: {
           clanId,
-          accountId: existing.accountId,
+          accountId: linkedAccountId,
           type: RoleType.BRANCH_HEAD,
           validTo: null,
         },
@@ -527,6 +571,21 @@ export class ProfileService {
     });
 
     return after;
+  }
+
+  private async resolveLinkedAccountIdInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    profile: MemberProfile,
+  ): Promise<string | null> {
+    if (profile.accountId) {
+      return profile.accountId;
+    }
+    const link = await tx.accountProfileLink.findFirst({
+      where: { profileId: profile.id, clanId },
+      select: { accountId: true },
+    });
+    return link?.accountId ?? null;
   }
 
   private coerceDate(

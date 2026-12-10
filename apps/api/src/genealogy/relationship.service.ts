@@ -12,12 +12,18 @@ import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateRelationshipDto, ListRelationshipsQueryDto } from './dto';
 import {
+  acquireTxAdvisoryLock,
   AUDIT_ENTITY_TYPES,
   isPrismaUniqueError,
   parseOptionalDate,
   resolveMemberClanId,
 } from './genealogy.helpers';
 import { TREE_ANCESTOR_CHECKER, TreeAncestorChecker } from './tree-ancestor.port';
+
+export type RelationshipWithEndpoints = Relationship & {
+  from: { id?: string; clanId: string; branchId?: string | null; status: MemberStatus };
+  to: { id?: string; clanId: string; branchId?: string | null; status: MemberStatus };
+};
 
 /**
  * Domain service managing genealogy relationships (UC-10 / B2-04).
@@ -44,7 +50,7 @@ export class RelationshipService {
       throw new BadRequestException('Không thể tạo quan hệ với chính mình');
     }
 
-    const startDate = parseOptionalDate(dto.startDate, 'Ngày bắt đầu') ?? null;
+    const startDate = parseOptionalDate(dto.startDate, 'Ngày bắt đầu');
 
     return this.prisma.$transaction(async (tx) => {
       const profiles = await tx.memberProfile.findMany({
@@ -98,10 +104,11 @@ export class RelationshipService {
     },
   ): Promise<Relationship> {
     const { clanId, actorId, dto } = params;
-    const startDate =
+    const hasExplicitStartDate = params.startDate !== undefined || dto.startDate !== undefined;
+    const parsedStartDate =
       params.startDate !== undefined
         ? params.startDate
-        : (parseOptionalDate(dto.startDate, 'Ngày bắt đầu') ?? null);
+        : parseOptionalDate(dto.startDate, 'Ngày bắt đầu');
 
     let fromProfile = params.fromProfile;
     let toProfile = params.toProfile;
@@ -125,6 +132,9 @@ export class RelationshipService {
       }
     }
 
+    const canonicalPair = [dto.fromId, dto.toId].sort().join(':');
+    await acquireTxAdvisoryLock(tx, 'relationship_pair', `${clanId}:${canonicalPair}`);
+
     await this.assertNoDuplicateOrCycleInTx(tx, dto);
 
     const existingInactiveSameEdge = await tx.relationship.findFirst({
@@ -138,23 +148,31 @@ export class RelationshipService {
 
     let created: Relationship;
     try {
-      created = existingInactiveSameEdge
-        ? await tx.relationship.update({
-            where: { id: existingInactiveSameEdge.id },
-            data: {
-              active: true,
-              startDate,
-            },
-          })
-        : await tx.relationship.create({
-            data: {
-              type: dto.type,
-              fromId: dto.fromId,
-              toId: dto.toId,
-              startDate,
-              active: true,
-            },
-          });
+      if (existingInactiveSameEdge) {
+        const reactivated = await tx.relationship.updateMany({
+          where: { id: existingInactiveSameEdge.id, active: false },
+          data: {
+            active: true,
+            ...(hasExplicitStartDate ? { startDate: parsedStartDate ?? null } : {}),
+          },
+        });
+        if (reactivated.count === 0) {
+          throw new ConflictException('Quan hệ này đã tồn tại');
+        }
+        created = await tx.relationship.findUniqueOrThrow({
+          where: { id: existingInactiveSameEdge.id },
+        });
+      } else {
+        created = await tx.relationship.create({
+          data: {
+            type: dto.type,
+            fromId: dto.fromId,
+            toId: dto.toId,
+            startDate: parsedStartDate ?? null,
+            active: true,
+          },
+        });
+      }
     } catch (err) {
       if (isPrismaUniqueError(err)) {
         throw new ConflictException('Quan hệ này đã tồn tại');
@@ -191,8 +209,8 @@ export class RelationshipService {
       const existing = await tx.relationship.findUnique({
         where: { id: relationshipId },
         include: {
-          from: { select: { id: true, clanId: true, branchId: true } },
-          to: { select: { id: true, clanId: true, branchId: true } },
+          from: { select: { id: true, clanId: true, branchId: true, status: true } },
+          to: { select: { id: true, clanId: true, branchId: true, status: true } },
         },
       });
 
@@ -222,38 +240,54 @@ export class RelationshipService {
       clanId: string;
       relationshipId: string;
       actorId: string;
-      existing?: Relationship & {
-        from?: { clanId: string };
-        to?: { clanId: string };
-      };
+      existing?: RelationshipWithEndpoints;
     },
   ): Promise<Relationship> {
     const { clanId, relationshipId, actorId } = params;
-    const existing =
-      params.existing ??
-      (await tx.relationship.findUnique({
-        where: { id: relationshipId },
-        include: {
-          from: { select: { clanId: true } },
-          to: { select: { clanId: true } },
-        },
-      }));
+    const hasCompleteEndpoints =
+      Boolean(params.existing?.from?.clanId) &&
+      Boolean(params.existing?.to?.clanId) &&
+      params.existing?.from?.status !== undefined &&
+      params.existing?.to?.status !== undefined;
+
+    const existing = hasCompleteEndpoints
+      ? params.existing!
+      : await tx.relationship.findUnique({
+          where: { id: relationshipId },
+          include: {
+            from: { select: { id: true, clanId: true, branchId: true, status: true } },
+            to: { select: { id: true, clanId: true, branchId: true, status: true } },
+          },
+        });
+
+    if (!existing || existing.from.clanId !== clanId || existing.to.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
 
     if (
-      !existing ||
-      (existing.from && existing.from.clanId !== clanId) ||
-      (existing.to && existing.to.clanId !== clanId)
+      existing.from.status === MemberStatus.REMOVED ||
+      existing.to.status === MemberStatus.REMOVED
     ) {
-      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+      throw new BadRequestException(
+        'Không thể kết thúc quan hệ của hồ sơ đã xóa mềm để bảo toàn cấu trúc cây',
+      );
     }
 
     if (!existing.active) {
       throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
     }
 
-    const updated = await tx.relationship.update({
-      where: { id: relationshipId },
+    const result = await tx.relationship.updateMany({
+      where: { id: relationshipId, active: true },
       data: { active: false },
+    });
+
+    if (result.count === 0) {
+      throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
+    }
+
+    const updated = await tx.relationship.findUniqueOrThrow({
+      where: { id: relationshipId },
     });
 
     await this.audit.log({

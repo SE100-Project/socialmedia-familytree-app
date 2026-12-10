@@ -11,7 +11,12 @@ import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateClanDto } from './dto';
-import { AUDIT_ENTITY_TYPES, isPrismaUniqueError, resolveMemberClanId } from './genealogy.helpers';
+import {
+  acquireTxAdvisoryLock,
+  AUDIT_ENTITY_TYPES,
+  isPrismaUniqueError,
+  resolveMemberClanId,
+} from './genealogy.helpers';
 import { ProfileService } from './profile.service';
 
 export interface InitClanResult {
@@ -95,6 +100,8 @@ export class ClanService {
     const clanCode = dto.clanCode?.trim().toUpperCase() || this.generateClanCode(clanName);
 
     return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'clan_singleton', 'init_clan');
+
       const existingClanCount = await tx.clan.count();
       if (existingClanCount > 0) {
         throw new ConflictException('Hệ thống đã có dòng họ, không thể khởi tạo dòng họ thứ hai');

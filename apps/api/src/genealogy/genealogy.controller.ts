@@ -199,13 +199,13 @@ export class RelationshipsController {
     summary: 'Soft-deactivate a genealogy relationship (sets active = false within branch scope)',
   })
   @ApiResponse({ status: 200, description: 'Relationship deactivated successfully' })
-  @ApiResponse({ status: 400, description: 'Relationship is already inactive' })
+  @ApiResponse({
+    status: 400,
+    description: 'Relationship is already inactive or attached to a soft-deleted profile (BR-13)',
+  })
   @ApiResponse({ status: 403, description: 'Caller lacks branch scope on one or both profiles' })
   @ApiResponse({ status: 404, description: 'Relationship not found in the current clan' })
-  deactivateRelationship(
-    @CurrentUser() user: AuthUser,
-    @Param('id', ParseUUIDPipe) id: string,
-  ) {
+  deactivateRelationship(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.relationshipService.deactivateRelationship(user, id);
   }
 }
