@@ -240,6 +240,11 @@ p {
   color: var(--text-primary);
 }
 
+:is(input, select, textarea, button, a):focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
 .auth-card :is(input, button, a):focus-visible {
   outline: 2px solid var(--brand-primary);
   outline-offset: 2px;

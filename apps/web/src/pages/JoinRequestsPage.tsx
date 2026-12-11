@@ -158,6 +158,7 @@ export function JoinRequestsPage() {
     if (approvalMode === 'existing') {
       if (!profileId) {
         setFormError('Vui lòng chọn hồ sơ thành viên để liên kết.');
+        document.getElementById('join-request-profile')?.focus();
         return;
       }
       approveMutation.mutate({ profileId, ...(reason.trim() ? { reason: reason.trim() } : {}) });
@@ -167,10 +168,12 @@ export function JoinRequestsPage() {
     const fullName = newProfileName.trim();
     if (!fullName) {
       setFormError('Vui lòng nhập họ tên cho hồ sơ mới.');
+      document.getElementById('join-new-profile-name')?.focus();
       return;
     }
     if (fullName.length > 120) {
       setFormError('Họ và tên không được vượt quá 120 ký tự.');
+      document.getElementById('join-new-profile-name')?.focus();
       return;
     }
 
@@ -180,6 +183,7 @@ export function JoinRequestsPage() {
       (!Number.isInteger(generation) || generation < 1 || generation > 50)
     ) {
       setFormError('Đời / thế hệ phải là số nguyên từ 1 đến 50.');
+      document.getElementById('join-new-profile-generation')?.focus();
       return;
     }
 
@@ -201,6 +205,7 @@ export function JoinRequestsPage() {
     setFormError('');
     if (!reason.trim()) {
       setFormError('Vui lòng nhập lý do từ chối.');
+      document.getElementById('join-request-rejection-reason')?.focus();
       return;
     }
     rejectMutation.mutate();
