@@ -9,10 +9,15 @@ import { AccountStatus, Branch, MemberStatus, Prisma, RoleType } from '@prisma/c
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
-import { CursorPaginationDto, PaginatedResult } from '../common/pagination.dto';
+import { PaginatedResult } from '../common/pagination.dto';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateBranchDto, UpdateBranchDto } from './dto';
-import { AUDIT_ENTITY_TYPES, isPrismaUniqueError, resolveMemberClanId } from './genealogy.helpers';
+import { CreateBranchDto, ListBranchesQueryDto, UpdateBranchDto } from './dto';
+import {
+  acquireTxAdvisoryLock,
+  AUDIT_ENTITY_TYPES,
+  isPrismaUniqueError,
+  resolveMemberClanId,
+} from './genealogy.helpers';
 
 export interface BranchHeadSummary {
   accountId: string;
@@ -42,13 +47,24 @@ export class BranchService {
    */
   async listBranches(
     user: AuthUser,
-    query: CursorPaginationDto,
+    query: ListBranchesQueryDto,
   ): Promise<PaginatedResult<BranchView>> {
     const clanId = resolveMemberClanId(this.policy, user);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const search = query.search?.trim();
 
     const branches = await this.prisma.branch.findMany({
-      where: { clanId },
+      where: {
+        clanId,
+        ...(search
+          ? {
+              name: {
+                contains: search,
+                mode: 'insensitive',
+              },
+            }
+          : {}),
+      },
       take: limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -71,6 +87,8 @@ export class BranchService {
     const name = dto.name.trim();
 
     return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'branch_name', `${clanId}:${name.toLowerCase()}`);
+
       const duplicate = await tx.branch.findFirst({
         where: {
           clanId,
@@ -134,6 +152,8 @@ export class BranchService {
       if (dto.name !== undefined) {
         const nextName = dto.name.trim();
         if (nextName !== existing.name) {
+          await acquireTxAdvisoryLock(tx, 'branch_name', `${clanId}:${nextName.toLowerCase()}`);
+
           const duplicate = await tx.branch.findFirst({
             where: {
               clanId,
@@ -193,6 +213,7 @@ export class BranchService {
     branchId: string,
     branchHeadProfileId: string | null,
   ): Promise<void> {
+    await acquireTxAdvisoryLock(tx, 'branch_head', clanId);
     const now = new Date();
 
     if (branchHeadProfileId === null) {
@@ -212,7 +233,11 @@ export class BranchService {
       where: { id: branchHeadProfileId },
       include: {
         account: { select: { id: true, status: true } },
-        accountProfileLink: true,
+        accountProfileLink: {
+          include: {
+            account: { select: { id: true, status: true } },
+          },
+        },
       },
     });
 
@@ -228,15 +253,15 @@ export class BranchService {
       );
     }
 
-    const linkedAccountId =
-      targetProfile.accountProfileLink?.clanId === clanId
-        ? targetProfile.accountProfileLink.accountId
-        : null;
-    const targetAccountId = targetProfile.accountId ?? linkedAccountId;
+    const linkedAccount =
+      targetProfile.accountProfileLink?.clanId === clanId ? targetProfile.accountProfileLink : null;
+    const targetAccountId = targetProfile.accountId ?? linkedAccount?.accountId ?? null;
     if (!targetAccountId) {
       throw new BadRequestException('Hồ sơ được chỉ định Trưởng chi phải đã liên kết tài khoản');
     }
-    if (targetProfile.account && targetProfile.account.status !== AccountStatus.ACTIVE) {
+    const targetAccountStatus =
+      targetProfile.account?.status ?? linkedAccount?.account?.status ?? null;
+    if (targetAccountStatus && targetAccountStatus !== AccountStatus.ACTIVE) {
       throw new BadRequestException(
         'Tài khoản của hồ sơ được chỉ định không ở trạng thái hoạt động',
       );
@@ -344,7 +369,7 @@ export class BranchService {
     });
 
     const accountIds = Array.from(new Set(assignments.map((a) => a.accountId)));
-    const profiles =
+    const directProfiles =
       accountIds.length > 0
         ? await db.memberProfile.findMany({
             where: {
@@ -360,7 +385,48 @@ export class BranchService {
           })
         : [];
 
-    const profileByAccount = new Map(profiles.map((p) => [p.accountId, p]));
+    const profileByAccount = new Map<string, { id: string; fullName: string }>();
+    for (const profile of directProfiles) {
+      if (profile.accountId) {
+        profileByAccount.set(profile.accountId, {
+          id: profile.id,
+          fullName: profile.fullName,
+        });
+      }
+    }
+
+    const missingAccountIds = accountIds.filter((accId) => !profileByAccount.has(accId));
+    if (missingAccountIds.length > 0) {
+      const links = await db.accountProfileLink.findMany({
+        where: {
+          clanId,
+          accountId: { in: missingAccountIds },
+        },
+        include: {
+          profile: {
+            select: {
+              id: true,
+              clanId: true,
+              fullName: true,
+              status: true,
+            },
+          },
+        },
+      });
+      for (const link of links) {
+        if (
+          link.profile &&
+          link.profile.clanId === clanId &&
+          link.profile.status !== MemberStatus.REMOVED &&
+          !profileByAccount.has(link.accountId)
+        ) {
+          profileByAccount.set(link.accountId, {
+            id: link.profile.id,
+            fullName: link.profile.fullName,
+          });
+        }
+      }
+    }
 
     for (const assignment of assignments) {
       if (!assignment.branchId || map.has(assignment.branchId)) continue;
