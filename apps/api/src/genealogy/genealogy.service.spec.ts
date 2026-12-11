@@ -248,7 +248,13 @@ function makeGenealogyMockDb() {
     },
     accountProfileLink: {
       findFirst: jest.fn(
-        async ({ where }: any) => store.links.find((l) => l.accountId === where.accountId) ?? null,
+        async ({ where }: any) =>
+          store.links.find(
+            (l) =>
+              (!where.accountId || l.accountId === where.accountId) &&
+              (!where.profileId || l.profileId === where.profileId) &&
+              (!where.clanId || l.clanId === where.clanId),
+          ) ?? null,
       ),
       findMany: jest.fn(async ({ where, include }: any) => {
         const matched = store.links.filter((l) => {
@@ -1523,6 +1529,109 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
       await expect(service.deactivateRelationship(clanHead, spouseRel.id)).rejects.toThrow(
         BadRequestException,
       );
+    });
+
+    it('serializes softDeleteProfile with deactivateRelationship via profile_lifecycle advisory locks (blocks interleaving)', async () => {
+      const init = await service.createClan(unlinkedUser('acc-sync-head'), {
+        name: 'Dòng họ Lý',
+        ancestor: { fullName: 'Lý Tổ', gender: Gender.MALE },
+        creator: { fullName: 'Lý Trưởng Họ', gender: Gender.MALE },
+      });
+      const clanId = init.clan.id;
+      const clanHead = memberUser('acc-sync-head', clanId, init.creatorProfile.id, [
+        { type: RoleType.CLAN_HEAD, clanId, branchId: null },
+      ]);
+      const chi1 = await service.createBranch(clanHead, { name: 'Chi 1' });
+
+      const p1 = await profileService.createProfile(clanHead, {
+        branchId: chi1.id,
+        fullName: 'Lý A',
+        gender: Gender.MALE,
+        generation: 2,
+      });
+      const p2 = await profileService.createProfile(clanHead, {
+        branchId: chi1.id,
+        fullName: 'Trần B',
+        gender: Gender.FEMALE,
+        generation: 2,
+      });
+      const rel = await service.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: p1.id,
+        toId: p2.id,
+      });
+
+      let markSoftDeleteReady!: () => void;
+      const softDeleteReady = new Promise<void>((resolve) => {
+        markSoftDeleteReady = resolve;
+      });
+      let releaseSoftDeleteCommit!: () => void;
+      const softDeleteGate = new Promise<void>((resolve) => {
+        releaseSoftDeleteCommit = resolve;
+      });
+
+      const softDeleteTxPromise = db.prisma.$transaction(async (tx: any) => {
+        const deleted = await profileService.applySoftDeleteInTx(tx, {
+          clanId,
+          profileId: p1.id,
+          actorId: clanHead.id,
+        });
+        markSoftDeleteReady();
+        await softDeleteGate;
+        return deleted;
+      });
+
+      await softDeleteReady;
+
+      let deactivateSettled = false;
+      const deactivatePromise = service.deactivateRelationship(clanHead, rel.id).finally(() => {
+        deactivateSettled = true;
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(deactivateSettled).toBe(false);
+
+      releaseSoftDeleteCommit();
+      const deletedProfile = await softDeleteTxPromise;
+      expect(deletedProfile.status).toBe(MemberStatus.REMOVED);
+      await expect(deactivatePromise).rejects.toThrow(BadRequestException);
+
+      const activeEdges = await service.listRelationships(clanHead, {});
+      expect(activeEdges.find((r) => r.id === rel.id)?.active).toBe(true);
+
+      // Concurrent Promise.allSettled between softDeleteProfile and deactivateRelationship
+      const p3 = await profileService.createProfile(clanHead, {
+        branchId: chi1.id,
+        fullName: 'Lý C',
+        gender: Gender.MALE,
+        generation: 3,
+      });
+      const p4 = await profileService.createProfile(clanHead, {
+        branchId: chi1.id,
+        fullName: 'Phạm D',
+        gender: Gender.FEMALE,
+        generation: 3,
+      });
+      const concRel = await service.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: p3.id,
+        toId: p4.id,
+      });
+
+      const [softDeleteRes, deactivateRes] = await Promise.allSettled([
+        profileService.softDeleteProfile(clanHead, p3.id),
+        service.deactivateRelationship(clanHead, concRel.id),
+      ]);
+      expect(softDeleteRes.status).toBe('fulfilled');
+      const reloadedP3 = await profileService.getProfileById(clanHead, p3.id);
+      expect(reloadedP3.status).toBe(MemberStatus.REMOVED);
+
+      if (deactivateRes.status === 'rejected') {
+        expect(deactivateRes.reason).toBeInstanceOf(BadRequestException);
+        expect(db.getStore().relationships.find((r) => r.id === concRel.id)?.active).toBe(true);
+      } else {
+        expect(db.getStore().relationships.find((r) => r.id === concRel.id)?.active).toBe(false);
+      }
     });
   });
 

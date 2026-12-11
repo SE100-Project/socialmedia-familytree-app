@@ -12,6 +12,7 @@ import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateRelationshipDto, ListRelationshipsQueryDto } from './dto';
 import {
+  acquireProfileLifecycleLocks,
   acquireTxAdvisoryLock,
   AUDIT_ENTITY_TYPES,
   isPrismaUniqueError,
@@ -53,6 +54,8 @@ export class RelationshipService {
     const startDate = parseOptionalDate(dto.startDate, 'Ngày bắt đầu');
 
     return this.prisma.$transaction(async (tx) => {
+      await acquireProfileLifecycleLocks(tx, [dto.fromId, dto.toId]);
+
       const profiles = await tx.memberProfile.findMany({
         where: { id: { in: [dto.fromId, dto.toId] } },
       });
@@ -110,26 +113,21 @@ export class RelationshipService {
         ? params.startDate
         : parseOptionalDate(dto.startDate, 'Ngày bắt đầu');
 
-    let fromProfile = params.fromProfile;
-    let toProfile = params.toProfile;
+    await acquireProfileLifecycleLocks(tx, [dto.fromId, dto.toId]);
+
+    const profiles = await tx.memberProfile.findMany({
+      where: { id: { in: [dto.fromId, dto.toId] } },
+    });
+    const fromProfile = profiles.find((p) => p.id === dto.fromId);
+    const toProfile = profiles.find((p) => p.id === dto.toId);
     if (!fromProfile || !toProfile) {
-      const profiles = await tx.memberProfile.findMany({
-        where: { id: { in: [dto.fromId, dto.toId] } },
-      });
-      fromProfile = profiles.find((p) => p.id === dto.fromId);
-      toProfile = profiles.find((p) => p.id === dto.toId);
-      if (!fromProfile || !toProfile) {
-        throw new NotFoundException('Không tìm thấy hồ sơ thành viên được liên kết');
-      }
-      if (fromProfile.clanId !== clanId || toProfile.clanId !== clanId) {
-        throw new BadRequestException('Hai hồ sơ phải thuộc cùng một dòng họ');
-      }
-      if (
-        fromProfile.status === MemberStatus.REMOVED ||
-        toProfile.status === MemberStatus.REMOVED
-      ) {
-        throw new BadRequestException('Không thể thiết lập quan hệ cho hồ sơ đã xóa mềm');
-      }
+      throw new NotFoundException('Không tìm thấy hồ sơ thành viên được liên kết');
+    }
+    if (fromProfile.clanId !== clanId || toProfile.clanId !== clanId) {
+      throw new BadRequestException('Hai hồ sơ phải thuộc cùng một dòng họ');
+    }
+    if (fromProfile.status === MemberStatus.REMOVED || toProfile.status === MemberStatus.REMOVED) {
+      throw new BadRequestException('Không thể thiết lập quan hệ cho hồ sơ đã xóa mềm');
     }
 
     const canonicalPair = [dto.fromId, dto.toId].sort().join(':');
@@ -206,6 +204,20 @@ export class RelationshipService {
     const clanId = resolveMemberClanId(this.policy, user);
 
     return this.prisma.$transaction(async (tx) => {
+      const initial = await tx.relationship.findUnique({
+        where: { id: relationshipId },
+        include: {
+          from: { select: { clanId: true } },
+          to: { select: { clanId: true } },
+        },
+      });
+
+      if (!initial || initial.from.clanId !== clanId || initial.to.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+      }
+
+      await acquireProfileLifecycleLocks(tx, [initial.fromId, initial.toId]);
+
       const existing = await tx.relationship.findUnique({
         where: { id: relationshipId },
         include: {
@@ -244,21 +256,30 @@ export class RelationshipService {
     },
   ): Promise<Relationship> {
     const { clanId, relationshipId, actorId } = params;
-    const hasCompleteEndpoints =
-      Boolean(params.existing?.from?.clanId) &&
-      Boolean(params.existing?.to?.clanId) &&
-      params.existing?.from?.status !== undefined &&
-      params.existing?.to?.status !== undefined;
+    let seedFromId = params.existing?.fromId;
+    let seedToId = params.existing?.toId;
 
-    const existing = hasCompleteEndpoints
-      ? params.existing!
-      : await tx.relationship.findUnique({
-          where: { id: relationshipId },
-          include: {
-            from: { select: { id: true, clanId: true, branchId: true, status: true } },
-            to: { select: { id: true, clanId: true, branchId: true, status: true } },
-          },
-        });
+    if (!seedFromId || !seedToId) {
+      const target = await tx.relationship.findUnique({
+        where: { id: relationshipId },
+        select: { fromId: true, toId: true },
+      });
+      if (!target) {
+        throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+      }
+      seedFromId = target.fromId;
+      seedToId = target.toId;
+    }
+
+    await acquireProfileLifecycleLocks(tx, [seedFromId, seedToId]);
+
+    const existing = await tx.relationship.findUnique({
+      where: { id: relationshipId },
+      include: {
+        from: { select: { id: true, clanId: true, branchId: true, status: true } },
+        to: { select: { id: true, clanId: true, branchId: true, status: true } },
+      },
+    });
 
     if (!existing || existing.from.clanId !== clanId || existing.to.clanId !== clanId) {
       throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');

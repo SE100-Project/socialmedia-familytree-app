@@ -305,4 +305,189 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
       BadRequestException,
     );
   });
+
+  it('synchronizes softDeleteProfile with deactivateRelationship on PostgreSQL without interleaving', async () => {
+    const clan = await isolatedPrisma.clan.findFirstOrThrow();
+    const headRole = await isolatedPrisma.roleAssignment.findFirstOrThrow({
+      where: { clanId: clan.id, type: RoleType.CLAN_HEAD, validTo: null },
+    });
+    const headProfile = await isolatedPrisma.memberProfile.findFirstOrThrow({
+      where: { clanId: clan.id, accountId: headRole.accountId },
+    });
+    const clanHead: AuthUser = {
+      id: headRole.accountId,
+      profileId: headProfile.id,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: headProfile.id }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId: clan.id, branchId: null }],
+    };
+
+    const branch = await branchService.createBranch(clanHead, { name: 'Chi Năm' });
+
+    // 1. Direction 1: softDelete holds profile_lifecycle lock uncommitted -> deactivate waits & rejects (relationship stays active)
+    const pRaceA = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Nguyễn Đồng Thời A',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+    const pRaceB = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Lê Đồng Thời B',
+      gender: Gender.FEMALE,
+      generation: 3,
+    });
+    const raceRel = await relationshipService.createRelationship(clanHead, {
+      type: RelationType.SPOUSE,
+      fromId: pRaceA.id,
+      toId: pRaceB.id,
+    });
+
+    let markSoftDeleteReady!: () => void;
+    const softDeleteReady = new Promise<void>((resolve) => {
+      markSoftDeleteReady = resolve;
+    });
+    let releaseSoftDeleteCommit!: () => void;
+    const softDeleteGate = new Promise<void>((resolve) => {
+      releaseSoftDeleteCommit = resolve;
+    });
+
+    const softDeleteTxPromise = isolatedPrisma.$transaction(
+      async (tx) => {
+        const deleted = await profileService.applySoftDeleteInTx(tx, {
+          clanId: clan.id,
+          profileId: pRaceA.id,
+          actorId: clanHead.id,
+        });
+        markSoftDeleteReady();
+        await softDeleteGate;
+        return deleted;
+      },
+      { timeout: 15_000 },
+    );
+
+    await softDeleteReady;
+
+    let deactivateSettled = false;
+    const deactivatePromise = relationshipService
+      .deactivateRelationship(clanHead, raceRel.id)
+      .finally(() => {
+        deactivateSettled = true;
+      });
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(deactivateSettled).toBe(false);
+
+    releaseSoftDeleteCommit();
+    const deletedRaceA = await softDeleteTxPromise;
+    expect(deletedRaceA.status).toBe(MemberStatus.REMOVED);
+    await expect(deactivatePromise).rejects.toThrow(BadRequestException);
+
+    const persistedRaceRel = await isolatedPrisma.relationship.findUniqueOrThrow({
+      where: { id: raceRel.id },
+    });
+    expect(persistedRaceRel.active).toBe(true);
+
+    // 2. Direction 2: deactivate holds profile_lifecycle lock uncommitted -> softDelete waits until deactivate commits
+    const pRevA = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Nguyễn Ngược Chiều A',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+    const pRevB = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Trần Ngược Chiều B',
+      gender: Gender.FEMALE,
+      generation: 3,
+    });
+    const revRel = await relationshipService.createRelationship(clanHead, {
+      type: RelationType.SPOUSE,
+      fromId: pRevA.id,
+      toId: pRevB.id,
+    });
+
+    let markDeactivateReady!: () => void;
+    const deactivateReady = new Promise<void>((resolve) => {
+      markDeactivateReady = resolve;
+    });
+    let releaseDeactivateCommit!: () => void;
+    const deactivateGate = new Promise<void>((resolve) => {
+      releaseDeactivateCommit = resolve;
+    });
+
+    const deactivateTxPromise = isolatedPrisma.$transaction(
+      async (tx) => {
+        const deactivated = await relationshipService.applyDeactivateRelationshipInTx(tx, {
+          clanId: clan.id,
+          relationshipId: revRel.id,
+          actorId: clanHead.id,
+        });
+        markDeactivateReady();
+        await deactivateGate;
+        return deactivated;
+      },
+      { timeout: 15_000 },
+    );
+
+    await deactivateReady;
+
+    let softDeleteSettled = false;
+    const softDeleteWaitPromise = profileService
+      .softDeleteProfile(clanHead, pRevA.id)
+      .finally(() => {
+        softDeleteSettled = true;
+      });
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(softDeleteSettled).toBe(false);
+
+    releaseDeactivateCommit();
+    const [deactOutcome, softDelOutcome] = await Promise.all([
+      deactivateTxPromise,
+      softDeleteWaitPromise,
+    ]);
+    expect(deactOutcome.active).toBe(false);
+    expect(softDelOutcome.status).toBe(MemberStatus.REMOVED);
+
+    // 3. True concurrent Promise.allSettled on PostgreSQL
+    const pConcA = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Nguyễn Song Song A',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+    const pConcB = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Phạm Song Song B',
+      gender: Gender.FEMALE,
+      generation: 3,
+    });
+    const concRel = await relationshipService.createRelationship(clanHead, {
+      type: RelationType.SPOUSE,
+      fromId: pConcA.id,
+      toId: pConcB.id,
+    });
+
+    const [concSoftDeleteRes, concDeactivateRes] = await Promise.allSettled([
+      profileService.softDeleteProfile(clanHead, pConcA.id),
+      relationshipService.deactivateRelationship(clanHead, concRel.id),
+    ]);
+
+    expect(concSoftDeleteRes.status).toBe('fulfilled');
+    const finalConcProfile = await isolatedPrisma.memberProfile.findUniqueOrThrow({
+      where: { id: pConcA.id },
+    });
+    const finalConcRel = await isolatedPrisma.relationship.findUniqueOrThrow({
+      where: { id: concRel.id },
+    });
+    expect(finalConcProfile.status).toBe(MemberStatus.REMOVED);
+
+    if (concDeactivateRes.status === 'rejected') {
+      expect(concDeactivateRes.reason).toBeInstanceOf(BadRequestException);
+      expect(finalConcRel.active).toBe(true);
+    } else {
+      expect(finalConcRel.active).toBe(false);
+    }
+  });
 });

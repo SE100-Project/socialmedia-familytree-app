@@ -25,6 +25,7 @@ import {
   UpdateProfileDto,
 } from './dto';
 import {
+  acquireProfileLifecycleLocks,
   AUDIT_ENTITY_TYPES,
   parseOptionalDate,
   resolveMemberClanId,
@@ -269,6 +270,8 @@ export class ProfileService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      await acquireProfileLifecycleLocks(tx, [profileId]);
+
       const existing = await tx.memberProfile.findUnique({ where: { id: profileId } });
       if (!existing || existing.clanId !== clanId) {
         throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
@@ -473,6 +476,8 @@ export class ProfileService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      await acquireProfileLifecycleLocks(tx, [profileId]);
+
       const existing = await tx.memberProfile.findUnique({ where: { id: profileId } });
       if (!existing || existing.clanId !== clanId) {
         throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
@@ -504,8 +509,9 @@ export class ProfileService {
     },
   ): Promise<MemberProfile> {
     const { clanId, profileId, actorId, expectedUpdatedAt } = params;
-    const existing =
-      params.existing ?? (await tx.memberProfile.findUnique({ where: { id: profileId } }));
+    await acquireProfileLifecycleLocks(tx, [profileId]);
+
+    const existing = await tx.memberProfile.findUnique({ where: { id: profileId } });
     if (!existing || existing.clanId !== clanId) {
       throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
     }

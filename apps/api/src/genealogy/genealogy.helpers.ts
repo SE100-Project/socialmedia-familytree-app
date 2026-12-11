@@ -70,3 +70,18 @@ export async function acquireTxAdvisoryLock(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${namespace}::text), hashtext(${key}::text))`;
   }
 }
+
+/**
+ * Acquires transaction-scoped `profile_lifecycle` advisory locks for one or more profile IDs
+ * in deterministic ascending order to serialize soft-delete (`REMOVED`) against relationship
+ * creation and deactivation without deadlock risk.
+ */
+export async function acquireProfileLifecycleLocks(
+  tx: Prisma.TransactionClient,
+  profileIds: string[],
+): Promise<void> {
+  const sortedUniqueIds = Array.from(new Set(profileIds)).sort();
+  for (const profileId of sortedUniqueIds) {
+    await acquireTxAdvisoryLock(tx, 'profile_lifecycle', profileId);
+  }
+}
