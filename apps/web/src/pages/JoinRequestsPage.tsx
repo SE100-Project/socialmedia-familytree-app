@@ -46,6 +46,7 @@ export function JoinRequestsPage() {
   const canReview = isClanHead(user) || getManagedBranchIds(user).length > 0;
   const [statusFilter, setStatusFilter] = useState<RequestStatus | ''>('PENDING');
   const [selectedRequestId, setSelectedRequestId] = useState('');
+  const [decisionTargetId, setDecisionTargetId] = useState('');
   const [decisionMode, setDecisionMode] = useState<DecisionMode>(null);
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('existing');
   const [profileId, setProfileId] = useState('');
@@ -71,20 +72,34 @@ export function JoinRequestsPage() {
     requestsQuery.data?.[0] ??
     null;
 
+  const decisionRequest =
+    requestsQuery.data?.find((request) => request.id === decisionTargetId) ?? selectedRequest;
+
+  const requestBranchId = decisionRequest?.targetScope.branchId ?? null;
   const profilesQuery = useQuery({
-    queryKey: ['join-request-eligible-profiles', selectedRequest?.targetScope.clanId],
-    queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
-    enabled: Boolean(canReview && selectedRequest && decisionMode === 'approve'),
+    queryKey: [
+      'profiles',
+      'join-request-eligible',
+      decisionRequest?.targetScope.clanId,
+      requestBranchId,
+    ],
+    queryFn: () =>
+      genealogyApi.listProfiles({
+        limit: 100,
+        status: 'ALIVE',
+        unlinkedOnly: true,
+        ...(requestBranchId ? { branchId: requestBranchId } : {}),
+      }),
+    enabled: Boolean(canReview && decisionRequest && decisionMode === 'approve'),
   });
 
-  const requestBranchId = selectedRequest?.targetScope.branchId ?? null;
   const eligibleProfiles =
     profilesQuery.data?.items.filter(
       (profile) =>
-        profile.clanId === selectedRequest?.targetScope.clanId &&
+        profile.clanId === decisionRequest?.targetScope.clanId &&
         (!requestBranchId || profile.branchId === requestBranchId) &&
         profile.accountId === null &&
-        profile.status !== 'REMOVED',
+        profile.status === 'ALIVE',
     ) ?? [];
 
   const branchNameById = useMemo(
@@ -97,20 +112,15 @@ export function JoinRequestsPage() {
       ?.name ?? null;
 
   useEffect(() => {
-    if (
-      decisionMode === 'approve' &&
-      profilesQuery.isSuccess &&
-      eligibleProfiles.length === 0 &&
-      approvalMode === 'existing'
-    ) {
+    if (decisionMode === 'approve' && profilesQuery.isSuccess && eligibleProfiles.length === 0) {
       setApprovalMode('new');
     }
-  }, [decisionMode, profilesQuery.isSuccess, eligibleProfiles.length, approvalMode]);
+  }, [decisionMode, profilesQuery.isSuccess, eligibleProfiles.length]);
 
   const approveMutation = useMutation({
     mutationFn: (payload: Parameters<typeof genealogyApi.approveJoinRequest>[1]) => {
-      if (!selectedRequest) throw new Error('Vui lòng chọn yêu cầu cần duyệt.');
-      return genealogyApi.approveJoinRequest(selectedRequest.id, payload);
+      if (!decisionTargetId) throw new Error('Vui lòng chọn yêu cầu cần duyệt.');
+      return genealogyApi.approveJoinRequest(decisionTargetId, payload);
     },
     onSuccess: async (result) => {
       await Promise.all([
@@ -120,6 +130,7 @@ export function JoinRequestsPage() {
       ]);
       toast.show('success', result.message);
       setDecisionMode(null);
+      setDecisionTargetId('');
       setSelectedRequestId('');
     },
     onError: (error: Error) => setFormError(error.message),
@@ -127,19 +138,23 @@ export function JoinRequestsPage() {
 
   const rejectMutation = useMutation({
     mutationFn: () => {
-      if (!selectedRequest) throw new Error('Vui lòng chọn yêu cầu cần từ chối.');
-      return genealogyApi.rejectJoinRequest(selectedRequest.id, reason.trim());
+      if (!decisionTargetId) throw new Error('Vui lòng chọn yêu cầu cần từ chối.');
+      return genealogyApi.rejectJoinRequest(decisionTargetId, reason.trim());
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['join-requests'] });
       toast.show('info', result.message);
       setDecisionMode(null);
+      setDecisionTargetId('');
       setSelectedRequestId('');
     },
     onError: (error: Error) => setFormError(error.message),
   });
 
   function openDecision(mode: Exclude<DecisionMode, null>) {
+    if (!selectedRequest) return;
+    setDecisionTargetId(selectedRequest.id);
+    setSelectedRequestId(selectedRequest.id);
     setFormError('');
     setReason('');
     setDecisionMode(mode);
@@ -440,7 +455,12 @@ export function JoinRequestsPage() {
                   setFormError('');
                 }}
               >
-                <option value="existing">Chọn hồ sơ có sẵn</option>
+                <option
+                  value="existing"
+                  disabled={profilesQuery.isSuccess && eligibleProfiles.length === 0}
+                >
+                  Chọn hồ sơ có sẵn
+                </option>
                 <option value="new">Tạo hồ sơ mới</option>
               </select>
             </FormField>

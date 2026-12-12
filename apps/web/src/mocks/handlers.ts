@@ -411,18 +411,31 @@ async function executeMockApi<T>(
     const body = parseBody<ApproveJoinRequestPayload>(init);
     const requester = db.accounts.find((account) => account.id === request.requesterId);
     if (!requester) throw new ApiError('Không tìm thấy tài khoản người gửi', 404);
+    if (requester.status === 'LOCKED') {
+      throw new ApiError('Tài khoản người gửi đang bị khóa', 400);
+    }
     let profile = body.profileId
       ? db.profiles.find((item) => item.id === body.profileId)
       : request.targetProfileId
         ? db.profiles.find((item) => item.id === request.targetProfileId)
         : null;
 
+    if (body.profileId && !profile) {
+      throw new ApiError('Không tìm thấy hồ sơ phả hệ cần liên kết', 404);
+    }
+
     if (profile) {
       if (profile.clanId !== scope.clanId) {
         throw new ApiError('Hồ sơ phả hệ không thuộc dòng họ này', 400);
       }
+      if (!canManageBranchAccount(user, profile.branchId)) {
+        throw new ApiError('Bạn không có quyền liên kết hồ sơ thuộc chi này', 403);
+      }
       if (profile.status === 'REMOVED') {
         throw new ApiError('Không thể liên kết hồ sơ đã xóa mềm', 400);
+      }
+      if (profile.status !== 'ALIVE') {
+        throw new ApiError('Chỉ có thể liên kết với hồ sơ còn sống (ALIVE)', 400);
       }
       if (profile.accountId) {
         if (body.profileId) {
@@ -622,10 +635,12 @@ async function executeMockApi<T>(
     const gen = url.searchParams.get('generation');
     const status = url.searchParams.get('status');
     const search = url.searchParams.get('search')?.trim().toLowerCase();
+    const unlinkedOnly = url.searchParams.get('unlinkedOnly') === 'true';
     const items = db.profiles.filter((p) => {
       if (branchId && p.branchId !== branchId) return false;
       if (gen && p.generation !== Number(gen)) return false;
       if (status && p.status !== status) return false;
+      if (unlinkedOnly && p.accountId !== null) return false;
       if (search && !p.fullName.toLowerCase().includes(search)) return false;
       return true;
     });

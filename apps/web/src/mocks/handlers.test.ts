@@ -253,11 +253,36 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     ).resolves.toMatchObject({ success: true });
 
     const approvedRequest = await createRequest();
+    // Không cho liên kết với hồ sơ DECEASED (Thủy tổ) -> 400
+    await expect(
+      mockApi(
+        `/join-requests/${approvedRequest.data.id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ profileId: '33333333-3333-4333-8333-333333333301' }),
+        },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // Không tồn tại profileId -> 404
+    await expect(
+      mockApi(
+        `/join-requests/${approvedRequest.data.id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ profileId: '99999999-9999-4999-8999-000000000000' }),
+        },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 404 });
+
+    // Liên kết hồ sơ ALIVE chưa có chủ thành công
     const approval = await mockApi<{ success: boolean; profileId: string }>(
       `/join-requests/${approvedRequest.data.id}/approve`,
       {
         method: 'POST',
-        body: JSON.stringify({ profileId: '33333333-3333-4333-8333-333333333301' }),
+        body: JSON.stringify({ profileId: '33333333-3333-4333-8333-333333333308' }),
       },
       headLogin.accessToken,
     );
