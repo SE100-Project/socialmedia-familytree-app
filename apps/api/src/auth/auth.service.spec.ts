@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
@@ -17,12 +18,48 @@ import { PrismaService } from '../prisma/prisma.service';
 import { generateTotpCode } from '../common/totp';
 
 describe('AuthService Integration Test', () => {
+  const originalMethods = {
+    reserveAttempt: LoginRateLimitService.prototype.reserveAttempt,
+    recordFailure: LoginRateLimitService.prototype.recordFailure,
+    revoke: TokenRevocationService.prototype.revoke,
+  };
   let service: AuthService;
   let prisma: PrismaService;
   let jwt: JwtService;
   let config: ConfigService;
   let tokenRevocation: TokenRevocationService;
   let loginRateLimit: LoginRateLimitService;
+
+  // Jest chạy các file test song song trên cùng một database: chỉ dọn đúng các key rate-limit và token
+  // mà suite này tạo ra, không xóa cả bảng (tránh làm hỏng bộ đếm của client-ip.spec.ts đang chạy song song).
+  const touchedRateLimitKeys = new Set<string>(['id:stale-sub-threshold-test', 'ip:198.51.100.77']);
+  const revokedTokensInSuite = new Set<string>();
+  const trackEntries = (entries: { key: string }[]) =>
+    entries.forEach((entry) => touchedRateLimitKeys.add(entry.key));
+  const cleanupSpies = [
+    jest
+      .spyOn(LoginRateLimitService.prototype, 'reserveAttempt')
+      .mockImplementation(async function (this: LoginRateLimitService, entries, now) {
+        trackEntries(entries);
+        return originalMethods.reserveAttempt.call(this, entries, now);
+      }),
+    jest.spyOn(LoginRateLimitService.prototype, 'recordFailure').mockImplementation(async function (
+      this: LoginRateLimitService,
+      entries,
+      now,
+    ) {
+      trackEntries(entries);
+      return originalMethods.recordFailure.call(this, entries, now);
+    }),
+    jest.spyOn(TokenRevocationService.prototype, 'revoke').mockImplementation(async function (
+      this: TokenRevocationService,
+      token,
+      exp,
+    ) {
+      revokedTokensInSuite.add(createHash('sha256').update(token).digest('hex'));
+      return originalMethods.revoke.call(this, token, exp);
+    }),
+  ];
 
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -72,8 +109,11 @@ describe('AuthService Integration Test', () => {
         await prisma.account.delete({ where: { id: acc.id } });
       }
     }
-    await prisma.revokedToken.deleteMany({});
-    await prisma.loginRateLimit.deleteMany({});
+    await prisma.revokedToken.deleteMany({
+      where: { tokenHash: { in: [...revokedTokensInSuite] } },
+    });
+    await prisma.loginRateLimit.deleteMany({ where: { key: { in: [...touchedRateLimitKeys] } } });
+    cleanupSpies.forEach((spy) => spy.mockRestore());
     await prisma.$disconnect();
   });
 
