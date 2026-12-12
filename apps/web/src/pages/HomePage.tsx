@@ -138,9 +138,14 @@ export function HomePage() {
                 Nối quan hệ cha/mẹ - con hoặc vợ/chồng (chặn trùng &amp; vòng tổ tiên) và xem sơ đồ
                 trực quan theo từng đời.
               </p>
-              <Link to="/relationships" style={{ fontWeight: 600 }}>
-                Mở Quan hệ &amp; Cây phả hệ →
-              </Link>
+              <div className="row-wrap" style={{ gap: 16 }}>
+                <Link to="/tree" style={{ fontWeight: 700 }}>
+                  Xem Cây gia phả trực quan (UC-16) →
+                </Link>
+                <Link to="/relationships" style={{ fontWeight: 600 }}>
+                  Quản lý Quan hệ →
+                </Link>
+              </div>
             </article>
           </section>
         </>

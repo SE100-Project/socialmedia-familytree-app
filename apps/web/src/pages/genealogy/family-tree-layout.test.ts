@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import type { TreeFamilyUnit, TreeMember } from '../../lib/tree-api';
+import { layoutFamilyTree, MEMBER_WIDTH, SPOUSE_GAP } from './family-tree-layout';
+
+function makeMember(id: string, name: string, generation: number, isSpouse = false): TreeMember {
+  return {
+    id,
+    displayName: name,
+    status: 'ALIVE',
+    isAnonymous: false,
+    isSpouse,
+    gender: isSpouse ? 'FEMALE' : 'MALE',
+    generation,
+    branchId: null,
+    branchName: null,
+    birthYear: 1950,
+    deathYear: null,
+    deathCalendar: null,
+    hasAccount: false,
+  };
+}
+
+describe('layoutFamilyTree', () => {
+  it('xếp vợ/chồng cùng hàng (cùng y, không chồng nhau) và cha mẹ ở trên con', () => {
+    const root: TreeFamilyUnit = {
+      id: 'p1',
+      generation: 1,
+      branchId: null,
+      branchName: null,
+      members: [makeMember('p1', 'Cụ Tổ', 1, false), makeMember('p1s', 'Cụ Bà', 1, true)],
+      childCount: 2,
+    };
+
+    const child1: TreeFamilyUnit = {
+      id: 'p2',
+      generation: 2,
+      branchId: 'b1',
+      branchName: 'Chi Trưởng',
+      members: [makeMember('p2', 'Con Trưởng', 2, false)],
+      childCount: 0,
+    };
+
+    const child2: TreeFamilyUnit = {
+      id: 'p3',
+      generation: 2,
+      branchId: 'b2',
+      branchName: 'Chi Thứ',
+      members: [
+        makeMember('p3', 'Con Thứ', 2, false),
+        makeMember('p3s1', 'Vợ Cả', 2, true),
+        makeMember('p3s2', 'Vợ Hai', 2, true),
+      ],
+      childCount: 0,
+    };
+
+    const result = layoutFamilyTree(root, { p1: [child1, child2] }, new Set(['p1']));
+    const byId = new Map(result.members.map((m) => [m.member.id, m]));
+
+    const p1 = byId.get('p1')!;
+    const p1s = byId.get('p1s')!;
+    expect(p1.position.y).toBe(p1s.position.y);
+    expect(p1s.position.x - p1.position.x).toBe(MEMBER_WIDTH + SPOUSE_GAP);
+
+    // Nhiều phối ngẫu vẫn cùng hàng và cách đều nhau
+    const p3 = byId.get('p3')!;
+    const p3s1 = byId.get('p3s1')!;
+    const p3s2 = byId.get('p3s2')!;
+    expect(p3.position.y).toBe(p3s1.position.y);
+    expect(p3s1.position.y).toBe(p3s2.position.y);
+    expect(p3s2.position.x - p3s1.position.x).toBe(MEMBER_WIDTH + SPOUSE_GAP);
+
+    // Cha mẹ luôn ở trên con
+    const p2 = byId.get('p2')!;
+    expect(p1.position.y).toBeLessThan(p2.position.y);
+    expect(p1.position.y).toBeLessThan(p3.position.y);
+
+    // Không có cạnh vợ/chồng cho người độc thân p2
+    expect(result.edges.some((e) => e.id.startsWith('spouse-p2'))).toBe(false);
+    expect(result.edges.some((e) => e.id === 'spouse-p1-0')).toBe(true);
+    expect(result.edges.some((e) => e.id === 'spouse-p3-1')).toBe(true);
+  });
+
+  it('ẩn nhánh con khi thu gọn và hiển thị lại khi mở rộng', () => {
+    const root: TreeFamilyUnit = {
+      id: 'p1',
+      generation: 1,
+      branchId: null,
+      branchName: null,
+      members: [makeMember('p1', 'Thủy tổ', 1)],
+      childCount: 1,
+    };
+    const child: TreeFamilyUnit = {
+      id: 'p2',
+      generation: 2,
+      branchId: null,
+      branchName: null,
+      members: [makeMember('p2', 'Đời 2', 2)],
+      childCount: 0,
+    };
+
+    const collapsed = layoutFamilyTree(root, { p1: [child] }, new Set());
+    expect(collapsed.members.map((m) => m.member.id)).toEqual(['p1']);
+    expect(collapsed.edges).toHaveLength(0);
+
+    const expanded = layoutFamilyTree(root, { p1: [child] }, new Set(['p1']));
+    expect(expanded.members.map((m) => m.member.id)).toEqual(['p1', 'p2']);
+    expect(expanded.edges).toHaveLength(1);
+  });
+});

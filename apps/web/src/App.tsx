@@ -3,6 +3,7 @@ import { Button, Spinner, ToastProvider } from './components/ui';
 import { isMockMode } from './lib/api';
 import { formatRoleLabel, MeProvider, useMe } from './lib/me';
 import { BranchesPage } from './pages/genealogy/BranchesPage';
+import { FamilyTreePage } from './pages/genealogy/FamilyTreePage';
 import { ProfilesPage } from './pages/genealogy/ProfilesPage';
 import { RelationshipsPage } from './pages/genealogy/RelationshipsPage';
 import { HomePage } from './pages/HomePage';
@@ -13,6 +14,7 @@ import { UiKitPreviewPage } from './pages/UiKitPreviewPage';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Tổng quan', end: true },
+  { to: '/tree', label: 'Cây gia phả' },
   { to: '/branches', label: 'Chi phái' },
   { to: '/profiles', label: 'Hồ sơ' },
   { to: '/relationships', label: 'Quan hệ & Cây' },
@@ -113,6 +115,7 @@ export function App() {
           <Route path="/onboarding" element={<OnboardingGuard />} />
           <Route element={<MemberGuard />}>
             <Route path="/" element={<HomePage />} />
+            <Route path="/tree" element={<FamilyTreePage />} />
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/profiles" element={<ProfilesPage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
