@@ -19,7 +19,7 @@ const NAV_ITEMS = [
 ];
 
 function AppShell() {
-  const { user, logout } = useMe();
+  const { user, logout, loggingOut } = useMe();
 
   return (
     <div className="app-shell">
@@ -49,7 +49,7 @@ function AppShell() {
             <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
               {user?.phone ?? user?.email ?? user?.accountCode}
             </span>
-            <Button size="sm" variant="ghost" onClick={logout}>
+            <Button size="sm" variant="ghost" onClick={() => void logout()} isLoading={loggingOut}>
               Đăng xuất
             </Button>
           </div>

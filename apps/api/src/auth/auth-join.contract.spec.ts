@@ -62,7 +62,10 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
     expect(doc.paths['/join-requests/{id}/cancel']?.post).toBeDefined();
 
     // Kiểm tra Swagger schemas đã có đủ thuộc tính (không bị rỗng {})
-    const schemas = doc.components?.schemas as Record<string, { properties?: Record<string, unknown> }>;
+    const schemas = doc.components?.schemas as Record<
+      string,
+      { properties?: Record<string, unknown>; required?: string[] }
+    >;
     expect(Object.keys(schemas?.RegisterDto?.properties ?? {})).toEqual(
       expect.arrayContaining(['phone', 'email', 'password']),
     );
@@ -70,6 +73,9 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
       expect.arrayContaining(['identifier', 'phone', 'password']),
     );
     expect(Object.keys(schemas?.CreateJoinRequestDto?.properties ?? {})).toEqual(
+      expect.arrayContaining(['kind', 'referenceCode', 'declaredRelation']),
+    );
+    expect(schemas?.CreateJoinRequestDto?.required).toEqual(
       expect.arrayContaining(['kind', 'referenceCode', 'declaredRelation']),
     );
     expect(Object.keys(schemas?.ApproveJoinRequestDto?.properties ?? {})).toEqual(
@@ -113,10 +119,50 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
     // CreateJoinRequestDto chỉ có khoảng trắng ở referenceCode bị từ chối
     await expect(
       pipe.transform(
-        { kind: 'BY_CLAN_CODE', referenceCode: '   ' },
+        { kind: 'BY_CLAN_CODE', referenceCode: '   ', declaredRelation: 'Cháu đời 5' },
         { type: 'body', metatype: CreateJoinRequestDto },
       ),
     ).rejects.toThrow();
+
+    // FR-05: CreateJoinRequestDto (BY_CLAN_CODE) thiếu hoặc chỉ khoảng trắng ở declaredRelation bị từ chối
+    await expect(
+      pipe.transform(
+        { kind: 'BY_CLAN_CODE', referenceCode: 'CLAN-NGUYEN-DG' },
+        { type: 'body', metatype: CreateJoinRequestDto },
+      ),
+    ).rejects.toThrow();
+    await expect(
+      pipe.transform(
+        { kind: 'BY_CLAN_CODE', referenceCode: 'CLAN-NGUYEN-DG', declaredRelation: '   ' },
+        { type: 'body', metatype: CreateJoinRequestDto },
+      ),
+    ).rejects.toThrow();
+
+    // FR-04: CreateJoinRequestDto (BY_ACCOUNT_CODE) thiếu hoặc chỉ khoảng trắng ở declaredRelation bị từ chối
+    await expect(
+      pipe.transform(
+        { kind: 'BY_ACCOUNT_CODE', referenceCode: 'ACC00003' },
+        { type: 'body', metatype: CreateJoinRequestDto },
+      ),
+    ).rejects.toThrow();
+    await expect(
+      pipe.transform(
+        { kind: 'BY_ACCOUNT_CODE', referenceCode: 'ACC00003', declaredRelation: '   ' },
+        { type: 'body', metatype: CreateJoinRequestDto },
+      ),
+    ).rejects.toThrow();
+
+    // CreateJoinRequestDto hợp lệ: cắt khoảng trắng ở referenceCode và declaredRelation
+    const joinOk = await pipe.transform(
+      {
+        kind: 'BY_ACCOUNT_CODE',
+        referenceCode: ' ACC00003 ',
+        declaredRelation: '  Con trai ông Bình  ',
+      },
+      { type: 'body', metatype: CreateJoinRequestDto },
+    );
+    expect(joinOk.referenceCode).toBe('ACC00003');
+    expect(joinOk.declaredRelation).toBe('Con trai ông Bình');
 
     // ApproveJoinRequestDto: generation âm hoặc fullName chỉ khoảng trắng bị từ chối
     await expect(

@@ -310,11 +310,58 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       await service.cancelJoinRequest(outsider3, res.data.id);
     });
 
+    it('FR-04 & FR-05: Bắt buộc khai báo quan hệ (BY_ACCOUNT_CODE) và vai vế/vị trí đề nghị (BY_CLAN_CODE)', async () => {
+      await expect(
+        service.createJoinRequest(outsider2, {
+          kind: JoinRequestKind.BY_CLAN_CODE,
+          referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: '',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)',
+        ),
+      );
+
+      await expect(
+        service.createJoinRequest(outsider2, {
+          kind: JoinRequestKind.BY_CLAN_CODE,
+          referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: '   ',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)',
+        ),
+      );
+
+      await expect(
+        service.createJoinRequest(outsider2, {
+          kind: JoinRequestKind.BY_ACCOUNT_CODE,
+          referenceCode: memberUser.accountCode!,
+          declaredRelation: '',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException('Vui lòng khai báo mối quan hệ với người thân (FR-04)'),
+      );
+
+      await expect(
+        service.createJoinRequest(outsider2, {
+          kind: JoinRequestKind.BY_ACCOUNT_CODE,
+          referenceCode: memberUser.accountCode!,
+          declaredRelation: '   ',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException('Vui lòng khai báo mối quan hệ với người thân (FR-04)'),
+      );
+    });
+
     it('chặn yêu cầu trùng lặp khi người dùng đang có yêu cầu Chờ duyệt (PENDING)', async () => {
       await expect(
         service.createJoinRequest(outsider1, {
           kind: JoinRequestKind.BY_CLAN_CODE,
           referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: 'Cháu đời 5',
         }),
       ).rejects.toThrow(ConflictException);
     });
@@ -324,6 +371,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         service.createJoinRequest(outsider2, {
           kind: JoinRequestKind.BY_CLAN_CODE,
           referenceCode: 'CLAN-NON-EXISTENT',
+          declaredRelation: 'Cháu đời 5',
         }),
       ).rejects.toThrow(new BadRequestException('Mã gia phả không tồn tại'));
     });
@@ -333,6 +381,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         service.createJoinRequest(outsider2, {
           kind: JoinRequestKind.BY_ACCOUNT_CODE,
           referenceCode: 'UNKNOWN9',
+          declaredRelation: 'Em họ',
         }),
       ).rejects.toThrow(new BadRequestException('Mã tài khoản người thân không tồn tại'));
 
@@ -340,6 +389,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         service.createJoinRequest(outsider2, {
           kind: JoinRequestKind.BY_ACCOUNT_CODE,
           referenceCode: outsider1.accountCode!,
+          declaredRelation: 'Em họ',
         }),
       ).rejects.toThrow(
         new BadRequestException('Tài khoản người thân chưa liên kết với hồ sơ gia phả nào'),
@@ -351,6 +401,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         service.createJoinRequest(outsider2, {
           kind: JoinRequestKind.BY_ACCOUNT_CODE,
           referenceCode: outsider2.accountCode!,
+          declaredRelation: 'Tự khai báo',
         }),
       ).rejects.toThrow(new BadRequestException('Không thể tự nhập mã tài khoản của chính mình'));
     });
@@ -360,6 +411,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         service.createJoinRequest(memberUser, {
           kind: JoinRequestKind.BY_CLAN_CODE,
           referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: 'Thành viên đã liên kết',
         }),
       ).rejects.toThrow(
         new BadRequestException('Bạn đã liên kết với một hồ sơ trong dòng họ này rồi'),
@@ -371,8 +423,92 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         service.createJoinRequest(techSupportUser, {
           kind: JoinRequestKind.BY_CLAN_CODE,
           referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: 'Kỹ thuật viên thử gửi',
         }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('FR-06 & BR-02: BY_ACCOUNT_CODE xác thực branchId và định tuyến liên chi lên Trưởng họ khi branchId hoặc targetProfileId khác chi người thân', async () => {
+      // 1. branchId không tồn tại / không thuộc dòng họ -> 400
+      await expect(
+        service.createJoinRequest(outsider3, {
+          kind: JoinRequestKind.BY_ACCOUNT_CODE,
+          referenceCode: memberUser.accountCode!,
+          declaredRelation: 'Em họ khác chi',
+          branchId: '00000000-0000-4000-8000-000000000000',
+        }),
+      ).rejects.toThrow(new BadRequestException('Chi nhánh không thuộc dòng họ này'));
+
+      // 2. branchId và targetProfileId mâu thuẫn nhau -> 400
+      await expect(
+        service.createJoinRequest(outsider3, {
+          kind: JoinRequestKind.BY_ACCOUNT_CODE,
+          referenceCode: memberUser.accountCode!,
+          declaredRelation: 'Em họ mâu thuẫn chi',
+          branchId: branchTruongId,
+          targetProfileId: unlinkedBranch2ProfileId,
+        }),
+      ).rejects.toThrow(
+        new BadRequestException('Hồ sơ phả hệ tham chiếu không thuộc chi nhánh đã chọn'),
+      );
+
+      // 3. Người thân ở Chi Trưởng nhưng chọn branchId = Chi Thứ -> liên chi (BR-02), targetBranchId = null, định tuyến Trưởng họ
+      const crossByBranch = await service.createJoinRequest(outsider3, {
+        kind: JoinRequestKind.BY_ACCOUNT_CODE,
+        referenceCode: memberUser.accountCode!,
+        declaredRelation: 'Em họ Chi Thứ của Dũng',
+        branchId: branchThuId,
+      });
+      expect(crossByBranch.data.targetBranchId).toBeNull();
+      expect(crossByBranch.routing.clanId).toBe(clanId);
+      expect(crossByBranch.routing.branchId).toBeNull();
+      expect(crossByBranch.routing.routedToRole).toBe(RoleType.CLAN_HEAD);
+
+      const branch1Queue = await service.listJoinRequests(branchHeadUser, {
+        status: RequestStatus.PENDING,
+      });
+      expect(branch1Queue.some((item) => item.id === crossByBranch.data.id)).toBe(false);
+
+      const clanQueue = await service.listJoinRequests(clanHeadUser, {
+        status: RequestStatus.PENDING,
+      });
+      const inClanQueue = clanQueue.find((item) => item.id === crossByBranch.data.id);
+      expect(inClanQueue).toBeDefined();
+      expect(inClanQueue?.targetScope.branchId).toBeNull();
+      expect(inClanQueue?.targetScope.routedToRole).toBe(RoleType.CLAN_HEAD);
+
+      // Trưởng chi Chi Trưởng không được từ chối hay duyệt yêu cầu liên chi
+      await expect(
+        service.rejectJoinRequest(branchHeadUser, crossByBranch.data.id, {
+          reason: 'Trưởng chi cố từ chối yêu cầu liên chi',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.approveJoinRequest(branchHeadUser, crossByBranch.data.id, {
+          profileId: unlinkedBranch1ProfileId,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      await service.cancelJoinRequest(outsider3, crossByBranch.data.id);
+
+      // 4. Người thân ở Chi Trưởng, gửi cùng branchId = Chi Trưởng và targetProfileId thuộc Chi Trưởng -> định tuyến đúng Trưởng chi Chi Trưởng
+      const sameBranch = await service.createJoinRequest(outsider3, {
+        kind: JoinRequestKind.BY_ACCOUNT_CODE,
+        referenceCode: memberUser.accountCode!,
+        declaredRelation: 'Anh em cùng Chi Trưởng',
+        branchId: branchTruongId,
+        targetProfileId: unlinkedBranch1ProfileId,
+      });
+      expect(sameBranch.data.targetBranchId).toBe(branchTruongId);
+      expect(sameBranch.routing.branchId).toBe(branchTruongId);
+      expect(sameBranch.routing.routedToRole).toBe(RoleType.BRANCH_HEAD);
+
+      const branch1SameQueue = await service.listJoinRequests(branchHeadUser, {
+        status: RequestStatus.PENDING,
+      });
+      expect(branch1SameQueue.some((item) => item.id === sameBranch.data.id)).toBe(true);
+
+      await service.cancelJoinRequest(outsider3, sameBranch.data.id);
     });
   });
 
@@ -403,6 +539,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const newReq = await service.createJoinRequest(outsider2, {
         kind: JoinRequestKind.BY_CLAN_CODE,
         referenceCode: 'CLAN-NGUYEN-DG',
+        declaredRelation: 'Cháu đời 5',
       });
 
       await expect(
@@ -683,6 +820,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const req = await service.createJoinRequest(outsider2, {
         kind: JoinRequestKind.BY_CLAN_CODE,
         referenceCode: 'CLAN-NGUYEN-DG',
+        declaredRelation: 'Cháu đời 5',
       });
 
       await expect(
@@ -741,6 +879,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const raceReq = await service.createJoinRequest(outsider2, {
         kind: JoinRequestKind.BY_CLAN_CODE,
         referenceCode: 'CLAN-NGUYEN-DG',
+        declaredRelation: 'Cháu đời 5',
       });
 
       const cancelRes = await service.cancelJoinRequest(outsider2, raceReq.data.id);
@@ -798,6 +937,78 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         expect(finalReq.status).toBe(RequestStatus.CANCELLED);
         expect(finalLink).toBeNull();
       }
+    });
+
+    it('FR-06 & BR-02: BY_ACCOUNT_CODE có targetProfileId thuộc chi khác chi người thân (không gửi branchId) -> định tuyến Trưởng họ nhất quán khi gửi, liệt kê và duyệt', async () => {
+      // Người thân (memberUser) ở Chi Trưởng, còn targetProfileId nằm ở Chi Thứ và không truyền dto.branchId
+      const crossReq = await service.createJoinRequest(outsider5, {
+        kind: JoinRequestKind.BY_ACCOUNT_CODE,
+        referenceCode: memberUser.accountCode!,
+        declaredRelation: 'Cháu họ ở Chi Thứ, nhờ Dũng giới thiệu',
+        targetProfileId: unlinkedBranch2ProfileId,
+      });
+
+      expect(crossReq.data.targetProfileId).toBe(unlinkedBranch2ProfileId);
+      expect(crossReq.data.targetBranchId).toBeNull();
+      expect(crossReq.routing.clanId).toBe(clanId);
+      expect(crossReq.routing.branchId).toBeNull();
+      expect(crossReq.routing.routedToRole).toBe(RoleType.CLAN_HEAD);
+
+      // Hàng đợi Trưởng chi Chi Trưởng KHÔNG thấy (không còn cảnh thấy trong hàng đợi nhưng duyệt bị 403)
+      const branch1Queue = await service.listJoinRequests(branchHeadUser, {
+        status: RequestStatus.PENDING,
+      });
+      expect(branch1Queue.some((item) => item.id === crossReq.data.id)).toBe(false);
+
+      // Hàng đợi giả lập Trưởng chi Chi Thứ cũng KHÔNG thấy vì yêu cầu liên chi thuộc thẩm quyền Trưởng họ (BR-02)
+      const simulatedBranch2Head: AuthUser = {
+        ...branchHeadUser,
+        id: '00000000-0000-4000-8000-000000000099',
+        roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchThuId }],
+      };
+      const branch2Queue = await service.listJoinRequests(simulatedBranch2Head, {
+        status: RequestStatus.PENDING,
+      });
+      expect(branch2Queue.some((item) => item.id === crossReq.data.id)).toBe(false);
+
+      // Cả Trưởng chi Chi Trưởng lẫn Trưởng chi Chi Thứ đều không được duyệt/từ chối yêu cầu liên chi
+      await expect(
+        service.approveJoinRequest(branchHeadUser, crossReq.data.id, {}),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.approveJoinRequest(simulatedBranch2Head, crossReq.data.id, {}),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.rejectJoinRequest(simulatedBranch2Head, crossReq.data.id, {
+          reason: 'Trưởng chi 2 cố từ chối yêu cầu liên chi',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trưởng họ thấy trong hàng đợi với routedToRole = CLAN_HEAD và duyệt liên kết thành công hồ sơ Chi Thứ
+      const clanQueue = await service.listJoinRequests(clanHeadUser, {
+        status: RequestStatus.PENDING,
+      });
+      const queuedItem = clanQueue.find((item) => item.id === crossReq.data.id);
+      expect(queuedItem).toBeDefined();
+      expect(queuedItem?.targetScope.branchId).toBeNull();
+      expect(queuedItem?.targetScope.routedToRole).toBe(RoleType.CLAN_HEAD);
+
+      const approveRes = await service.approveJoinRequest(clanHeadUser, crossReq.data.id, {
+        reason: 'Trưởng họ xác minh và duyệt yêu cầu liên chi',
+      });
+      expect(approveRes.success).toBe(true);
+      expect(approveRes.profileId).toBe(unlinkedBranch2ProfileId);
+
+      const linkedProfile = await prisma.memberProfile.findUniqueOrThrow({
+        where: { id: unlinkedBranch2ProfileId },
+      });
+      expect(linkedProfile.accountId).toBe(outsider5.id);
+      expect(linkedProfile.branchId).toBe(branchThuId);
+
+      const link = await prisma.accountProfileLink.findUniqueOrThrow({
+        where: { accountId_clanId: { accountId: outsider5.id, clanId } },
+      });
+      expect(link.profileId).toBe(unlinkedBranch2ProfileId);
     });
   });
 });

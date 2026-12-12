@@ -56,7 +56,7 @@
 - **`GET /api/auth/me`**: Trả về `{ id, accountCode, phone, email, status, profileId, clanId, profileLinks, roles }`.
 - **`POST /api/auth/logout`**: Thu hồi JWT hiện tại ngay ở server (`FR-02` / `NFR-02`); gửi lại token đó ở request kế tiếp sẽ trả `401`.
 - **Join Requests (`/api/join-requests`)**:
-  - `POST /api/join-requests`: Gửi yêu cầu gia nhập (`BY_CLAN_CODE` hoặc `BY_ACCOUNT_CODE`).
+  - `POST /api/join-requests`: Gửi yêu cầu gia nhập (`BY_CLAN_CODE` hoặc `BY_ACCOUNT_CODE`). Bắt buộc gửi `declaredRelation` không rỗng cho cả hai phương thức (quan hệ với người thân theo `FR-04` khi dùng `BY_ACCOUNT_CODE`, vai vế/vị trí đề nghị theo `FR-05` khi dùng `BY_CLAN_CODE`). Với `BY_ACCOUNT_CODE`, nếu `branchId` hoặc `targetProfileId` thuộc chi khác với chi của người thân thì yêu cầu liên chi được định tuyến lên Trưởng họ (`BR-02`, `targetBranchId = null`).
   - `GET /api/join-requests/me`: Lấy danh sách yêu cầu gia nhập của chính người dùng đang đăng nhập (kèm `routing` và `decision` / lý do từ chối) phục vụ màn hình Onboarding (`F1-04`) và trang theo dõi trạng thái (`F1-07`).
   - `GET /api/join-requests?status=&clanId=&branchId=`: Hàng đợi duyệt theo phạm vi cho Trưởng họ / Trưởng chi (`F1-08`).
   - `POST /api/join-requests/:id/approve`: Duyệt & liên kết hồ sơ có sẵn (`profileId`) hoặc tạo mới (`newProfileData`).
@@ -66,5 +66,5 @@
 ### Vận hành: IP client cho giới hạn đăng nhập (`NFR-02`)
 
 - API không tự đọc header `X-Forwarded-For`; IP dùng cho giới hạn đăng nhập là `req.ip` của Express.
-- Biến môi trường `TRUST_PROXY` (xem `.env.example`): để trống khi API nhận kết nối trực tiếp; khi chạy sau reverse proxy thì đặt số hop (vd `1`) hoặc dải IP proxy tin cậy (vd `loopback`, `10.0.0.0/8`). Giá trị `true` bị từ chối vì cho phép giả mạo IP.
-- Khi chạy qua Vite dev proxy hoặc Docker Compose (`web` → `api`), mọi request có cùng IP nguồn nên dùng chung hạn mức 20 lần sai / 15 phút theo IP.
+- Biến môi trường `TRUST_PROXY` (xem `.env.example`): để trống khi API nhận kết nối trực tiếp; khi chạy sau reverse proxy thì đặt số hop (vd `1`) hoặc đúng IP/dải IP proxy tin cậy (vd `loopback`, `172.30.0.20`). Giá trị `true` bị từ chối vì cho phép giả mạo IP.
+- Trong Docker Compose (`docker-compose.yml`), Vite proxy (`apps/web/vite.config.ts`) bật `xfwd: true` để chuyển tiếp `X-Forwarded-For`, container `web` được gắn IP cố định (`WEB_PROXY_IP`, mặc định `172.30.0.20`) trên mạng `app_net` (`DOCKER_SUBNET`, mặc định `172.30.0.0/24`), và `api` cấu hình `TRUST_PROXY=172.30.0.20` để chỉ tin đúng proxy `web`. Nhờ vậy mỗi IP client thật có bộ đếm rate-limit riêng (20 lần sai / 15 phút) và kết nối trực tiếp tới cổng API không thể giả mạo `X-Forwarded-For`.

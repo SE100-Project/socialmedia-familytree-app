@@ -5,7 +5,7 @@ import { genealogyApi, type Gender } from '../lib/genealogy-api';
 import { useMe } from '../lib/me';
 
 export function OnboardingPage() {
-  const { user, refreshMe, logout } = useMe();
+  const { user, refreshMe, logout, loggingOut } = useMe();
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -70,7 +70,7 @@ export function OnboardingPage() {
               </p>
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={logout}>
+          <Button variant="ghost" size="sm" onClick={() => void logout()} isLoading={loggingOut}>
             Đăng xuất
           </Button>
         </div>

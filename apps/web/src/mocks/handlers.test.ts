@@ -136,4 +136,21 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
       ),
     ).rejects.toMatchObject({ status: 400 });
   });
+
+  it('POST /auth/logout trong chế độ mock thu hồi token hiện tại và từ chối dùng lại (401)', async () => {
+    const { accessToken } = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+    });
+
+    await expect(mockApi<Me>('/auth/me', {}, accessToken)).resolves.toMatchObject({
+      phone: '0901000001',
+    });
+
+    await expect(
+      mockApi<{ success: boolean }>('/auth/logout', { method: 'POST' }, accessToken),
+    ).resolves.toMatchObject({ success: true });
+
+    await expect(mockApi('/auth/me', {}, accessToken)).rejects.toMatchObject({ status: 401 });
+  });
 });

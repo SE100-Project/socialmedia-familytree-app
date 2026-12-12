@@ -11,10 +11,12 @@ import { createInitialMockState, type MockAccount } from './data';
 
 let db = createInitialMockState();
 let idCounter = 100;
+let revokedTokens = new Set<string>();
 
 export function resetMockDb(options?: { emptyClan?: boolean }) {
   db = createInitialMockState();
   idCounter = 100;
+  revokedTokens = new Set<string>();
   if (options?.emptyClan) {
     db.clan = null;
     db.branches = [];
@@ -44,7 +46,10 @@ function getCurrentAccount(token: string | null): MockAccount {
   if (!token) {
     throw new ApiError('Vui lòng đăng nhập để tiếp tục', 401);
   }
-  const accId = token.replace(/^mock-token:/, '');
+  if (revokedTokens.has(token)) {
+    throw new ApiError('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại', 401);
+  }
+  const accId = token.replace(/^mock-token:/, '').split(':')[0];
   const account = db.accounts.find((a) => a.id === accId);
   if (!account) {
     throw new ApiError('Phiên đăng nhập không hợp lệ', 401);
@@ -135,7 +140,7 @@ async function executeMockApi<T>(
     if (!account || account.password !== body.password) {
       throw new ApiError('Sai số điện thoại/email hoặc mật khẩu', 401);
     }
-    return { accessToken: `mock-token:${account.id}`, user: account } as T;
+    return { accessToken: `mock-token:${account.id}:${++idCounter}`, user: account } as T;
   }
 
   if (pathname === '/auth/register' && method === 'POST') {
@@ -169,6 +174,12 @@ async function executeMockApi<T>(
     const account = getCurrentAccount(token);
     const { password: _password, label: _label, ...publicMe } = account;
     return publicMe as T;
+  }
+
+  if (pathname === '/auth/logout' && method === 'POST') {
+    getCurrentAccount(token);
+    if (token) revokedTokens.add(token);
+    return { success: true, message: 'Đăng xuất thành công' } as T;
   }
 
   const user = getCurrentAccount(token);

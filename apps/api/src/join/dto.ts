@@ -39,18 +39,31 @@ export class CreateJoinRequestDto {
   @MaxLength(64, { message: 'Mã tham chiếu quá dài' })
   referenceCode: string;
 
-  @ApiPropertyOptional({
-    description: 'Quan hệ khai báo (ví dụ: Con, Cháu, Dâu, Rể, Em...)',
-    example: 'Con',
+  @ApiProperty({
+    description:
+      'Quan hệ với người thân (bắt buộc khi dùng BY_ACCOUNT_CODE theo FR-04) hoặc vai vế/vị trí đề nghị trong dòng họ (bắt buộc khi dùng BY_CLAN_CODE theo FR-05)',
+    example: 'Con trai ông Nguyễn Văn Bình (Chi Trưởng)',
   })
   @trimString()
-  @IsOptional()
-  @IsString()
+  @IsString({ message: 'Quan hệ hoặc vai vế khai báo phải là chuỗi ký tự' })
+  @IsNotEmpty({
+    message: ({ object }) => {
+      const kind = (object as Partial<CreateJoinRequestDto> | undefined)?.kind;
+      if (kind === JoinRequestKind.BY_ACCOUNT_CODE) {
+        return 'Vui lòng khai báo mối quan hệ với người thân (FR-04)';
+      }
+      if (kind === JoinRequestKind.BY_CLAN_CODE) {
+        return 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)';
+      }
+      return 'Vui lòng khai báo quan hệ hoặc vai vế đề nghị khi xin gia nhập';
+    },
+  })
   @MaxLength(200, { message: 'Quan hệ khai báo không vượt quá 200 ký tự' })
-  declaredRelation?: string;
+  declaredRelation: string;
 
   @ApiPropertyOptional({
-    description: 'Mã chi nhánh muốn xin gia nhập (tùy chọn khi dùng mã dòng họ)',
+    description:
+      'Mã chi nhánh muốn xin gia nhập (tùy chọn; với BY_ACCOUNT_CODE nếu khác chi của người thân sẽ định tuyến lên Trưởng họ theo BR-02)',
     example: 'uuid-branch-1',
   })
   @trimString()
