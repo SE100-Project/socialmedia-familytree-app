@@ -4,6 +4,76 @@ export type Gender = 'MALE' | 'FEMALE' | 'OTHER';
 export type MemberStatus = 'ALIVE' | 'DECEASED' | 'REMOVED';
 export type CalendarType = 'SOLAR' | 'LUNAR';
 export type RelationType = 'PARENT_CHILD' | 'SPOUSE';
+export type JoinRequestKind = 'BY_CLAN_CODE' | 'BY_ACCOUNT_CODE';
+export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+
+export interface CreateJoinRequestPayload {
+  kind: JoinRequestKind;
+  referenceCode: string;
+  declaredRelation?: string;
+  branchId?: string;
+  targetProfileId?: string;
+}
+
+export interface JoinRequestRecord {
+  id: string;
+  requesterId: string;
+  kind: JoinRequestKind;
+  referenceCode: string;
+  declaredRelation: string | null;
+  targetProfileId: string | null;
+  status: RequestStatus;
+  createdAt: string;
+}
+
+export interface JoinRequestInboxItem extends JoinRequestRecord {
+  requester: {
+    id: string;
+    accountCode: string | null;
+    phone: string | null;
+    email: string | null;
+    status: string;
+    createdAt: string;
+  };
+  targetScope: {
+    clanId: string;
+    branchId: string | null;
+  };
+  decision?: {
+    approved: boolean;
+    reason: string | null;
+    decidedAt?: string;
+  } | null;
+}
+
+export interface ApproveJoinRequestPayload {
+  profileId?: string;
+  newProfileData?: {
+    fullName: string;
+    gender: Gender;
+    birthDate?: string;
+    generation?: number;
+    branchId?: string;
+  };
+  reason?: string;
+}
+
+export interface JoinRequestActionResult {
+  success: boolean;
+  message: string;
+  profileId?: string;
+  clanId?: string;
+}
+
+export interface CreateJoinRequestResponse {
+  message: string;
+  data: JoinRequestRecord;
+  routing: {
+    clanId: string;
+    branchId: string | null;
+    routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD';
+  };
+}
 
 export interface Clan {
   id: string;
@@ -145,6 +215,7 @@ export const genealogyApi = {
       generation?: number;
       status?: MemberStatus;
       search?: string;
+      unlinkedOnly?: boolean;
     } = {},
   ) => {
     const qs = new URLSearchParams();
@@ -153,6 +224,7 @@ export const genealogyApi = {
     if (params.generation) qs.set('generation', String(params.generation));
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
+    if (params.unlinkedOnly) qs.set('unlinkedOnly', 'true');
     return api<PaginatedResult<MemberProfile>>(`/profiles?${qs.toString()}`);
   },
 
@@ -186,5 +258,33 @@ export const genealogyApi = {
     api<Relationship>('/relationships', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  createJoinRequest: (payload: CreateJoinRequestPayload) =>
+    api<CreateJoinRequestResponse>('/join-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cancelJoinRequest: (id: string) =>
+    api<{ success: boolean; message: string }>(`/join-requests/${id}/cancel`, {
+      method: 'POST',
+    }),
+
+  listJoinRequests: (status?: RequestStatus) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return api<JoinRequestInboxItem[]>(`/join-requests${qs}`);
+  },
+
+  approveJoinRequest: (id: string, payload: ApproveJoinRequestPayload) =>
+    api<JoinRequestActionResult>(`/join-requests/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  rejectJoinRequest: (id: string, reason: string) =>
+    api<JoinRequestActionResult>(`/join-requests/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
     }),
 };

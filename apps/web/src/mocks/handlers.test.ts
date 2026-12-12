@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { BranchView, MemberProfile, Relationship } from '../lib/genealogy-api';
+import type {
+  BranchView,
+  CreateJoinRequestResponse,
+  JoinRequestInboxItem,
+  MemberProfile,
+  Relationship,
+} from '../lib/genealogy-api';
 import type { Me } from '../lib/me';
 import { mockApi, resetMockDb } from './handlers';
 
@@ -152,5 +158,154 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     ).resolves.toMatchObject({ success: true });
 
     await expect(mockApi('/auth/me', {}, accessToken)).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('cho phép gửi yêu cầu xin gia nhập (UC-04), chặn trùng 409 và tự hủy khi còn PENDING', async () => {
+    const { accessToken } = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000099', password: 'Dev@123456' }),
+    });
+
+    await expect(
+      mockApi(
+        '/join-requests',
+        {
+          method: 'POST',
+          body: JSON.stringify({ kind: 'BY_CLAN_CODE', referenceCode: 'CLAN-KHONG-TON-TAI' }),
+        },
+        accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const created = await mockApi<CreateJoinRequestResponse>(
+      '/join-requests',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'BY_CLAN_CODE',
+          referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: 'Cháu nội',
+        }),
+      },
+      accessToken,
+    );
+    expect(created.data.status).toBe('PENDING');
+    expect(created.data.referenceCode).toBe('CLAN-NGUYEN-DG');
+    expect(created.routing.routedToRole).toBe('CLAN_HEAD');
+
+    // Chặn gửi trùng khi còn yêu cầu PENDING -> 409
+    await expect(
+      mockApi(
+        '/join-requests',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            kind: 'BY_ACCOUNT_CODE',
+            referenceCode: 'ACC00001',
+          }),
+        },
+        accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Hủy yêu cầu khi còn PENDING thành công
+    const cancelled = await mockApi<{ success: boolean; message: string }>(
+      `/join-requests/${created.data.id}/cancel`,
+      { method: 'POST' },
+      accessToken,
+    );
+    expect(cancelled.success).toBe(true);
+
+    // Hủy lại lần nữa -> 400
+    await expect(
+      mockApi(`/join-requests/${created.data.id}/cancel`, { method: 'POST' }, accessToken),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('cho phép Trưởng họ duyệt hộp yêu cầu, bắt buộc lý do từ chối và liên kết hồ sơ khi chấp thuận', async () => {
+    const newMemberLogin = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000099', password: 'Dev@123456' }),
+    });
+    const headLogin = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+    });
+
+    const createRequest = () =>
+      mockApi<CreateJoinRequestResponse>(
+        '/join-requests',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            kind: 'BY_CLAN_CODE',
+            referenceCode: 'CLAN-NGUYEN-DG',
+            declaredRelation: 'Cháu nội',
+          }),
+        },
+        newMemberLogin.accessToken,
+      );
+
+    const rejectedRequest = await createRequest();
+    const pending = await mockApi<JoinRequestInboxItem[]>(
+      '/join-requests?status=PENDING',
+      {},
+      headLogin.accessToken,
+    );
+    expect(pending.some((request) => request.id === rejectedRequest.data.id)).toBe(true);
+
+    await expect(
+      mockApi(
+        `/join-requests/${rejectedRequest.data.id}/reject`,
+        { method: 'POST', body: JSON.stringify({ reason: '   ' }) },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      mockApi(
+        `/join-requests/${rejectedRequest.data.id}/reject`,
+        { method: 'POST', body: JSON.stringify({ reason: 'Không xác minh được quan hệ' }) },
+        headLogin.accessToken,
+      ),
+    ).resolves.toMatchObject({ success: true });
+
+    const approvedRequest = await createRequest();
+    // Không cho liên kết với hồ sơ DECEASED (Thủy tổ) -> 400
+    await expect(
+      mockApi(
+        `/join-requests/${approvedRequest.data.id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ profileId: '33333333-3333-4333-8333-333333333301' }),
+        },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // Không tồn tại profileId -> 404
+    await expect(
+      mockApi(
+        `/join-requests/${approvedRequest.data.id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ profileId: '99999999-9999-4999-8999-000000000000' }),
+        },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 404 });
+
+    // Liên kết hồ sơ ALIVE chưa có chủ thành công
+    const approval = await mockApi<{ success: boolean; profileId: string }>(
+      `/join-requests/${approvedRequest.data.id}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ profileId: '33333333-3333-4333-8333-333333333308' }),
+      },
+      headLogin.accessToken,
+    );
+    expect(approval.success).toBe(true);
+    expect(await mockApi<Me>('/auth/me', {}, newMemberLogin.accessToken)).toMatchObject({
+      profileId: approval.profileId,
+    });
   });
 });
