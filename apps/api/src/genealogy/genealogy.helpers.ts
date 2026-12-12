@@ -11,6 +11,7 @@ export const AUDIT_ENTITY_TYPES = {
   BRANCH: 'BRANCH',
   MEMBER_PROFILE: 'MEMBER_PROFILE',
   RELATIONSHIP: 'RELATIONSHIP',
+  ACCOUNT: 'ACCOUNT',
 } as const;
 
 /**
@@ -53,4 +54,34 @@ export function toUtcDateKey(value: Date): string {
  */
 export function isPrismaUniqueError(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
+}
+
+/**
+ * Acquires a PostgreSQL transaction-scoped advisory lock using two 32-bit hashes
+ * `(hashtext(namespace), hashtext(key))` so concurrent transactions serialize on logical invariants
+ * without requiring schema changes or blocking unrelated clans/records.
+ */
+export async function acquireTxAdvisoryLock(
+  tx: Prisma.TransactionClient,
+  namespace: string,
+  key: string,
+): Promise<void> {
+  if (typeof tx.$executeRaw === 'function') {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${namespace}::text), hashtext(${key}::text))`;
+  }
+}
+
+/**
+ * Acquires transaction-scoped `profile_lifecycle` advisory locks for one or more profile IDs
+ * in deterministic ascending order to serialize soft-delete (`REMOVED`) against relationship
+ * creation and deactivation without deadlock risk.
+ */
+export async function acquireProfileLifecycleLocks(
+  tx: Prisma.TransactionClient,
+  profileIds: string[],
+): Promise<void> {
+  const sortedUniqueIds = Array.from(new Set(profileIds)).sort();
+  for (const profileId of sortedUniqueIds) {
+    await acquireTxAdvisoryLock(tx, 'profile_lifecycle', profileId);
+  }
 }

@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
 import { genealogyApi, type BranchView } from '../../lib/genealogy-api';
@@ -15,7 +15,16 @@ export function BranchesPage() {
   const [editing, setEditing] = useState<BranchView | null>(null);
   const [editName, setEditName] = useState('');
   const [editHeadProfileId, setEditHeadProfileId] = useState<string>('');
+  const [nameFieldError, setNameFieldError] = useState<string | undefined>();
   const [formError, setFormError] = useState('');
+
+  const createNameRef = useRef<HTMLInputElement>(null);
+  const editNameRef = useRef<HTMLInputElement>(null);
+
+  const clanQuery = useQuery({
+    queryKey: ['clan'],
+    queryFn: () => genealogyApi.getCurrentClan(),
+  });
 
   const branchesQuery = useQuery({
     queryKey: ['branches'],
@@ -72,6 +81,7 @@ export function BranchesPage() {
 
   function openEdit(branch: BranchView) {
     setFormError('');
+    setNameFieldError(undefined);
     setEditing(branch);
     setEditName(branch.name);
     setEditHeadProfileId(branch.branchHead?.profileId ?? '');
@@ -80,25 +90,41 @@ export function BranchesPage() {
   function handleCreate(e: FormEvent) {
     e.preventDefault();
     setFormError('');
-    if (!newName.trim()) {
-      setFormError('Vui lòng nhập tên chi.');
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      setNameFieldError('Vui lòng nhập tên chi.');
+      createNameRef.current?.focus();
       return;
     }
-    createMutation.mutate(newName.trim());
+    if (trimmed.length > 100) {
+      setNameFieldError('Tên chi không được vượt quá 100 ký tự.');
+      createNameRef.current?.focus();
+      return;
+    }
+    setNameFieldError(undefined);
+    createMutation.mutate(trimmed);
   }
 
   function handleUpdate(e: FormEvent) {
     e.preventDefault();
     if (!editing) return;
     setFormError('');
-    if (!editName.trim()) {
-      setFormError('Tên chi không được để trống.');
+    const trimmed = editName.trim();
+    if (!trimmed) {
+      setNameFieldError('Tên chi không được để trống.');
+      editNameRef.current?.focus();
       return;
     }
+    if (trimmed.length > 100) {
+      setNameFieldError('Tên chi không được vượt quá 100 ký tự.');
+      editNameRef.current?.focus();
+      return;
+    }
+    setNameFieldError(undefined);
     updateMutation.mutate({
       id: editing.id,
       payload: {
-        name: editName.trim(),
+        name: trimmed,
         branchHeadProfileId: editHeadProfileId ? editHeadProfileId : null,
       },
     });
@@ -119,15 +145,53 @@ export function BranchesPage() {
           <Button
             onClick={() => {
               setFormError('');
+              setNameFieldError(undefined);
               setNewName('');
               setCreateOpen(true);
             }}
-            style={{ background: '#8f1d2c' }}
           >
             + Tạo chi mới
           </Button>
         )}
       </div>
+
+      {clanQuery.data && (
+        <div className="card row-wrap" style={{ justifyContent: 'space-between' }}>
+          <div>
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              Dòng họ hiện tại
+            </div>
+            <div style={{ fontSize: '1.1rem', fontWeight: 700 }}>{clanQuery.data.name}</div>
+          </div>
+          <span className="badge badge-brand">Mã gia phả: {clanQuery.data.clanCode}</span>
+        </div>
+      )}
+
+      {clanQuery.isError && (
+        <div
+          role="alert"
+          className="alert alert-error row-wrap"
+          style={{ justifyContent: 'space-between' }}
+        >
+          <span>Không tải được thông tin dòng họ: {(clanQuery.error as Error).message}</span>
+          <Button size="sm" variant="secondary" onClick={() => void clanQuery.refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
+
+      {branchesQuery.isError && (
+        <div
+          role="alert"
+          className="alert alert-error row-wrap"
+          style={{ justifyContent: 'space-between' }}
+        >
+          <span>Không tải được danh sách chi: {(branchesQuery.error as Error).message}</span>
+          <Button size="sm" variant="secondary" onClick={() => void branchesQuery.refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
 
       {!canEdit && (
         <div className="alert alert-info">
@@ -191,23 +255,34 @@ export function BranchesPage() {
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
               Hủy
             </Button>
-            <Button
-              type="submit"
-              form="create-branch-form"
-              isLoading={createMutation.isPending}
-              style={{ background: '#8f1d2c' }}
-            >
+            <Button type="submit" form="create-branch-form" isLoading={createMutation.isPending}>
               Tạo chi
             </Button>
           </div>
         }
       >
-        <form id="create-branch-form" onSubmit={handleCreate} className="stack-md">
-          <FormField label="Tên chi" required hint="Tên chi không được trùng trong cùng dòng họ">
+        <form id="create-branch-form" onSubmit={handleCreate} noValidate className="stack-md">
+          <FormField
+            label="Tên chi"
+            htmlFor="create-branch-name"
+            errorId="create-branch-name-error"
+            required
+            hint="Tên chi không được trùng trong cùng dòng họ"
+            error={nameFieldError}
+          >
             <Input
+              ref={createNameRef}
+              id="create-branch-name"
               placeholder="Ví dụ: Chi Ba"
+              maxLength={100}
               value={newName}
-              onChange={(e) => setNewName(e.target.value)}
+              hasError={Boolean(nameFieldError)}
+              aria-invalid={Boolean(nameFieldError)}
+              aria-describedby={nameFieldError ? 'create-branch-name-error' : undefined}
+              onChange={(e) => {
+                setNewName(e.target.value);
+                if (nameFieldError) setNameFieldError(undefined);
+              }}
             />
           </FormField>
           {formError && (
@@ -227,32 +302,52 @@ export function BranchesPage() {
             <Button variant="secondary" onClick={() => setEditing(null)}>
               Hủy
             </Button>
-            <Button
-              type="submit"
-              form="edit-branch-form"
-              isLoading={updateMutation.isPending}
-              style={{ background: '#8f1d2c' }}
-            >
+            <Button type="submit" form="edit-branch-form" isLoading={updateMutation.isPending}>
               Lưu thay đổi
             </Button>
           </div>
         }
       >
-        <form id="edit-branch-form" onSubmit={handleUpdate} className="stack-md">
-          <FormField label="Tên chi" required>
-            <Input value={editName} onChange={(e) => setEditName(e.target.value)} />
+        <form id="edit-branch-form" onSubmit={handleUpdate} noValidate className="stack-md">
+          <FormField
+            label="Tên chi"
+            htmlFor="edit-branch-name"
+            errorId="edit-branch-name-error"
+            required
+            error={nameFieldError}
+          >
+            <Input
+              ref={editNameRef}
+              id="edit-branch-name"
+              maxLength={100}
+              value={editName}
+              hasError={Boolean(nameFieldError)}
+              aria-invalid={Boolean(nameFieldError)}
+              aria-describedby={nameFieldError ? 'edit-branch-name-error' : undefined}
+              onChange={(e) => {
+                setEditName(e.target.value);
+                if (nameFieldError) setNameFieldError(undefined);
+              }}
+            />
           </FormField>
 
           <FormField
             label="Trưởng chi"
+            htmlFor="edit-branch-head"
             hint="Chỉ chọn thành viên còn sống đã có tài khoản thuộc chi này hoặc chưa thuộc chi nào (BR-04 không thay đổi quan hệ huyết thống)."
           >
             <select
+              id="edit-branch-head"
               className="select-input"
+              disabled={profilesQuery.isLoading}
               value={editHeadProfileId}
               onChange={(e) => setEditHeadProfileId(e.target.value)}
             >
-              <option value="">— Để trống (chưa có Trưởng chi) —</option>
+              <option value="">
+                {profilesQuery.isLoading
+                  ? 'Đang tải danh sách thành viên...'
+                  : '— Để trống (chưa có Trưởng chi) —'}
+              </option>
               {eligibleCandidates.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.fullName} (Đời {p.generation ?? '?'})

@@ -4,7 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Gender, MemberProfile, MemberStatus, RoleType } from '@prisma/client';
+import { AccountStatus, Gender, MemberProfile, MemberStatus, RoleType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
@@ -34,6 +34,8 @@ function makeStatefulPrismaMock() {
   ]);
 
   const profiles = new Map<string, MemberProfile>();
+  const accountStatuses = new Map<string, AccountStatus>();
+  const links: Array<{ id: string; accountId: string; clanId: string; profileId: string }> = [];
   const roleAssignments: Array<{
     id: string;
     accountId: string;
@@ -97,9 +99,39 @@ function makeStatefulPrismaMock() {
         findMany: jest.fn(async ({ where, take }: { where: any; take?: number }) => {
           let list = Array.from(profiles.values()).filter((p) => {
             if (where.clanId && p.clanId !== where.clanId) return false;
+            if (where.id?.not && p.id === where.id.not) return false;
+            if (where.id?.notIn && where.id.notIn.includes(p.id)) return false;
             if (where.branchId !== undefined && p.branchId !== where.branchId) return false;
             if (where.generation !== undefined && p.generation !== where.generation) return false;
-            if (where.status !== undefined && p.status !== where.status) return false;
+            if (where.accountId === null && p.accountId !== null) return false;
+            if (where.accountProfileLink === null && links.some((l) => l.profileId === p.id)) {
+              return false;
+            }
+            if (where.birthDate instanceof Date) {
+              if (
+                !p.birthDate ||
+                p.birthDate.toISOString().slice(0, 10) !==
+                  where.birthDate.toISOString().slice(0, 10)
+              ) {
+                return false;
+              }
+            }
+            if (where.status !== undefined) {
+              if (
+                typeof where.status === 'object' &&
+                where.status !== null &&
+                'not' in where.status
+              ) {
+                if (p.status === where.status.not) return false;
+              } else if (p.status !== where.status) {
+                return false;
+              }
+            }
+            if (where.fullName?.equals) {
+              if (p.fullName.toLowerCase() !== String(where.fullName.equals).toLowerCase()) {
+                return false;
+              }
+            }
             if (where.fullName?.contains) {
               if (
                 !p.fullName.toLowerCase().includes(String(where.fullName.contains).toLowerCase())
@@ -133,6 +165,30 @@ function makeStatefulPrismaMock() {
         }),
         delete: jest.fn(),
         deleteMany: jest.fn(),
+      },
+      account: {
+        updateMany: jest.fn(async ({ where, data }: { where: any; data: any }) => {
+          const current = accountStatuses.get(where.id) ?? AccountStatus.ACTIVE;
+          if (where.status && current !== where.status) {
+            return { count: 0 };
+          }
+          if (data.status) {
+            accountStatuses.set(where.id, data.status);
+          }
+          return { count: 1 };
+        }),
+      },
+      accountProfileLink: {
+        findFirst: jest.fn(async ({ where }: { where: any }) => {
+          return (
+            links.find(
+              (l) =>
+                (!where.profileId || l.profileId === where.profileId) &&
+                (!where.clanId || l.clanId === where.clanId) &&
+                (!where.accountId || l.accountId === where.accountId),
+            ) ?? null
+          );
+        }),
       },
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: { where: any }) => {
@@ -181,7 +237,7 @@ function makeStatefulPrismaMock() {
   };
 
   const prisma = createTxClient();
-  return { prisma, profiles, roleAssignments };
+  return { prisma, profiles, roleAssignments, accountStatuses, links };
 }
 
 describe('ProfileService (B2-03 & B2-05)', () => {
@@ -189,6 +245,8 @@ describe('ProfileService (B2-03 & B2-05)', () => {
   let prisma: ReturnType<typeof makeStatefulPrismaMock>['prisma'];
   let profiles: Map<string, MemberProfile>;
   let roleAssignments: ReturnType<typeof makeStatefulPrismaMock>['roleAssignments'];
+  let accountStatuses: Map<string, AccountStatus>;
+  let links: ReturnType<typeof makeStatefulPrismaMock>['links'];
   let auditMock: { log: jest.Mock };
 
   beforeEach(() => {
@@ -196,6 +254,8 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     prisma = state.prisma;
     profiles = state.profiles;
     roleAssignments = state.roleAssignments;
+    accountStatuses = state.accountStatuses;
+    links = state.links;
     auditMock = { log: jest.fn().mockResolvedValue(undefined) };
 
     service = new ProfileService(
@@ -577,6 +637,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
       validTo: null,
     });
 
+    accountStatuses.set('acc-bh-dec', AccountStatus.ACTIVE);
     const markedDeceased = await service.updateProfile(clanHead, bhDeceasedProfile.id, {
       expectedUpdatedAt: bhDeceasedProfile.updatedAt.toISOString(),
       status: MemberStatus.DECEASED,
@@ -584,5 +645,194 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     });
     expect(markedDeceased.status).toBe(MemberStatus.DECEASED);
     expect(roleAssignments.find((r) => r.id === 'role-bh-dec')!.validTo).toBeInstanceOf(Date);
+    expect(accountStatuses.get('acc-bh-dec')).toBe(AccountStatus.LOCKED);
+  });
+
+  it('detects suspected duplicate profiles by fullName and prioritizes exact birthDate matches (UC-10 Fig. 15)', async () => {
+    const clanHead = makeUser();
+    const p1 = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Nguyễn Minh Tâm',
+      gender: Gender.MALE,
+      birthDate: '1985-04-12',
+    });
+    const p2 = await service.createProfile(clanHead, {
+      branchId: BRANCH_2_ID,
+      fullName: 'Nguyễn Minh Tâm',
+      gender: Gender.MALE,
+      birthDate: '1992-08-20',
+    });
+    const pRemoved = await service.createProfile(clanHead, {
+      branchId: BRANCH_2_ID,
+      fullName: 'Nguyễn Minh Tâm',
+      gender: Gender.MALE,
+      birthDate: '1992-08-20',
+    });
+    await service.softDeleteProfile(clanHead, pRemoved.id);
+
+    const matches = await service.findPotentialDuplicates(clanHead, {
+      fullName: 'nguyễn minh tâm',
+      birthDate: '1992-08-20',
+    });
+    expect(matches.map((m) => m.id)).toEqual([p2.id, p1.id]);
+
+    const excludingP2 = await service.findPotentialDuplicates(clanHead, {
+      fullName: 'Nguyễn Minh Tâm',
+      excludeProfileId: p2.id,
+    });
+    expect(excludingP2.map((m) => m.id)).toEqual([p1.id]);
+  });
+
+  it('filters unlinked active profiles for join approval linking (B2-05 / UC-05 / UI-08)', async () => {
+    const clanHead = makeUser();
+    const unlinkedAlive = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Nguyễn Chưa Liên Kết',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    const linkedAlive = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Nguyễn Đã Có Tài Khoản',
+      gender: Gender.FEMALE,
+      generation: 4,
+    });
+    profiles.set(linkedAlive.id, {
+      ...profiles.get(linkedAlive.id)!,
+      accountId: 'acc-already-linked',
+    });
+    const unlinkedRemoved = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Nguyễn Đã Xóa Mềm',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    await service.softDeleteProfile(clanHead, unlinkedRemoved.id);
+
+    const res = await service.listProfiles(clanHead, {
+      branchId: BRANCH_1_ID,
+      unlinkedOnly: true,
+    });
+    expect(res.items.map((p) => p.id)).toEqual([unlinkedAlive.id]);
+  });
+
+  it('locks AccountProfileLink-only accounts, revokes BRANCH_HEAD, blocks CLAN_HEAD, and writes LOCK_ACCOUNT audit log on DECEASED/REMOVED (Zelrious #1, #7)', async () => {
+    const clanHead = makeUser();
+
+    // 1. Link-only CLAN_HEAD (accountId = null on MemberProfile, linked via AccountProfileLink)
+    const linkOnlyClanHeadProfile = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Trưởng Họ Link Only',
+      gender: Gender.MALE,
+      generation: 2,
+    });
+    links.push({
+      id: 'link-ch',
+      accountId: 'acc-ch-link-only',
+      clanId: CLAN_ID,
+      profileId: linkOnlyClanHeadProfile.id,
+    });
+    roleAssignments.push({
+      id: 'role-ch-link-only',
+      accountId: 'acc-ch-link-only',
+      type: RoleType.CLAN_HEAD,
+      clanId: CLAN_ID,
+      branchId: null,
+      validFrom: new Date(),
+      validTo: null,
+    });
+
+    await expect(
+      service.updateProfile(clanHead, linkOnlyClanHeadProfile.id, {
+        expectedUpdatedAt: linkOnlyClanHeadProfile.updatedAt.toISOString(),
+        status: MemberStatus.DECEASED,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(service.softDeleteProfile(clanHead, linkOnlyClanHeadProfile.id)).rejects.toThrow(
+      BadRequestException,
+    );
+
+    // 2. Link-only BRANCH_HEAD marked DECEASED -> revokes role, locks account, emits LOCK_ACCOUNT then UPDATE_PROFILE
+    const linkOnlyBhProfile = await service.createProfile(clanHead, {
+      branchId: BRANCH_1_ID,
+      fullName: 'Trưởng Chi Link Only',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+    links.push({
+      id: 'link-bh',
+      accountId: 'acc-bh-link-only',
+      clanId: CLAN_ID,
+      profileId: linkOnlyBhProfile.id,
+    });
+    accountStatuses.set('acc-bh-link-only', AccountStatus.ACTIVE);
+    roleAssignments.push({
+      id: 'role-bh-link-only',
+      accountId: 'acc-bh-link-only',
+      type: RoleType.BRANCH_HEAD,
+      clanId: CLAN_ID,
+      branchId: BRANCH_1_ID,
+      validFrom: new Date(),
+      validTo: null,
+    });
+
+    auditMock.log.mockClear();
+    const deceasedBh = await service.updateProfile(clanHead, linkOnlyBhProfile.id, {
+      expectedUpdatedAt: linkOnlyBhProfile.updatedAt.toISOString(),
+      status: MemberStatus.DECEASED,
+      deathDate: '2026-10-05',
+    });
+
+    expect(deceasedBh.status).toBe(MemberStatus.DECEASED);
+    expect(accountStatuses.get('acc-bh-link-only')).toBe(AccountStatus.LOCKED);
+    expect(roleAssignments.find((r) => r.id === 'role-bh-link-only')!.validTo).toBeInstanceOf(Date);
+    expect(auditMock.log).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        action: 'LOCK_ACCOUNT',
+        entityType: 'ACCOUNT',
+        entityId: 'acc-bh-link-only',
+        before: { status: AccountStatus.ACTIVE },
+        after: { status: AccountStatus.LOCKED, triggerProfileId: linkOnlyBhProfile.id },
+      }),
+    );
+    expect(auditMock.log).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        action: 'UPDATE_PROFILE',
+        entityType: 'MEMBER_PROFILE',
+        entityId: linkOnlyBhProfile.id,
+      }),
+    );
+  });
+
+  it('returns exact birthDate duplicate match even when more than 10 profiles share the same fullName (Zelrious #3)', async () => {
+    const clanHead = makeUser();
+    for (let i = 1; i <= 12; i++) {
+      await service.createProfile(clanHead, {
+        branchId: BRANCH_1_ID,
+        fullName: 'Nguyễn Văn Trùng Tên',
+        gender: Gender.MALE,
+        generation: 2,
+        birthDate: `197${i % 10}-01-0${(i % 9) + 1}`,
+      });
+    }
+
+    const exactTarget = await service.createProfile(clanHead, {
+      branchId: BRANCH_2_ID,
+      fullName: 'Nguyễn Văn Trùng Tên',
+      gender: Gender.MALE,
+      generation: 5,
+      birthDate: '1999-12-25',
+    });
+
+    const results = await service.findPotentialDuplicates(clanHead, {
+      fullName: 'nguyễn văn trùng tên',
+      birthDate: '1999-12-25',
+    });
+
+    expect(results).toHaveLength(10);
+    expect(results[0].id).toBe(exactTarget.id);
   });
 });

@@ -11,7 +11,12 @@ import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateClanDto } from './dto';
-import { AUDIT_ENTITY_TYPES, isPrismaUniqueError, resolveMemberClanId } from './genealogy.helpers';
+import {
+  acquireTxAdvisoryLock,
+  AUDIT_ENTITY_TYPES,
+  isPrismaUniqueError,
+  resolveMemberClanId,
+} from './genealogy.helpers';
 import { ProfileService } from './profile.service';
 
 export interface InitClanResult {
@@ -19,6 +24,12 @@ export interface InitClanResult {
   ancestorProfile: MemberProfile;
   creatorProfile: MemberProfile;
   role: RoleType;
+}
+
+export interface ClanInitStatus {
+  initialized: boolean;
+  canInitialize: boolean;
+  reason: string | null;
 }
 
 /**
@@ -33,6 +44,45 @@ export class ClanService {
     private readonly audit: AuditService,
     private readonly profileService: ProfileService,
   ) {}
+
+  /**
+   * UC-07 (Sequence Diagram Hình 13 bước 2-8): Kiểm tra quyền và trạng thái hệ thống trống
+   * trước khi hiển thị biểu mẫu khởi tạo, không làm lộ dữ liệu dòng họ (NFR-01).
+   */
+  async getInitStatus(user: AuthUser): Promise<ClanInitStatus> {
+    const existingClanCount = await this.prisma.clan.count();
+    const initialized = existingClanCount > 0;
+
+    if (this.policy.isTechSupport(user)) {
+      return {
+        initialized,
+        canInitialize: false,
+        reason: 'Tài khoản kỹ thuật viên không được phép khởi tạo dòng họ',
+      };
+    }
+
+    if (user.profileId || user.profileLinks.length > 0 || user.roles.length > 0) {
+      return {
+        initialized,
+        canInitialize: false,
+        reason: 'Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm',
+      };
+    }
+
+    if (initialized) {
+      return {
+        initialized: true,
+        canInitialize: false,
+        reason: 'Hệ thống đã có dữ liệu dòng họ. Vui lòng gửi yêu cầu xin gia nhập gia phả.',
+      };
+    }
+
+    return {
+      initialized: false,
+      canInitialize: true,
+      reason: null,
+    };
+  }
 
   /**
    * UC-07 (`B2-01`): Khởi tạo dòng họ đầu tiên khi hệ thống còn trống.
@@ -50,6 +100,8 @@ export class ClanService {
     const clanCode = dto.clanCode?.trim().toUpperCase() || this.generateClanCode(clanName);
 
     return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'clan_singleton', 'init_clan');
+
       const existingClanCount = await tx.clan.count();
       if (existingClanCount > 0) {
         throw new ConflictException('Hệ thống đã có dòng họ, không thể khởi tạo dòng họ thứ hai');
