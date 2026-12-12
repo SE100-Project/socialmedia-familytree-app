@@ -22,7 +22,8 @@
     "docker:down": "docker compose --env-file .env.docker down",
     "db:migrate": "pnpm --filter api prisma:migrate",
     "db:studio": "pnpm --filter api prisma:studio",
-    "db:init": "powershell -ExecutionPolicy Bypass -File ./scripts/chay_khoi_tao_db.ps1"
+    "db:init": "powershell -ExecutionPolicy Bypass -File ./scripts/chay_khoi_tao_db.ps1",
+    "spike:cte": "node --experimental-strip-types scripts/spike-tree-cte.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
