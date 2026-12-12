@@ -26,6 +26,45 @@ export interface JoinRequestRecord {
   createdAt: string;
 }
 
+export interface JoinRequestInboxItem extends JoinRequestRecord {
+  requester: {
+    id: string;
+    accountCode: string | null;
+    phone: string | null;
+    email: string | null;
+    status: string;
+    createdAt: string;
+  };
+  targetScope: {
+    clanId: string;
+    branchId: string | null;
+  };
+  decision?: {
+    approved: boolean;
+    reason: string | null;
+    decidedAt?: string;
+  } | null;
+}
+
+export interface ApproveJoinRequestPayload {
+  profileId?: string;
+  newProfileData?: {
+    fullName: string;
+    gender: Gender;
+    birthDate?: string;
+    generation?: number;
+    branchId?: string;
+  };
+  reason?: string;
+}
+
+export interface JoinRequestActionResult {
+  success: boolean;
+  message: string;
+  profileId?: string;
+  clanId?: string;
+}
+
 export interface CreateJoinRequestResponse {
   message: string;
   data: JoinRequestRecord;
@@ -176,6 +215,7 @@ export const genealogyApi = {
       generation?: number;
       status?: MemberStatus;
       search?: string;
+      unlinkedOnly?: boolean;
     } = {},
   ) => {
     const qs = new URLSearchParams();
@@ -184,6 +224,7 @@ export const genealogyApi = {
     if (params.generation) qs.set('generation', String(params.generation));
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
+    if (params.unlinkedOnly) qs.set('unlinkedOnly', 'true');
     return api<PaginatedResult<MemberProfile>>(`/profiles?${qs.toString()}`);
   },
 
@@ -228,5 +269,22 @@ export const genealogyApi = {
   cancelJoinRequest: (id: string) =>
     api<{ success: boolean; message: string }>(`/join-requests/${id}/cancel`, {
       method: 'POST',
+    }),
+
+  listJoinRequests: (status?: RequestStatus) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return api<JoinRequestInboxItem[]>(`/join-requests${qs}`);
+  },
+
+  approveJoinRequest: (id: string, payload: ApproveJoinRequestPayload) =>
+    api<JoinRequestActionResult>(`/join-requests/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  rejectJoinRequest: (id: string, reason: string) =>
+    api<JoinRequestActionResult>(`/join-requests/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
     }),
 };
