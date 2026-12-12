@@ -4,8 +4,10 @@ import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './auth.guard';
+import { LoginRateLimitService } from './login-rate-limit.service';
 import { PolicyService } from './policy.service';
 import { RolesGuard } from './roles.guard';
+import { TokenRevocationService } from './token-revocation.service';
 
 @Module({
   imports: [
@@ -19,7 +21,20 @@ import { RolesGuard } from './roles.guard';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard, PolicyService, RolesGuard],
-  exports: [JwtAuthGuard, PolicyService, RolesGuard],
+  providers: [
+    AuthService,
+    JwtAuthGuard,
+    PolicyService,
+    RolesGuard,
+    TokenRevocationService,
+    LoginRateLimitService,
+  ],
+  exports: [
+    JwtAuthGuard,
+    PolicyService,
+    RolesGuard,
+    TokenRevocationService,
+    LoginRateLimitService,
+  ],
 })
 export class AuthModule {}

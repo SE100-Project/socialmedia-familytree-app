@@ -9,6 +9,7 @@
 /apps/api/src/auth/                      @huynhlongbaokhanh
 /apps/api/src/audit/                     @huynhlongbaokhanh
 /apps/api/src/common/                    @huynhlongbaokhanh
+/apps/api/src/join/                      @huynhlongbaokhanh
 
 # 3. Phả hệ & Ghi dữ liệu (BE-2: Đặng Đăng Khoa)
 /apps/api/src/genealogy/                 @dangdangkhoa

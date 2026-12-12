@@ -9,6 +9,7 @@ export interface AuditLogOptions {
   entityId: string;
   before?: unknown;
   after?: unknown;
+  reason?: string | null; // Lý do thao tác/duyệt/từ chối (FR-46)
   tx?: Prisma.TransactionClient;
 }
 
@@ -45,6 +46,7 @@ export class AuditService {
           entityId: options.entityId,
           before: oldValue,
           after: newValue,
+          ...(options.reason !== undefined ? { reason: options.reason } : {}),
         },
       });
     } catch (error) {

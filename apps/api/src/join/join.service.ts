@@ -5,11 +5,20 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { JoinRequestKind, RequestStatus, RoleType } from '@prisma/client';
+import {
+  AccountStatus,
+  Gender,
+  JoinRequestKind,
+  MemberStatus,
+  Prisma,
+  RequestStatus,
+  RoleType,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { PolicyService } from '../auth/policy.service';
 import { AuthUser } from '../auth/auth.guard';
+import { ProfileService } from '../genealogy/profile.service';
 import {
   ApproveJoinRequestDto,
   CreateJoinRequestDto,
@@ -23,20 +32,41 @@ export class JoinService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly policy: PolicyService,
+    private readonly profileService: ProfileService,
   ) {}
 
   /**
    * UC-04 (B1-06): Gửi yêu cầu xin gia nhập gia phả.
    * - Hỗ trợ xin qua mã gia phả (BY_CLAN_CODE) hoặc qua mã tài khoản người thân (BY_ACCOUNT_CODE).
    * - Phân biệt thông báo lỗi mã gia phả và mã tài khoản người thân.
-   * - Chặn yêu cầu trùng khi còn Chờ duyệt (PENDING).
+   * - Chặn yêu cầu trùng khi còn Chờ duyệt (PENDING) và chặn Kỹ thuật viên (NFR-01).
    * - Tự động định tuyến người duyệt: Chi chưa có Trưởng chi thì chuyển Trưởng họ (BR-02).
    */
   async createJoinRequest(requester: AuthUser, dto: CreateJoinRequestDto) {
+    if (this.policy.isTechSupport(requester)) {
+      throw new ForbiddenException(
+        'Tài khoản kỹ thuật viên không được gửi yêu cầu gia nhập dòng họ',
+      );
+    }
+
+    // FR-04 / FR-05: Bắt buộc khai báo quan hệ với người thân (BY_ACCOUNT_CODE) hoặc vai vế/vị trí đề nghị (BY_CLAN_CODE)
+    const declaredRelation = dto.declaredRelation?.trim() ?? '';
+    if (!declaredRelation) {
+      throw new BadRequestException(
+        dto.kind === JoinRequestKind.BY_ACCOUNT_CODE
+          ? 'Vui lòng khai báo mối quan hệ với người thân (FR-04)'
+          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)',
+      );
+    }
+
     const refCode = dto.referenceCode.trim().toUpperCase();
+    const explicitBranchIdInput = dto.branchId?.trim() || null;
+    const explicitTargetProfileId = dto.targetProfileId?.trim() || null;
+
     let targetClanId: string;
-    let targetBranchId: string | null = null;
-    let targetProfileId: string | null = dto.targetProfileId ?? null;
+    let explicitBranchId: string | null = null;
+    let relativeBranchId: string | null = null;
+    let defaultTargetProfileId: string | null = null;
 
     if (dto.kind === JoinRequestKind.BY_CLAN_CODE) {
       // 1. Phân biệt: Tìm theo mã gia phả
@@ -49,18 +79,19 @@ export class JoinService {
       }
       targetClanId = clan.id;
 
-      if (dto.branchId) {
-        const branch = clan.branches.find((b) => b.id === dto.branchId);
+      if (explicitBranchIdInput) {
+        const branch = clan.branches.find((b) => b.id === explicitBranchIdInput);
         if (!branch) {
           throw new BadRequestException('Chi nhánh không thuộc dòng họ này');
         }
-        targetBranchId = branch.id;
+        explicitBranchId = branch.id;
       }
     } else if (dto.kind === JoinRequestKind.BY_ACCOUNT_CODE) {
       // 2. Phân biệt: Tìm theo mã tài khoản người thân
       const relativeAccount = await this.prisma.account.findUnique({
         where: { accountCode: refCode },
         include: {
+          profile: { select: { id: true, clanId: true, branchId: true, fullName: true } },
           accountProfileLinks: {
             include: {
               clan: true,
@@ -78,28 +109,93 @@ export class JoinService {
         throw new BadRequestException('Không thể tự nhập mã tài khoản của chính mình');
       }
 
-      if (relativeAccount.accountProfileLinks.length === 0) {
+      const primaryLink = relativeAccount.accountProfileLinks[0];
+      const fallbackProfile = relativeAccount.profile;
+      if (!primaryLink && !fallbackProfile) {
         throw new BadRequestException('Tài khoản người thân chưa liên kết với hồ sơ gia phả nào');
       }
 
-      const primaryLink = relativeAccount.accountProfileLinks[0];
-      targetClanId = primaryLink.clanId;
-      targetBranchId = primaryLink.profile.branchId ?? null;
-      targetProfileId = targetProfileId ?? primaryLink.profileId;
+      targetClanId = primaryLink?.clanId ?? fallbackProfile!.clanId;
+      relativeBranchId = primaryLink?.profile.branchId ?? fallbackProfile?.branchId ?? null;
+      defaultTargetProfileId = primaryLink?.profileId ?? fallbackProfile!.id;
+
+      // Xác thực dto.branchId (nếu người gửi chỉ định) phải thuộc đúng dòng họ của người thân
+      if (explicitBranchIdInput) {
+        const branch = await this.prisma.branch.findUnique({
+          where: { id: explicitBranchIdInput },
+          select: { id: true, clanId: true },
+        });
+        if (!branch || branch.clanId !== targetClanId) {
+          throw new BadRequestException('Chi nhánh không thuộc dòng họ này');
+        }
+        explicitBranchId = branch.id;
+      }
     } else {
       throw new BadRequestException('Hình thức xin gia nhập không hợp lệ');
     }
 
-    // 3. Kiểm tra xem người yêu cầu đã liên kết với dòng họ mục tiêu này chưa (BR-05)
-    const existingLink = await this.prisma.accountProfileLink.findUnique({
-      where: {
-        accountId_clanId: {
-          accountId: requester.id,
-          clanId: targetClanId,
+    // Xác thực targetProfileId nếu người gửi truyền tường minh
+    let refProfile: {
+      id: string;
+      clanId: string;
+      branchId: string | null;
+      status: MemberStatus;
+    } | null = null;
+
+    if (explicitTargetProfileId) {
+      refProfile = await this.prisma.memberProfile.findUnique({
+        where: { id: explicitTargetProfileId },
+        select: { id: true, clanId: true, branchId: true, status: true },
+      });
+      if (!refProfile) {
+        throw new NotFoundException('Hồ sơ phả hệ tham chiếu không tồn tại');
+      }
+      if (refProfile.clanId !== targetClanId) {
+        throw new BadRequestException('Hồ sơ phả hệ tham chiếu không thuộc dòng họ này');
+      }
+      if (refProfile.status === MemberStatus.REMOVED) {
+        throw new BadRequestException('Hồ sơ phả hệ tham chiếu đã bị xóa mềm');
+      }
+      if (explicitBranchId && refProfile.branchId !== explicitBranchId) {
+        throw new BadRequestException('Hồ sơ phả hệ tham chiếu không thuộc chi nhánh đã chọn');
+      }
+    }
+
+    // Xác định nhất quán targetBranchId & targetProfileId dùng chung cho lưu, liệt kê, từ chối và duyệt (FR-06, BR-02)
+    const targetProfileId = refProfile?.id ?? defaultTargetProfileId;
+    let targetBranchId: string | null;
+
+    if (dto.kind === JoinRequestKind.BY_CLAN_CODE) {
+      targetBranchId = explicitBranchId ?? refProfile?.branchId ?? null;
+    } else {
+      // BY_ACCOUNT_CODE: nếu branchId hoặc targetProfileId có chi khác chi của người thân
+      // => yêu cầu liên chi theo BR-02, định tuyến lên Trưởng họ (targetBranchId = null).
+      const requestedBranchId =
+        explicitBranchId ?? (refProfile ? refProfile.branchId : relativeBranchId);
+      const hasExplicitDestination = explicitBranchId !== null || refProfile !== null;
+      if (hasExplicitDestination && requestedBranchId !== relativeBranchId) {
+        targetBranchId = null;
+      } else {
+        targetBranchId = relativeBranchId;
+      }
+    }
+
+    // 3. Kiểm tra xem người yêu cầu đã liên kết với dòng họ mục tiêu này chưa (BR-05 & ADR-0002)
+    const [existingLink, existingOwnedProfile] = await Promise.all([
+      this.prisma.accountProfileLink.findUnique({
+        where: {
+          accountId_clanId: {
+            accountId: requester.id,
+            clanId: targetClanId,
+          },
         },
-      },
-    });
-    if (existingLink) {
+      }),
+      this.prisma.memberProfile.findUnique({
+        where: { accountId: requester.id },
+        select: { id: true, clanId: true },
+      }),
+    ]);
+    if (existingLink || existingOwnedProfile) {
       throw new BadRequestException('Bạn đã liên kết với một hồ sơ trong dòng họ này rồi');
     }
 
@@ -118,29 +214,17 @@ export class JoinService {
 
     // 5. Định tuyến người duyệt (BR-02):
     // Nếu có chi -> kiểm tra xem chi đó đã có Trưởng chi (BRANCH_HEAD) chưa.
-    // Nếu chi chưa có Trưởng chi (hoặc chỉ có toàn họ) -> định tuyến cho Trưởng họ (CLAN_HEAD).
-    let routedToRole: RoleType = RoleType.CLAN_HEAD;
-    if (targetBranchId) {
-      const activeBranchHead = await this.prisma.roleAssignment.findFirst({
-        where: {
-          clanId: targetClanId,
-          branchId: targetBranchId,
-          type: RoleType.BRANCH_HEAD,
-          OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
-        },
-      });
-      if (activeBranchHead) {
-        routedToRole = RoleType.BRANCH_HEAD;
-      }
-    }
+    // Nếu chi chưa có Trưởng chi (hoặc không chỉ định chi) -> định tuyến cho Trưởng họ (CLAN_HEAD).
+    const routedToRole = await this.resolveRoutedRole(targetClanId, targetBranchId);
 
-    // 6. Tạo bản ghi JoinRequest
+    // 6. Tạo bản ghi JoinRequest (lưu bền vững targetBranchId để hàng đợi & duyệt theo chi luôn nhất quán)
     const joinRequest = await this.prisma.joinRequest.create({
       data: {
         requesterId: requester.id,
         kind: dto.kind,
         referenceCode: refCode,
-        declaredRelation: dto.declaredRelation?.trim() ?? null,
+        declaredRelation,
+        targetBranchId,
         targetProfileId,
         status: RequestStatus.PENDING,
       },
@@ -163,6 +247,38 @@ export class JoinService {
   }
 
   /**
+   * UC-04 / FR-52 (B1-06): Người đăng ký xem danh sách yêu cầu gia nhập của chính mình
+   * (phục vụ trang trạng thái yêu cầu, lý do từ chối và nút hủy khi tải lại trang).
+   */
+  async listMyJoinRequests(requester: AuthUser) {
+    const requests = await this.prisma.joinRequest.findMany({
+      where: { requesterId: requester.id },
+      include: { decision: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return Promise.all(
+      requests.map(async (item) => {
+        const scope = await this.resolveTargetClanAndBranch(item);
+        const routedToRole = scope
+          ? await this.resolveRoutedRole(scope.clanId, scope.branchId)
+          : RoleType.CLAN_HEAD;
+
+        return {
+          ...item,
+          routing: scope
+            ? {
+                clanId: scope.clanId,
+                branchId: scope.branchId,
+                routedToRole,
+              }
+            : null,
+        };
+      }),
+    );
+  }
+
+  /**
    * FR-52: Người gửi hủy yêu cầu gia nhập khi còn ở trạng thái PENDING.
    */
   async cancelJoinRequest(requester: AuthUser, requestId: string) {
@@ -181,7 +297,7 @@ export class JoinService {
       throw new BadRequestException('Không thể hủy yêu cầu đã được xử lý hoặc đã bị hủy trước đó');
     }
 
-    // Cập nhật trạng thái CANCELLED có điều kiện
+    // Cập nhật trạng thái CANCELLED có điều kiện (chống xung đột đồng thời với approve/reject)
     const updated = await this.prisma.joinRequest.updateMany({
       where: {
         id: requestId,
@@ -215,28 +331,32 @@ export class JoinService {
    * UC-05 (B1-07): Lấy danh sách hàng đợi yêu cầu gia nhập theo phạm vi quyền hạn.
    * - Trưởng họ xem toàn họ.
    * - Trưởng chi xem chi mình phụ trách.
-   * - Khách hoặc thành viên không có quyền quản lý sẽ bị từ chối 403.
+   * - Khách, thành viên thường hoặc Kỹ thuật viên bị từ chối 403.
    */
   async listJoinRequests(user: AuthUser, query: ListJoinRequestsQueryDto) {
-    const isHead = this.policy.isClanHead(user);
-    const isBranch = user.roles.some((r) => r.type === RoleType.BRANCH_HEAD);
+    if (this.policy.isTechSupport(user)) {
+      throw new ForbiddenException('Kỹ thuật viên không có quyền xem hàng đợi yêu cầu gia nhập');
+    }
+
+    const managedClanIds = user.roles
+      .filter((r) => r.type === RoleType.CLAN_HEAD)
+      .map((r) => r.clanId);
+    const managedBranchIds = user.roles
+      .filter((r) => r.type === RoleType.BRANCH_HEAD && r.branchId)
+      .map((r) => r.branchId as string);
+
+    const isHead = managedClanIds.length > 0;
+    const isBranch = managedBranchIds.length > 0;
 
     if (!isHead && !isBranch) {
       throw new ForbiddenException('Bạn không có quyền xem danh sách yêu cầu gia nhập');
     }
 
-    // Xác định phạm vi dòng họ / chi của người duyệt
-    const managedClanIds = user.roles.map((r) => r.clanId);
-    const managedBranchIds = user.roles
-      .filter((r) => r.type === RoleType.BRANCH_HEAD && r.branchId)
-      .map((r) => r.branchId as string);
-
-    const whereClause: any = {};
+    const whereClause: Prisma.JoinRequestWhereInput = {};
     if (query.status) {
       whereClause.status = query.status;
     }
 
-    // Lấy toàn bộ yêu cầu, kèm thông tin người gửi và người duyệt
     const requests = await this.prisma.joinRequest.findMany({
       where: whereClause,
       include: {
@@ -255,31 +375,44 @@ export class JoinService {
       orderBy: { createdAt: 'desc' },
     });
 
-    // Lọc theo phạm vi quyền:
-    // Trưởng họ: xem toàn bộ yêu cầu của dòng họ mình quản lý
-    // Trưởng chi: chỉ xem yêu cầu liên quan đến chi mình
+    // Lọc theo phạm vi quyền (NFR-01) và bộ lọc query (clanId, branchId)
     const filtered = await Promise.all(
       requests.map(async (item) => {
         const clanAndBranch = await this.resolveTargetClanAndBranch(item);
         if (!clanAndBranch) return null;
 
-        if (isHead && managedClanIds.includes(clanAndBranch.clanId)) {
-          return { ...item, targetScope: clanAndBranch };
+        if (query.clanId && clanAndBranch.clanId !== query.clanId) {
+          return null;
+        }
+        if (query.branchId && clanAndBranch.branchId !== query.branchId) {
+          return null;
         }
 
-        if (
+        const inClanHeadScope = isHead && managedClanIds.includes(clanAndBranch.clanId);
+        const inBranchHeadScope =
           isBranch &&
-          clanAndBranch.branchId &&
-          managedBranchIds.includes(clanAndBranch.branchId)
-        ) {
-          return { ...item, targetScope: clanAndBranch };
+          Boolean(clanAndBranch.branchId) &&
+          managedBranchIds.includes(clanAndBranch.branchId as string);
+
+        if (!inClanHeadScope && !inBranchHeadScope) {
+          return null;
         }
 
-        return null;
+        const routedToRole = await this.resolveRoutedRole(
+          clanAndBranch.clanId,
+          clanAndBranch.branchId,
+        );
+        return {
+          ...item,
+          targetScope: {
+            ...clanAndBranch,
+            routedToRole,
+          },
+        };
       }),
     );
 
-    return filtered.filter(Boolean);
+    return filtered.filter((item): item is NonNullable<typeof item> => item !== null);
   }
 
   /**
@@ -288,6 +421,10 @@ export class JoinService {
    * - Cập nhật có điều kiện `status = PENDING` trong transaction (chống race condition).
    */
   async rejectJoinRequest(approver: AuthUser, requestId: string, dto: RejectJoinRequestDto) {
+    if (this.policy.isTechSupport(approver)) {
+      throw new ForbiddenException('Kỹ thuật viên không có quyền xử lý yêu cầu gia nhập');
+    }
+
     if (!dto.reason || !dto.reason.trim()) {
       throw new BadRequestException('Vui lòng nhập lý do từ chối (bắt buộc theo BR-12 / UC-05)');
     }
@@ -304,10 +441,15 @@ export class JoinService {
       throw new BadRequestException('Người duyệt không được là người tạo yêu cầu (BR-12)');
     }
 
-    // Kiểm tra quyền của người duyệt
-    await this.assertApproverPermission(approver, req);
+    // Kiểm tra quyền của người duyệt trong phạm vi dòng họ / chi
+    const scope = await this.resolveTargetClanAndBranch(req);
+    if (!scope) {
+      throw new BadRequestException('Không tìm thấy phạm vi dòng họ tương ứng');
+    }
+    this.assertRejectPermission(approver, scope);
 
-    // Thực hiện trong Transaction an toàn
+    const trimmedReason = dto.reason.trim();
+
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.joinRequest.updateMany({
         where: {
@@ -330,7 +472,7 @@ export class JoinService {
           joinRequestId: requestId,
           approverId: approver.id,
           approved: false,
-          reason: dto.reason.trim(),
+          reason: trimmedReason,
         },
       });
 
@@ -340,8 +482,9 @@ export class JoinService {
         action: 'REJECT_JOIN_REQUEST',
         entityType: 'JOIN_REQUEST',
         entityId: requestId,
+        reason: trimmedReason,
         before: { status: RequestStatus.PENDING },
-        after: { status: RequestStatus.REJECTED, reason: dto.reason.trim() },
+        after: { status: RequestStatus.REJECTED, reason: trimmedReason },
       });
 
       return {
@@ -354,13 +497,17 @@ export class JoinService {
 
   /**
    * UC-05 (B1-07, B1-08): Phê duyệt yêu cầu gia nhập và liên kết hồ sơ phả hệ.
-   * - Chọn hồ sơ có sẵn chưa có chủ hoặc tạo hồ sơ mới (B1-08).
-   * - Kiểm tra xung đột liên kết (BR-05).
-   * - Cập nhật có điều kiện trạng thái PENDING trong 1 transaction an toàn (NFR-07).
-   * - Tạo AccountProfileLink và cập nhật MemberProfile.accountId.
-   * - Ghi vết kiểm toán (AuditService).
+   * - Chọn hồ sơ có sẵn chưa có chủ hoặc tạo hồ sơ mới qua `ProfileService.createUnlinkedProfile()` (B2-05).
+   * - Kiểm tra quyền theo phạm vi chi trên cả yêu cầu lẫn hồ sơ đích (NFR-01).
+   * - Kiểm tra xung đột liên kết (BR-05) và cập nhật có điều kiện PENDING trong 1 transaction (NFR-07).
+   * - Cập nhật MemberProfile.accountId và tạo AccountProfileLink (ADR-0002).
+   * - Ghi vết kiểm toán (AuditService - FR-46).
    */
   async approveJoinRequest(approver: AuthUser, requestId: string, dto: ApproveJoinRequestDto) {
+    if (this.policy.isTechSupport(approver)) {
+      throw new ForbiddenException('Kỹ thuật viên không có quyền phê duyệt yêu cầu gia nhập');
+    }
+
     const req = await this.prisma.joinRequest.findUnique({
       where: { id: requestId },
       include: { requester: true },
@@ -374,36 +521,79 @@ export class JoinService {
       throw new BadRequestException('Người duyệt không được là người tạo yêu cầu (BR-12)');
     }
 
-    // Xác định dòng họ và chi mục tiêu
+    // Không phê duyệt liên kết hồ sơ cho tài khoản đang bị khóa (NFR-02 / BR-06)
+    if (req.requester.status !== AccountStatus.ACTIVE) {
+      throw new BadRequestException(
+        'Tài khoản người gửi yêu cầu hiện đang bị khóa, không thể phê duyệt liên kết',
+      );
+    }
+
+    // Xác định dòng họ và chi mục tiêu của yêu cầu
     const scope = await this.resolveTargetClanAndBranch(req);
     if (!scope) {
       throw new BadRequestException('Không thể xác định dòng họ cho yêu cầu này');
     }
-
-    // Kiểm tra quyền duyệt (Trưởng họ hoặc Trưởng chi của chi được yêu cầu/gán)
-    const effectiveBranchId = dto.newProfileData?.branchId ?? scope.branchId;
-    await this.assertApproverPermission(approver, req, effectiveBranchId);
-
     const clanId = scope.clanId;
-    const branchId = scope.branchId;
 
-    // BR-05: Kiểm tra tài khoản requester đã liên kết với hồ sơ nào trong họ này chưa
-    const existingAccountLink = await this.prisma.accountProfileLink.findUnique({
-      where: {
-        accountId_clanId: {
-          accountId: req.requesterId,
-          clanId,
-        },
-      },
-    });
-    if (existingAccountLink) {
-      throw new ConflictException('Tài khoản này đã liên kết với một hồ sơ khác trong dòng họ');
+    // Kiểm tra thẩm quyền sơ bộ trước khi truy vấn hồ sơ đích để tránh lộ thông tin ngoài phạm vi (NFR-01)
+    const isClanHead = this.policy.isClanHead(approver, clanId);
+    const isBranchHeadForScope =
+      Boolean(scope.branchId) && this.policy.isBranchHead(approver, scope.branchId!);
+    if (!isClanHead && !isBranchHeadForScope) {
+      throw new ForbiddenException(
+        scope.branchId
+          ? 'Bạn không có quyền duyệt yêu cầu thuộc chi nhánh khác'
+          : 'Yêu cầu thuộc phạm vi toàn họ hoặc liên chi, chỉ Trưởng họ mới có quyền duyệt',
+      );
     }
 
-    // Xác thực hồ sơ liên kết (profileId sẵn có hoặc tạo mới)
-    let chosenProfileId = dto.profileId ?? req.targetProfileId ?? null;
+    // Xác thực lựa chọn liên kết hồ sơ: bắt buộc có đúng một lựa chọn hợp lệ (không đoán tên/giới tính mặc định)
+    const explicitProfileId = dto.profileId?.trim() || null;
+    const hasProfileId = Boolean(explicitProfileId);
+    const hasNewProfileData = Boolean(dto.newProfileData);
 
-    if (chosenProfileId) {
+    if (hasProfileId && hasNewProfileData) {
+      throw new BadRequestException(
+        'Chỉ được chọn một phương án duyệt: liên kết hồ sơ có sẵn (profileId) hoặc tạo hồ sơ mới (newProfileData)',
+      );
+    }
+
+    let validatedNewProfile: {
+      fullName: string;
+      gender: Gender;
+      birthDate: string | null;
+      generation: number | null;
+      branchId: string | null;
+    } | null = null;
+    let chosenProfileId: string | null = null;
+    let targetBranchId: string | null = scope.branchId;
+
+    if (hasNewProfileData) {
+      const trimmedFullName = dto.newProfileData?.fullName?.trim();
+      const gender = dto.newProfileData?.gender;
+      const validGenders = Object.values(Gender);
+      if (!trimmedFullName || !gender || !validGenders.includes(gender)) {
+        throw new BadRequestException(
+          'Khi tạo hồ sơ mới, bắt buộc cung cấp đầy đủ họ tên (fullName) và giới tính hợp lệ (gender)',
+        );
+      }
+
+      targetBranchId = dto.newProfileData?.branchId?.trim() || scope.branchId;
+      validatedNewProfile = {
+        fullName: trimmedFullName,
+        gender,
+        birthDate: dto.newProfileData?.birthDate ?? null,
+        generation: dto.newProfileData?.generation ?? null,
+        branchId: targetBranchId,
+      };
+    } else {
+      chosenProfileId = explicitProfileId ?? req.targetProfileId ?? null;
+      if (!chosenProfileId) {
+        throw new BadRequestException(
+          'Vui lòng chọn hồ sơ sẵn có chưa có chủ (profileId) hoặc cung cấp đầy đủ thông tin hồ sơ mới (newProfileData)',
+        );
+      }
+
       const existingProfile = await this.prisma.memberProfile.findUnique({
         where: { id: chosenProfileId },
         include: { accountProfileLink: true },
@@ -414,174 +604,292 @@ export class JoinService {
       if (existingProfile.clanId !== clanId) {
         throw new BadRequestException('Hồ sơ phả hệ không thuộc dòng họ này');
       }
-      // BR-05: Hồ sơ phải chưa có chủ
+
       if (existingProfile.accountId || existingProfile.accountProfileLink) {
-        // Nếu hồ sơ đã có chủ và người chọn là từ dto -> báo lỗi xung đột
-        if (dto.profileId) {
+        if (hasProfileId) {
           throw new ConflictException('Hồ sơ phả hệ này đã được liên kết với một tài khoản khác');
         }
-        // Nếu targetProfileId từ người thân thì bỏ qua để tạo hồ sơ mới
-        chosenProfileId = null;
-      }
-    }
-
-    // Thực hiện trong một Database Transaction duy nhất (NFR-07)
-    return this.prisma.$transaction(async (tx) => {
-      // 1. Cập nhật có điều kiện chỉ khi yêu cầu còn PENDING (ngăn race condition / concurrent cancel)
-      const updated = await tx.joinRequest.updateMany({
-        where: {
-          id: requestId,
-          status: RequestStatus.PENDING,
-        },
-        data: {
-          status: RequestStatus.APPROVED,
-        },
-      });
-
-      if (updated.count === 0) {
-        throw new ConflictException(
-          'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+        throw new BadRequestException(
+          'Hồ sơ tham chiếu đã có chủ sở hữu. Vui lòng chọn hồ sơ chưa có chủ (profileId) hoặc cung cấp đầy đủ thông tin hồ sơ mới (newProfileData)',
         );
       }
 
-      // 2. Tạo hồ sơ mới nếu chưa có hồ sơ có sẵn chưa có chủ (B1-08)
-      let finalProfileId = chosenProfileId;
-      if (!finalProfileId) {
-        const newProf = await tx.memberProfile.create({
-          data: {
-            clanId,
-            branchId: dto.newProfileData?.branchId ?? branchId ?? null,
-            accountId: req.requesterId, // Liên kết 1-1 trực tiếp
-            fullName:
-              dto.newProfileData?.fullName ??
-              req.declaredRelation ??
-              req.requester.phone ??
-              'Thành viên mới',
-            gender: dto.newProfileData?.gender ?? 'MALE',
-            birthDate: dto.newProfileData?.birthDate
-              ? new Date(dto.newProfileData.birthDate)
-              : null,
-            generation: dto.newProfileData?.generation ?? null,
-            status: 'ALIVE',
-          },
-        });
-        finalProfileId = newProf.id;
-      } else {
-        // Cập nhật accountId cho hồ sơ có sẵn
-        await tx.memberProfile.update({
-          where: { id: finalProfileId },
-          data: { accountId: req.requesterId },
-        });
+      if (existingProfile.status !== MemberStatus.ALIVE) {
+        throw new BadRequestException(
+          'Chỉ có thể liên kết tài khoản với hồ sơ đang ở trạng thái Còn sống',
+        );
       }
 
-      // 3. Tạo bản ghi AccountProfileLink (CSDL v1.2 §3.5)
-      await tx.accountProfileLink.create({
-        data: {
-          accountId: req.requesterId,
-          clanId,
+      targetBranchId = existingProfile.branchId;
+    }
+
+    // NFR-01: Kiểm tra thẩm quyền duyệt trên cả phạm vi yêu cầu lẫn chi nhánh của hồ sơ đích
+    this.assertApprovePermission(approver, scope, targetBranchId);
+
+    // Thực hiện toàn vẹn trong một Database Transaction duy nhất (NFR-07)
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        // 1. Cập nhật có điều kiện chỉ khi yêu cầu còn PENDING (chống race condition với cancel/approve đồng thời)
+        const updated = await tx.joinRequest.updateMany({
+          where: {
+            id: requestId,
+            status: RequestStatus.PENDING,
+          },
+          data: {
+            status: RequestStatus.APPROVED,
+          },
+        });
+
+        if (updated.count === 0) {
+          throw new ConflictException(
+            'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+          );
+        }
+
+        // 2. Kiểm tra lại BR-05 bên trong transaction
+        const [existingAccountLink, existingOwnedProfile] = await Promise.all([
+          tx.accountProfileLink.findUnique({
+            where: {
+              accountId_clanId: {
+                accountId: req.requesterId,
+                clanId,
+              },
+            },
+          }),
+          tx.memberProfile.findUnique({
+            where: { accountId: req.requesterId },
+            select: { id: true },
+          }),
+        ]);
+        if (existingAccountLink || existingOwnedProfile) {
+          throw new ConflictException('Tài khoản này đã liên kết với một hồ sơ khác trong dòng họ');
+        }
+
+        // 3. Chọn hồ sơ sẵn có chưa có chủ hoặc gọi ProfileService.createUnlinkedProfile() với dữ liệu đầy đủ (B1-08 + B2-05)
+        let finalProfileId = chosenProfileId;
+        let createdNewProfile = false;
+
+        if (!finalProfileId) {
+          if (!validatedNewProfile) {
+            throw new BadRequestException(
+              'Thiếu thông tin hồ sơ để liên kết khi phê duyệt yêu cầu gia nhập',
+            );
+          }
+
+          const newProf = await this.profileService.createUnlinkedProfile(
+            {
+              clanId,
+              branchId: validatedNewProfile.branchId,
+              fullName: validatedNewProfile.fullName,
+              gender: validatedNewProfile.gender,
+              birthDate: validatedNewProfile.birthDate,
+              generation: validatedNewProfile.generation,
+              status: MemberStatus.ALIVE,
+            },
+            tx,
+          );
+          finalProfileId = newProf.id;
+          createdNewProfile = true;
+        }
+
+        // 4. Liên kết nguyên tử MemberProfile.accountId (chỉ khi hồ sơ chưa có chủ, ALIVE và vẫn ở đúng chi
+        //    đã dùng để kiểm tra quyền ngoài transaction — NFR-01)
+        const linked = await tx.memberProfile.updateMany({
+          where: {
+            id: finalProfileId,
+            clanId,
+            branchId: targetBranchId,
+            accountId: null,
+            status: MemberStatus.ALIVE,
+          },
+          data: { accountId: req.requesterId },
+        });
+        if (linked.count === 0) {
+          const current = await tx.memberProfile.findUnique({
+            where: { id: finalProfileId },
+            select: { branchId: true },
+          });
+          if (current && current.branchId !== targetBranchId) {
+            throw new ConflictException(
+              'Hồ sơ phả hệ đã được chuyển sang chi khác trong lúc duyệt, vui lòng tải lại và thử lại',
+            );
+          }
+          throw new ConflictException(
+            'Hồ sơ phả hệ này đã được liên kết với một tài khoản khác hoặc không còn hợp lệ',
+          );
+        }
+
+        // 5. Tạo bản ghi AccountProfileLink (CSDL v1.2 §3.5 & ADR-0002)
+        await tx.accountProfileLink.create({
+          data: {
+            accountId: req.requesterId,
+            clanId,
+            profileId: finalProfileId,
+          },
+        });
+
+        // 6. Cập nhật targetProfileId & targetBranchId vào joinRequest để lưu vết
+        await tx.joinRequest.update({
+          where: { id: requestId },
+          data: { targetProfileId: finalProfileId, targetBranchId },
+        });
+
+        // 7. Tạo Quyết định duyệt (ApprovalDecision - CSDL v1.2 §3.9)
+        const approvalReason = dto.reason?.trim() || 'Chấp thuận gia nhập dòng họ';
+        const decision = await tx.approvalDecision.create({
+          data: {
+            joinRequestId: requestId,
+            approverId: approver.id,
+            approved: true,
+            reason: approvalReason,
+          },
+        });
+
+        // 8. Ghi nhật ký kiểm toán (Audit Trail - FR-46 / B1-02)
+        await this.audit.log({
+          tx,
+          actorId: approver.id,
+          action: 'APPROVE_JOIN_REQUEST',
+          entityType: 'JOIN_REQUEST',
+          entityId: requestId,
+          reason: approvalReason,
+          before: { status: RequestStatus.PENDING },
+          after: {
+            status: RequestStatus.APPROVED,
+            requesterId: req.requesterId,
+            clanId,
+            branchId: targetBranchId,
+            profileId: finalProfileId,
+            createdNewProfile,
+          },
+        });
+
+        return {
+          success: true,
+          message: 'Đã duyệt yêu cầu gia nhập và hoàn tất liên kết hồ sơ phả hệ',
           profileId: finalProfileId,
-        },
-      });
-
-      // 4. Cập nhật targetProfileId vào joinRequest để lưu vết
-      await tx.joinRequest.update({
-        where: { id: requestId },
-        data: { targetProfileId: finalProfileId },
-      });
-
-      // 5. Tạo Quyết định duyệt (ApprovalDecision - CSDL v1.2 §3.9)
-      const decision = await tx.approvalDecision.create({
-        data: {
-          joinRequestId: requestId,
-          approverId: approver.id,
-          approved: true,
-          reason: dto.reason?.trim() ?? 'Chấp thuận gia nhập dòng họ',
-        },
-      });
-
-      // 6. Ghi nhật ký kiểm toán (Audit Trail - FR-46 / B1-02)
-      await this.audit.log({
-        tx,
-        actorId: approver.id,
-        action: 'APPROVE_JOIN_REQUEST',
-        entityType: 'JOIN_REQUEST',
-        entityId: requestId,
-        before: { status: RequestStatus.PENDING },
-        after: {
-          status: RequestStatus.APPROVED,
-          requesterId: req.requesterId,
           clanId,
-          profileId: finalProfileId,
-        },
+          decision,
+        };
       });
-
-      return {
-        success: true,
-        message: 'Đã duyệt yêu cầu gia nhập và hoàn tất liên kết hồ sơ phả hệ',
-        profileId: finalProfileId,
-        clanId,
-        decision,
-      };
-    });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException(
+          'Xung đột liên kết hồ sơ: tài khoản hoặc hồ sơ phả hệ đã được liên kết đồng thời',
+        );
+      }
+      throw err;
+    }
   }
 
   // ───────── HELPER METHODS ─────────
 
+  private async resolveRoutedRole(clanId: string, branchId: string | null): Promise<RoleType> {
+    if (!branchId) {
+      return RoleType.CLAN_HEAD;
+    }
+
+    const activeBranchHead = await this.prisma.roleAssignment.findFirst({
+      where: {
+        clanId,
+        branchId,
+        type: RoleType.BRANCH_HEAD,
+        OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+      },
+    });
+    return activeBranchHead ? RoleType.BRANCH_HEAD : RoleType.CLAN_HEAD;
+  }
+
   private async resolveTargetClanAndBranch(req: {
     kind: JoinRequestKind;
     referenceCode: string;
+    targetBranchId?: string | null;
     targetProfileId?: string | null;
   }): Promise<{ clanId: string; branchId: string | null } | null> {
+    if (req.targetBranchId) {
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: req.targetBranchId },
+        select: { id: true, clanId: true },
+      });
+      if (branch) {
+        return { clanId: branch.clanId, branchId: branch.id };
+      }
+    }
+
+    // Khi targetBranchId === null, yêu cầu thuộc phạm vi toàn họ hoặc liên chi (BR-02 -> Trưởng họ).
+    // Không suy diễn lại branchId từ targetProfileId hay hồ sơ người thân để đảm bảo cùng một phạm vi
+    // đã xác thực được dùng nhất quán khi lưu, liệt kê, từ chối và phê duyệt.
+    const clanId = await this.resolveClanId(req);
+    return clanId ? { clanId, branchId: null } : null;
+  }
+
+  private async resolveClanId(req: {
+    kind: JoinRequestKind;
+    referenceCode: string;
+    targetProfileId?: string | null;
+  }): Promise<string | null> {
     if (req.targetProfileId) {
       const prof = await this.prisma.memberProfile.findUnique({
         where: { id: req.targetProfileId },
-        select: { clanId: true, branchId: true },
+        select: { clanId: true },
       });
       if (prof) {
-        return { clanId: prof.clanId, branchId: prof.branchId };
+        return prof.clanId;
       }
     }
 
     if (req.kind === JoinRequestKind.BY_CLAN_CODE) {
       const clan = await this.prisma.clan.findUnique({
         where: { clanCode: req.referenceCode },
+        select: { id: true },
       });
-      if (!clan) return null;
-      return { clanId: clan.id, branchId: null };
+      return clan?.id ?? null;
     }
 
     if (req.kind === JoinRequestKind.BY_ACCOUNT_CODE) {
       const relAcc = await this.prisma.account.findUnique({
         where: { accountCode: req.referenceCode },
         include: {
-          accountProfileLinks: {
-            include: { profile: { select: { branchId: true } } },
-          },
+          profile: { select: { clanId: true } },
+          accountProfileLinks: { select: { clanId: true } },
         },
       });
-      if (!relAcc || relAcc.accountProfileLinks.length === 0) return null;
-      const link = relAcc.accountProfileLinks[0];
-      return { clanId: link.clanId, branchId: link.profile.branchId ?? null };
+      if (!relAcc) return null;
+      return relAcc.accountProfileLinks[0]?.clanId ?? relAcc.profile?.clanId ?? null;
     }
 
     return null;
   }
 
-  private async assertApproverPermission(
+  private assertRejectPermission(
     approver: AuthUser,
-    req: { kind: JoinRequestKind; referenceCode: string; targetProfileId?: string | null },
-    dtoBranchId?: string | null,
-  ) {
-    const scope = await this.resolveTargetClanAndBranch(req);
-    if (!scope) {
-      throw new BadRequestException('Không tìm thấy phạm vi dòng họ tương ứng');
+    scope: { clanId: string; branchId: string | null },
+  ): void {
+    if (this.policy.isClanHead(approver, scope.clanId)) {
+      return;
+    }
+    if (scope.branchId && this.policy.isBranchHead(approver, scope.branchId)) {
+      return;
+    }
+    throw new ForbiddenException('Bạn không có quyền từ chối yêu cầu gia nhập cho phạm vi này');
+  }
+
+  private assertApprovePermission(
+    approver: AuthUser,
+    scope: { clanId: string; branchId: string | null },
+    targetBranchId: string | null,
+  ): void {
+    if (this.policy.isClanHead(approver, scope.clanId)) {
+      return;
     }
 
-    const isClanHead = this.policy.isClanHead(approver, scope.clanId);
-    if (isClanHead) return;
+    // Yêu cầu phạm vi toàn họ hoặc liên chi (scope.branchId === null) chỉ Trưởng họ được duyệt (BR-02)
+    if (!scope.branchId || !this.policy.isBranchHead(approver, scope.branchId)) {
+      throw new ForbiddenException('Bạn không có quyền duyệt yêu cầu thuộc phạm vi này');
+    }
 
-    const effectiveBranchId = scope.branchId ?? dtoBranchId;
-    if (effectiveBranchId && this.policy.isBranchHead(approver, effectiveBranchId)) {
+    // Và hồ sơ đích (sẵn có hoặc tạo mới) bắt buộc phải nằm trong đúng chi nhánh của yêu cầu
+    if (targetBranchId && targetBranchId === scope.branchId) {
       return;
     }
 

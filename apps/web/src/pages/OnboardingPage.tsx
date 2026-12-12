@@ -65,7 +65,7 @@ function formatOnboardingError(err: unknown): string {
 }
 
 export function OnboardingPage() {
-  const { user, refreshMe, logout } = useMe();
+  const { user, refreshMe, logout, loggingOut } = useMe();
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -75,6 +75,7 @@ export function OnboardingPage() {
   const [joinKind, setJoinKind] = useState<JoinRequestKind>('BY_CLAN_CODE');
   const [referenceCode, setReferenceCode] = useState('');
   const [declaredRelation, setDeclaredRelation] = useState('');
+  const [joinRelationError, setJoinRelationError] = useState<string | undefined>();
   const [joinRefError, setJoinRefError] = useState<string | undefined>();
   const [joinError, setJoinError] = useState('');
   const [joinSubmitting, setJoinSubmitting] = useState(false);
@@ -137,12 +138,24 @@ export function OnboardingPage() {
     }
 
     setJoinRefError(undefined);
+    const trimmedRelation = declaredRelation.trim();
+    if (!trimmedRelation) {
+      setJoinRelationError(
+        joinKind === 'BY_ACCOUNT_CODE'
+          ? 'Vui lòng khai báo mối quan hệ với người thân.'
+          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ.',
+      );
+      document.getElementById('join-declared-relation')?.focus();
+      return;
+    }
+
+    setJoinRelationError(undefined);
     setJoinSubmitting(true);
     try {
       const res = await genealogyApi.createJoinRequest({
         kind: joinKind,
         referenceCode: trimmedCode.toUpperCase(),
-        ...(declaredRelation.trim() ? { declaredRelation: declaredRelation.trim() } : {}),
+        declaredRelation: trimmedRelation,
       });
       const stored: StoredJoinState = {
         request: res.data,
@@ -265,7 +278,7 @@ export function OnboardingPage() {
               </p>
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={logout}>
+          <Button variant="ghost" size="sm" onClick={() => void logout()} isLoading={loggingOut}>
             Đăng xuất
           </Button>
         </div>
@@ -430,15 +443,29 @@ export function OnboardingPage() {
                 </FormField>
 
                 <FormField
-                  label="Quan hệ khai báo"
+                  label={
+                    joinKind === 'BY_ACCOUNT_CODE'
+                      ? 'Quan hệ với người thân'
+                      : 'Vai vế / vị trí đề nghị'
+                  }
                   htmlFor="join-declared-relation"
-                  hint="Tùy chọn (ví dụ: Con trai trưởng chi, Cháu nội, Dâu...)"
+                  required
+                  errorId="join-declared-relation-error"
+                  error={joinRelationError}
+                  hint="Ví dụ: Con trai trưởng chi, Cháu nội, Dâu..."
                 >
                   <Input
                     id="join-declared-relation"
                     placeholder="Ví dụ: Con, Cháu, Dâu, Rể..."
                     value={declaredRelation}
-                    onChange={(e) => setDeclaredRelation(e.target.value)}
+                    aria-invalid={Boolean(joinRelationError)}
+                    aria-describedby={
+                      joinRelationError ? 'join-declared-relation-error' : undefined
+                    }
+                    onChange={(e) => {
+                      setDeclaredRelation(e.target.value);
+                      if (joinRelationError) setJoinRelationError(undefined);
+                    }}
                   />
                 </FormField>
 

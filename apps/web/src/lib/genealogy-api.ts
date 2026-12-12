@@ -10,7 +10,8 @@ export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 export interface CreateJoinRequestPayload {
   kind: JoinRequestKind;
   referenceCode: string;
-  declaredRelation?: string;
+  /** Bắt buộc: quan hệ với người thân (FR-04) hoặc vai vế/vị trí đề nghị (FR-05). */
+  declaredRelation: string;
   branchId?: string;
   targetProfileId?: string;
 }

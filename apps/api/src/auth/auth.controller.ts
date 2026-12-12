@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { AuthService } from './auth.service';
 import {
   ChangePasswordDto,
@@ -20,6 +21,9 @@ export class AuthController {
 
   @Post('register')
   @ApiOperation({ summary: 'UC-01. Đăng ký tài khoản mới bằng số điện thoại' })
+  @ApiResponse({ status: 201, description: 'Tạo tài khoản thành công, trả về id, accountCode, phone' })
+  @ApiResponse({ status: 400, description: 'Số điện thoại hoặc dữ liệu đầu vào không hợp lệ' })
+  @ApiResponse({ status: 409, description: 'Số điện thoại hoặc email đã được đăng ký' })
   register(@Body() dto: RegisterDto) {
     return this.auth.register(dto);
   }
@@ -27,8 +31,32 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   @ApiOperation({ summary: 'UC-02. Đăng nhập bằng số điện thoại hoặc email' })
-  login(@Body() dto: LoginDto) {
-    return this.auth.login(dto);
+  @ApiResponse({ status: 200, description: 'Đăng nhập thành công, trả về accessToken và thông tin cơ bản' })
+  @ApiResponse({ status: 401, description: 'Sai thông tin đăng nhập hoặc tài khoản đã bị khóa' })
+  @ApiResponse({ status: 429, description: 'Vượt quá giới hạn số lần nhập sai mật khẩu (5 lần / 15 phút)' })
+  login(@Body() dto: LoginDto, @Req() req?: Request) {
+    return this.auth.login(dto, this.extractClientIp(req));
+  }
+
+  /**
+   * NFR-02: Không đọc trực tiếp `X-Forwarded-For` (client tự giả được). `req.ip` chỉ lấy từ
+   * `X-Forwarded-For` khi Express được cấu hình `trust proxy` (biến TRUST_PROXY), ngược lại là IP kết nối.
+   */
+  private extractClientIp(req?: Request): string | undefined {
+    if (!req) return undefined;
+    const raw = req.ip || req.socket?.remoteAddress;
+    return raw ? raw.replace(/^::ffff:/, '').trim() : undefined;
+  }
+
+  @Post('logout')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'UC-02 / FR-02. Đăng xuất và thu hồi phiên JWT hiện tại' })
+  @ApiResponse({ status: 200, description: 'Đăng xuất thành công, token hiện tại không còn hiệu lực' })
+  logout(@Req() req: Request) {
+    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+    return this.auth.logout(token);
   }
 
   @Post('google')

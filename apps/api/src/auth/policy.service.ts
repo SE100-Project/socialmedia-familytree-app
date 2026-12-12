@@ -47,8 +47,8 @@ export class PolicyService {
     if (!clanId) {
       return true;
     }
-    // Nếu có clanId, kiểm tra hồ sơ đó có thuộc clanId này không
-    return user.profileLinks.some((l) => l.clanId === clanId);
+    // Nếu có clanId, kiểm tra hồ sơ đó có thuộc clanId này không (hỗ trợ cả AccountProfileLink và MemberProfile.accountId theo ADR-0002)
+    return user.profileLinks.some((l) => l.clanId === clanId) || user.clanId === clanId;
   }
 
   /**

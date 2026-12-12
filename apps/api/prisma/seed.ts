@@ -45,6 +45,8 @@ async function main() {
   await prisma.relationship.deleteMany({});
   await prisma.accountProfileLink.deleteMany({});
   await prisma.roleAssignment.deleteMany({});
+  await prisma.revokedToken.deleteMany({});
+  await prisma.loginRateLimit.deleteMany({});
   await prisma.totpCredential.deleteMany({});
   await prisma.passwordResetRequest.deleteMany({});
   await prisma.memberProfile.deleteMany({});

@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
 import { AuthModule } from '../auth/auth.module';
+import { GenealogyModule } from '../genealogy/genealogy.module';
 import { JoinController } from './join.controller';
 import { JoinService } from './join.service';
 
 @Module({
-  imports: [PrismaModule, AuthModule],
+  imports: [PrismaModule, AuthModule, GenealogyModule],
   controllers: [JoinController],
   providers: [JoinService],
   exports: [JoinService],

@@ -69,6 +69,30 @@ describe('AuditService (FR-46)', () => {
     expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
   });
 
+  it('lưu trường reason vào bảng AuditLog khi được cung cấp (FR-46)', async () => {
+    mockPrisma.auditLog.create.mockResolvedValueOnce({ id: 'audit-reason-1' });
+
+    await service.log({
+      actorId: 'user-head',
+      action: 'REJECT_JOIN_REQUEST',
+      entityType: 'JOIN_REQUEST',
+      entityId: 'req-99',
+      reason: 'Sai thông tin nhân thân',
+      before: { status: 'PENDING' },
+      after: { status: 'REJECTED' },
+    });
+
+    expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorId: 'user-head',
+        action: 'REJECT_JOIN_REQUEST',
+        entityType: 'JOIN_REQUEST',
+        entityId: 'req-99',
+        reason: 'Sai thông tin nhân thân',
+      }),
+    });
+  });
+
   it('QUY TẮC BẮT BUỘC: Không bao giờ ném lỗi nếu CSDL lỗi', async () => {
     mockPrisma.auditLog.create.mockRejectedValueOnce(new Error('Database disk full'));
 
