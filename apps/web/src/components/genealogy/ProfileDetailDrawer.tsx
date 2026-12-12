@@ -1,0 +1,322 @@
+import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import type { CalendarType, Gender } from '../../lib/genealogy-api';
+import {
+  profileDetailApi,
+  type ProfileRelationItem,
+  type SensitiveFieldView,
+  type VisibilityScope,
+} from '../../lib/profile-detail-api';
+import { Button, Spinner } from '../ui';
+import './profile-detail-drawer.css';
+
+export interface ProfileDetailDrawerProps {
+  profileId: string | null;
+  onClose: () => void;
+  onNavigateProfile: (profileId: string) => void;
+}
+
+function getInitials(name: string, isAnonymous: boolean): string {
+  if (isAnonymous) return '?';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatGender(gender: Gender | null): string {
+  if (gender === 'MALE') return 'Nam';
+  if (gender === 'FEMALE') return 'Nữ';
+  if (gender === 'OTHER') return 'Khác';
+  return 'Chưa rõ';
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return 'Chưa cập nhật';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const year = d.getUTCFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+function formatCalendar(cal: CalendarType | null): string {
+  if (cal === 'LUNAR') return 'Âm lịch';
+  if (cal === 'SOLAR') return 'Dương lịch';
+  return '';
+}
+
+function formatScope(scope: VisibilityScope | null): string {
+  if (scope === 'CLAN') return 'Toàn họ';
+  if (scope === 'BRANCH') return 'Trong chi';
+  if (scope === 'PRIVATE') return 'Chỉ mình tôi';
+  return '';
+}
+
+function renderSensitiveField(field: SensitiveFieldView) {
+  if (field.state === 'VISIBLE' && field.value) {
+    return (
+      <span>
+        {field.value}
+        {field.scope && (
+          <span className="profile-drawer-scope-tag">{formatScope(field.scope)}</span>
+        )}
+      </span>
+    );
+  }
+  if (field.state === 'HIDDEN_BY_PRIVACY') {
+    return (
+      <div className="profile-drawer-privacy-box" role="note">
+        <span aria-hidden="true">🔒</span>
+        <span>{field.hiddenMessage ?? 'Đã ẩn theo cài đặt riêng tư'}</span>
+      </div>
+    );
+  }
+  return <span className="profile-drawer-muted">Chưa cập nhật</span>;
+}
+
+function RelationGroup({
+  label,
+  items,
+  onNavigate,
+}: {
+  label: string;
+  items: readonly ProfileRelationItem[];
+  onNavigate: (id: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="profile-drawer-rel-group">
+      <span className="profile-drawer-rel-label">{label}</span>
+      <div className="profile-drawer-rel-list">
+        {items.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="profile-drawer-rel-btn"
+            onClick={() => onNavigate(item.id)}
+          >
+            <span>
+              <strong>{item.displayName}</strong>
+              {item.generation !== null ? ` · Đời ${item.generation}` : ''}
+            </span>
+            <span className="profile-drawer-muted">
+              {item.isAnonymous
+                ? 'Khuyết danh'
+                : item.status === 'DECEASED'
+                  ? 'Đã mất'
+                  : 'Xem →'}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ProfileDetailDrawer({
+  profileId,
+  onClose,
+  onNavigateProfile,
+}: ProfileDetailDrawerProps) {
+  useEffect(() => {
+    if (!profileId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [profileId, onClose]);
+
+  const detailQuery = useQuery({
+    queryKey: ['profile-detail', profileId],
+    queryFn: () => profileDetailApi.getProfileDetail(profileId!),
+    enabled: Boolean(profileId),
+  });
+
+  if (!profileId) return null;
+
+  const detail = detailQuery.data;
+  const avatarClass = [
+    'profile-drawer-avatar',
+    detail?.status === 'DECEASED' ? 'is-deceased' : '',
+    detail?.isAnonymous ? 'is-removed' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const hasAnyRelation =
+    detail &&
+    (detail.relations.parents.length > 0 ||
+      detail.relations.spouses.length > 0 ||
+      detail.relations.children.length > 0);
+
+  return (
+    <div
+      className="profile-drawer-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <aside
+        className="profile-drawer-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-drawer-heading"
+      >
+        <header className="profile-drawer-header">
+          <div className="profile-drawer-identity">
+            <div className={avatarClass} aria-hidden="true">
+              {detail ? getInitials(detail.displayName, detail.isAnonymous) : '…'}
+            </div>
+            <div className="profile-drawer-title-wrap">
+              <h2 id="profile-drawer-heading" className="profile-drawer-title">
+                {detail ? detail.displayName : 'Đang tải hồ sơ…'}
+              </h2>
+              {detail && (
+                <div className="profile-drawer-badges">
+                  <span className="badge badge-brand">Đời {detail.generation ?? '?'}</span>
+                  {detail.branchName && (
+                    <span className="badge badge-accent">{detail.branchName}</span>
+                  )}
+                  {detail.isAnonymous ? (
+                    <span className="badge">Khuyết danh</span>
+                  ) : detail.status === 'DECEASED' ? (
+                    <span className="badge">Đã mất</span>
+                  ) : (
+                    <span className="badge badge-success">Còn sống</span>
+                  )}
+                  {detail.isOwner && <span className="badge badge-info">Hồ sơ của bạn</span>}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="profile-drawer-close"
+            aria-label="Đóng chi tiết hồ sơ"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </header>
+
+        <div className="profile-drawer-body">
+          {detailQuery.isLoading ? (
+            <div className="family-tree-empty">
+              <Spinner />
+              <p role="status">Đang tải chi tiết hồ sơ…</p>
+            </div>
+          ) : detailQuery.isError ? (
+            <div className="family-tree-empty">
+              <p role="alert">
+                {(detailQuery.error as Error)?.message || 'Không thể tải thông tin hồ sơ.'}
+              </p>
+              <Button onClick={() => void detailQuery.refetch()}>Thử lại</Button>
+            </div>
+          ) : detail ? (
+            <>
+              <section className="profile-drawer-section">
+                <h3 className="profile-drawer-section-title">Thông tin nhân thân</h3>
+                {detail.isAnonymous ? (
+                  <div className="profile-drawer-anonymous-box">
+                    Hồ sơ này đã được xóa mềm (BR-13). Tên và thông tin cá nhân được ẩn thành{' '}
+                    <strong>Khuyết danh</strong> để giữ nguyên liên kết phả hệ.
+                  </div>
+                ) : (
+                  <dl className="profile-drawer-dl">
+                    <div className="profile-drawer-row">
+                      <dt>Giới tính</dt>
+                      <dd>{formatGender(detail.gender)}</dd>
+                    </div>
+                    <div className="profile-drawer-row">
+                      <dt>Ngày sinh</dt>
+                      <dd>{formatDate(detail.birthDate)}</dd>
+                    </div>
+                    {detail.status === 'DECEASED' && (
+                      <div className="profile-drawer-row">
+                        <dt>Ngày mất</dt>
+                        <dd>
+                          {formatDate(detail.deathDate)}
+                          {detail.deathCalendar ? ` (${formatCalendar(detail.deathCalendar)})` : ''}
+                        </dd>
+                      </div>
+                    )}
+                    <div className="profile-drawer-row">
+                      <dt>Tài khoản</dt>
+                      <dd>
+                        {detail.hasAccount ? 'Đã liên kết tài khoản' : 'Chưa liên kết tài khoản'}
+                      </dd>
+                    </div>
+                    <div className="profile-drawer-row">
+                      <dt>Tiểu sử</dt>
+                      <dd>{detail.bio || <span className="profile-drawer-muted">Chưa có</span>}</dd>
+                    </div>
+                  </dl>
+                )}
+              </section>
+
+              <section className="profile-drawer-section">
+                <h3 className="profile-drawer-section-title">Thông tin liên hệ &amp; Riêng tư</h3>
+                <dl className="profile-drawer-dl">
+                  <div className="profile-drawer-row">
+                    <dt>Số điện thoại</dt>
+                    <dd>{renderSensitiveField(detail.contact.phone)}</dd>
+                  </div>
+                  <div className="profile-drawer-row">
+                    <dt>Địa chỉ</dt>
+                    <dd>{renderSensitiveField(detail.contact.address)}</dd>
+                  </div>
+                </dl>
+              </section>
+
+              <section className="profile-drawer-section">
+                <h3 className="profile-drawer-section-title">Quan hệ trực hệ</h3>
+                {hasAnyRelation ? (
+                  <>
+                    <RelationGroup
+                      label="Cha / Mẹ"
+                      items={detail.relations.parents}
+                      onNavigate={onNavigateProfile}
+                    />
+                    <RelationGroup
+                      label="Vợ / Chồng"
+                      items={detail.relations.spouses}
+                      onNavigate={onNavigateProfile}
+                    />
+                    <RelationGroup
+                      label="Con"
+                      items={detail.relations.children}
+                      onNavigate={onNavigateProfile}
+                    />
+                  </>
+                ) : (
+                  <p className="profile-drawer-muted">Chưa ghi nhận quan hệ trực hệ.</p>
+                )}
+              </section>
+
+              <section className="profile-drawer-section">
+                <h3 className="profile-drawer-section-title">Sự kiện liên quan</h3>
+                {detail.events.length > 0 ? (
+                  detail.events.map((ev) => (
+                    <div key={ev.id} className="profile-drawer-event-item">
+                      <span>{ev.title}</span>
+                      <span className="badge badge-accent">
+                        {ev.dateLabel} ({formatCalendar(ev.calendarType)})
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="profile-drawer-muted">Chưa có sự kiện liên quan.</p>
+                )}
+              </section>
+            </>
+          ) : null}
+        </div>
+      </aside>
+    </div>
+  );
+}

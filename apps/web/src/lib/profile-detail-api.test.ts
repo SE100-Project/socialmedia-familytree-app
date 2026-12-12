@@ -1,0 +1,139 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { mockApi, resetMockDb } from '../mocks/handlers';
+import type { ProfileDetailView } from './profile-detail-api';
+
+const ID_THUY_TO = '33333333-3333-4333-8333-333333333301';
+const ID_TRUONG_HO = '33333333-3333-4333-8333-333333333305';
+const ID_TRUONG_CHI = '33333333-3333-4333-8333-333333333306';
+const ID_THANH_VIEN = '33333333-3333-4333-8333-333333333307';
+const ID_REMOVED = '33333333-3333-4333-8333-333333333311';
+
+async function login(phone: string) {
+  const res = await mockApi<{ accessToken: string }>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier: phone, password: 'Dev@123456' }),
+  });
+  return res.accessToken;
+}
+
+describe('Profile Detail & Privacy Filtering (UC-18 / FR-53 / BR-13)', () => {
+  beforeEach(() => {
+    resetMockDb();
+  });
+
+  it('chủ hồ sơ luôn xem được toàn bộ trường của mình kể cả mức PRIVATE', async () => {
+    const memberToken = await login('0901000003');
+    const detail = await mockApi<ProfileDetailView>(
+      `/profiles/${ID_THANH_VIEN}/detail`,
+      {},
+      memberToken,
+    );
+
+    expect(detail.isOwner).toBe(true);
+    expect(detail.contact.phone).toMatchObject({
+      state: 'VISIBLE',
+      value: '0901000003',
+      scope: 'PRIVATE',
+    });
+    expect(detail.contact.address).toMatchObject({
+      state: 'VISIBLE',
+      value: '88 Trần Phú, Đà Nẵng',
+      scope: 'BRANCH',
+    });
+  });
+
+  it('cùng chi xem được trường BRANCH nhưng bị che trường PRIVATE và không rò rỉ dữ liệu thô', async () => {
+    const headToken = await login('0901000001'); // Chi Trưởng
+    const detail = await mockApi<ProfileDetailView>(
+      `/profiles/${ID_TRUONG_CHI}/detail`, // Chi Trưởng
+      {},
+      headToken,
+    );
+
+    expect(detail.isOwner).toBe(false);
+    expect(detail.contact.phone).toMatchObject({
+      state: 'VISIBLE',
+      value: '0901000002',
+    });
+    expect(detail.contact.address.state).toBe('HIDDEN_BY_PRIVACY');
+    expect(detail.contact.address.value).toBeNull();
+    expect(detail.contact.address.hiddenMessage).toContain('riêng tư');
+    expect(JSON.stringify(detail)).not.toContain('45 Lê Lợi');
+  });
+
+  it('người chi khác chỉ xem được trường CLAN, bị che trường BRANCH và PRIVATE', async () => {
+    const memberToken = await login('0901000003'); // Chi Thứ
+
+    const headDetail = await mockApi<ProfileDetailView>(
+      `/profiles/${ID_TRUONG_HO}/detail`, // Chi Trưởng: phone=CLAN, address=BRANCH
+      {},
+      memberToken,
+    );
+    expect(headDetail.contact.phone).toMatchObject({
+      state: 'VISIBLE',
+      value: '0901000001',
+    });
+    expect(headDetail.contact.address.state).toBe('HIDDEN_BY_PRIVACY');
+    expect(headDetail.contact.address.value).toBeNull();
+    expect(JSON.stringify(headDetail)).not.toContain('12 Nguyễn Huệ');
+
+    const branchHeadDetail = await mockApi<ProfileDetailView>(
+      `/profiles/${ID_TRUONG_CHI}/detail`, // Chi Trưởng: phone=BRANCH, address=PRIVATE
+      {},
+      memberToken,
+    );
+    expect(branchHeadDetail.contact.phone.state).toBe('HIDDEN_BY_PRIVACY');
+    expect(branchHeadDetail.contact.phone.value).toBeNull();
+    expect(branchHeadDetail.contact.address.state).toBe('HIDDEN_BY_PRIVACY');
+    expect(branchHeadDetail.contact.address.value).toBeNull();
+
+    const serialized = JSON.stringify(branchHeadDetail);
+    expect(serialized).not.toContain('0901000002');
+    expect(serialized).not.toContain('45 Lê Lợi');
+  });
+
+  it('hồ sơ REMOVED hiển thị Khuyết danh, giữ quan hệ trực hệ và tuyệt đối không lộ dữ liệu nhạy cảm', async () => {
+    const headToken = await login('0901000001');
+    const detail = await mockApi<ProfileDetailView>(
+      `/profiles/${ID_REMOVED}/detail`,
+      {},
+      headToken,
+    );
+
+    expect(detail.displayName).toBe('Khuyết danh');
+    expect(detail.isAnonymous).toBe(true);
+    expect(detail.bio).toBeNull();
+    expect(detail.birthDate).toBeNull();
+    expect(detail.contact.phone.state).toBe('HIDDEN_BY_PRIVACY');
+    expect(detail.contact.phone.value).toBeNull();
+    expect(detail.contact.address.state).toBe('HIDDEN_BY_PRIVACY');
+    expect(detail.contact.address.value).toBeNull();
+    expect(detail.relations.parents.length).toBeGreaterThan(0);
+    expect(detail.relations.children.length).toBeGreaterThan(0);
+
+    const serialized = JSON.stringify(detail);
+    expect(serialized).not.toContain('0999888777');
+    expect(serialized).not.toContain('Địa chỉ bí mật');
+    expect(serialized).not.toContain('Hồ sơ trung gian đã xóa mềm');
+  });
+
+  it('hồ sơ DECEASED hiển thị ngày giỗ và không giả lập thông tin liên hệ; tài khoản chưa gia nhập bị chặn 403', async () => {
+    const headToken = await login('0901000001');
+    const deceasedDetail = await mockApi<ProfileDetailView>(
+      `/profiles/${ID_THUY_TO}/detail`,
+      {},
+      headToken,
+    );
+
+    expect(deceasedDetail.status).toBe('DECEASED');
+    expect(deceasedDetail.contact.phone.state).toBe('NOT_PROVIDED');
+    expect(deceasedDetail.contact.address.state).toBe('NOT_PROVIDED');
+    expect(deceasedDetail.events.some((e) => e.kind === 'ANNIVERSARY')).toBe(true);
+
+    resetMockDb({ emptyClan: true });
+    const guestToken = await login('0901000099');
+    await expect(
+      mockApi(`/profiles/${ID_THUY_TO}/detail`, {}, guestToken),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+});
