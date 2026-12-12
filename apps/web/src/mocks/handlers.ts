@@ -289,6 +289,15 @@ async function executeMockApi<T>(
     if (!refCode) {
       throw new ApiError('Vui lòng cung cấp mã tham chiếu (mã gia phả hoặc mã tài khoản)', 400);
     }
+    const declaredRelation = body.declaredRelation?.trim() ?? '';
+    if (!declaredRelation) {
+      throw new ApiError(
+        body.kind === 'BY_ACCOUNT_CODE'
+          ? 'Vui lòng khai báo mối quan hệ với người thân (FR-04)'
+          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)',
+        400,
+      );
+    }
 
     let targetClanId = '';
     let targetBranchId: string | null = null;
@@ -345,7 +354,7 @@ async function executeMockApi<T>(
       requesterId: user.id,
       kind: body.kind,
       referenceCode: refCode,
-      declaredRelation: body.declaredRelation?.trim() || null,
+      declaredRelation,
       targetProfileId,
       status: 'PENDING',
       createdAt: new Date().toISOString(),
@@ -425,13 +434,32 @@ async function executeMockApi<T>(
     if (requester.status === 'LOCKED') {
       throw new ApiError('Tài khoản người gửi đang bị khóa', 400);
     }
-    let profile = body.profileId
-      ? db.profiles.find((item) => item.id === body.profileId)
-      : request.targetProfileId
-        ? db.profiles.find((item) => item.id === request.targetProfileId)
-        : null;
+    // Giống API thật: bắt buộc đúng một phương án, không tự đoán tên/giới tính khi thiếu dữ liệu
+    const explicitProfileId = body.profileId?.trim() || null;
+    const profileData = body.newProfileData;
+    if (explicitProfileId && profileData) {
+      throw new ApiError(
+        'Chỉ được chọn một phương án duyệt: liên kết hồ sơ có sẵn (profileId) hoặc tạo hồ sơ mới (newProfileData)',
+        400,
+      );
+    }
+    if (profileData && (!profileData.fullName?.trim() || !profileData.gender)) {
+      throw new ApiError(
+        'Khi tạo hồ sơ mới, bắt buộc cung cấp đầy đủ họ tên (fullName) và giới tính hợp lệ (gender)',
+        400,
+      );
+    }
+    const chosenProfileId = profileData ? null : (explicitProfileId ?? request.targetProfileId);
+    if (!profileData && !chosenProfileId) {
+      throw new ApiError(
+        'Vui lòng chọn hồ sơ sẵn có chưa có chủ (profileId) hoặc cung cấp đầy đủ thông tin hồ sơ mới (newProfileData)',
+        400,
+      );
+    }
 
-    if (body.profileId && !profile) {
+    let profile = chosenProfileId ? db.profiles.find((item) => item.id === chosenProfileId) : null;
+
+    if (chosenProfileId && !profile) {
       throw new ApiError('Không tìm thấy hồ sơ phả hệ cần liên kết', 404);
     }
 
@@ -449,36 +477,34 @@ async function executeMockApi<T>(
         throw new ApiError('Chỉ có thể liên kết với hồ sơ còn sống (ALIVE)', 400);
       }
       if (profile.accountId) {
-        if (body.profileId) {
-          throw new ApiError('Hồ sơ phả hệ này đã được liên kết với một tài khoản khác', 409);
-        }
-        profile = null;
+        throw new ApiError('Hồ sơ phả hệ này đã được liên kết với một tài khoản khác', 409);
       }
     }
 
-    if (!profile) {
+    if (!profile && profileData) {
       const now = new Date().toISOString();
-      const profileData = body.newProfileData;
       profile = {
         id: nextUuid(),
         clanId: scope.clanId,
-        branchId: profileData?.branchId ?? scope.branchId,
+        branchId: profileData.branchId ?? scope.branchId,
         accountId: requester.id,
-        fullName:
-          profileData?.fullName ?? request.declaredRelation ?? requester.phone ?? 'Thành viên mới',
-        gender: profileData?.gender ?? 'MALE',
+        fullName: profileData.fullName.trim(),
+        gender: profileData.gender,
         bio: null,
-        birthDate: profileData?.birthDate ?? null,
+        birthDate: profileData.birthDate ?? null,
         deathDate: null,
         deathCalendar: null,
         status: 'ALIVE',
-        generation: profileData?.generation ?? null,
+        generation: profileData.generation ?? null,
         createdAt: now,
         updatedAt: now,
       };
       db.profiles.push(profile);
-    } else {
+    } else if (profile) {
       profile.accountId = requester.id;
+    }
+    if (!profile) {
+      throw new ApiError('Không thể xác định hồ sơ phả hệ để liên kết', 400);
     }
 
     request.status = 'APPROVED';

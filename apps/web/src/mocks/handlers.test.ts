@@ -177,6 +177,16 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
       ),
     ).rejects.toMatchObject({ status: 400 });
 
+    // Thiếu quan hệ/vai vế khai báo (FR-04, FR-05) -> 400 cho cả hai phương thức, kể cả toàn khoảng trắng
+    for (const payload of [
+      { kind: 'BY_CLAN_CODE', referenceCode: 'CLAN-NGUYEN-DG' },
+      { kind: 'BY_ACCOUNT_CODE', referenceCode: 'ACC00001', declaredRelation: '   ' },
+    ]) {
+      await expect(
+        mockApi('/join-requests', { method: 'POST', body: JSON.stringify(payload) }, accessToken),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+
     const created = await mockApi<CreateJoinRequestResponse>(
       '/join-requests',
       {
@@ -202,6 +212,7 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
           body: JSON.stringify({
             kind: 'BY_ACCOUNT_CODE',
             referenceCode: 'ACC00001',
+            declaredRelation: 'Con trai',
           }),
         },
         accessToken,
@@ -270,6 +281,25 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     ).resolves.toMatchObject({ success: true });
 
     const approvedRequest = await createRequest();
+    // Không chọn hồ sơ và không có dữ liệu hồ sơ mới -> 400 (không tự đoán tên/giới tính)
+    await expect(
+      mockApi(
+        `/join-requests/${approvedRequest.data.id}/approve`,
+        { method: 'POST', body: JSON.stringify({}) },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    // Hồ sơ mới thiếu giới tính -> 400
+    await expect(
+      mockApi(
+        `/join-requests/${approvedRequest.data.id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ newProfileData: { fullName: 'Nguyễn Văn Mới' } }),
+        },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
     // Không cho liên kết với hồ sơ DECEASED (Thủy tổ) -> 400
     await expect(
       mockApi(
