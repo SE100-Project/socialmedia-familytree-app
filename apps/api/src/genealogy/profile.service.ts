@@ -315,8 +315,9 @@ export class ProfileService {
       throw new BadRequestException('expectedUpdatedAt không hợp lệ');
     }
 
-    const existing =
-      params.existing ?? (await tx.memberProfile.findUnique({ where: { id: profileId } }));
+    await acquireProfileLifecycleLocks(tx, [profileId]);
+
+    const existing = await tx.memberProfile.findUnique({ where: { id: profileId } });
     if (!existing || existing.clanId !== clanId) {
       throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
     }

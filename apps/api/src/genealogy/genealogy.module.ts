@@ -10,13 +10,35 @@ import {
   RelationshipsController,
 } from './genealogy.controller';
 import { GenealogyService } from './genealogy.service';
+import { ProfileUpdateRequestsController } from './profile-update-request.controller';
+import { ProfileUpdateRequestService } from './profile-update-request.service';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
 
 @Module({
   imports: [AuthModule, TreeModule],
-  controllers: [ClansController, BranchesController, ProfilesController, RelationshipsController],
-  providers: [ClanService, BranchService, ProfileService, RelationshipService, GenealogyService],
-  exports: [ClanService, BranchService, ProfileService, RelationshipService, GenealogyService],
+  controllers: [
+    ClansController,
+    BranchesController,
+    ProfilesController,
+    RelationshipsController,
+    ProfileUpdateRequestsController,
+  ],
+  providers: [
+    ClanService,
+    BranchService,
+    ProfileService,
+    RelationshipService,
+    ProfileUpdateRequestService,
+    GenealogyService,
+  ],
+  exports: [
+    ClanService,
+    BranchService,
+    ProfileService,
+    RelationshipService,
+    ProfileUpdateRequestService,
+    GenealogyService,
+  ],
 })
 export class GenealogyModule {}

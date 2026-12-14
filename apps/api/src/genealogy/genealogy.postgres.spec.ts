@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
@@ -9,18 +9,23 @@ import {
   Gender,
   MemberStatus,
   PrismaClient,
+  ProfileRequestType,
   RelationType,
+  RequestStatus,
   RoleType,
 } from '@prisma/client';
 import { AuditModule } from '../audit/audit.module';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { TreeRepository } from '../tree/tree.repository';
 import { BranchService } from './branch.service';
 import { ClanService } from './clan.service';
 import { GenealogyModule } from './genealogy.module';
+import { ProfileUpdateRequestService } from './profile-update-request.service';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
+import { TREE_ANCESTOR_CHECKER, TreeAncestorChecker } from './tree-ancestor.port';
 
 const describePg = process.env.DATABASE_URL ? describe : describe.skip;
 
@@ -40,6 +45,8 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
   let branchService: BranchService;
   let profileService: ProfileService;
   let relationshipService: RelationshipService;
+  let updateRequestService: ProfileUpdateRequestService;
+  let ancestorChecker: TreeAncestorChecker;
 
   beforeAll(async () => {
     const baseUrl = process.env.DATABASE_URL!;
@@ -76,6 +83,8 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
     branchService = moduleRef.get(BranchService);
     profileService = moduleRef.get(ProfileService);
     relationshipService = moduleRef.get(RelationshipService);
+    updateRequestService = moduleRef.get(ProfileUpdateRequestService);
+    ancestorChecker = moduleRef.get<TreeAncestorChecker>(TREE_ANCESTOR_CHECKER);
   }, 60_000);
 
   afterAll(async () => {
@@ -489,5 +498,275 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
     } else {
       expect(finalConcRel.active).toBe(false);
     }
+  });
+
+  it('B2-04: blocks 3-gen & 5-gen ancestor cycles, direct-lineage spouse, and duplicate edges via real TreeRepository on PostgreSQL', async () => {
+    expect(ancestorChecker).toBeInstanceOf(TreeRepository);
+
+    const clan = await isolatedPrisma.clan.findFirstOrThrow();
+    const headRole = await isolatedPrisma.roleAssignment.findFirstOrThrow({
+      where: { clanId: clan.id, type: RoleType.CLAN_HEAD, validTo: null },
+    });
+    const headLink = await isolatedPrisma.accountProfileLink.findFirstOrThrow({
+      where: { clanId: clan.id, accountId: headRole.accountId },
+    });
+    const clanHead: AuthUser = {
+      id: headRole.accountId,
+      profileId: headLink.profileId,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: headLink.profileId }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId: clan.id, branchId: null }],
+    };
+
+    const branch = await branchService.createBranch(clanHead, { name: 'Chi Kiểm Thử Vòng B2-04' });
+
+    const gens = [];
+    for (let g = 1; g <= 5; g++) {
+      gens.push(
+        await profileService.createProfile(clanHead, {
+          branchId: branch.id,
+          fullName: `Hồ Sơ Đời ${g}`,
+          gender: Gender.MALE,
+          generation: g,
+        }),
+      );
+    }
+
+    // Link 5-generation chain: G1 -> G2 -> G3 -> G4 -> G5
+    for (let i = 0; i < 4; i++) {
+      await relationshipService.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: gens[i].id,
+        toId: gens[i + 1].id,
+      });
+    }
+
+    const isAncestorSpy = jest.spyOn(ancestorChecker, 'isAncestor');
+    try {
+      // 3-generation cycle: G3 -> G1 blocked at service layer via TreeRepository.isAncestor
+      await expect(
+        relationshipService.createRelationship(clanHead, {
+          type: RelationType.PARENT_CHILD,
+          fromId: gens[2].id,
+          toId: gens[0].id,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(isAncestorSpy).toHaveBeenCalledWith(gens[0].id, gens[2].id, expect.anything());
+
+      // 5-generation cycle: G5 -> G1 blocked at service layer via TreeRepository.isAncestor
+      await expect(
+        relationshipService.createRelationship(clanHead, {
+          type: RelationType.PARENT_CHILD,
+          fromId: gens[4].id,
+          toId: gens[0].id,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Direct-lineage SPOUSE across 4 generations (G1 <-> G4) blocked via TreeRepository.isAncestor
+      await expect(
+        relationshipService.createRelationship(clanHead, {
+          type: RelationType.SPOUSE,
+          fromId: gens[0].id,
+          toId: gens[3].id,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    } finally {
+      isAncestorSpy.mockRestore();
+    }
+
+    // Duplicate PARENT_CHILD rejected with 409
+    await expect(
+      relationshipService.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: gens[0].id,
+        toId: gens[1].id,
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    // Self-reference rejected with 400
+    await expect(
+      relationshipService.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: gens[0].id,
+        toId: gens[0].id,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Symmetric duplicate SPOUSE (A->B then B->A) rejected with 409
+    const spousePeer = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Vợ Đời 3',
+      gender: Gender.FEMALE,
+      generation: 3,
+    });
+    await relationshipService.createRelationship(clanHead, {
+      type: RelationType.SPOUSE,
+      fromId: gens[2].id,
+      toId: spousePeer.id,
+    });
+    await expect(
+      relationshipService.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: spousePeer.id,
+        toId: gens[2].id,
+      }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('B2-07: enforces atomic approval, BR-12 no-self-approval, rollback on version conflict, and concurrent approve/cancel on PostgreSQL', async () => {
+    const clan = await isolatedPrisma.clan.findFirstOrThrow();
+    const headRole = await isolatedPrisma.roleAssignment.findFirstOrThrow({
+      where: { clanId: clan.id, type: RoleType.CLAN_HEAD, validTo: null },
+    });
+    const headLink = await isolatedPrisma.accountProfileLink.findFirstOrThrow({
+      where: { clanId: clan.id, accountId: headRole.accountId },
+    });
+    const clanHead: AuthUser = {
+      id: headRole.accountId,
+      profileId: headLink.profileId,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: headLink.profileId }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId: clan.id, branchId: null }],
+    };
+
+    const branch = await branchService.createBranch(clanHead, { name: 'Chi Duyệt Phả Hệ B2-07' });
+
+    const bhAcc = await createTestAccount('b207bh');
+    const bhProfile = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Trưởng Chi Duyệt B2-07',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+    await isolatedPrisma.memberProfile.update({
+      where: { id: bhProfile.id },
+      data: { accountId: bhAcc.id },
+    });
+    await isolatedPrisma.accountProfileLink.create({
+      data: { accountId: bhAcc.id, clanId: clan.id, profileId: bhProfile.id },
+    });
+    await branchService.updateBranch(clanHead, branch.id, { branchHeadProfileId: bhProfile.id });
+
+    const branchHead: AuthUser = {
+      id: bhAcc.id,
+      profileId: bhProfile.id,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: bhProfile.id }],
+      roles: [{ type: RoleType.BRANCH_HEAD, clanId: clan.id, branchId: branch.id }],
+    };
+
+    const memberAcc = await createTestAccount('b207mb');
+    const memberProfile = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Thành Viên Gửi Yêu Cầu B2-07',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    await isolatedPrisma.memberProfile.update({
+      where: { id: memberProfile.id },
+      data: { accountId: memberAcc.id },
+    });
+    await isolatedPrisma.accountProfileLink.create({
+      data: { accountId: memberAcc.id, clanId: clan.id, profileId: memberProfile.id },
+    });
+    const member: AuthUser = {
+      id: memberAcc.id,
+      profileId: memberProfile.id,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: memberProfile.id }],
+      roles: [],
+    };
+
+    // 1. Concurrent double-approve on ADD_CHILD -> only 1 succeeds, 1 profile + 1 decision created
+    const addChildReq = await updateRequestService.createRequest(member, {
+      type: ProfileRequestType.ADD_CHILD,
+      subjectId: memberProfile.id,
+      proposed: {
+        profile: { fullName: 'Con Đời 5 Qua Duyệt PG', gender: Gender.FEMALE },
+      },
+      reason: 'Thêm con mới qua duyệt PostgreSQL',
+    });
+    expect(addChildReq.branchId).toBe(branch.id);
+
+    // Self-approval blocked (BR-12)
+    await expect(updateRequestService.approveRequest(member, addChildReq.id, {})).rejects.toThrow(
+      BadRequestException,
+    );
+
+    const doubleApprove = await Promise.allSettled([
+      updateRequestService.approveRequest(branchHead, addChildReq.id, { reason: 'Trưởng chi duyệt' }),
+      updateRequestService.approveRequest(clanHead, addChildReq.id, { reason: 'Trưởng họ duyệt' }),
+    ]);
+    expect(doubleApprove.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const failedApprove = doubleApprove.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(failedApprove.reason).toBeInstanceOf(ConflictException);
+
+    const decisionsForAdd = await isolatedPrisma.approvalDecision.findMany({
+      where: { profileUpdateRequestId: addChildReq.id },
+    });
+    expect(decisionsForAdd).toHaveLength(1);
+    const createdChildren = await isolatedPrisma.memberProfile.findMany({
+      where: { clanId: clan.id, fullName: 'Con Đời 5 Qua Duyệt PG' },
+    });
+    expect(createdChildren).toHaveLength(1);
+
+    // 2. Concurrent approve vs cancel -> only 1 succeeds
+    const raceCancelReq = await updateRequestService.createRequest(member, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: memberProfile.id,
+      proposed: { bio: 'Đua duyệt và hủy' },
+      reason: 'Kiểm thử đua approve và cancel',
+    });
+    const raceCancel = await Promise.allSettled([
+      updateRequestService.approveRequest(branchHead, raceCancelReq.id, {}),
+      updateRequestService.cancelRequest(member, raceCancelReq.id),
+    ]);
+    expect(raceCancel.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(
+      (raceCancel.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason,
+    ).toBeInstanceOf(ConflictException);
+
+    // 3. Escalation + version conflict rollback on PostgreSQL
+    const freshTarget = await isolatedPrisma.memberProfile.findUniqueOrThrow({
+      where: { id: memberProfile.id },
+    });
+    const conflictReq = await updateRequestService.createRequest(member, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: memberProfile.id,
+      proposed: {
+        bio: 'Tiểu sử cũ sẽ xung đột',
+        expectedUpdatedAt: freshTarget.updatedAt.toISOString(),
+      },
+      reason: 'Kiểm thử chuyển cấp và rollback khi xung đột phiên bản',
+    });
+    await updateRequestService.addMessage(branchHead, conflictReq.id, {
+      content: 'Cần thêm minh chứng',
+      requestAdditionalInfo: true,
+    });
+    await updateRequestService.escalateRequest(branchHead, conflictReq.id, {
+      reason: 'Chuyển Trưởng họ quyết định',
+    });
+    // Sau khi chuyển cấp, Trưởng chi không được duyệt nữa
+    await expect(
+      updateRequestService.approveRequest(branchHead, conflictReq.id, {}),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Biến đổi hồ sơ trực tiếp để tạo xung đột phiên bản khi Trưởng họ duyệt
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await profileService.updateProfile(clanHead, memberProfile.id, {
+      expectedUpdatedAt: freshTarget.updatedAt.toISOString(),
+      bio: 'Bản sửa xen ngang trên PG',
+    });
+    await expect(
+      updateRequestService.approveRequest(clanHead, conflictReq.id, {}),
+    ).rejects.toThrow(ConflictException);
+
+    // Giao dịch phải rollback hoàn toàn: yêu cầu giữ nguyên PENDING, chưa có ApprovalDecision
+    const afterConflictReq = await isolatedPrisma.profileUpdateRequest.findUniqueOrThrow({
+      where: { id: conflictReq.id },
+      include: { decision: true },
+    });
+    expect(afterConflictReq.status).toBe(RequestStatus.PENDING);
+    expect(afterConflictReq.decision).toBeNull();
   });
 });

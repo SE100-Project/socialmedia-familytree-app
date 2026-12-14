@@ -9,13 +9,18 @@ import { ConfigModule } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   AccountStatus,
+  ApprovalDecision,
   Branch,
   Clan,
   Gender,
   MemberProfile,
   MemberStatus,
+  ProfileRequestType,
+  ProfileUpdateRequest,
   Relationship,
   RelationType,
+  RequestMessage,
+  RequestStatus,
   RoleAssignment,
   RoleType,
 } from '@prisma/client';
@@ -26,12 +31,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateBranchDto,
   CreateClanDto,
-  CreateProfileDto,
-  CreateRelationshipDto,
   ListProfilesQueryDto,
-  SoftDeleteProfileQueryDto,
   UpdateBranchDto,
-  UpdateProfileDto,
 } from './dto';
 import {
   BranchesController,
@@ -40,6 +41,11 @@ import {
   RelationshipsController,
 } from './genealogy.controller';
 import { GenealogyModule } from './genealogy.module';
+import { ProfileUpdateRequestsController } from './profile-update-request.controller';
+import {
+  ApproveProfileUpdateRequestDto,
+  CreateProfileUpdateRequestDto,
+} from './profile-update-request.dto';
 import { ProfileService } from './profile.service';
 import { TREE_ANCESTOR_CHECKER, TreeAncestorChecker } from './tree-ancestor.port';
 
@@ -56,6 +62,9 @@ interface VerticalSliceStore {
   }>;
   roles: RoleAssignment[];
   relationships: Relationship[];
+  updateRequests: ProfileUpdateRequest[];
+  decisions: ApprovalDecision[];
+  messages: RequestMessage[];
   auditLogs: Array<{
     id: string;
     actorId: string | null;
@@ -80,6 +89,9 @@ function createVerticalSliceDb() {
     links: [],
     roles: [],
     relationships: [],
+    updateRequests: [],
+    decisions: [],
+    messages: [],
     auditLogs: [],
     accountStatuses: new Map<string, AccountStatus>(),
   };
@@ -374,11 +386,19 @@ function createVerticalSliceDb() {
       findMany: jest.fn(async ({ where }: any) =>
         store.roles.filter((r) => {
           if (where.clanId && r.clanId !== where.clanId) return false;
-          if (where.branchId?.in && (!r.branchId || !where.branchId.in.includes(r.branchId))) {
-            return false;
+          if (where.branchId !== undefined) {
+            if (typeof where.branchId === 'object' && where.branchId?.in) {
+              if (!r.branchId || !where.branchId.in.includes(r.branchId)) return false;
+            } else if (r.branchId !== where.branchId) {
+              return false;
+            }
           }
           if (where.type && r.type !== where.type) return false;
           if (where.validTo === null && r.validTo !== null) return false;
+          if (where.OR) {
+            const active = r.validTo === null || r.validTo > new Date();
+            if (!active) return false;
+          }
           return true;
         }),
       ),
@@ -479,6 +499,111 @@ function createVerticalSliceDb() {
         return { count };
       }),
     },
+    profileUpdateRequest: {
+      create: jest.fn(async ({ data, include }: any) => {
+        const row: ProfileUpdateRequest = {
+          id: randomUUID(),
+          clanId: data.clanId,
+          branchId: data.branchId ?? null,
+          requesterId: data.requesterId,
+          type: data.type,
+          subjectId: data.subjectId ?? null,
+          before: data.before === undefined ? null : data.before,
+          proposed: data.proposed,
+          reason: data.reason ?? null,
+          status: data.status ?? RequestStatus.PENDING,
+          createdAt: nextDate(),
+        };
+        store.updateRequests.push(row);
+        return {
+          ...row,
+          ...(include?.decision ? { decision: null } : {}),
+          ...(include?.messages ? { messages: [] } : {}),
+        };
+      }),
+      findUnique: jest.fn(async ({ where, include }: any) => {
+        const row = store.updateRequests.find((r) => r.id === where.id);
+        if (!row) return null;
+        return {
+          ...row,
+          ...(include?.decision
+            ? { decision: store.decisions.find((d) => d.profileUpdateRequestId === row.id) ?? null }
+            : {}),
+          ...(include?.messages
+            ? { messages: store.messages.filter((m) => m.requestId === row.id) }
+            : {}),
+        };
+      }),
+      findUniqueOrThrow: jest.fn(async ({ where }: any) => {
+        const row = store.updateRequests.find((r) => r.id === where.id);
+        if (!row) throw new Error('ProfileUpdateRequest not found');
+        return { ...row };
+      }),
+      findFirst: jest.fn(async ({ where }: any) => {
+        return (
+          store.updateRequests.find((r) => {
+            if (where.clanId && r.clanId !== where.clanId) return false;
+            if (where.subjectId && r.subjectId !== where.subjectId) return false;
+            if (where.status && r.status !== where.status) return false;
+            if (where.type?.in && !where.type.in.includes(r.type)) return false;
+            return true;
+          }) ?? null
+        );
+      }),
+      findMany: jest.fn(async ({ where }: any) =>
+        store.updateRequests.filter((r) => {
+          if (where?.clanId && r.clanId !== where.clanId) return false;
+          if (where?.status && r.status !== where.status) return false;
+          if (where?.type?.in && !where.type.in.includes(r.type)) return false;
+          if (typeof where?.type === 'string' && r.type !== where.type) return false;
+          return true;
+        }),
+      ),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (let i = 0; i < store.updateRequests.length; i++) {
+          const r = store.updateRequests[i];
+          if (
+            (!where.id || r.id === where.id) &&
+            (!where.status || r.status === where.status) &&
+            (where.branchId === undefined || r.branchId === where.branchId)
+          ) {
+            store.updateRequests[i] = { ...r, ...data };
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    approvalDecision: {
+      create: jest.fn(async ({ data }: any) => {
+        const row: ApprovalDecision = {
+          id: randomUUID(),
+          approverId: data.approverId,
+          approved: data.approved,
+          reason: data.reason ?? null,
+          decidedAt: nextDate(),
+          joinRequestId: data.joinRequestId ?? null,
+          profileUpdateRequestId: data.profileUpdateRequestId ?? null,
+          contributionRequestId: data.contributionRequestId ?? null,
+        };
+        store.decisions.push(row);
+        return { ...row };
+      }),
+    },
+    requestMessage: {
+      create: jest.fn(async ({ data }: any) => {
+        const row: RequestMessage = {
+          id: randomUUID(),
+          requestId: data.requestId,
+          accountId: data.accountId,
+          content: data.content,
+          createdAt: nextDate(),
+        };
+        store.messages.push(row);
+        return { ...row };
+      }),
+    },
     $executeRaw: jest.fn(async () => 1),
     auditLog: {
       create: jest.fn(async ({ data }: any) => {
@@ -504,6 +629,9 @@ function createVerticalSliceDb() {
         links: store.links.map((x) => ({ ...x })),
         roles: store.roles.map((x) => ({ ...x })),
         relationships: store.relationships.map((x) => ({ ...x })),
+        updateRequests: store.updateRequests.map((x) => ({ ...x })),
+        decisions: store.decisions.map((x) => ({ ...x })),
+        messages: store.messages.map((x) => ({ ...x })),
         auditLogs: store.auditLogs.map((x) => ({ ...x })),
         accountStatuses: new Map(store.accountStatuses),
       };
@@ -541,12 +669,13 @@ function createVerticalSliceDb() {
   return { prisma, store, ancestorChecker };
 }
 
-describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ → Quan hệ → Dữ liệu cây & B2-05', () => {
+describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Yêu cầu cập nhật & Duyệt (UC-12/13) → Dữ liệu cây & B2-05', () => {
   let moduleRef: TestingModule;
   let clansController: ClansController;
   let branchesController: BranchesController;
   let profilesController: ProfilesController;
   let relationshipsController: RelationshipsController;
+  let updateRequestsController: ProfileUpdateRequestsController;
   let profileService: ProfileService;
   let db: ReturnType<typeof createVerticalSliceDb>;
 
@@ -555,6 +684,23 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
     forbidNonWhitelisted: true,
     transform: true,
   });
+
+  async function submitAndApprove(
+    requester: AuthUser,
+    approver: AuthUser,
+    payload: Record<string, unknown>,
+  ) {
+    const createDto = await pipe.transform(payload, {
+      type: 'body',
+      metatype: CreateProfileUpdateRequestDto,
+    });
+    const created = await updateRequestsController.createRequest(requester, createDto);
+    const approveDto = await pipe.transform(
+      { reason: 'Phê duyệt lát cắt dọc' },
+      { type: 'body', metatype: ApproveProfileUpdateRequestDto },
+    );
+    return updateRequestsController.approveRequest(approver, created.id, approveDto);
+  }
 
   beforeEach(async () => {
     process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'vertical-slice-test-secret';
@@ -578,6 +724,7 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
     branchesController = moduleRef.get(BranchesController);
     profilesController = moduleRef.get(ProfilesController);
     relationshipsController = moduleRef.get(RelationshipsController);
+    updateRequestsController = moduleRef.get(ProfileUpdateRequestsController);
     profileService = moduleRef.get(ProfileService);
   });
 
@@ -650,32 +797,46 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
     expect(chiTruong.name).toBe('Chi Trưởng');
     expect(chiThu.branchHead).toBeNull();
 
-    // Tạo hồ sơ đời 2 (cha), đời 3 (Trưởng chi 1), đời 4 (cháu chưa điền đời để kiểm chứng tự suy ra đời)
-    const gen2Father = await profilesController.createProfile(
-      clanHead,
-      await pipe.transform(
-        {
-          branchId: chiTruong.id,
-          fullName: 'Đặng Đời Hai',
-          gender: Gender.MALE,
-          generation: 2,
-        },
-        { type: 'body', metatype: CreateProfileDto },
-      ),
-    );
+    // Tạo hồ sơ đời 2 (cha), đời 3 (Trưởng chi 1) qua luồng duyệt UC-12/13 (B2-07 / BR-01)
+    const memberSubmitter: AuthUser = {
+      id: randomUUID(),
+      profileId: initialized.creatorProfile.id,
+      clanId: initialized.clan.id,
+      profileLinks: [{ clanId: initialized.clan.id, profileId: initialized.creatorProfile.id }],
+      roles: [],
+    };
 
-    const branchHeadProfile = await profilesController.createProfile(
-      clanHead,
-      await pipe.transform(
-        {
-          branchId: chiTruong.id,
-          fullName: 'Đặng Trưởng Chi',
-          gender: Gender.MALE,
-          generation: 3,
+    const gen2Father = (
+      await submitAndApprove(memberSubmitter, clanHead, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'CREATE_PROFILE',
+          profile: {
+            branchId: chiTruong.id,
+            fullName: 'Đặng Đời Hai',
+            gender: Gender.MALE,
+            generation: 2,
+          },
         },
-        { type: 'body', metatype: CreateProfileDto },
-      ),
-    );
+        reason: 'Thêm hồ sơ cha đời 2 vào Chi Trưởng',
+      })
+    ).applied.profile!;
+
+    const branchHeadProfile = (
+      await submitAndApprove(memberSubmitter, clanHead, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'CREATE_PROFILE',
+          profile: {
+            branchId: chiTruong.id,
+            fullName: 'Đặng Trưởng Chi',
+            gender: Gender.MALE,
+            generation: 3,
+          },
+        },
+        reason: 'Thêm hồ sơ Trưởng chi đời 3 vào Chi Trưởng',
+      })
+    ).applied.profile!;
 
     // Liên kết tài khoản cho hồ sơ Trưởng chi (giống luồng sau UC-05)
     const branchHeadAccountId = randomUUID();
@@ -718,94 +879,88 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
       ),
     ).rejects.toThrow(ForbiddenException);
 
-    // 3. UC-10 Profiles: Trưởng chi tạo cháu đời 4 (để trống generation), sửa với optimistic lock + kiểm xung đột 409
-    const gen4Child = await profilesController.createProfile(
-      branchHeadUser,
-      await pipe.transform(
-        {
-          branchId: chiTruong.id,
-          fullName: 'Đặng Đời Bốn',
-          gender: Gender.FEMALE,
+    // 3. UC-10/12/13 Profiles: Thành viên đề nghị tạo cháu đời 4 (để trống generation), Trưởng chi duyệt;
+    // sửa với optimistic lock + kiểm xung đột 409
+    const gen4Child = (
+      await submitAndApprove(memberSubmitter, branchHeadUser, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'CREATE_PROFILE',
+          profile: {
+            branchId: chiTruong.id,
+            fullName: 'Đặng Đời Bốn',
+            gender: Gender.FEMALE,
+          },
         },
-        { type: 'body', metatype: CreateProfileDto },
-      ),
-    );
+        reason: 'Thêm hồ sơ cháu đời 4 thuộc Chi Trưởng',
+      })
+    ).applied.profile!;
 
     const staleUpdatedAt = gen4Child.updatedAt.toISOString();
-    const updatedChild = await profilesController.updateProfile(
-      branchHeadUser,
-      gen4Child.id,
-      await pipe.transform(
-        {
+    const updatedChild = (
+      await submitAndApprove(memberSubmitter, branchHeadUser, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: gen4Child.id,
+        proposed: {
           expectedUpdatedAt: staleUpdatedAt,
           bio: 'Cháu đời thứ 4 thuộc Chi Trưởng',
         },
-        { type: 'body', metatype: UpdateProfileDto },
-      ),
-    );
+        reason: 'Cập nhật tiểu sử cháu đời 4',
+      })
+    ).applied.profile!;
     expect(updatedChild.bio).toBe('Cháu đời thứ 4 thuộc Chi Trưởng');
 
     await expect(
-      profilesController.updateProfile(
-        clanHead,
-        gen4Child.id,
+      updateRequestsController.createRequest(
+        memberSubmitter,
         await pipe.transform(
-          { expectedUpdatedAt: staleUpdatedAt, fullName: 'Ghi đè cũ' },
-          { type: 'body', metatype: UpdateProfileDto },
+          {
+            type: ProfileRequestType.EDIT_PROFILE,
+            subjectId: gen4Child.id,
+            proposed: { expectedUpdatedAt: staleUpdatedAt, fullName: 'Ghi đè cũ' },
+            reason: 'Thử gửi với phiên bản cũ',
+          },
+          { type: 'body', metatype: CreateProfileUpdateRequestDto },
         ),
       ),
     ).rejects.toThrow(ConflictException);
 
-    // 4. UC-10 Relationships: Nối 4 đời (Đời 1 -> Đời 2 -> Đời 3 -> Đời 4) + tự suy luận generation = 4 + chặn vòng 4 đời
-    await relationshipsController.createRelationship(
-      clanHead,
-      await pipe.transform(
-        {
-          type: RelationType.PARENT_CHILD,
-          fromId: initialized.ancestorProfile.id,
-          toId: gen2Father.id,
-        },
-        { type: 'body', metatype: CreateRelationshipDto },
-      ),
-    );
-    await relationshipsController.createRelationship(
-      clanHead,
-      await pipe.transform(
-        {
-          type: RelationType.PARENT_CHILD,
-          fromId: gen2Father.id,
-          toId: branchHeadProfile.id,
-        },
-        { type: 'body', metatype: CreateRelationshipDto },
-      ),
-    );
-    await relationshipsController.createRelationship(
-      branchHeadUser,
-      await pipe.transform(
-        {
-          type: RelationType.PARENT_CHILD,
-          fromId: branchHeadProfile.id,
-          toId: gen4Child.id,
-        },
-        { type: 'body', metatype: CreateRelationshipDto },
-      ),
-    );
+    // 4. UC-10/12/13 Relationships: Nối 4 đời (Đời 1 -> Đời 2 -> Đời 3 -> Đời 4) qua luồng duyệt + chặn vòng 4 đời
+    await submitAndApprove(memberSubmitter, clanHead, {
+      type: ProfileRequestType.ADD_CHILD,
+      subjectId: initialized.ancestorProfile.id,
+      proposed: { targetProfileId: gen2Father.id },
+      reason: 'Nối cụ tổ đời 1 -> cha đời 2',
+    });
+    await submitAndApprove(memberSubmitter, branchHeadUser, {
+      type: ProfileRequestType.ADD_CHILD,
+      subjectId: gen2Father.id,
+      proposed: { targetProfileId: branchHeadProfile.id },
+      reason: 'Nối cha đời 2 -> Trưởng chi đời 3',
+    });
+    await submitAndApprove(memberSubmitter, branchHeadUser, {
+      type: ProfileRequestType.ADD_CHILD,
+      subjectId: branchHeadProfile.id,
+      proposed: { targetProfileId: gen4Child.id },
+      reason: 'Nối Trưởng chi đời 3 -> cháu đời 4',
+    });
 
     // Cháu đời 4 đã được tự động suy luận generation = 4
     const reloadedGen4 = await profilesController.getProfile(clanHead, gen4Child.id);
     expect(reloadedGen4.generation).toBe(4);
 
-    // Thử nối vòng 4 đời (Đời 4 -> Đời 1) -> bị chặn 400
+    // Thử đề nghị nối vòng 4 đời (Đời 4 -> Đời 1) -> bị chặn 400 ngay khi gửi yêu cầu
     await expect(
-      relationshipsController.createRelationship(
-        clanHead,
+      updateRequestsController.createRequest(
+        memberSubmitter,
         await pipe.transform(
           {
-            type: RelationType.PARENT_CHILD,
-            fromId: gen4Child.id,
-            toId: initialized.ancestorProfile.id,
+            type: ProfileRequestType.ADD_CHILD,
+            subjectId: gen4Child.id,
+            proposed: { targetProfileId: initialized.ancestorProfile.id },
+            reason: 'Thử nối vòng ngược về cụ tổ',
           },
-          { type: 'body', metatype: CreateRelationshipDto },
+          { type: 'body', metatype: CreateProfileUpdateRequestDto },
         ),
       ),
     ).rejects.toThrow(BadRequestException);
@@ -826,16 +981,15 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
     expect(bridgeProfile.accountId).toBeNull();
     expect(bridgeProfile.branchId).toBe(chiThu.id);
 
-    // 6. Xóa mềm 1 thành viên (BR-13): giữ nút & quan hệ để cây hiển thị Khuyết danh
-    const softDeleteQuery = await pipe.transform(
-      { expectedUpdatedAt: reloadedGen4.updatedAt.toISOString() },
-      { type: 'query', metatype: SoftDeleteProfileQueryDto },
-    );
-    const removedGen4 = await profilesController.softDeleteProfile(
-      branchHeadUser,
-      gen4Child.id,
-      softDeleteQuery,
-    );
+    // 6. Xóa mềm 1 thành viên qua luồng duyệt (BR-13): giữ nút & quan hệ để cây hiển thị Khuyết danh
+    const removedGen4 = (
+      await submitAndApprove(memberSubmitter, branchHeadUser, {
+        type: ProfileRequestType.REMOVE_PROFILE,
+        subjectId: gen4Child.id,
+        proposed: { expectedUpdatedAt: reloadedGen4.updatedAt.toISOString() },
+        reason: 'Đề nghị xóa mềm hồ sơ cháu đời 4',
+      })
+    ).applied.profile!;
     expect(removedGen4.status).toBe(MemberStatus.REMOVED);
 
     // Kiểm tra lát cắt dữ liệu cây (nodes + edges) sẵn sàng cho UC-16
@@ -854,6 +1008,8 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
         'INIT_CLAN:CLAN',
         'CREATE_BRANCH:BRANCH',
         'UPDATE_BRANCH:BRANCH',
+        'CREATE_PROFILE_UPDATE_REQUEST:PROFILE_UPDATE_REQUEST',
+        'APPROVE_PROFILE_UPDATE_REQUEST:PROFILE_UPDATE_REQUEST',
         'CREATE_PROFILE:MEMBER_PROFILE',
         'UPDATE_PROFILE:MEMBER_PROFILE',
         'SOFT_DELETE_PROFILE:MEMBER_PROFILE',
@@ -965,32 +1121,39 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
     const candidatesAfterLink = await profilesController.listProfiles(clanHead, unlinkedQuery);
     expect(candidatesAfterLink.items).toHaveLength(0);
 
-    // 3. Tạo quan hệ vợ/chồng rồi kết thúc mềm (DELETE /relationships/:id) -> biến mất khỏi danh sách hiệu lực & có AuditLog
-    const spouseProfile = await profilesController.createProfile(
-      clanHead,
-      await pipe.transform(
-        {
+    // 3. Tạo quan hệ vợ/chồng rồi kết thúc mềm qua luồng duyệt UC-12/13 -> biến mất khỏi danh sách hiệu lực & có AuditLog
+    const joinedMember: AuthUser = {
+      id: joinedAccountId,
+      profileId: unlinkedProfile.id,
+      clanId: initResult.clan.id,
+      profileLinks: [{ clanId: initResult.clan.id, profileId: unlinkedProfile.id }],
+      roles: [],
+    };
+    const spouseResult = await submitAndApprove(joinedMember, clanHead, {
+      type: ProfileRequestType.ADD_SPOUSE,
+      subjectId: unlinkedProfile.id,
+      proposed: {
+        profile: {
           branchId: branch1.id,
           fullName: 'Trần Rể Chi Một',
           gender: Gender.MALE,
           generation: 4,
         },
-        { type: 'body', metatype: CreateProfileDto },
-      ),
-    );
-    const rel = await relationshipsController.createRelationship(
-      clanHead,
-      await pipe.transform(
-        {
-          type: RelationType.SPOUSE,
-          fromId: unlinkedProfile.id,
-          toId: spouseProfile.id,
-        },
-        { type: 'body', metatype: CreateRelationshipDto },
-      ),
-    );
+      },
+      reason: 'Thêm hồ sơ chồng và quan hệ vợ/chồng',
+    });
+    const rel = spouseResult.applied.relationship!;
 
-    const ended = await relationshipsController.deactivateRelationship(clanHead, rel.id);
+    const ended = (
+      await submitAndApprove(joinedMember, clanHead, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'DEACTIVATE_RELATIONSHIP',
+          relationshipId: rel.id,
+        },
+        reason: 'Kết thúc quan hệ mềm qua duyệt',
+      })
+    ).applied.relationship!;
     expect(ended.active).toBe(false);
     expect(await relationshipsController.listRelationships(clanHead, {})).toHaveLength(0);
     expect(
@@ -1004,18 +1167,21 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
       clanHead,
       await pipe.transform({ name: 'Chi Hai' }, { type: 'body', metatype: CreateBranchDto }),
     );
-    const linkOnlyBhProfile = await profilesController.createProfile(
-      clanHead,
-      await pipe.transform(
-        {
-          branchId: branch2.id,
-          fullName: 'Trưởng Chi Hai Link Only',
-          gender: Gender.MALE,
-          generation: 3,
+    const linkOnlyBhProfile = (
+      await submitAndApprove(joinedMember, clanHead, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'CREATE_PROFILE',
+          profile: {
+            branchId: branch2.id,
+            fullName: 'Trưởng Chi Hai Link Only',
+            gender: Gender.MALE,
+            generation: 3,
+          },
         },
-        { type: 'body', metatype: CreateProfileDto },
-      ),
-    );
+        reason: 'Tạo hồ sơ Trưởng Chi Hai qua duyệt',
+      })
+    ).applied.profile!;
     const linkOnlyBhAccountId = randomUUID();
     db.store.accountStatuses.set(linkOnlyBhAccountId, AccountStatus.ACTIVE);
     db.store.links.push({
@@ -1041,19 +1207,18 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Hồ sơ →
       fullName: 'Trưởng Chi Hai Link Only',
     });
 
-    // Đánh dấu link-only Trưởng Chi Hai là DECEASED -> thu hồi BRANCH_HEAD, khóa tài khoản & ghi LOCK_ACCOUNT:ACCOUNT
-    const markedDeceased = await profilesController.updateProfile(
-      clanHead,
-      linkOnlyBhProfile.id,
-      await pipe.transform(
-        {
+    // Đánh dấu link-only Trưởng Chi Hai là DECEASED qua luồng MARK_DECEASED -> thu hồi BRANCH_HEAD, khóa tài khoản & ghi LOCK_ACCOUNT:ACCOUNT
+    const markedDeceased = (
+      await submitAndApprove(joinedMember, clanHead, {
+        type: ProfileRequestType.MARK_DECEASED,
+        subjectId: linkOnlyBhProfile.id,
+        proposed: {
           expectedUpdatedAt: linkOnlyBhProfile.updatedAt.toISOString(),
-          status: MemberStatus.DECEASED,
           deathDate: '2026-10-10',
         },
-        { type: 'body', metatype: UpdateProfileDto },
-      ),
-    );
+        reason: 'Ghi nhận qua đời Trưởng Chi Hai',
+      })
+    ).applied.profile!;
     expect(markedDeceased.status).toBe(MemberStatus.DECEASED);
     expect(db.store.accountStatuses.get(linkOnlyBhAccountId)).toBe(AccountStatus.LOCKED);
     expect(

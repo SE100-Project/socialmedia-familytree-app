@@ -1,0 +1,912 @@
+import { randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  AccountStatus,
+  ApprovalDecision,
+  Branch,
+  CalendarType,
+  Gender,
+  MemberProfile,
+  MemberStatus,
+  ProfileRequestType,
+  ProfileUpdateRequest,
+  Relationship,
+  RelationType,
+  RequestMessage,
+  RequestStatus,
+  RoleAssignment,
+  RoleType,
+} from '@prisma/client';
+import { AuditService } from '../audit/audit.service';
+import { AuthUser } from '../auth/auth.guard';
+import { PolicyService } from '../auth/policy.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { ProfileUpdateRequestService } from './profile-update-request.service';
+import { ProfileService } from './profile.service';
+import { RelationshipService } from './relationship.service';
+import { TreeAncestorChecker } from './tree-ancestor.port';
+
+interface InMemoryStore {
+  branches: Branch[];
+  profiles: MemberProfile[];
+  links: Array<{ id: string; accountId: string; clanId: string; profileId: string; linkedAt: Date }>;
+  roles: RoleAssignment[];
+  relationships: Relationship[];
+  updateRequests: ProfileUpdateRequest[];
+  decisions: ApprovalDecision[];
+  messages: RequestMessage[];
+  auditLogs: Array<{
+    id: string;
+    actorId: string | null;
+    action: string;
+    entityType: string;
+    entityId: string;
+    before: unknown;
+    after: unknown;
+    createdAt: Date;
+  }>;
+  accountStatuses: Map<string, AccountStatus>;
+}
+
+function createInMemoryHarness() {
+  let tick = 1_760_000_000_000;
+  const nextDate = () => new Date((tick += 1000));
+
+  const store: InMemoryStore = {
+    branches: [],
+    profiles: [],
+    links: [],
+    roles: [],
+    relationships: [],
+    updateRequests: [],
+    decisions: [],
+    messages: [],
+    auditLogs: [],
+    accountStatuses: new Map(),
+  };
+
+  const prisma: any = {
+    branch: {
+      findUnique: jest.fn(async ({ where }: any) => store.branches.find((b) => b.id === where.id) ?? null),
+    },
+    memberProfile: {
+      create: jest.fn(async ({ data }: any) => {
+        const now = nextDate();
+        const row: MemberProfile = {
+          id: randomUUID(),
+          clanId: data.clanId,
+          branchId: data.branchId ?? null,
+          accountId: data.accountId ?? null,
+          fullName: data.fullName,
+          gender: data.gender,
+          bio: data.bio ?? null,
+          birthDate: data.birthDate ?? null,
+          deathDate: data.deathDate ?? null,
+          deathCalendar: data.deathCalendar ?? null,
+          status: data.status ?? MemberStatus.ALIVE,
+          generation: data.generation ?? null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        store.profiles.push(row);
+        return { ...row };
+      }),
+      findUnique: jest.fn(async ({ where }: any) => {
+        const match = store.profiles.find((p) => p.id === where.id);
+        return match ? { ...match } : null;
+      }),
+      findUniqueOrThrow: jest.fn(async ({ where }: any) => {
+        const match = store.profiles.find((p) => p.id === where.id);
+        if (!match) throw new Error('Profile not found');
+        return { ...match };
+      }),
+      findMany: jest.fn(async ({ where }: any) =>
+        store.profiles
+          .filter((p) => {
+            if (where?.id?.in && !where.id.in.includes(p.id)) return false;
+            if (where?.clanId && p.clanId !== where.clanId) return false;
+            return true;
+          })
+          .map((p) => ({ ...p })),
+      ),
+      update: jest.fn(async ({ where, data }: any) => {
+        const idx = store.profiles.findIndex((p) => p.id === where.id);
+        if (idx === -1) throw new Error('Profile not found');
+        store.profiles[idx] = { ...store.profiles[idx], ...data, updatedAt: nextDate() };
+        return { ...store.profiles[idx] };
+      }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (let i = 0; i < store.profiles.length; i++) {
+          const p = store.profiles[i];
+          const updatedMatches =
+            !where.updatedAt || p.updatedAt.getTime() === new Date(where.updatedAt).getTime();
+          if (
+            p.id === where.id &&
+            (!where.clanId || p.clanId === where.clanId) &&
+            (!where.status?.not || p.status !== where.status.not) &&
+            updatedMatches
+          ) {
+            store.profiles[i] = { ...p, ...data, updatedAt: nextDate() };
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    account: {
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const cur = store.accountStatuses.get(where.id) ?? AccountStatus.ACTIVE;
+        if (where.status && cur !== where.status) return { count: 0 };
+        if (data.status) store.accountStatuses.set(where.id, data.status);
+        return { count: 1 };
+      }),
+    },
+    accountProfileLink: {
+      findFirst: jest.fn(
+        async ({ where }: any) =>
+          store.links.find(
+            (l) =>
+              (!where.profileId || l.profileId === where.profileId) &&
+              (!where.clanId || l.clanId === where.clanId),
+          ) ?? null,
+      ),
+    },
+    roleAssignment: {
+      findFirst: jest.fn(async ({ where }: any) => {
+        return (
+          store.roles.find((r) => {
+            if (where.clanId && r.clanId !== where.clanId) return false;
+            if (where.accountId && r.accountId !== where.accountId) return false;
+            if (where.type && r.type !== where.type) return false;
+            if (where.validTo === null && r.validTo !== null) return false;
+            return true;
+          }) ?? null
+        );
+      }),
+      findMany: jest.fn(async ({ where }: any) =>
+        store.roles.filter((r) => {
+          if (where.clanId && r.clanId !== where.clanId) return false;
+          if (where.branchId !== undefined && r.branchId !== where.branchId) return false;
+          if (where.type && r.type !== where.type) return false;
+          if (where.OR) {
+            const active = r.validTo === null || r.validTo > new Date();
+            if (!active) return false;
+          }
+          return true;
+        }),
+      ),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (let i = 0; i < store.roles.length; i++) {
+          const r = store.roles[i];
+          if (
+            (!where.clanId || r.clanId === where.clanId) &&
+            (!where.accountId || r.accountId === where.accountId) &&
+            (!where.type || r.type === where.type) &&
+            (where.branchId === undefined || r.branchId === where.branchId) &&
+            (where.validTo === null ? r.validTo === null : true)
+          ) {
+            store.roles[i] = { ...r, ...data };
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    relationship: {
+      findUnique: jest.fn(async ({ where, include }: any) => {
+        const rel = store.relationships.find((r) => r.id === where.id);
+        if (!rel) return null;
+        const out: any = { ...rel };
+        if (include?.from) out.from = store.profiles.find((p) => p.id === rel.fromId) ?? null;
+        if (include?.to) out.to = store.profiles.find((p) => p.id === rel.toId) ?? null;
+        return out;
+      }),
+      findUniqueOrThrow: jest.fn(async ({ where }: any) => {
+        const rel = store.relationships.find((r) => r.id === where.id);
+        if (!rel) throw new Error('Relationship not found');
+        return { ...rel };
+      }),
+      findFirst: jest.fn(async ({ where }: any) => {
+        return (
+          store.relationships.find((rel) => {
+            if (where.type && rel.type !== where.type) return false;
+            if (where.active !== undefined && rel.active !== where.active) return false;
+            if (where.OR) {
+              return where.OR.some((c: any) => rel.fromId === c.fromId && rel.toId === c.toId);
+            }
+            return rel.fromId === where.fromId && rel.toId === where.toId;
+          }) ?? null
+        );
+      }),
+      create: jest.fn(async ({ data }: any) => {
+        const row: Relationship = {
+          id: randomUUID(),
+          type: data.type,
+          fromId: data.fromId,
+          toId: data.toId,
+          startDate: data.startDate ?? null,
+          active: data.active ?? true,
+        };
+        store.relationships.push(row);
+        return { ...row };
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const idx = store.relationships.findIndex((r) => r.id === where.id);
+        if (idx === -1) throw new Error('Relationship not found');
+        store.relationships[idx] = { ...store.relationships[idx], ...data };
+        return { ...store.relationships[idx] };
+      }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (let i = 0; i < store.relationships.length; i++) {
+          const r = store.relationships[i];
+          if (
+            (!where.id || r.id === where.id) &&
+            (where.active === undefined || r.active === where.active)
+          ) {
+            store.relationships[i] = { ...r, ...data };
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    profileUpdateRequest: {
+      create: jest.fn(async ({ data, include }: any) => {
+        const row: ProfileUpdateRequest = {
+          id: randomUUID(),
+          clanId: data.clanId,
+          branchId: data.branchId ?? null,
+          requesterId: data.requesterId,
+          type: data.type,
+          subjectId: data.subjectId ?? null,
+          before: data.before === undefined ? null : data.before,
+          proposed: data.proposed,
+          reason: data.reason ?? null,
+          status: data.status ?? RequestStatus.PENDING,
+          createdAt: nextDate(),
+        };
+        store.updateRequests.push(row);
+        return attachRequestRelations(row, include);
+      }),
+      findUnique: jest.fn(async ({ where, include }: any) => {
+        const match = store.updateRequests.find((r) => r.id === where.id);
+        return match ? attachRequestRelations(match, include) : null;
+      }),
+      findUniqueOrThrow: jest.fn(async ({ where }: any) => {
+        const match = store.updateRequests.find((r) => r.id === where.id);
+        if (!match) throw new Error('Request not found');
+        return { ...match };
+      }),
+      findFirst: jest.fn(async ({ where }: any) => {
+        const match = store.updateRequests.find((r) => matchesRequestWhere(r, where));
+        return match ? { ...match } : null;
+      }),
+      findMany: jest.fn(async ({ where, include, take, cursor, skip }: any) => {
+        let rows = store.updateRequests
+          .filter((r) => matchesRequestWhere(r, where))
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        if (cursor?.id) {
+          const idx = rows.findIndex((r) => r.id === cursor.id);
+          if (idx >= 0) rows = rows.slice(idx + (skip ?? 0));
+        }
+        if (take) rows = rows.slice(0, take);
+        return rows.map((r) => attachRequestRelations(r, include));
+      }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (let i = 0; i < store.updateRequests.length; i++) {
+          const r = store.updateRequests[i];
+          if (matchesRequestWhere(r, where)) {
+            store.updateRequests[i] = { ...r, ...data };
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    approvalDecision: {
+      create: jest.fn(async ({ data }: any) => {
+        if (
+          data.profileUpdateRequestId &&
+          store.decisions.some((d) => d.profileUpdateRequestId === data.profileUpdateRequestId)
+        ) {
+          throw new Error('Duplicate decision');
+        }
+        const row: ApprovalDecision = {
+          id: randomUUID(),
+          approverId: data.approverId,
+          approved: data.approved,
+          reason: data.reason ?? null,
+          decidedAt: nextDate(),
+          joinRequestId: data.joinRequestId ?? null,
+          profileUpdateRequestId: data.profileUpdateRequestId ?? null,
+          contributionRequestId: data.contributionRequestId ?? null,
+        };
+        store.decisions.push(row);
+        return { ...row };
+      }),
+    },
+    requestMessage: {
+      create: jest.fn(async ({ data }: any) => {
+        const row: RequestMessage = {
+          id: randomUUID(),
+          requestId: data.requestId,
+          accountId: data.accountId,
+          content: data.content,
+          createdAt: nextDate(),
+        };
+        store.messages.push(row);
+        return { ...row };
+      }),
+    },
+    auditLog: {
+      create: jest.fn(async ({ data }: any) => {
+        const row = {
+          id: randomUUID(),
+          actorId: data.actorId ?? null,
+          action: data.action,
+          entityType: data.entityType,
+          entityId: data.entityId,
+          before: data.before ?? null,
+          after: data.after ?? null,
+          createdAt: nextDate(),
+        };
+        store.auditLogs.push(row);
+        return { ...row };
+      }),
+    },
+    $executeRaw: jest.fn(async () => 1),
+    $transaction: jest.fn(async (cb: (tx: any) => Promise<any>) => {
+      const snapshot: InMemoryStore = {
+        branches: store.branches.map((x) => ({ ...x })),
+        profiles: store.profiles.map((x) => ({ ...x })),
+        links: store.links.map((x) => ({ ...x })),
+        roles: store.roles.map((x) => ({ ...x })),
+        relationships: store.relationships.map((x) => ({ ...x })),
+        updateRequests: store.updateRequests.map((x) => ({ ...x })),
+        decisions: store.decisions.map((x) => ({ ...x })),
+        messages: store.messages.map((x) => ({ ...x })),
+        auditLogs: store.auditLogs.map((x) => ({ ...x })),
+        accountStatuses: new Map(store.accountStatuses),
+      };
+      try {
+        return await cb(prisma);
+      } catch (err) {
+        Object.assign(store, snapshot);
+        throw err;
+      }
+    }),
+  };
+
+  function matchesRequestWhere(r: ProfileUpdateRequest, where: any): boolean {
+    if (!where) return true;
+    if (where.id && r.id !== where.id) return false;
+    if (where.clanId && r.clanId !== where.clanId) return false;
+    if (where.branchId !== undefined) {
+      if (typeof where.branchId === 'object' && where.branchId !== null && 'in' in where.branchId) {
+        if (!r.branchId || !where.branchId.in.includes(r.branchId)) return false;
+      } else if (r.branchId !== where.branchId) {
+        return false;
+      }
+    }
+    if (where.requesterId !== undefined) {
+      if (
+        typeof where.requesterId === 'object' &&
+        where.requesterId !== null &&
+        'not' in where.requesterId
+      ) {
+        if (r.requesterId === where.requesterId.not) return false;
+      } else if (r.requesterId !== where.requesterId) {
+        return false;
+      }
+    }
+    if (where.subjectId !== undefined && r.subjectId !== where.subjectId) return false;
+    if (where.status !== undefined && r.status !== where.status) return false;
+    if (where.type !== undefined) {
+      if (typeof where.type === 'object' && where.type !== null && 'in' in where.type) {
+        if (!where.type.in.includes(r.type)) return false;
+      } else if (r.type !== where.type) {
+        return false;
+      }
+    }
+    if (where.OR) {
+      if (!where.OR.some((sub: any) => matchesRequestWhere(r, sub))) return false;
+    }
+    return true;
+  }
+
+  function attachRequestRelations(row: ProfileUpdateRequest, include: any) {
+    const out: any = { ...row };
+    if (include?.decision) {
+      out.decision = store.decisions.find((d) => d.profileUpdateRequestId === row.id) ?? null;
+    }
+    if (include?.messages) {
+      out.messages = store.messages
+        .filter((m) => m.requestId === row.id)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    }
+    return out;
+  }
+
+  const ancestorChecker: TreeAncestorChecker = {
+    async isAncestor(ancestorId: string, descendantId: string): Promise<boolean> {
+      const parentsOf = new Map<string, string[]>();
+      for (const rel of store.relationships) {
+        if (rel.type !== RelationType.PARENT_CHILD || !rel.active) continue;
+        const list = parentsOf.get(rel.toId) ?? [];
+        list.push(rel.fromId);
+        parentsOf.set(rel.toId, list);
+      }
+      const visited = new Set<string>();
+      const queue = [...(parentsOf.get(descendantId) ?? [])];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        if (cur === ancestorId) return true;
+        if (visited.has(cur)) continue;
+        visited.add(cur);
+        for (const p of parentsOf.get(cur) ?? []) queue.push(p);
+      }
+      return false;
+    },
+  };
+
+  const policy = new PolicyService();
+  const audit = new AuditService(prisma as PrismaService);
+  const profileService = new ProfileService(prisma as PrismaService, policy, audit);
+  const relationshipService = new RelationshipService(
+    prisma as PrismaService,
+    policy,
+    audit,
+    ancestorChecker,
+  );
+  const service = new ProfileUpdateRequestService(
+    prisma as PrismaService,
+    policy,
+    audit,
+    profileService,
+    relationshipService,
+  );
+
+  return { store, prisma, service, profileService, relationshipService };
+}
+
+describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
+  const clanId = randomUUID();
+  const branchA = randomUUID();
+  const branchB = randomUUID(); // chi chưa có Trưởng chi (BR-02)
+
+  let harness: ReturnType<typeof createInMemoryHarness>;
+  let clanHead: AuthUser;
+  let branchHeadA: AuthUser;
+  let memberA: AuthUser;
+  let memberB: AuthUser;
+  let ancestorProfile: MemberProfile;
+  let profileA: MemberProfile;
+  let profileB: MemberProfile;
+
+  beforeEach(async () => {
+    harness = createInMemoryHarness();
+    const { store, profileService } = harness;
+
+    store.branches.push(
+      { id: branchA, clanId, name: 'Chi Trưởng' },
+      { id: branchB, clanId, name: 'Chi Thứ' },
+    );
+
+    const clanHeadAccId = randomUUID();
+    const branchHeadAAccId = randomUUID();
+    const memberAAccId = randomUUID();
+    const memberBAccId = randomUUID();
+
+    ancestorProfile = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: null,
+      fullName: 'Cụ Tổ Đời 1',
+      gender: Gender.MALE,
+      status: MemberStatus.DECEASED,
+      generation: 1,
+    });
+
+    const clanHeadProfile = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: null,
+      accountId: clanHeadAccId,
+      fullName: 'Trưởng Họ',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+
+    const bhAProfile = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA,
+      accountId: branchHeadAAccId,
+      fullName: 'Trưởng Chi A',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+
+    profileA = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA,
+      accountId: memberAAccId,
+      fullName: 'Thành Viên Chi A',
+      gender: Gender.MALE,
+      birthDate: '1990-01-01',
+      generation: 4,
+    });
+
+    profileB = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchB,
+      accountId: memberBAccId,
+      fullName: 'Thành Viên Chi B',
+      gender: Gender.FEMALE,
+      birthDate: '1992-05-10',
+      generation: 4,
+    });
+
+    store.roles.push(
+      {
+        id: randomUUID(),
+        accountId: clanHeadAccId,
+        type: RoleType.CLAN_HEAD,
+        clanId,
+        branchId: null,
+        validFrom: new Date(),
+        validTo: null,
+      },
+      {
+        id: randomUUID(),
+        accountId: branchHeadAAccId,
+        type: RoleType.BRANCH_HEAD,
+        clanId,
+        branchId: branchA,
+        validFrom: new Date(),
+        validTo: null,
+      },
+    );
+
+    clanHead = {
+      id: clanHeadAccId,
+      profileId: clanHeadProfile.id,
+      clanId,
+      profileLinks: [{ clanId, profileId: clanHeadProfile.id }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+    };
+
+    branchHeadA = {
+      id: branchHeadAAccId,
+      profileId: bhAProfile.id,
+      clanId,
+      profileLinks: [{ clanId, profileId: bhAProfile.id }],
+      roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA }],
+    };
+
+    memberA = {
+      id: memberAAccId,
+      profileId: profileA.id,
+      clanId,
+      profileLinks: [{ clanId, profileId: profileA.id }],
+      roles: [],
+    };
+
+    memberB = {
+      id: memberBAccId,
+      profileId: profileB.id,
+      clanId,
+      profileLinks: [{ clanId, profileId: profileB.id }],
+      roles: [],
+    };
+  });
+
+  it('UC-12/13 (BR-01): tạo yêu cầu EDIT_PROFILE giữ nguyên cây khi PENDING và chỉ áp dụng khi Trưởng chi duyệt', async () => {
+    const { service, store } = harness;
+
+    const req = await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      proposed: {
+        fullName: 'Thành Viên Chi A (Đã sửa)',
+        bio: 'Cập nhật tiểu sử',
+        expectedUpdatedAt: profileA.updatedAt.toISOString(),
+      },
+      reason: 'Bổ sung tiểu sử chính xác theo gia phả giấy',
+    });
+
+    expect(req.status).toBe(RequestStatus.PENDING);
+    expect(req.branchId).toBe(branchA);
+    expect(req.routing.routedToRole).toBe(RoleType.BRANCH_HEAD);
+    expect(req.routing.escalated).toBe(false);
+
+    // Cây chính thức CHƯA thay đổi trước khi duyệt (BR-01)
+    expect(store.profiles.find((p) => p.id === profileA.id)?.fullName).toBe('Thành Viên Chi A');
+
+    // Chặn gửi trùng yêu cầu EDIT_PROFILE khi còn PENDING
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileA.id,
+        proposed: { bio: 'Gửi trùng' },
+        reason: 'Gửi lại lần 2',
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    // Chặn tự duyệt (BR-12)
+    await expect(service.approveRequest(memberA, req.id, {})).rejects.toThrow(BadRequestException);
+
+    // Thành viên chi khác không có quyền duyệt (403)
+    await expect(service.approveRequest(memberB, req.id, {})).rejects.toThrow(ForbiddenException);
+
+    // Trao đổi bổ sung minh chứng giữa người duyệt và người gửi
+    const askMsg = await service.addMessage(branchHeadA, req.id, {
+      content: 'Vui lòng gửi thêm thông tin xác nhận',
+      requestAdditionalInfo: true,
+    });
+    expect(askMsg.content).toContain('[Yêu cầu bổ sung]');
+    await service.addMessage(memberA, req.id, { content: 'Đã đối chiếu trang 12 sổ gia phả' });
+
+    // Người ngoài không được xem yêu cầu chi tiết
+    await expect(service.getRequestById(memberB, req.id)).rejects.toThrow(ForbiddenException);
+
+    // Trưởng chi A phê duyệt -> áp dụng thay đổi + ApprovalDecision + AuditLog trong 1 transaction
+    const approved = await service.approveRequest(branchHeadA, req.id, {
+      reason: 'Thông tin chính xác',
+    });
+
+    expect(approved.request.status).toBe(RequestStatus.APPROVED);
+    expect(approved.decision.approved).toBe(true);
+    expect(approved.decision.approverId).toBe(branchHeadA.id);
+    expect(approved.applied.profile?.fullName).toBe('Thành Viên Chi A (Đã sửa)');
+    expect(store.profiles.find((p) => p.id === profileA.id)?.fullName).toBe(
+      'Thành Viên Chi A (Đã sửa)',
+    );
+    expect(store.auditLogs.some((a) => a.action === 'APPROVE_PROFILE_UPDATE_REQUEST')).toBe(true);
+    expect(store.auditLogs.some((a) => a.action === 'UPDATE_PROFILE')).toBe(true);
+  });
+
+  it('định tuyến và chuyển cấp tự động đúng phạm vi (BR-02 chi khuyết Trưởng chi, liên chi, Trưởng chi tự tạo BR-12)', async () => {
+    const { service } = harness;
+
+    // 1. Chi B không có Trưởng chi -> tự động chuyển cấp lên Trưởng họ (branchId = null)
+    const reqNoHead = await service.createRequest(memberB, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileB.id,
+      proposed: { bio: 'Chi B chưa có Trưởng chi' },
+      reason: 'Cập nhật hồ sơ chi B',
+    });
+    expect(reqNoHead.branchId).toBeNull();
+    expect(reqNoHead.routing.escalationReason).toBe('NO_ACTIVE_BRANCH_HEAD');
+    await expect(service.approveRequest(branchHeadA, reqNoHead.id, {})).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    // 2. Trưởng chi A tự tạo yêu cầu trên Chi A -> tự động chuyển cấp lên Trưởng họ (BR-12)
+    const reqByBranchHead = await service.createRequest(branchHeadA, {
+      type: ProfileRequestType.ADD_CHILD,
+      subjectId: profileA.id,
+      proposed: {
+        profile: { fullName: 'Con Của A', gender: Gender.MALE },
+      },
+      reason: 'Trưởng chi đề nghị thêm con cho thành viên A',
+    });
+    expect(reqByBranchHead.branchId).toBeNull();
+    expect(reqByBranchHead.routing.escalationReason).toBe('REQUESTER_IS_BRANCH_HEAD');
+    // Trưởng chi A không được tự duyệt
+    await expect(service.approveRequest(branchHeadA, reqByBranchHead.id, {})).rejects.toThrow(
+      BadRequestException,
+    );
+    // Trưởng họ duyệt thành công và tạo cả hồ sơ con lẫn quan hệ PARENT_CHILD
+    const resChild = await service.approveRequest(clanHead, reqByBranchHead.id, {});
+    expect(resChild.applied.profile?.fullName).toBe('Con Của A');
+    expect(resChild.applied.profile?.generation).toBe(5);
+    expect(resChild.applied.relationship?.type).toBe(RelationType.PARENT_CHILD);
+
+    // 3. Yêu cầu liên chi (kết hôn giữa profileA ở chi A và profileB ở chi B) -> chuyển cấp Trưởng họ
+    const reqCrossBranch = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_SPOUSE,
+      subjectId: profileA.id,
+      proposed: {
+        targetProfileId: profileB.id,
+        startDate: '2020-02-02',
+      },
+      reason: 'Cập nhật quan hệ kết hôn liên chi',
+    });
+    expect(reqCrossBranch.branchId).toBeNull();
+    expect(reqCrossBranch.routing.escalationReason).toBe('CROSS_BRANCH');
+    await expect(service.approveRequest(branchHeadA, reqCrossBranch.id, {})).rejects.toThrow(
+      ForbiddenException,
+    );
+    const resSpouse = await service.approveRequest(clanHead, reqCrossBranch.id, {});
+    expect(resSpouse.applied.relationship?.type).toBe(RelationType.SPOUSE);
+  });
+
+  it('hỗ trợ chuyển cấp thủ công (escalate), từ chối có lý do (reject) và hủy yêu cầu (FR-52 cancel)', async () => {
+    const { service, store } = harness;
+
+    // 1. Escalate: Trưởng chi A chuyển yêu cầu lên Trưởng họ -> sau đó chỉ Trưởng họ duyệt được
+    const reqEsc = await service.createRequest(memberA, {
+      type: ProfileRequestType.REMOVE_PROFILE,
+      subjectId: profileA.id,
+      proposed: {},
+      reason: 'Đề nghị xóa mềm hồ sơ trùng',
+    });
+    expect(reqEsc.branchId).toBe(branchA);
+
+    const escalated = await service.escalateRequest(branchHeadA, reqEsc.id, {
+      reason: 'Cần Trưởng họ xác nhận trước khi xóa mềm',
+    });
+    expect(escalated.request.branchId).toBeNull();
+    expect(escalated.routing.routedToRole).toBe(RoleType.CLAN_HEAD);
+    await expect(service.approveRequest(branchHeadA, reqEsc.id, {})).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    // Trưởng họ từ chối bắt buộc có lý do -> hồ sơ vẫn ALIVE
+    await expect(service.rejectRequest(clanHead, reqEsc.id, { reason: '   ' })).rejects.toThrow(
+      BadRequestException,
+    );
+    const rejected = await service.rejectRequest(clanHead, reqEsc.id, {
+      reason: 'Hồ sơ này là chính chủ, không phải bản trùng',
+    });
+    expect(rejected.request.status).toBe(RequestStatus.REJECTED);
+    expect(rejected.decision.approved).toBe(false);
+    expect(store.profiles.find((p) => p.id === profileA.id)?.status).toBe(MemberStatus.ALIVE);
+
+    // 2. Cancel (FR-52): Chỉ người tạo được hủy khi còn PENDING
+    const reqCancel = await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      proposed: { bio: 'Nháp' },
+      reason: 'Thử gửi rồi hủy',
+    });
+    await expect(service.cancelRequest(branchHeadA, reqCancel.id)).rejects.toThrow(
+      ForbiddenException,
+    );
+    const cancelled = await service.cancelRequest(memberA, reqCancel.id);
+    expect(cancelled.request.status).toBe(RequestStatus.CANCELLED);
+
+    // Đã hủy -> không thể duyệt hay hủy lại
+    await expect(service.approveRequest(branchHeadA, reqCancel.id, {})).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('hoàn tác transaction khi xung đột phiên bản (409) và chỉ cho 1 lượt duyệt thành công khi chạy đồng thời', async () => {
+    const { service, store, profileService } = harness;
+
+    const reqEdit = await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      proposed: {
+        bio: 'Tiểu sử mới',
+        expectedUpdatedAt: profileA.updatedAt.toISOString(),
+      },
+      reason: 'Sửa tiểu sử',
+    });
+
+    // Giả lập hồ sơ bị thay đổi trước khi duyệt -> xung đột optimistic lock 409 & rollback yêu cầu về PENDING
+    await profileService.updateProfile(clanHead, profileA.id, {
+      expectedUpdatedAt: profileA.updatedAt.toISOString(),
+      bio: 'Bản cập nhật xen ngang',
+    });
+
+    await expect(service.approveRequest(branchHeadA, reqEdit.id, {})).rejects.toThrow(
+      ConflictException,
+    );
+    expect(store.updateRequests.find((r) => r.id === reqEdit.id)?.status).toBe(
+      RequestStatus.PENDING,
+    );
+    expect(store.decisions.filter((d) => d.profileUpdateRequestId === reqEdit.id)).toHaveLength(0);
+
+    // Hai lượt duyệt đồng thời trên cùng yêu cầu hợp lệ -> chỉ 1 lượt thành công
+    const reqAdd = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Họ Hàng Mới', gender: Gender.FEMALE, branchId: branchA },
+      },
+      reason: 'Thêm hồ sơ người thân mới vào chi A',
+    });
+
+    const settled = await Promise.allSettled([
+      service.approveRequest(branchHeadA, reqAdd.id, { reason: 'Duyệt 1' }),
+      service.approveRequest(clanHead, reqAdd.id, { reason: 'Duyệt 2' }),
+    ]);
+
+    const fulfilled = settled.filter((s) => s.status === 'fulfilled');
+    const rejected = settled.filter((s) => s.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(ConflictException);
+    expect(store.decisions.filter((d) => d.profileUpdateRequestId === reqAdd.id)).toHaveLength(1);
+  });
+
+  it('hỗ trợ sửa/kết thúc quan hệ qua ADD_RELATIVE, chặn vòng tổ tiên sớm và chặn MARK_DECEASED qua EDIT_PROFILE', async () => {
+    const { service, relationshipService, store } = harness;
+
+    // Tạo quan hệ ban đầu để thử UPDATE_RELATIONSHIP và DEACTIVATE_RELATIONSHIP qua luồng duyệt
+    const rel = await relationshipService.createRelationship(clanHead, {
+      type: RelationType.PARENT_CHILD,
+      fromId: ancestorProfile.id,
+      toId: profileA.id,
+    });
+
+    // Chặn vòng tổ tiên ngay từ lúc gửi yêu cầu (profileA -> ancestorProfile)
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_CHILD,
+        subjectId: profileA.id,
+        proposed: { targetProfileId: ancestorProfile.id },
+        reason: 'Thử nối vòng ngược về cụ tổ',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Chặn dùng EDIT_PROFILE để chuyển DECEASED
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileA.id,
+        proposed: { status: MemberStatus.DECEASED, deathDate: '2026-01-01' },
+        reason: 'Dùng nhầm loại yêu cầu',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Sửa startDate quan hệ qua luồng duyệt
+    const reqUpdateRel = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'UPDATE_RELATIONSHIP',
+        relationshipId: rel.id,
+        startDate: '1990-01-01',
+      },
+      reason: 'Bổ sung ngày bắt đầu quan hệ',
+    });
+    const approvedUpdate = await service.approveRequest(clanHead, reqUpdateRel.id, {});
+    expect(approvedUpdate.applied.relationship?.startDate).toBeInstanceOf(Date);
+
+    // Kết thúc quan hệ qua luồng duyệt
+    const reqDeactivateRel = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'DEACTIVATE_RELATIONSHIP',
+        relationshipId: rel.id,
+      },
+      reason: 'Kết thúc quan hệ nhập nhầm',
+    });
+    const approvedDeactivate = await service.approveRequest(clanHead, reqDeactivateRel.id, {});
+    expect(approvedDeactivate.applied.relationship?.active).toBe(false);
+
+    // MARK_DECEASED không khóa tài khoản khi còn PENDING, chỉ khóa sau khi duyệt
+    const reqDeath = await service.createRequest(branchHeadA, {
+      type: ProfileRequestType.MARK_DECEASED,
+      subjectId: profileA.id,
+      proposed: {
+        deathDate: '2026-06-01',
+        deathCalendar: CalendarType.LUNAR,
+      },
+      reason: 'Ghi nhận qua đời',
+    });
+    expect(store.accountStatuses.get(memberA.id)).toBeUndefined();
+    await service.approveRequest(clanHead, reqDeath.id, {});
+    expect(store.accountStatuses.get(memberA.id)).toBe(AccountStatus.LOCKED);
+
+    // Kiểm tra listRequests theo scope (mine / inbox / all) và phân quyền
+    await expect(service.listRequests(memberA, { scope: 'inbox' })).rejects.toThrow(
+      ForbiddenException,
+    );
+    const myRequests = await service.listRequests(memberA, { scope: 'mine' });
+    expect(myRequests.items.length).toBeGreaterThanOrEqual(2);
+    expect(myRequests.items.every((r) => r.requesterId === memberA.id)).toBe(true);
+
+    // NotFound cho ID không tồn tại
+    await expect(service.getRequestById(clanHead, randomUUID())).rejects.toThrow(NotFoundException);
+  });
+});

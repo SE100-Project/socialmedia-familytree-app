@@ -1,10 +1,7 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
-  HttpCode,
-  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -20,15 +17,11 @@ import { ClanService } from './clan.service';
 import {
   CreateBranchDto,
   CreateClanDto,
-  CreateProfileDto,
-  CreateRelationshipDto,
   FindDuplicateProfilesQueryDto,
   ListBranchesQueryDto,
   ListProfilesQueryDto,
   ListRelationshipsQueryDto,
-  SoftDeleteProfileQueryDto,
   UpdateBranchDto,
-  UpdateProfileDto,
 } from './dto';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
@@ -133,38 +126,6 @@ export class ProfilesController {
   getProfile(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.profileService.getProfileById(user, id);
   }
-
-  @Post()
-  @ApiOperation({ summary: 'Create a member profile within authorized branch scope (UC-10)' })
-  createProfile(@CurrentUser() user: AuthUser, @Body() dto: CreateProfileDto) {
-    return this.profileService.createProfile(user, dto);
-  }
-
-  @Patch(':id')
-  @ApiOperation({
-    summary: 'Update a member profile with optimistic locking (expectedUpdatedAt) and branch RBAC',
-  })
-  @ApiResponse({ status: 409, description: 'Version conflict caused by concurrent modification' })
-  updateProfile(
-    @CurrentUser() user: AuthUser,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: UpdateProfileDto,
-  ) {
-    return this.profileService.updateProfile(user, id, dto);
-  }
-
-  @Delete(':id')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Soft-delete a member profile (status = REMOVED, preserving tree nodes and edges)',
-  })
-  softDeleteProfile(
-    @CurrentUser() user: AuthUser,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: SoftDeleteProfileQueryDto,
-  ) {
-    return this.profileService.softDeleteProfile(user, id, query.expectedUpdatedAt);
-  }
 }
 
 @ApiTags('Relationships (UC-10)')
@@ -178,34 +139,5 @@ export class RelationshipsController {
   @ApiOperation({ summary: 'List active genealogy relationships in the current clan' })
   listRelationships(@CurrentUser() user: AuthUser, @Query() query: ListRelationshipsQueryDto) {
     return this.relationshipService.listRelationships(user, query);
-  }
-
-  @Post()
-  @ApiOperation({
-    summary: 'Create a PARENT_CHILD or SPOUSE relationship (blocks duplicates and ancestor cycles)',
-  })
-  @ApiResponse({
-    status: 400,
-    description: 'Self-reference, cross-clan link, contradictory edge, or ancestor cycle',
-  })
-  @ApiResponse({ status: 409, description: 'Relationship already exists' })
-  createRelationship(@CurrentUser() user: AuthUser, @Body() dto: CreateRelationshipDto) {
-    return this.relationshipService.createRelationship(user, dto);
-  }
-
-  @Delete(':id')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Soft-deactivate a genealogy relationship (sets active = false within branch scope)',
-  })
-  @ApiResponse({ status: 200, description: 'Relationship deactivated successfully' })
-  @ApiResponse({
-    status: 400,
-    description: 'Relationship is already inactive or attached to a soft-deleted profile (BR-13)',
-  })
-  @ApiResponse({ status: 403, description: 'Caller lacks branch scope on one or both profiles' })
-  @ApiResponse({ status: 404, description: 'Relationship not found in the current clan' })
-  deactivateRelationship(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.relationshipService.deactivateRelationship(user, id);
   }
 }
