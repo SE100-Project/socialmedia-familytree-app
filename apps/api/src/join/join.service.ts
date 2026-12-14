@@ -217,23 +217,35 @@ export class JoinService {
     // Nếu chi chưa có Trưởng chi (hoặc không chỉ định chi) -> định tuyến cho Trưởng họ (CLAN_HEAD).
     const routedToRole = await this.resolveRoutedRole(targetClanId, targetBranchId);
 
-    // 6. Tạo bản ghi JoinRequest (lưu bền vững targetBranchId để hàng đợi & duyệt theo chi luôn nhất quán)
-    const joinRequest = await this.prisma.joinRequest.create({
-      data: {
-        requesterId: requester.id,
-        kind: dto.kind,
-        referenceCode: refCode,
-        declaredRelation,
-        targetBranchId,
-        targetProfileId,
-        status: RequestStatus.PENDING,
-      },
-      include: {
-        requester: {
-          select: { id: true, accountCode: true, phone: true, email: true },
+    // 6. Tạo bản ghi JoinRequest (lưu bền vững targetClanId + targetBranchId để lọc DB & duyệt theo chi luôn nhất quán)
+    // Partial unique index JoinRequest_one_pending_per_requester đảm bảo chống race condition tạo trùng PENDING.
+    let joinRequest;
+    try {
+      joinRequest = await this.prisma.joinRequest.create({
+        data: {
+          requesterId: requester.id,
+          kind: dto.kind,
+          referenceCode: refCode,
+          declaredRelation,
+          targetClanId,
+          targetBranchId,
+          targetProfileId,
+          status: RequestStatus.PENDING,
         },
-      },
-    });
+        include: {
+          requester: {
+            select: { id: true, accountCode: true, phone: true, email: true },
+          },
+        },
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException(
+          'Bạn đã có một yêu cầu gia nhập đang chờ duyệt. Vui lòng đợi người quản lý xử lý hoặc hủy yêu cầu trước.',
+        );
+      }
+      throw err;
+    }
 
     return {
       message: 'Gửi yêu cầu xin gia nhập thành công. Yêu cầu đang chờ duyệt.',
@@ -254,28 +266,37 @@ export class JoinService {
     const requests = await this.prisma.joinRequest.findMany({
       where: { requesterId: requester.id },
       include: { decision: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 50,
     });
 
-    return Promise.all(
-      requests.map(async (item) => {
-        const scope = await this.resolveTargetClanAndBranch(item);
-        const routedToRole = scope
-          ? await this.resolveRoutedRole(scope.clanId, scope.branchId)
+    const scopes = await Promise.all(
+      requests.map((item) =>
+        item.targetClanId
+          ? Promise.resolve({ clanId: item.targetClanId, branchId: item.targetBranchId ?? null })
+          : this.resolveTargetClanAndBranch(item),
+      ),
+    );
+    const activeBranchHeads = await this.getActiveBranchHeadSet(scopes);
+
+    return requests.map((item, idx) => {
+      const scope = scopes[idx];
+      const routedToRole =
+        scope?.branchId && activeBranchHeads.has(`${scope.clanId}:${scope.branchId}`)
+          ? RoleType.BRANCH_HEAD
           : RoleType.CLAN_HEAD;
 
-        return {
-          ...item,
-          routing: scope
-            ? {
-                clanId: scope.clanId,
-                branchId: scope.branchId,
-                routedToRole,
-              }
-            : null,
-        };
-      }),
-    );
+      return {
+        ...item,
+        routing: scope
+          ? {
+              clanId: scope.clanId,
+              branchId: scope.branchId,
+              routedToRole,
+            }
+          : null,
+      };
+    });
   }
 
   /**
@@ -352,13 +373,31 @@ export class JoinService {
       throw new ForbiddenException('Bạn không có quyền xem danh sách yêu cầu gia nhập');
     }
 
-    const whereClause: Prisma.JoinRequestWhereInput = {};
-    if (query.status) {
-      whereClause.status = query.status;
+    const scopeConditions: Prisma.JoinRequestWhereInput[] = [];
+    if (isHead) {
+      scopeConditions.push({ targetClanId: { in: managedClanIds } });
+    }
+    if (isBranch) {
+      scopeConditions.push({ targetBranchId: { in: managedBranchIds } });
     }
 
-    const requests = await this.prisma.joinRequest.findMany({
-      where: whereClause,
+    const andConditions: Prisma.JoinRequestWhereInput[] = [
+      { targetClanId: { not: null } },
+      scopeConditions.length === 1 ? scopeConditions[0] : { OR: scopeConditions },
+    ];
+    if (query.status) {
+      andConditions.push({ status: query.status });
+    }
+    if (query.clanId) {
+      andConditions.push({ targetClanId: query.clanId });
+    }
+    if (query.branchId) {
+      andConditions.push({ targetBranchId: query.branchId });
+    }
+
+    const limit = query.limit ?? 20;
+    const rows = await this.prisma.joinRequest.findMany({
+      where: { AND: andConditions },
       include: {
         requester: {
           select: {
@@ -372,47 +411,38 @@ export class JoinService {
         },
         decision: true,
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
-    // Lọc theo phạm vi quyền (NFR-01) và bộ lọc query (clanId, branchId)
-    const filtered = await Promise.all(
-      requests.map(async (item) => {
-        const clanAndBranch = await this.resolveTargetClanAndBranch(item);
-        if (!clanAndBranch) return null;
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? pageRows[pageRows.length - 1].id : null;
 
-        if (query.clanId && clanAndBranch.clanId !== query.clanId) {
-          return null;
-        }
-        if (query.branchId && clanAndBranch.branchId !== query.branchId) {
-          return null;
-        }
+    const scopes = pageRows.map((item) => ({
+      clanId: item.targetClanId as string,
+      branchId: item.targetBranchId ?? null,
+    }));
+    const activeBranchHeads = await this.getActiveBranchHeadSet(scopes);
 
-        const inClanHeadScope = isHead && managedClanIds.includes(clanAndBranch.clanId);
-        const inBranchHeadScope =
-          isBranch &&
-          Boolean(clanAndBranch.branchId) &&
-          managedBranchIds.includes(clanAndBranch.branchId as string);
+    const items = pageRows.map((item, idx) => {
+      const scope = scopes[idx];
+      const routedToRole =
+        scope.branchId && activeBranchHeads.has(`${scope.clanId}:${scope.branchId}`)
+          ? RoleType.BRANCH_HEAD
+          : RoleType.CLAN_HEAD;
 
-        if (!inClanHeadScope && !inBranchHeadScope) {
-          return null;
-        }
+      return {
+        ...item,
+        targetScope: {
+          ...scope,
+          routedToRole,
+        },
+      };
+    });
 
-        const routedToRole = await this.resolveRoutedRole(
-          clanAndBranch.clanId,
-          clanAndBranch.branchId,
-        );
-        return {
-          ...item,
-          targetScope: {
-            ...clanAndBranch,
-            routedToRole,
-          },
-        };
-      }),
-    );
-
-    return filtered.filter((item): item is NonNullable<typeof item> => item !== null);
+    return { items, nextCursor };
   }
 
   /**
@@ -784,6 +814,36 @@ export class JoinService {
 
   // ───────── HELPER METHODS ─────────
 
+  private async getActiveBranchHeadSet(
+    scopes: Array<{ clanId: string; branchId: string | null } | null>,
+  ): Promise<Set<string>> {
+    const branchIds = Array.from(
+      new Set(
+        scopes
+          .map((s) => s?.branchId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    );
+    if (branchIds.length === 0) {
+      return new Set<string>();
+    }
+
+    const activeBranchHeads = await this.prisma.roleAssignment.findMany({
+      where: {
+        branchId: { in: branchIds },
+        type: RoleType.BRANCH_HEAD,
+        OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+      },
+      select: { clanId: true, branchId: true },
+    });
+
+    return new Set(
+      activeBranchHeads
+        .filter((r) => Boolean(r.branchId))
+        .map((r) => `${r.clanId}:${r.branchId}`),
+    );
+  }
+
   private async resolveRoutedRole(clanId: string, branchId: string | null): Promise<RoleType> {
     if (!branchId) {
       return RoleType.CLAN_HEAD;
@@ -803,9 +863,14 @@ export class JoinService {
   private async resolveTargetClanAndBranch(req: {
     kind: JoinRequestKind;
     referenceCode: string;
+    targetClanId?: string | null;
     targetBranchId?: string | null;
     targetProfileId?: string | null;
   }): Promise<{ clanId: string; branchId: string | null } | null> {
+    if (req.targetClanId) {
+      return { clanId: req.targetClanId, branchId: req.targetBranchId ?? null };
+    }
+
     if (req.targetBranchId) {
       const branch = await this.prisma.branch.findUnique({
         where: { id: req.targetBranchId },

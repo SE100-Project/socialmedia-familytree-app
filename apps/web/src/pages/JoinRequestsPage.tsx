@@ -67,13 +67,15 @@ export function JoinRequestsPage() {
     enabled: canReview,
   });
 
+  const requestItems = requestsQuery.data?.items ?? [];
+
   const selectedRequest =
-    requestsQuery.data?.find((request) => request.id === selectedRequestId) ??
-    requestsQuery.data?.[0] ??
+    requestItems.find((request) => request.id === selectedRequestId) ??
+    requestItems[0] ??
     null;
 
   const decisionRequest =
-    requestsQuery.data?.find((request) => request.id === decisionTargetId) ?? selectedRequest;
+    requestItems.find((request) => request.id === decisionTargetId) ?? selectedRequest;
 
   const requestBranchId = decisionRequest?.targetScope.branchId ?? null;
   const profilesQuery = useQuery({
@@ -288,7 +290,7 @@ export function JoinRequestsPage() {
       <div className="card">
         <Table
           isLoading={requestsQuery.isLoading}
-          data={requestsQuery.data ?? []}
+          data={requestItems}
           rowKey={(request) => request.id}
           emptyText="Chưa có yêu cầu gia nhập phù hợp."
           columns={[

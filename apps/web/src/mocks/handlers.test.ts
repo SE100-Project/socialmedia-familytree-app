@@ -258,12 +258,19 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
       );
 
     const rejectedRequest = await createRequest();
-    const pending = await mockApi<JoinRequestInboxItem[]>(
+    const myRequests = await mockApi<Array<{ id: string; status: string }>>(
+      '/join-requests/me',
+      {},
+      newMemberLogin.accessToken,
+    );
+    expect(myRequests.some((request) => request.id === rejectedRequest.data.id)).toBe(true);
+
+    const pending = await mockApi<{ items: JoinRequestInboxItem[]; nextCursor: string | null }>(
       '/join-requests?status=PENDING',
       {},
       headLogin.accessToken,
     );
-    expect(pending.some((request) => request.id === rejectedRequest.data.id)).toBe(true);
+    expect(pending.items.some((request) => request.id === rejectedRequest.data.id)).toBe(true);
 
     await expect(
       mockApi(

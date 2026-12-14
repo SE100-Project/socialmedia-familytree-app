@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { TreeModule } from '../tree/tree.module';
 import { BranchService } from './branch.service';
 import { ClanService } from './clan.service';
 import {
@@ -11,29 +12,11 @@ import {
 import { GenealogyService } from './genealogy.service';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
-import { StubTreeAncestorChecker, TREE_ANCESTOR_CHECKER } from './tree-ancestor.port';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, TreeModule],
   controllers: [ClansController, BranchesController, ProfilesController, RelationshipsController],
-  providers: [
-    ClanService,
-    BranchService,
-    ProfileService,
-    RelationshipService,
-    GenealogyService,
-    {
-      provide: TREE_ANCESTOR_CHECKER,
-      useClass: StubTreeAncestorChecker,
-    },
-  ],
-  exports: [
-    ClanService,
-    BranchService,
-    ProfileService,
-    RelationshipService,
-    GenealogyService,
-    TREE_ANCESTOR_CHECKER,
-  ],
+  providers: [ClanService, BranchService, ProfileService, RelationshipService, GenealogyService],
+  exports: [ClanService, BranchService, ProfileService, RelationshipService, GenealogyService],
 })
 export class GenealogyModule {}

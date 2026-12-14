@@ -13,6 +13,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Gender, JoinRequestKind, RequestStatus } from '@prisma/client';
+import { CursorPaginationDto } from '../common/pagination.dto';
 
 const trimString = () =>
   Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
@@ -155,7 +156,7 @@ export class RejectJoinRequestDto {
   reason: string;
 }
 
-export class ListJoinRequestsQueryDto {
+export class ListJoinRequestsQueryDto extends CursorPaginationDto {
   @ApiPropertyOptional({ enum: RequestStatus, description: 'Lọc theo trạng thái yêu cầu' })
   @IsOptional()
   @IsEnum(RequestStatus)

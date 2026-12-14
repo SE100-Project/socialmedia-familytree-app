@@ -372,6 +372,39 @@ async function executeMockApi<T>(
     } as T;
   }
 
+  if (pathname === '/join-requests/me' && method === 'GET') {
+    const items = db.joinRequests
+      .filter((request) => request.requesterId === user.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((request) => {
+        const scope = getJoinRequestScope(request);
+        const routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD' =
+          scope?.branchId &&
+          db.accounts.some((account) =>
+            account.roles.some(
+              (role) => role.type === 'BRANCH_HEAD' && role.branchId === scope.branchId,
+            ),
+          )
+            ? 'BRANCH_HEAD'
+            : 'CLAN_HEAD';
+
+        return {
+          ...request,
+          targetClanId: scope?.clanId ?? null,
+          targetBranchId: scope?.branchId ?? null,
+          routing: scope
+            ? {
+                clanId: scope.clanId,
+                branchId: scope.branchId,
+                routedToRole,
+              }
+            : null,
+          decision: joinDecisions.get(request.id) ?? null,
+        };
+      });
+    return items as T;
+  }
+
   if (pathname === '/join-requests' && method === 'GET') {
     const isBranchHead = user.roles.some((role) => role.type === 'BRANCH_HEAD');
     if (!isClanHeadAccount(user) && !isBranchHead) {
@@ -379,37 +412,68 @@ async function executeMockApi<T>(
     }
 
     const requestedStatus = url.searchParams.get('status') as RequestStatus | null;
+    const requestedClanId = url.searchParams.get('clanId');
+    const requestedBranchId = url.searchParams.get('branchId');
+    const limitParam = Number(url.searchParams.get('limit') ?? 20);
+    const limit = Number.isFinite(limitParam) && limitParam >= 1 ? Math.min(limitParam, 100) : 20;
+    const cursor = url.searchParams.get('cursor');
+
     const managedBranchIds = user.roles
       .filter((role) => role.type === 'BRANCH_HEAD' && role.branchId)
       .map((role) => role.branchId as string);
-    const items: JoinRequestInboxItem[] = db.joinRequests.flatMap((request) => {
-      if (requestedStatus && request.status !== requestedStatus) return [];
-      const scope = getJoinRequestScope(request);
-      if (!scope) return [];
-      const inScope = isClanHeadAccount(user)
-        ? scope.clanId === user.clanId
-        : Boolean(scope.branchId && managedBranchIds.includes(scope.branchId));
-      if (!inScope) return [];
+    const allItems: JoinRequestInboxItem[] = db.joinRequests
+      .flatMap((request) => {
+        if (requestedStatus && request.status !== requestedStatus) return [];
+        const scope = getJoinRequestScope(request);
+        if (!scope) return [];
+        if (requestedClanId && scope.clanId !== requestedClanId) return [];
+        if (requestedBranchId && scope.branchId !== requestedBranchId) return [];
+        const inScope = isClanHeadAccount(user)
+          ? scope.clanId === user.clanId
+          : Boolean(scope.branchId && managedBranchIds.includes(scope.branchId));
+        if (!inScope) return [];
 
-      const requester = db.accounts.find((account) => account.id === request.requesterId);
-      if (!requester) return [];
-      return [
-        {
-          ...request,
-          requester: {
-            id: requester.id,
-            accountCode: requester.accountCode ?? null,
-            phone: requester.phone ?? null,
-            email: requester.email ?? null,
-            status: requester.status ?? 'ACTIVE',
-            createdAt: request.createdAt,
+        const requester = db.accounts.find((account) => account.id === request.requesterId);
+        if (!requester) return [];
+        const routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD' =
+          scope.branchId &&
+          db.accounts.some((account) =>
+            account.roles.some(
+              (role) => role.type === 'BRANCH_HEAD' && role.branchId === scope.branchId,
+            ),
+          )
+            ? 'BRANCH_HEAD'
+            : 'CLAN_HEAD';
+
+        return [
+          {
+            ...request,
+            targetClanId: scope.clanId,
+            targetBranchId: scope.branchId,
+            requester: {
+              id: requester.id,
+              accountCode: requester.accountCode ?? null,
+              phone: requester.phone ?? null,
+              email: requester.email ?? null,
+              status: requester.status ?? 'ACTIVE',
+              createdAt: request.createdAt,
+            },
+            targetScope: {
+              ...scope,
+              routedToRole,
+            },
+            decision: joinDecisions.get(request.id) ?? null,
           },
-          targetScope: scope,
-          decision: joinDecisions.get(request.id) ?? null,
-        },
-      ];
-    });
-    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) as T;
+        ];
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+
+    const startIndex = cursor ? Math.max(0, allItems.findIndex((i) => i.id === cursor) + 1) : 0;
+    const sliced = allItems.slice(startIndex, startIndex + limit + 1);
+    const hasMore = sliced.length > limit;
+    const items = hasMore ? sliced.slice(0, limit) : sliced;
+    const nextCursor = hasMore ? items[items.length - 1].id : null;
+    return { items, nextCursor } as T;
   }
 
   const approveMatch = pathname.match(/^\/join-requests\/([^/]+)\/approve$/);

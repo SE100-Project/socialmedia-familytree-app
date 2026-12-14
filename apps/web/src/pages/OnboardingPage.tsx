@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, FormField, Input, useToast } from '../components/ui';
 import { ApiError, isMockMode } from '../lib/api';
@@ -7,6 +7,7 @@ import {
   type Gender,
   type JoinRequestKind,
   type JoinRequestRecord,
+  type MyJoinRequestItem,
 } from '../lib/genealogy-api';
 import { useMe } from '../lib/me';
 
@@ -26,6 +27,7 @@ type CreateClanErrors = {
 };
 
 const CLAN_CODE_REGEX = /^[A-Za-z0-9_-]{1,40}$/;
+const MAX_DECLARED_RELATION_LENGTH = 200;
 
 function getPendingKey(userId: string) {
   return `onboarding:pendingJoin:${userId}`;
@@ -84,6 +86,7 @@ export function OnboardingPage() {
   const [pendingJoin, setPendingJoin] = useState<StoredJoinState | null>(() =>
     loadStoredJoin(user?.id),
   );
+  const [latestRejected, setLatestRejected] = useState<MyJoinRequestItem | null>(null);
   const referenceCodeRef = useRef<HTMLInputElement>(null);
 
   // Create Clan (UC-07) state
@@ -119,9 +122,72 @@ export function OnboardingPage() {
     }
   }
 
+  const syncMyJoinRequests = useCallback(
+    async (options?: { showFeedback?: boolean }) => {
+      if (!user?.id) return;
+      try {
+        const requests = await genealogyApi.listMyJoinRequests();
+        const activePending = requests.find((item) => item.status === 'PENDING');
+        if (activePending) {
+          const nextStored: StoredJoinState = {
+            request: activePending,
+            routedToRole: activePending.routing?.routedToRole ?? 'CLAN_HEAD',
+          };
+          setPendingJoin(nextStored);
+          setLatestRejected(null);
+          saveStoredJoin(user.id, nextStored);
+          if (options?.showFeedback) {
+            toast.show('info', 'Yêu cầu gia nhập của bạn hiện vẫn đang chờ duyệt.');
+          }
+          return;
+        }
+
+        setPendingJoin(null);
+        saveStoredJoin(user.id, null);
+
+        const latest = requests[0] ?? null;
+        if (latest?.status === 'APPROVED') {
+          setLatestRejected(null);
+          await refreshMe();
+          if (options?.showFeedback) {
+            toast.show('success', 'Yêu cầu gia nhập của bạn đã được phê duyệt!');
+          }
+          navigate('/', { replace: true });
+          return;
+        }
+
+        if (latest?.status === 'REJECTED') {
+          setLatestRejected(latest);
+          if (options?.showFeedback) {
+            toast.show(
+              'info',
+              latest.decision?.reason
+                ? `Yêu cầu đã bị từ chối: ${latest.decision.reason}`
+                : 'Yêu cầu gia nhập gần nhất của bạn đã bị từ chối. Bạn có thể gửi lại yêu cầu mới.',
+            );
+          }
+          return;
+        }
+
+        setLatestRejected(null);
+        if (options?.showFeedback) {
+          await refreshMe();
+          toast.show('info', 'Đã cập nhật trạng thái yêu cầu mới nhất.');
+        }
+      } catch (err) {
+        if (options?.showFeedback) {
+          setJoinError(formatOnboardingError(err));
+        }
+      }
+    },
+    [navigate, refreshMe, toast, user?.id],
+  );
+
   useEffect(() => {
     setPendingJoin(loadStoredJoin(user?.id));
-  }, [user?.id]);
+    setLatestRejected(null);
+    void syncMyJoinRequests();
+  }, [syncMyJoinRequests, user?.id]);
 
   async function onSubmitJoin(e: FormEvent) {
     e.preventDefault();
@@ -148,6 +214,13 @@ export function OnboardingPage() {
       document.getElementById('join-declared-relation')?.focus();
       return;
     }
+    if (trimmedRelation.length > MAX_DECLARED_RELATION_LENGTH) {
+      setJoinRelationError(
+        `Quan hệ khai báo không vượt quá ${MAX_DECLARED_RELATION_LENGTH} ký tự.`,
+      );
+      document.getElementById('join-declared-relation')?.focus();
+      return;
+    }
 
     setJoinRelationError(undefined);
     setJoinSubmitting(true);
@@ -162,6 +235,7 @@ export function OnboardingPage() {
         routedToRole: res.routing.routedToRole,
       };
       setPendingJoin(stored);
+      setLatestRejected(null);
       saveStoredJoin(user?.id, stored);
       toast.show('success', res.message);
     } catch (err) {
@@ -198,10 +272,10 @@ export function OnboardingPage() {
   }
 
   async function onCheckApproval() {
+    setJoinError('');
     setCheckingStatus(true);
     try {
-      await refreshMe();
-      toast.show('info', 'Đã kiểm tra trạng thái tài khoản mới nhất.');
+      await syncMyJoinRequests({ showFeedback: true });
     } finally {
       setCheckingStatus(false);
     }
@@ -379,6 +453,20 @@ export function OnboardingPage() {
               </div>
             ) : (
               <form onSubmit={onSubmitJoin} noValidate className="card stack-md">
+                {latestRejected && (
+                  <div role="status" className="alert alert-error">
+                    <strong>Yêu cầu gia nhập trước đó đã bị từ chối</strong>
+                    {latestRejected.decision?.reason ? (
+                      <p style={{ margin: '0.25rem 0 0' }}>
+                        Lý do: {latestRejected.decision.reason}
+                      </p>
+                    ) : null}
+                    <p style={{ margin: '0.25rem 0 0' }}>
+                      Bạn có thể kiểm tra lại thông tin và gửi yêu cầu mới bên dưới.
+                    </p>
+                  </div>
+                )}
+
                 <h2 className="card-title" style={{ marginBottom: 0 }}>
                   Gửi yêu cầu xin gia nhập (UC-04)
                 </h2>
@@ -452,19 +540,28 @@ export function OnboardingPage() {
                   required
                   errorId="join-declared-relation-error"
                   error={joinRelationError}
-                  hint="Ví dụ: Con trai trưởng chi, Cháu nội, Dâu..."
+                  hint={`${declaredRelation.length}/${MAX_DECLARED_RELATION_LENGTH} ký tự · Ví dụ: Con trai trưởng chi, Cháu nội, Dâu...`}
                 >
                   <Input
                     id="join-declared-relation"
+                    maxLength={MAX_DECLARED_RELATION_LENGTH}
                     placeholder="Ví dụ: Con, Cháu, Dâu, Rể..."
                     value={declaredRelation}
+                    hasError={Boolean(joinRelationError)}
                     aria-invalid={Boolean(joinRelationError)}
                     aria-describedby={
                       joinRelationError ? 'join-declared-relation-error' : undefined
                     }
                     onChange={(e) => {
-                      setDeclaredRelation(e.target.value);
-                      if (joinRelationError) setJoinRelationError(undefined);
+                      const nextValue = e.target.value;
+                      setDeclaredRelation(nextValue);
+                      if (nextValue.trim().length > MAX_DECLARED_RELATION_LENGTH) {
+                        setJoinRelationError(
+                          `Quan hệ khai báo không vượt quá ${MAX_DECLARED_RELATION_LENGTH} ký tự.`,
+                        );
+                      } else if (joinRelationError) {
+                        setJoinRelationError(undefined);
+                      }
                     }}
                   />
                 </FormField>

@@ -7,6 +7,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import {
+  AccountStatus,
   Gender,
   JoinRequestKind,
   MemberStatus,
@@ -249,7 +250,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const branchQueue = await service.listJoinRequests(branchHeadUser, {
         status: RequestStatus.PENDING,
       });
-      expect(branchQueue.some((item) => item.id === res.data.id)).toBe(true);
+      expect(branchQueue.items.some((item) => item.id === res.data.id)).toBe(true);
     });
 
     it('BR-02 & NFR-01: Chi chưa có Trưởng chi (Chi Thứ) lưu targetBranchId, định tuyến Trưởng họ và chặn Trưởng chi khác thao tác', async () => {
@@ -267,7 +268,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
 
       // Trưởng chi Chi Trưởng KHÔNG thấy và KHÔNG được từ chối/duyệt yêu cầu của Chi Thứ
       const branch1Queue = await service.listJoinRequests(branchHeadUser, {});
-      expect(branch1Queue.some((item) => item.id === res.data.id)).toBe(false);
+      expect(branch1Queue.items.some((item) => item.id === res.data.id)).toBe(false);
 
       await expect(
         service.rejectJoinRequest(branchHeadUser, res.data.id, {
@@ -467,12 +468,12 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const branch1Queue = await service.listJoinRequests(branchHeadUser, {
         status: RequestStatus.PENDING,
       });
-      expect(branch1Queue.some((item) => item.id === crossByBranch.data.id)).toBe(false);
+      expect(branch1Queue.items.some((item) => item.id === crossByBranch.data.id)).toBe(false);
 
       const clanQueue = await service.listJoinRequests(clanHeadUser, {
         status: RequestStatus.PENDING,
       });
-      const inClanQueue = clanQueue.find((item) => item.id === crossByBranch.data.id);
+      const inClanQueue = clanQueue.items.find((item) => item.id === crossByBranch.data.id);
       expect(inClanQueue).toBeDefined();
       expect(inClanQueue?.targetScope.branchId).toBeNull();
       expect(inClanQueue?.targetScope.routedToRole).toBe(RoleType.CLAN_HEAD);
@@ -506,7 +507,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const branch1SameQueue = await service.listJoinRequests(branchHeadUser, {
         status: RequestStatus.PENDING,
       });
-      expect(branch1SameQueue.some((item) => item.id === sameBranch.data.id)).toBe(true);
+      expect(branch1SameQueue.items.some((item) => item.id === sameBranch.data.id)).toBe(true);
 
       await service.cancelJoinRequest(outsider3, sameBranch.data.id);
     });
@@ -547,20 +548,36 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('lấy danh sách hàng đợi: Trưởng họ xem toàn bộ họ (hỗ trợ lọc query), Trưởng chi chỉ xem chi mình, Thành viên/KTV bị 403', async () => {
+    it('lấy danh sách hàng đợi: Trưởng họ xem toàn bộ họ (hỗ trợ lọc query & phân trang cursor), Trưởng chi chỉ xem chi mình, Thành viên/KTV bị 403', async () => {
       const listHead = await service.listJoinRequests(clanHeadUser, {
         status: RequestStatus.PENDING,
         clanId,
       });
-      expect(Array.isArray(listHead)).toBe(true);
-      expect(listHead.length).toBeGreaterThan(0);
-      expect(listHead.every((item) => item.status === RequestStatus.PENDING)).toBe(true);
+      expect(Array.isArray(listHead.items)).toBe(true);
+      expect(listHead.items.length).toBeGreaterThan(0);
+      expect(listHead.items.every((item) => item.status === RequestStatus.PENDING)).toBe(true);
 
       // Lọc theo clanId không khớp -> trả rỗng
       const listOtherClan = await service.listJoinRequests(clanHeadUser, {
         clanId: 'non-existent-clan-id',
       });
-      expect(listOtherClan).toEqual([]);
+      expect(listOtherClan).toEqual({ items: [], nextCursor: null });
+
+      // Phân trang cursor với limit=1
+      const page1 = await service.listJoinRequests(clanHeadUser, {
+        clanId,
+        limit: 1,
+      });
+      expect(page1.items).toHaveLength(1);
+      if (page1.nextCursor) {
+        const page2 = await service.listJoinRequests(clanHeadUser, {
+          clanId,
+          limit: 1,
+          cursor: page1.nextCursor,
+        });
+        expect(page2.items.length).toBeGreaterThan(0);
+        expect(page2.items[0].id).not.toBe(page1.items[0].id);
+      }
 
       // Thành viên thường & Kỹ thuật viên -> 403
       await expect(service.listJoinRequests(memberUser, {})).rejects.toThrow(ForbiddenException);
@@ -958,7 +975,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const branch1Queue = await service.listJoinRequests(branchHeadUser, {
         status: RequestStatus.PENDING,
       });
-      expect(branch1Queue.some((item) => item.id === crossReq.data.id)).toBe(false);
+      expect(branch1Queue.items.some((item) => item.id === crossReq.data.id)).toBe(false);
 
       // Hàng đợi giả lập Trưởng chi Chi Thứ cũng KHÔNG thấy vì yêu cầu liên chi thuộc thẩm quyền Trưởng họ (BR-02)
       const simulatedBranch2Head: AuthUser = {
@@ -969,7 +986,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const branch2Queue = await service.listJoinRequests(simulatedBranch2Head, {
         status: RequestStatus.PENDING,
       });
-      expect(branch2Queue.some((item) => item.id === crossReq.data.id)).toBe(false);
+      expect(branch2Queue.items.some((item) => item.id === crossReq.data.id)).toBe(false);
 
       // Cả Trưởng chi Chi Trưởng lẫn Trưởng chi Chi Thứ đều không được duyệt/từ chối yêu cầu liên chi
       await expect(
@@ -988,7 +1005,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       const clanQueue = await service.listJoinRequests(clanHeadUser, {
         status: RequestStatus.PENDING,
       });
-      const queuedItem = clanQueue.find((item) => item.id === crossReq.data.id);
+      const queuedItem = clanQueue.items.find((item) => item.id === crossReq.data.id);
       expect(queuedItem).toBeDefined();
       expect(queuedItem?.targetScope.branchId).toBeNull();
       expect(queuedItem?.targetScope.routedToRole).toBe(RoleType.CLAN_HEAD);
@@ -1009,6 +1026,119 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         where: { accountId_clanId: { accountId: outsider5.id, clanId } },
       });
       expect(link.profileId).toBe(unlinkedBranch2ProfileId);
+    });
+  });
+
+  describe('P1 Hardening: Partial unique index chống race condition & Backfill dữ liệu cũ', () => {
+    it('P1 Race Condition: gửi 3 yêu cầu gia nhập đồng thời -> partial unique index chỉ cho phép đúng 1 bản ghi PENDING, các bản còn lại trả 409', async () => {
+      const uniqueSuffix = Date.now().toString().slice(-6);
+      const raceAcc = await prisma.account.create({
+        data: {
+          accountCode: `RACE${uniqueSuffix}`,
+          phone: `0988${uniqueSuffix}`,
+          email: `race_${uniqueSuffix}@example.com`,
+          passwordHash: 'hashed-password',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const raceUser: AuthUser = {
+        id: raceAcc.id,
+        accountCode: raceAcc.accountCode,
+        phone: raceAcc.phone,
+        email: raceAcc.email,
+        status: raceAcc.status,
+        profileId: null,
+        clanId: null,
+        profileLinks: [],
+        roles: [],
+      };
+
+      try {
+        const payload = {
+          kind: JoinRequestKind.BY_CLAN_CODE,
+          referenceCode: 'CLAN-NGUYEN-DG',
+          declaredRelation: 'Gửi đồng thời kiểm tra race condition',
+        };
+
+        const results = await Promise.allSettled([
+          service.createJoinRequest(raceUser, payload),
+          service.createJoinRequest(raceUser, payload),
+          service.createJoinRequest(raceUser, payload),
+        ]);
+
+        const fulfilled = results.filter((r) => r.status === 'fulfilled');
+        const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(2);
+        for (const r of rejected) {
+          expect(r.reason).toBeInstanceOf(ConflictException);
+        }
+
+        const pendingCount = await prisma.joinRequest.count({
+          where: { requesterId: raceAcc.id, status: RequestStatus.PENDING },
+        });
+        expect(pendingCount).toBe(1);
+      } finally {
+        await prisma.joinRequest.deleteMany({ where: { requesterId: raceAcc.id } });
+        await prisma.account.delete({ where: { id: raceAcc.id } });
+      }
+    });
+
+    it('P1 Migration Backfill: bản ghi PENDING cũ (tạo trước khi có targetBranchId/targetClanId) sau khi backfill định tuyến đúng Trưởng chi theo BR-02', async () => {
+      // Mô phỏng dữ liệu cũ trước migration: targetClanId = NULL, targetBranchId = NULL, kind = BY_ACCOUNT_CODE (người thân ở Chi Trưởng)
+      const legacyReq = await prisma.joinRequest.create({
+        data: {
+          requesterId: outsider3.id,
+          kind: JoinRequestKind.BY_ACCOUNT_CODE,
+          referenceCode: memberUser.accountCode!,
+          declaredRelation: 'Yêu cầu cũ trước migration',
+          targetClanId: null,
+          targetBranchId: null,
+          targetProfileId: null,
+          status: RequestStatus.PENDING,
+        },
+      });
+
+      // Chạy lại đúng câu lệnh backfill trong migration 20261214000000_join_request_backfill_unique_and_clan
+      await prisma.$executeRawUnsafe(`
+        UPDATE "JoinRequest" jr
+        SET "targetBranchId" = rel_mp."branchId"
+        FROM "Account" rel_acc
+        JOIN "MemberProfile" rel_mp ON rel_mp."accountId" = rel_acc."id"
+        WHERE jr."id" = '${legacyReq.id}'
+          AND jr."targetBranchId" IS NULL
+          AND jr."kind" = 'BY_ACCOUNT_CODE'
+          AND jr."targetProfileId" IS NULL
+          AND UPPER(BTRIM(rel_acc."accountCode")) = UPPER(BTRIM(jr."referenceCode"))
+          AND rel_mp."branchId" IS NOT NULL;
+      `);
+      await prisma.$executeRawUnsafe(`
+        UPDATE "JoinRequest" jr
+        SET "targetClanId" = b."clanId"
+        FROM "Branch" b
+        WHERE jr."id" = '${legacyReq.id}'
+          AND jr."targetClanId" IS NULL
+          AND jr."targetBranchId" IS NOT NULL
+          AND b."id" = jr."targetBranchId";
+      `);
+
+      const backfilled = await prisma.joinRequest.findUniqueOrThrow({
+        where: { id: legacyReq.id },
+      });
+      expect(backfilled.targetBranchId).toBe(branchTruongId);
+      expect(backfilled.targetClanId).toBe(clanId);
+
+      // Hàng đợi Trưởng chi Chi Trưởng phải thấy yêu cầu sau backfill với routedToRole = BRANCH_HEAD
+      const branchQueue = await service.listJoinRequests(branchHeadUser, {
+        status: RequestStatus.PENDING,
+      });
+      const found = branchQueue.items.find((item) => item.id === legacyReq.id);
+      expect(found).toBeDefined();
+      expect(found?.targetScope.branchId).toBe(branchTruongId);
+      expect(found?.targetScope.routedToRole).toBe(RoleType.BRANCH_HEAD);
+
+      await service.cancelJoinRequest(outsider3, legacyReq.id);
     });
   });
 });

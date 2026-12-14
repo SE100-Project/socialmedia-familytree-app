@@ -128,6 +128,7 @@ model Clan {
   accountProfileLinks AccountProfileLink[]
   electionSessions    ElectionSession[]
   electionVotes       ElectionVote[]
+  joinRequests        JoinRequest[]
 }
 
 /// 3.2 Bảng chi
@@ -293,16 +294,20 @@ model JoinRequest {
   kind             JoinRequestKind
   referenceCode    String
   declaredRelation String?
+  targetClanId     String?
   targetBranchId   String?
   targetProfileId  String?
   status           RequestStatus   @default(PENDING)
   createdAt        DateTime        @default(now())
 
   requester    Account           @relation(fields: [requesterId], references: [id])
+  targetClan   Clan?             @relation(fields: [targetClanId], references: [id], onDelete: Restrict)
   targetBranch Branch?           @relation(fields: [targetBranchId], references: [id], onDelete: Restrict)
   decision     ApprovalDecision?
 
+  @@index([targetClanId, status, createdAt])
   @@index([targetBranchId, status])
+  @@index([requesterId, createdAt])
 }
 
 /// 3.10 Bảng loi_moi_gia_nhap
