@@ -42,6 +42,7 @@ type FamilyMemberNodeData = {
   branchStatus?: BranchStatus;
   toggleBranch: (familyId: string) => void;
   retryBranch: (familyId: string) => void;
+  selectProfile: (profileId: string) => void;
 };
 
 type FamilyMemberNodeType = Node<FamilyMemberNodeData, 'member'>;
@@ -70,6 +71,7 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
     branchStatus,
     toggleBranch,
     retryBranch,
+    selectProfile,
   } = data;
 
   const isPrimary = !member.isSpouse;
@@ -193,7 +195,7 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
 const nodeTypes = { member: FamilyMemberNode } satisfies NodeTypes;
 
 export interface FamilyTreePageProps {
-  onSelectProfile?: (profileId: string) => void;
+  onSelectProfile?: (profileId: string | null) => void;
   selectedProfileId?: string | null;
 }
 
@@ -338,6 +340,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           branchStatus: statusById[family.id],
           toggleBranch,
           retryBranch,
+          selectProfile,
         },
       })) ?? [],
     [
@@ -348,6 +351,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       statusById,
       toggleBranch,
       retryBranch,
+      selectProfile,
     ],
   );
 
@@ -366,9 +370,14 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     }
     if (!layout || nodes.length >= NODE_BUDGET_LIMIT) return;
     const expandable = new Set<string>();
+    let projectedCount = nodes.length;
     for (const item of layout.members) {
       if (item.family.childCount > 0 && !effectiveExpandedIds.has(item.family.id)) {
+        if (expandable.size > 0 && projectedCount + item.family.childCount > NODE_BUDGET_LIMIT) {
+          break;
+        }
         expandable.add(item.family.id);
+        projectedCount += item.family.childCount;
       }
     }
     if (expandable.size === 0) return;
@@ -532,7 +541,10 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
       <ProfileDetailDrawer
         profileId={activeSelectedId}
-        onClose={() => setInternalSelectedId(null)}
+        onClose={() => {
+          setInternalSelectedId(null);
+          onSelectProfile?.(null);
+        }}
         onNavigateProfile={(nextId) => selectProfile(nextId)}
       />
     </div>

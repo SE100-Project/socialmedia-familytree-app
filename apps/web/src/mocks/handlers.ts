@@ -804,18 +804,25 @@ async function executeMockApi<T>(
       throw new ApiError('Bạn chưa liên kết hồ sơ gia phả để xem chi tiết', 403);
     }
     const targetId = decodeURIComponent(profileDetailMatch[1]);
-    const target = db.profiles.find((p) => p.id === targetId);
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const target = clanProfiles.find((p) => p.id === targetId);
     if (!target) throw new ApiError('Không tìm thấy hồ sơ thành viên', 404);
 
-    const viewerProfile = db.profiles.find((p) => p.id === user.profileId) ?? null;
-    const branchViews = db.branches.map((b) => ({ id: b.id, name: b.name }));
+    const viewerProfile = clanProfiles.find((p) => p.id === user.profileId) ?? null;
+    const clanBranches = db.branches
+      .filter((b) => b.clanId === user.clanId)
+      .map((b) => ({ id: b.id, name: b.name }));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
     return buildProfileDetailView({
       target,
       viewerProfileId: user.profileId,
       viewerBranchId: viewerProfile?.branchId ?? null,
-      relationships: db.relationships,
-      allProfiles: db.profiles,
-      branches: branchViews,
+      relationships: clanRelationships,
+      allProfiles: clanProfiles,
+      branches: clanBranches,
       contact: db.profileContacts[target.id] ?? null,
     }) as T;
   }

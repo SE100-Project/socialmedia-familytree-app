@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mockApi, resetMockDb } from '../mocks/handlers';
-import type { ProfileDetailView } from './profile-detail-api';
+import { buildProfileDetailView, type ProfileDetailView } from './profile-detail-api';
 
 const ID_THUY_TO = '33333333-3333-4333-8333-333333333301';
 const ID_TRUONG_HO = '33333333-3333-4333-8333-333333333305';
@@ -135,5 +135,66 @@ describe('Profile Detail & Privacy Filtering (UC-18 / FR-53 / BR-13)', () => {
     await expect(
       mockApi(`/profiles/${ID_THUY_TO}/detail`, {}, guestToken),
     ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('không rò rỉ trạng thái rỗng/có dữ liệu cho người ngoài phạm vi và không gắn nhãn Âm lịch cho ngày giỗ dương', () => {
+    const view = buildProfileDetailView({
+      target: {
+        id: 'p-target',
+        clanId: 'clan-1',
+        branchId: 'b-1',
+        accountId: 'acc-1',
+        fullName: 'Người Bị Ẩn',
+        gender: 'MALE',
+        bio: null,
+        birthDate: null,
+        deathDate: null,
+        deathCalendar: null,
+        status: 'ALIVE',
+        generation: 2,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      viewerProfileId: 'p-viewer',
+      viewerBranchId: 'b-2',
+      relationships: [],
+      allProfiles: [],
+      branches: [],
+      contact: {
+        phone: null,
+        address: '',
+        phoneScope: 'BRANCH',
+        addressScope: 'PRIVATE',
+      },
+    });
+    expect(view.contact.phone.state).toBe('HIDDEN_BY_PRIVACY');
+    expect(view.contact.address.state).toBe('HIDDEN_BY_PRIVACY');
+
+    const lunarDeceasedView = buildProfileDetailView({
+      target: {
+        id: 'p-deceased',
+        clanId: 'clan-1',
+        branchId: null,
+        accountId: null,
+        fullName: 'Cụ Tổ',
+        gender: 'MALE',
+        bio: null,
+        birthDate: null,
+        deathDate: '1990-05-05T00:00:00.000Z',
+        deathCalendar: 'LUNAR',
+        status: 'DECEASED',
+        generation: 1,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      viewerProfileId: null,
+      viewerBranchId: null,
+      relationships: [],
+      allProfiles: [],
+      branches: [],
+      contact: null,
+    });
+    const anniversary = lunarDeceasedView.events.find((e) => e.kind === 'ANNIVERSARY');
+    expect(anniversary?.calendarType).toBeNull();
   });
 });

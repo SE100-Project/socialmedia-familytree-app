@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { CalendarType, Gender } from '../../lib/genealogy-api';
+import { useMe } from '../../lib/me';
 import {
   profileDetailApi,
   type ProfileRelationItem,
@@ -120,18 +121,62 @@ export function ProfileDetailDrawer({
   onClose,
   onNavigateProfile,
 }: ProfileDetailDrawerProps) {
+  const { user } = useMe();
+  const viewerKey = `${user?.id ?? 'anon'}:${user?.clanId ?? 'none'}`;
+  const panelRef = useRef<HTMLElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (!profileId) return;
+    if (!previousFocusRef.current && document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement;
+    }
+    window.requestAnimationFrame(() => {
+      closeBtnRef.current?.focus();
+    });
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && panelRef.current) {
+        const focusables = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [profileId, onClose]);
 
+  useEffect(() => {
+    if (profileId) return;
+    if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
+    }
+  }, [profileId]);
+
   const detailQuery = useQuery({
-    queryKey: ['profile-detail', profileId],
-    queryFn: () => profileDetailApi.getProfileDetail(profileId!),
+    queryKey: ['profile-detail', viewerKey, profileId],
+    queryFn: () =>
+      profileDetailApi.getProfileDetail(profileId!, {
+        profileId: user?.profileId ?? null,
+      }),
     enabled: Boolean(profileId),
   });
 
@@ -161,6 +206,7 @@ export function ProfileDetailDrawer({
       }}
     >
       <aside
+        ref={panelRef}
         className="profile-drawer-panel"
         role="dialog"
         aria-modal="true"
@@ -195,6 +241,7 @@ export function ProfileDetailDrawer({
           </div>
 
           <button
+            ref={closeBtnRef}
             type="button"
             className="profile-drawer-close"
             aria-label="Đóng chi tiết hồ sơ"
@@ -305,7 +352,8 @@ export function ProfileDetailDrawer({
                     <div key={ev.id} className="profile-drawer-event-item">
                       <span>{ev.title}</span>
                       <span className="badge badge-accent">
-                        {ev.dateLabel} ({formatCalendar(ev.calendarType)})
+                        {ev.dateLabel}
+                        {ev.calendarType ? ` (${formatCalendar(ev.calendarType)})` : ''}
                       </span>
                     </div>
                   ))

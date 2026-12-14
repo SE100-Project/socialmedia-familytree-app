@@ -32,7 +32,7 @@ export interface ProfileEventItem {
   id: string;
   title: string;
   dateLabel: string;
-  calendarType: CalendarType;
+  calendarType: CalendarType | null;
   kind: 'ANNIVERSARY' | 'EVENT';
 }
 
@@ -112,8 +112,38 @@ function evaluateSensitiveField(
   isOwner: boolean,
   viewerBranchId: string | null,
   targetBranchId: string | null,
+  hasPrivacyOwner: boolean,
 ): SensitiveFieldView {
   const normalized = rawValue?.trim() ? rawValue.trim() : null;
+
+  // Nếu hồ sơ chưa liên kết tài khoản (hoặc đã mất không có cài đặt riêng tư), không ẩn theo privacy.
+  if (!hasPrivacyOwner) {
+    return {
+      state: normalized ? 'VISIBLE' : 'NOT_PROVIDED',
+      value: normalized,
+      scope: null,
+      hiddenMessage: null,
+    };
+  }
+
+  // Kiểm tra quyền xem TRƯỚC khi kiểm tra rỗng để tránh rò rỉ trạng thái có/không có dữ liệu.
+  let canView = isOwner || scope === 'CLAN';
+  let deniedMessage = 'Đã ẩn theo cài đặt riêng tư (Chỉ chủ hồ sơ mới xem được)';
+
+  if (!canView && scope === 'BRANCH') {
+    canView =
+      viewerBranchId !== null && targetBranchId !== null && viewerBranchId === targetBranchId;
+    deniedMessage = 'Đã ẩn theo cài đặt riêng tư (Chỉ thành viên cùng chi mới xem được)';
+  }
+
+  if (!canView) {
+    return {
+      state: 'HIDDEN_BY_PRIVACY',
+      value: null,
+      scope: null,
+      hiddenMessage: deniedMessage,
+    };
+  }
 
   if (!normalized) {
     return {
@@ -124,39 +154,11 @@ function evaluateSensitiveField(
     };
   }
 
-  if (isOwner || scope === 'CLAN') {
-    return {
-      state: 'VISIBLE',
-      value: normalized,
-      scope,
-      hiddenMessage: null,
-    };
-  }
-
-  if (scope === 'BRANCH') {
-    const sameBranch =
-      viewerBranchId !== null && targetBranchId !== null && viewerBranchId === targetBranchId;
-    if (sameBranch) {
-      return {
-        state: 'VISIBLE',
-        value: normalized,
-        scope,
-        hiddenMessage: null,
-      };
-    }
-    return {
-      state: 'HIDDEN_BY_PRIVACY',
-      value: null,
-      scope: null,
-      hiddenMessage: 'Đã ẩn theo cài đặt riêng tư (Chỉ thành viên cùng chi mới xem được)',
-    };
-  }
-
   return {
-    state: 'HIDDEN_BY_PRIVACY',
-    value: null,
-    scope: null,
-    hiddenMessage: 'Đã ẩn theo cài đặt riêng tư (Chỉ chủ hồ sơ mới xem được)',
+    state: 'VISIBLE',
+    value: normalized,
+    scope,
+    hiddenMessage: null,
   };
 }
 
@@ -243,12 +245,14 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     };
   }
 
+  const hasPrivacyOwner = target.accountId !== null && target.status !== 'DECEASED';
   const phone = evaluateSensitiveField(
     contact?.phone,
     contact?.phoneScope ?? 'BRANCH',
     isOwner,
     viewerBranchId,
     target.branchId,
+    hasPrivacyOwner,
   );
   const address = evaluateSensitiveField(
     contact?.address,
@@ -256,16 +260,20 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     isOwner,
     viewerBranchId,
     target.branchId,
+    hasPrivacyOwner,
   );
 
   const computedEvents: ProfileEventItem[] = [...events];
   if (target.status === 'DECEASED' && target.deathDate) {
-    const calendarType: CalendarType = target.deathCalendar ?? 'SOLAR';
+    const isLunarRecorded = target.deathCalendar === 'LUNAR';
     computedEvents.push({
       id: `anniversary-${target.id}`,
-      title: `Ngày giỗ hằng năm (${target.fullName})`,
+      title: isLunarRecorded
+        ? `Ngày giỗ (${target.fullName} — theo ngày mất ghi nhận)`
+        : `Ngày giỗ hằng năm (${target.fullName})`,
       dateLabel: formatDayMonth(target.deathDate),
-      calendarType,
+      // Chỉ gắn nhãn LUNAR nếu đã có ngày âm quy đổi; tránh gắn nhãn "Âm lịch" lên ngày dương lịch thô.
+      calendarType: isLunarRecorded ? null : (target.deathCalendar ?? 'SOLAR'),
       kind: 'ANNIVERSARY',
     });
   }
@@ -294,24 +302,67 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
   };
 }
 
+function isMissingDetailEndpoint404(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 404) return false;
+  return (
+    /Cannot (GET|POST|PUT|PATCH|DELETE)/i.test(error.message) ||
+    /Mock chưa hỗ trợ/i.test(error.message) ||
+    error.message === 'Not Found'
+  );
+}
+
+async function fetchAllProfilesForDetailFallback(): Promise<MemberProfile[]> {
+  const all: MemberProfile[] = [];
+  let cursor: string | null = null;
+  const seenCursors = new Set<string>();
+
+  for (let page = 0; page < 50; page++) {
+    const res = await genealogyApi.listProfiles({
+      limit: 100,
+      ...(cursor ? { cursor } : {}),
+    });
+    all.push(...res.items);
+    if (!res.nextCursor || seenCursors.has(res.nextCursor)) break;
+    seenCursors.add(res.nextCursor);
+    cursor = res.nextCursor;
+  }
+
+  return all;
+}
+
+export interface ProfileDetailViewerContext {
+  profileId?: string | null;
+  branchId?: string | null;
+}
+
 export const profileDetailApi = {
-  async getProfileDetail(profileId: string): Promise<ProfileDetailView> {
+  async getProfileDetail(
+    profileId: string,
+    viewerContext?: ProfileDetailViewerContext,
+  ): Promise<ProfileDetailView> {
     try {
       return await api<ProfileDetailView>(`/profiles/${encodeURIComponent(profileId)}/detail`);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404) {
-        const [target, relationships, profilesRes, branchesRes] = await Promise.all([
+      if (isMissingDetailEndpoint404(error)) {
+        const [target, relationships, allProfiles, branchesRes] = await Promise.all([
           genealogyApi.getProfile(profileId),
           genealogyApi.listRelationships(profileId),
-          genealogyApi.listProfiles({ limit: 100 }),
+          fetchAllProfilesForDetailFallback(),
           genealogyApi.listBranches(50),
         ]);
+        const viewerProfileId = viewerContext?.profileId ?? null;
+        const viewerBranchId =
+          viewerContext?.branchId ??
+          (viewerProfileId
+            ? (allProfiles.find((p) => p.id === viewerProfileId)?.branchId ?? null)
+            : null);
+
         return buildProfileDetailView({
           target,
-          viewerProfileId: null,
-          viewerBranchId: null,
+          viewerProfileId,
+          viewerBranchId,
           relationships,
-          allProfiles: profilesRes.items,
+          allProfiles,
           branches: branchesRes.items,
           contact: null,
         });
