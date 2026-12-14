@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { App } from '../App';
+import { authApi } from '../lib/auth-api';
+import { ApiError } from '../lib/api';
+
+const session = vi.hoisted(() => ({
+  user: null as null | { status: string; profileId: null; roles: { type: string }[] },
+}));
+vi.mock('../lib/me', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/me')>()),
+  MeProvider: ({ children }: { children: React.ReactNode }) => children,
+  useMe: () => ({ ...session, loading: false }),
+}));
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  session.user = null;
+});
+function openPage(path: string, tech = false) {
+  if (path === '/account')
+    session.user = {
+      status: 'ACTIVE',
+      profileId: null,
+      roles: tech ? [{ type: 'TECH_SUPPORT' }] : [],
+    };
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+function fill(id: string, value: string) {
+  fireEvent.change(document.getElementById(id)!, { target: { value } });
+}
+function click(label: string) {
+  fireEvent.click(screen.getByText(label));
+}
+
+it('cho tài khoản chưa liên kết đổi mật khẩu và kiểm tra hai lỗi nhập liệu', () => {
+  openPage('/account');
+  expect(screen.getByText('Đang hoạt động')).toBeTruthy();
+  fill('sec-old-password', 'Example@123');
+  fill('sec-new-password', 'Example@123');
+  fill('sec-confirm-password', 'Example@456');
+  click('Cập nhật mật khẩu');
+  expect(screen.getByText(/phải khác mật khẩu/)).toBeTruthy();
+  expect(screen.getByText(/chưa khớp/)).toBeTruthy();
+});
+it('Kỹ thuật viên có thể xác nhận tạo khóa, hiện, ẩn và đóng thiết lập', async () => {
+  const setup = vi
+    .spyOn(authApi, 'setupTotp')
+    .mockResolvedValue({ secret: 'DEMO', uri: 'otpauth://totp/demo', message: '' });
+  openPage('/account', true);
+  click('Khởi tạo mã TOTP');
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  click('Hủy');
+  expect(setup).not.toHaveBeenCalled();
+  click('Khởi tạo mã TOTP');
+  click('Tạo khóa mới');
+  await screen.findByText('Hiện khóa');
+  expect(screen.queryByText('DEMO')).toBeNull();
+  click('Hiện khóa');
+  expect(screen.getByText('DEMO')).toBeTruthy();
+  expect(screen.getByText('Sao chép khóa')).toBeTruthy();
+  click('Ẩn khóa');
+  expect(screen.queryByText('DEMO')).toBeNull();
+  fill('sec-totp-code', '123');
+  click('Đóng thiết lập');
+  expect(screen.queryByText('Hiện khóa')).toBeNull();
+});
+it('xác thực lại sau khi hết hạn và hoàn tất đặt lại mật khẩu', async () => {
+  vi.spyOn(authApi, 'forgotPasswordVerifyTotp').mockResolvedValue({
+    resetToken: 'demo',
+    expiresInMinutes: 15,
+    message: '',
+  });
+  vi.spyOn(authApi, 'resetPassword')
+    .mockRejectedValueOnce(new ApiError('Mã đã hết hạn', 400))
+    .mockResolvedValue({ success: true, message: 'Thành công' });
+  openPage('/forgot-password');
+  async function submit() {
+    fill('forgot-identifier', '0901000003');
+    fill('forgot-totp-code', '123456');
+    click('Xác thực mã TOTP');
+    await screen.findByText('Đặt lại mật khẩu', { selector: 'button, button *' });
+    fill('reset-new-password', 'Example@123');
+    fill('reset-confirm-password', 'Example@123');
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
+  }
+  await submit();
+  await screen.findByText('Mã đã hết hạn');
+  click('Xác thực lại mã TOTP');
+  await submit();
+  await screen.findByText('Đăng nhập với mật khẩu mới');
+  expect(screen.queryByText('Quay lại đăng nhập')).toBeNull();
+});

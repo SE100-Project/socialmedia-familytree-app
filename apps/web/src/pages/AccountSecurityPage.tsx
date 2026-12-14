@@ -1,6 +1,6 @@
 import { FormEvent, useRef, useState } from 'react';
 import { PasswordInput } from '../components/auth/AuthFormBits';
-import { Button, FormField, Input, useToast } from '../components/ui';
+import { Button, FormField, Input, Modal, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { QRCodeSVG } from 'qrcode.react';
 import { authApi, type TotpSetupResponse } from '../lib/auth-api';
@@ -18,9 +18,7 @@ function formatSecurityError(err: unknown): string {
     if (err.status >= 500) return 'Hệ thống đang bận. Vui lòng thử lại sau.';
     return err.message;
   }
-  return err instanceof Error && err.message
-    ? err.message
-    : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
+  return err instanceof Error && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
 }
 
 type PasswordFieldErrors = {
@@ -67,8 +65,7 @@ export function AccountSecurityPage() {
     if (!newErr && newPassword === oldPassword) {
       newErr = 'Mật khẩu mới phải khác mật khẩu hiện tại.';
     }
-    const confirmErr =
-      confirmPassword !== newPassword ? 'Xác nhận mật khẩu chưa khớp.' : undefined;
+    const confirmErr = confirmPassword !== newPassword ? 'Xác nhận mật khẩu chưa khớp.' : undefined;
 
     if (oldErr || newErr || confirmErr) {
       setPwFieldErrors({ oldPassword: oldErr, newPassword: newErr, confirmPassword: confirmErr });
@@ -88,28 +85,42 @@ export function AccountSecurityPage() {
       setConfirmPassword('');
       toast.show('success', res.message);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) toast.show('error', formatSecurityError(err));
+      if (err instanceof ApiError && err.status === 401)
+        toast.show('error', formatSecurityError(err));
       else setPwError(formatSecurityError(err));
     } finally {
       setPwSubmitting(false);
     }
   }
 
-  async function onSetupTotp() {
-    if (!window.confirm(
-      'Nếu đã thiết lập Google Authenticator, khóa cũ sẽ ngừng hoạt động ngay khi tạo khóa mới. Bạn cần xác nhận mã mới để khôi phục mật khẩu sau này. Tiếp tục?',
-    )) return;
-    setTotpError('');
-    setTotpVerifiedMsg('');
+  const [confirmSetup, setConfirmSetup] = useState(false);
+  function clearSetup() {
+    setTotpSetup(null);
     setTotpCodeError(undefined);
     setTotpCode('');
     setShowSecret(false);
+    setTotpError('');
+  }
+  async function copyKey() {
+    if (!totpSetup || !showSecret) return;
+    try {
+      await navigator.clipboard.writeText(totpSetup.secret);
+      toast.show('success', 'Đã sao chép khóa thiết lập.');
+    } catch {
+      toast.show('error', 'Hãy chọn khóa và sao chép thủ công.');
+    }
+  }
+  async function onSetupTotp() {
+    setConfirmSetup(false);
+    clearSetup();
+    setTotpVerifiedMsg('');
     setTotpLoading(true);
     try {
       const res = await authApi.setupTotp();
       setTotpSetup(res);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) toast.show('error', formatSecurityError(err));
+      if (err instanceof ApiError && err.status === 401)
+        toast.show('error', formatSecurityError(err));
       else setTotpError(formatSecurityError(err));
     } finally {
       setTotpLoading(false);
@@ -132,11 +143,11 @@ export function AccountSecurityPage() {
     try {
       const res = await authApi.verifyTotpSetup(trimmed);
       setTotpVerifiedMsg(res.message);
-      setTotpSetup(null);
-      setTotpCode('');
+      clearSetup();
       toast.show('success', res.message);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) toast.show('error', formatSecurityError(err));
+      if (err instanceof ApiError && err.status === 401)
+        toast.show('error', formatSecurityError(err));
       else setTotpError(formatSecurityError(err));
     } finally {
       setTotpVerifying(false);
@@ -149,8 +160,8 @@ export function AccountSecurityPage() {
         <div>
           <h1 className="page-title">Tài khoản &amp; Bảo mật (UC-03)</h1>
           <p className="page-subtitle">
-            Đổi mật khẩu chủ động và thiết lập Google Authenticator (TOTP) để khôi phục khi quên
-            mật khẩu.
+            Đổi mật khẩu chủ động và thiết lập Google Authenticator (TOTP) để khôi phục khi quên mật
+            khẩu.
           </p>
         </div>
         <span className="badge badge-brand">{formatRoleLabel(user)}</span>
@@ -166,9 +177,33 @@ export function AccountSecurityPage() {
             <strong>Liên hệ:</strong> {user?.phone ?? user?.email ?? '—'}
           </div>
         </div>
-        <span className="badge badge-success">{user?.status ?? 'ACTIVE'}</span>
+        <span className={user?.status === 'ACTIVE' ? 'badge badge-success' : 'badge'}>
+          {user?.status === 'ACTIVE'
+            ? 'Đang hoạt động'
+            : user?.status === 'LOCKED'
+              ? 'Đã khóa'
+              : 'Chưa rõ trạng thái'}
+        </span>
       </div>
 
+      <Modal
+        isOpen={confirmSetup}
+        onClose={() => setConfirmSetup(false)}
+        title="Tạo khóa Google Authenticator?"
+        footer={
+          <div className="row-wrap">
+            <Button variant="secondary" autoFocus onClick={() => setConfirmSetup(false)}>
+              Hủy
+            </Button>
+            <Button onClick={() => void onSetupTotp()}>Tạo khóa mới</Button>
+          </div>
+        }
+      >
+        <p>
+          Khóa cũ sẽ ngừng hoạt động ngay khi tạo khóa mới. Đóng thiết lập sẽ không khôi phục khóa
+          cũ. Bạn cần xác nhận mã mới để có thể lấy lại mật khẩu.
+        </p>
+      </Modal>
       <div className="grid-2">
         <section className="card stack-md">
           <h2 className="card-title" style={{ marginBottom: 0 }}>
@@ -290,6 +325,7 @@ export function AccountSecurityPage() {
           {totpSetup ? (
             <form onSubmit={onVerifyTotp} noValidate className="stack-sm">
               <div className="alert alert-info stack-sm">
+                <span>Khóa cũ (nếu có) đã bị vô hiệu hóa. Hãy xác nhận mã trước khi đóng.</span>
                 <strong>Không chia sẻ mã QR hoặc khóa thiết lập với người khác.</strong>
                 <details>
                   <summary style={{ cursor: 'pointer' }}>Hiện hoặc ẩn mã QR</summary>
@@ -300,15 +336,26 @@ export function AccountSecurityPage() {
                     marginSize={4}
                     level="M"
                     title="Mã QR thiết lập Google Authenticator"
-                    style={{ display: 'block', maxWidth: '100%', height: 'auto', margin: '12px auto' }}
+                    style={{
+                      display: 'block',
+                      maxWidth: '100%',
+                      height: 'auto',
+                      margin: '12px auto',
+                    }}
                   />
                 </details>
-                <span>Nếu chỉ dùng một điện thoại, chọn “Hiện khóa”. Trong Google Authenticator,
-                  nhấn dấu +, chọn nhập khóa thiết lập và chọn loại khóa dựa trên thời gian.</span>
+                <span>
+                  Nếu chỉ dùng một điện thoại, chọn “Hiện khóa”. Trong Google Authenticator, nhấn
+                  dấu +, chọn nhập khóa thiết lập và chọn loại khóa dựa trên thời gian.
+                </span>
                 <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
                   <span>
                     <strong>Khóa thiết lập:</strong>{' '}
-                    <code style={{ overflowWrap: 'anywhere', userSelect: 'all' }}>{showSecret ? totpSetup.secret : '••••••••••••••••'}</code>
+                    <code
+                      style={{ overflowWrap: 'anywhere', userSelect: showSecret ? 'all' : 'none' }}
+                    >
+                      {showSecret ? totpSetup.secret : '••••••••••••••••'}
+                    </code>
                   </span>
                   <Button
                     type="button"
@@ -318,6 +365,11 @@ export function AccountSecurityPage() {
                   >
                     {showSecret ? 'Ẩn khóa' : 'Hiện khóa'}
                   </Button>
+                  {showSecret && (
+                    <Button type="button" size="sm" variant="secondary" onClick={copyKey}>
+                      Sao chép khóa
+                    </Button>
+                  )}
                 </div>
                 <span>Nhập mã 6 chữ số từ ứng dụng để hoàn tất.</span>
               </div>
@@ -332,6 +384,7 @@ export function AccountSecurityPage() {
                 <Input
                   ref={totpCodeRef}
                   id="sec-totp-code"
+                  autoComplete="one-time-code"
                   inputMode="numeric"
                   maxLength={6}
                   placeholder="Nhập 6 chữ số từ ứng dụng"
@@ -356,10 +409,8 @@ export function AccountSecurityPage() {
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => {
-                    setTotpSetup(null);
-                    setTotpError('');
-                  }}
+                  disabled={totpVerifying}
+                  onClick={clearSetup}
                 >
                   Đóng thiết lập
                 </Button>
@@ -376,7 +427,7 @@ export function AccountSecurityPage() {
                 </div>
               )}
               <div>
-                <Button type="button" isLoading={totpLoading} onClick={() => void onSetupTotp()}>
+                <Button type="button" isLoading={totpLoading} onClick={() => setConfirmSetup(true)}>
                   Khởi tạo mã TOTP
                 </Button>
               </div>

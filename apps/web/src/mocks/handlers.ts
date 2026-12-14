@@ -23,11 +23,19 @@ const joinDecisions = new Map<
 const mockTotpSecrets = new Map<string, { secret: string; verified: boolean }>();
 const mockResetTokens = new Map<string, { accountId: string; expiresAt: number }>();
 
-export function resetMockDb(options?: { emptyClan?: boolean }) {
+function seedDemoTotp() {
+  mockTotpSecrets.set('acc-thanh-vien', { secret: 'JBSWY3DPEHPK3PXP', verified: true });
+}
+seedDemoTotp();
+
+export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: string }) {
   db = createInitialMockState();
   idCounter = 100;
   joinDecisions.clear();
   mockTotpSecrets.clear();
+  seedDemoTotp();
+  const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
+  if (locked) locked.status = 'LOCKED';
   mockResetTokens.clear();
   if (options?.emptyClan) {
     db.clan = null;
@@ -226,6 +234,9 @@ async function executeMockApi<T>(
     if (!/^[0-9]{6}$/.test(body.code ?? '') || body.code === '000000') {
       throw new ApiError('Thông tin tài khoản hoặc mã xác thực không chính xác', 400);
     }
+    for (const [key, entry] of mockResetTokens) {
+      if (entry.accountId === account.id) mockResetTokens.delete(key);
+    }
     const resetToken = `mock-reset-${++idCounter}`;
     mockResetTokens.set(resetToken, {
       accountId: account.id,
@@ -246,10 +257,7 @@ async function executeMockApi<T>(
     }
     const tokenEntry = body.resetToken ? mockResetTokens.get(body.resetToken.trim()) : undefined;
     if (!tokenEntry || tokenEntry.expiresAt < Date.now()) {
-      throw new ApiError(
-        'Mã khôi phục không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện lại.',
-        400,
-      );
+      throw new ApiError('Mã khôi phục không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện lại.', 400);
     }
     const account = db.accounts.find((a) => a.id === tokenEntry.accountId);
     if (!account || account.status === 'LOCKED') {
@@ -270,12 +278,15 @@ async function executeMockApi<T>(
   }
 
   const user = getCurrentAccount(token);
+  if (
+    user.status !== 'ACTIVE' &&
+    ['/auth/change-password', '/auth/totp/setup', '/auth/totp/verify-setup'].includes(pathname)
+  ) {
+    throw new ApiError('Tài khoản không hợp lệ hoặc đã bị khóa', 401);
+  }
 
   if (pathname === '/auth/change-password' && method === 'POST') {
     const body = parseBody<{ oldPassword?: string; newPassword?: string }>(init);
-    if (user.status === 'LOCKED') {
-      throw new ApiError('Tài khoản không hợp lệ hoặc đã bị khóa', 401);
-    }
     if (user.password !== body.oldPassword) {
       throw new ApiError('Mật khẩu hiện tại không chính xác', 400);
     }

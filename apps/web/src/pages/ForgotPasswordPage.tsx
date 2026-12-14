@@ -14,9 +14,7 @@ function formatForgotError(err: unknown): string {
     if (err.status >= 500) return 'Hệ thống đang bận. Vui lòng thử lại sau.';
     return err.message;
   }
-  return err instanceof Error && err.message
-    ? err.message
-    : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
+  return err instanceof Error && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
 }
 
 type VerifyFieldErrors = {
@@ -90,8 +88,7 @@ export function ForgotPasswordPage() {
     e.preventDefault();
     setError('');
     const pwErr = validatePassword(newPassword, 8) ?? undefined;
-    const confirmErr =
-      confirmPassword !== newPassword ? 'Xác nhận mật khẩu chưa khớp.' : undefined;
+    const confirmErr = confirmPassword !== newPassword ? 'Xác nhận mật khẩu chưa khớp.' : undefined;
 
     if (pwErr || confirmErr) {
       setResetErrors({ newPassword: pwErr, confirmPassword: confirmErr });
@@ -161,6 +158,7 @@ export function ForgotPasswordPage() {
               <Input
                 ref={codeRef}
                 id="forgot-totp-code"
+                autoComplete="one-time-code"
                 inputMode="numeric"
                 maxLength={6}
                 placeholder="123456"
@@ -293,9 +291,11 @@ export function ForgotPasswordPage() {
           </div>
         )}
 
-        <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
-          <Link to="/login">Quay lại đăng nhập</Link>
-        </p>
+        {step !== 'done' && (
+          <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
+            <Link to="/login">Quay lại đăng nhập</Link>
+          </p>
+        )}
       </main>
     </div>
   );

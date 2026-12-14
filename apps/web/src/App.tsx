@@ -36,17 +36,23 @@ function AppShell() {
           </Link>
 
           <nav className="app-nav" aria-label="Điều hướng chính">
-            {NAV_ITEMS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-              >
-                {item.label}
+            {user?.profileId ? (
+              NAV_ITEMS.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                >
+                  {item.label}
+                </NavLink>
+              ))
+            ) : (
+              <NavLink className="nav-link" to="/onboarding">
+                Quay lại
               </NavLink>
-            ))}
-            {canReviewJoinRequests && (
+            )}
+            {user?.profileId && canReviewJoinRequests && (
               <NavLink
                 to="/join-requests"
                 className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
@@ -74,6 +80,13 @@ function AppShell() {
       </main>
     </div>
   );
+}
+
+function AuthGuard() {
+  const { user, loading } = useMe();
+  if (loading) return <Spinner fullPage />;
+  if (!user) return <Navigate to="/login" replace />;
+  return <AppShell />;
 }
 
 function MemberGuard() {
@@ -132,12 +145,14 @@ export function App() {
           />
           <Route path="/ui-kit" element={<UiKitPreviewPage />} />
           <Route path="/onboarding" element={<OnboardingGuard />} />
+          <Route element={<AuthGuard />}>
+            <Route path="/account" element={<AccountSecurityPage />} />
+          </Route>
           <Route element={<MemberGuard />}>
             <Route path="/" element={<HomePage />} />
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/profiles" element={<ProfilesPage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
-            <Route path="/account" element={<AccountSecurityPage />} />
             <Route path="/join-requests" element={<JoinRequestsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
