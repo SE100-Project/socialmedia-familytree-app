@@ -6,6 +6,8 @@ import { BranchesPage } from './pages/genealogy/BranchesPage';
 import { ProfilesPage } from './pages/genealogy/ProfilesPage';
 import { RelationshipsPage } from './pages/genealogy/RelationshipsPage';
 import { HomePage } from './pages/HomePage';
+import { AccountSecurityPage } from './pages/AccountSecurityPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { JoinRequestsPage } from './pages/JoinRequestsPage';
 import { LoginPage } from './pages/LoginPage';
 import { OnboardingPage } from './pages/OnboardingPage';
@@ -17,6 +19,7 @@ const NAV_ITEMS = [
   { to: '/branches', label: 'Chi phái' },
   { to: '/profiles', label: 'Hồ sơ' },
   { to: '/relationships', label: 'Quan hệ & Cây' },
+  { to: '/account', label: 'Bảo mật' },
 ];
 
 function AppShell() {
@@ -119,6 +122,14 @@ export function App() {
               </GuestGuard>
             }
           />
+          <Route
+            path="/forgot-password"
+            element={
+              <GuestGuard>
+                <ForgotPasswordPage />
+              </GuestGuard>
+            }
+          />
           <Route path="/ui-kit" element={<UiKitPreviewPage />} />
           <Route path="/onboarding" element={<OnboardingGuard />} />
           <Route element={<MemberGuard />}>
@@ -126,6 +137,7 @@ export function App() {
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/profiles" element={<ProfilesPage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
+            <Route path="/account" element={<AccountSecurityPage />} />
             <Route path="/join-requests" element={<JoinRequestsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
