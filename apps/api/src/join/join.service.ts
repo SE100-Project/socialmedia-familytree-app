@@ -93,6 +93,7 @@ export class JoinService {
         include: {
           profile: { select: { id: true, clanId: true, branchId: true, fullName: true } },
           accountProfileLinks: {
+            orderBy: { linkedAt: 'asc' },
             include: {
               clan: true,
               profile: { select: { id: true, branchId: true, fullName: true } },
@@ -916,7 +917,10 @@ export class JoinService {
         where: { accountCode: req.referenceCode },
         include: {
           profile: { select: { clanId: true } },
-          accountProfileLinks: { select: { clanId: true } },
+          accountProfileLinks: {
+            orderBy: { linkedAt: 'asc' },
+            select: { clanId: true },
+          },
         },
       });
       if (!relAcc) return null;

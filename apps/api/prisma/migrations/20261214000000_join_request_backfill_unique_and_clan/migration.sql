@@ -22,24 +22,56 @@ WHERE jr."targetBranchId" IS NULL
   AND mp."id" = jr."targetProfileId"
   AND mp."branchId" IS NOT NULL;
 
--- Trường hợp BY_ACCOUNT_CODE không có targetProfileId -> lấy branchId từ hồ sơ của tài khoản người thân
+-- Trường hợp BY_ACCOUNT_CODE không có targetProfileId -> lấy branchId của người thân
+-- đồng bộ với JoinService: ưu tiên AccountProfileLink (linkedAt ASC LIMIT 1), fallback sang MemberProfile.accountId
+WITH resolved_no_target AS (
+  SELECT
+    jr."id",
+    COALESCE(
+      (
+        SELECT apl_mp."branchId"
+        FROM "AccountProfileLink" apl
+        JOIN "MemberProfile" apl_mp ON apl_mp."id" = apl."profileId"
+        WHERE apl."accountId" = rel_acc."id"
+        ORDER BY apl."linkedAt" ASC
+        LIMIT 1
+      ),
+      rel_mp."branchId"
+    ) AS "resolvedBranchId"
+  FROM "JoinRequest" jr
+  JOIN "Account" rel_acc
+    ON UPPER(BTRIM(rel_acc."accountCode")) = UPPER(BTRIM(jr."referenceCode"))
+  LEFT JOIN "MemberProfile" rel_mp
+    ON rel_mp."accountId" = rel_acc."id"
+  WHERE jr."targetBranchId" IS NULL
+    AND jr."kind" = 'BY_ACCOUNT_CODE'
+    AND jr."targetProfileId" IS NULL
+)
 UPDATE "JoinRequest" jr
-SET "targetBranchId" = rel_mp."branchId"
-FROM "Account" rel_acc
-JOIN "MemberProfile" rel_mp ON rel_mp."accountId" = rel_acc."id"
-WHERE jr."targetBranchId" IS NULL
-  AND jr."kind" = 'BY_ACCOUNT_CODE'
-  AND jr."targetProfileId" IS NULL
-  AND UPPER(BTRIM(rel_acc."accountCode")) = UPPER(BTRIM(jr."referenceCode"))
-  AND rel_mp."branchId" IS NOT NULL;
+SET "targetBranchId" = resolved_no_target."resolvedBranchId"
+FROM resolved_no_target
+WHERE jr."id" = resolved_no_target."id"
+  AND resolved_no_target."resolvedBranchId" IS NOT NULL;
 
 -- Trường hợp BY_ACCOUNT_CODE có targetProfileId:
--- Nếu chi của targetProfile trùng chi của người thân (hoặc người thân chưa có chi) -> gán branchId đó;
--- nếu khác chi (liên chi BR-02) -> giữ NULL để định tuyến lên Trưởng họ.
+-- Đồng bộ với JoinService (BR-02): ưu tiên AccountProfileLink rồi fallback MemberProfile.accountId để lấy chi người thân.
+-- Chỉ gán targetBranchId = target_mp."branchId" khi người thân CÓ chi và cùng chi với hồ sơ đích;
+-- nếu người thân chưa có chi (NULL) hoặc khác chi với hồ sơ đích (liên chi BR-02) -> giữ NULL để định tuyến lên Trưởng họ.
 WITH resolved AS (
   SELECT
     jr."id",
-    target_mp."branchId" AS "resolvedBranchId"
+    target_mp."branchId" AS "targetBranchId",
+    COALESCE(
+      (
+        SELECT apl_mp."branchId"
+        FROM "AccountProfileLink" apl
+        JOIN "MemberProfile" apl_mp ON apl_mp."id" = apl."profileId"
+        WHERE apl."accountId" = rel_acc."id"
+        ORDER BY apl."linkedAt" ASC
+        LIMIT 1
+      ),
+      rel_mp."branchId"
+    ) AS "relativeBranchId"
   FROM "JoinRequest" jr
   JOIN "MemberProfile" target_mp
     ON target_mp."id" = jr."targetProfileId"
@@ -51,12 +83,13 @@ WITH resolved AS (
     AND jr."kind" = 'BY_ACCOUNT_CODE'
     AND jr."targetProfileId" IS NOT NULL
     AND target_mp."branchId" IS NOT NULL
-    AND (rel_mp."branchId" IS NULL OR rel_mp."branchId" = target_mp."branchId")
 )
 UPDATE "JoinRequest" jr
-SET "targetBranchId" = resolved."resolvedBranchId"
+SET "targetBranchId" = resolved."targetBranchId"
 FROM resolved
-WHERE jr."id" = resolved."id";
+WHERE jr."id" = resolved."id"
+  AND resolved."relativeBranchId" IS NOT NULL
+  AND resolved."relativeBranchId" = resolved."targetBranchId";
 
 -- 2b. Backfill targetClanId cho toàn bộ bản ghi hiện có
 -- Ưu tiên từ targetBranchId

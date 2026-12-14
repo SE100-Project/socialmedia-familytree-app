@@ -1140,5 +1140,317 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
 
       await service.cancelJoinRequest(outsider3, legacyReq.id);
     });
+
+    it('P2 Backfill sync: người thân chỉ liên kết qua AccountProfileLink (MemberProfile.accountId = null) -> migration SQL và JoinService đều xác định đúng chi của người thân', async () => {
+      const suffix = Date.now().toString().slice(-6);
+      const linkOnlyRelAcc = await prisma.account.create({
+        data: {
+          accountCode: `APL${suffix}`,
+          phone: `0961${suffix}`,
+          email: `apl_${suffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const linkOnlyRelProfile = await prisma.memberProfile.create({
+        data: {
+          clanId,
+          branchId: branchTruongId,
+          accountId: null, // Chỉ liên kết qua AccountProfileLink, không set MemberProfile.accountId
+          fullName: `Người thân chỉ qua Link ${suffix}`,
+          gender: Gender.MALE,
+          generation: 3,
+          status: MemberStatus.ALIVE,
+        },
+      });
+      await prisma.accountProfileLink.create({
+        data: {
+          accountId: linkOnlyRelAcc.id,
+          clanId,
+          profileId: linkOnlyRelProfile.id,
+        },
+      });
+
+      const requesterAcc = await prisma.account.create({
+        data: {
+          accountCode: `REQ1${suffix}`,
+          phone: `0962${suffix}`,
+          email: `req1_${suffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const requesterUser: AuthUser = {
+        id: requesterAcc.id,
+        accountCode: requesterAcc.accountCode,
+        phone: requesterAcc.phone,
+        email: requesterAcc.email,
+        status: requesterAcc.status,
+        profileId: null,
+        clanId: null,
+        profileLinks: [],
+        roles: [],
+      };
+
+      try {
+        // 1. Kiểm tra JoinService.createJoinRequest()
+        const liveRes = await service.createJoinRequest(requesterUser, {
+          kind: JoinRequestKind.BY_ACCOUNT_CODE,
+          referenceCode: linkOnlyRelAcc.accountCode,
+          declaredRelation: 'Con trai người thân chỉ liên kết qua AccountProfileLink',
+        });
+        expect(liveRes.data.targetBranchId).toBe(branchTruongId);
+        expect(liveRes.routing.clanId).toBe(clanId);
+        expect(liveRes.routing.branchId).toBe(branchTruongId);
+        expect(liveRes.routing.routedToRole).toBe(RoleType.BRANCH_HEAD);
+
+        await service.cancelJoinRequest(requesterUser, liveRes.data.id);
+
+        // 2. Mô phỏng bản ghi cũ trước migration (targetBranchId = NULL, targetClanId = NULL, targetProfileId = NULL)
+        const legacyReq = await prisma.joinRequest.create({
+          data: {
+            requesterId: requesterAcc.id,
+            kind: JoinRequestKind.BY_ACCOUNT_CODE,
+            referenceCode: linkOnlyRelAcc.accountCode,
+            declaredRelation: 'Yêu cầu cũ người thân qua AccountProfileLink',
+            targetClanId: null,
+            targetBranchId: null,
+            targetProfileId: null,
+            status: RequestStatus.PENDING,
+          },
+        });
+
+        await prisma.$executeRawUnsafe(`
+          WITH resolved_no_target AS (
+            SELECT
+              jr."id",
+              COALESCE(
+                (
+                  SELECT apl_mp."branchId"
+                  FROM "AccountProfileLink" apl
+                  JOIN "MemberProfile" apl_mp ON apl_mp."id" = apl."profileId"
+                  WHERE apl."accountId" = rel_acc."id"
+                  ORDER BY apl."linkedAt" ASC
+                  LIMIT 1
+                ),
+                rel_mp."branchId"
+              ) AS "resolvedBranchId"
+            FROM "JoinRequest" jr
+            JOIN "Account" rel_acc
+              ON UPPER(BTRIM(rel_acc."accountCode")) = UPPER(BTRIM(jr."referenceCode"))
+            LEFT JOIN "MemberProfile" rel_mp
+              ON rel_mp."accountId" = rel_acc."id"
+            WHERE jr."id" = '${legacyReq.id}'
+              AND jr."targetBranchId" IS NULL
+              AND jr."kind" = 'BY_ACCOUNT_CODE'
+              AND jr."targetProfileId" IS NULL
+          )
+          UPDATE "JoinRequest" jr
+          SET "targetBranchId" = resolved_no_target."resolvedBranchId"
+          FROM resolved_no_target
+          WHERE jr."id" = resolved_no_target."id"
+            AND resolved_no_target."resolvedBranchId" IS NOT NULL;
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "JoinRequest" jr
+          SET "targetClanId" = b."clanId"
+          FROM "Branch" b
+          WHERE jr."id" = '${legacyReq.id}'
+            AND jr."targetClanId" IS NULL
+            AND jr."targetBranchId" IS NOT NULL
+            AND b."id" = jr."targetBranchId";
+        `);
+
+        const backfilled = await prisma.joinRequest.findUniqueOrThrow({
+          where: { id: legacyReq.id },
+        });
+        expect(backfilled.targetBranchId).toBe(branchTruongId);
+        expect(backfilled.targetClanId).toBe(clanId);
+
+        const branchQueue = await service.listJoinRequests(branchHeadUser, {
+          status: RequestStatus.PENDING,
+        });
+        const queued = branchQueue.items.find((i) => i.id === legacyReq.id);
+        expect(queued).toBeDefined();
+        expect(queued?.targetScope.branchId).toBe(branchTruongId);
+        expect(queued?.targetScope.routedToRole).toBe(RoleType.BRANCH_HEAD);
+      } finally {
+        await prisma.joinRequest.deleteMany({ where: { requesterId: requesterAcc.id } });
+        await prisma.accountProfileLink.deleteMany({ where: { accountId: linkOnlyRelAcc.id } });
+        await prisma.memberProfile.delete({ where: { id: linkOnlyRelProfile.id } });
+        await prisma.account.deleteMany({
+          where: { id: { in: [linkOnlyRelAcc.id, requesterAcc.id] } },
+        });
+      }
+    });
+
+    it('P2 Backfill sync (BR-02): người thân chưa có chi (branchId = null) nhưng targetProfileId có chi -> cả JoinService lẫn migration SQL đều giữ targetBranchId = null và định tuyến Trưởng họ', async () => {
+      const suffix = Date.now().toString().slice(-6);
+      const clanLevelRelAcc = await prisma.account.create({
+        data: {
+          accountCode: `NULB${suffix}`,
+          phone: `0963${suffix}`,
+          email: `nulb_${suffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const clanLevelRelProfile = await prisma.memberProfile.create({
+        data: {
+          clanId,
+          branchId: null, // Người thân ở cấp toàn họ (chưa gán chi)
+          accountId: clanLevelRelAcc.id,
+          fullName: `Người thân toàn họ ${suffix}`,
+          gender: Gender.MALE,
+          generation: 2,
+          status: MemberStatus.ALIVE,
+        },
+      });
+      await prisma.accountProfileLink.create({
+        data: {
+          accountId: clanLevelRelAcc.id,
+          clanId,
+          profileId: clanLevelRelProfile.id,
+        },
+      });
+
+      const targetBranchProfile = await prisma.memberProfile.create({
+        data: {
+          clanId,
+          branchId: branchTruongId, // Hồ sơ đích thuộc Chi Trưởng
+          accountId: null,
+          fullName: `Hồ sơ đích Chi Trưởng ${suffix}`,
+          gender: Gender.MALE,
+          generation: 4,
+          status: MemberStatus.ALIVE,
+        },
+      });
+
+      const requesterAcc = await prisma.account.create({
+        data: {
+          accountCode: `REQ2${suffix}`,
+          phone: `0964${suffix}`,
+          email: `req2_${suffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const requesterUser: AuthUser = {
+        id: requesterAcc.id,
+        accountCode: requesterAcc.accountCode,
+        phone: requesterAcc.phone,
+        email: requesterAcc.email,
+        status: requesterAcc.status,
+        profileId: null,
+        clanId: null,
+        profileLinks: [],
+        roles: [],
+      };
+
+      try {
+        // 1. JoinService.createJoinRequest() -> targetBranchId = null, định tuyến CLAN_HEAD
+        const liveRes = await service.createJoinRequest(requesterUser, {
+          kind: JoinRequestKind.BY_ACCOUNT_CODE,
+          referenceCode: clanLevelRelAcc.accountCode,
+          declaredRelation: 'Cháu người thân toàn họ trỏ vào hồ sơ Chi Trưởng',
+          targetProfileId: targetBranchProfile.id,
+        });
+        expect(liveRes.data.targetBranchId).toBeNull();
+        expect(liveRes.routing.clanId).toBe(clanId);
+        expect(liveRes.routing.branchId).toBeNull();
+        expect(liveRes.routing.routedToRole).toBe(RoleType.CLAN_HEAD);
+
+        await service.cancelJoinRequest(requesterUser, liveRes.data.id);
+
+        // 2. Mô phỏng bản ghi cũ trước migration có targetProfileId (thuộc Chi Trưởng) nhưng người thân branchId = NULL
+        const legacyReq = await prisma.joinRequest.create({
+          data: {
+            requesterId: requesterAcc.id,
+            kind: JoinRequestKind.BY_ACCOUNT_CODE,
+            referenceCode: clanLevelRelAcc.accountCode,
+            declaredRelation: 'Yêu cầu cũ người thân toàn họ -> hồ sơ Chi Trưởng',
+            targetClanId: null,
+            targetBranchId: null,
+            targetProfileId: targetBranchProfile.id,
+            status: RequestStatus.PENDING,
+          },
+        });
+
+        await prisma.$executeRawUnsafe(`
+          WITH resolved AS (
+            SELECT
+              jr."id",
+              target_mp."branchId" AS "targetBranchId",
+              COALESCE(
+                (
+                  SELECT apl_mp."branchId"
+                  FROM "AccountProfileLink" apl
+                  JOIN "MemberProfile" apl_mp ON apl_mp."id" = apl."profileId"
+                  WHERE apl."accountId" = rel_acc."id"
+                  ORDER BY apl."linkedAt" ASC
+                  LIMIT 1
+                ),
+                rel_mp."branchId"
+              ) AS "relativeBranchId"
+            FROM "JoinRequest" jr
+            JOIN "MemberProfile" target_mp
+              ON target_mp."id" = jr."targetProfileId"
+            LEFT JOIN "Account" rel_acc
+              ON UPPER(BTRIM(rel_acc."accountCode")) = UPPER(BTRIM(jr."referenceCode"))
+            LEFT JOIN "MemberProfile" rel_mp
+              ON rel_mp."accountId" = rel_acc."id"
+            WHERE jr."id" = '${legacyReq.id}'
+              AND jr."targetBranchId" IS NULL
+              AND jr."kind" = 'BY_ACCOUNT_CODE'
+              AND jr."targetProfileId" IS NOT NULL
+              AND target_mp."branchId" IS NOT NULL
+          )
+          UPDATE "JoinRequest" jr
+          SET "targetBranchId" = resolved."targetBranchId"
+          FROM resolved
+          WHERE jr."id" = resolved."id"
+            AND resolved."relativeBranchId" IS NOT NULL
+            AND resolved."relativeBranchId" = resolved."targetBranchId";
+        `);
+        await prisma.$executeRawUnsafe(`
+          UPDATE "JoinRequest" jr
+          SET "targetClanId" = mp."clanId"
+          FROM "MemberProfile" mp
+          WHERE jr."id" = '${legacyReq.id}'
+            AND jr."targetClanId" IS NULL
+            AND jr."targetProfileId" IS NOT NULL
+            AND mp."id" = jr."targetProfileId";
+        `);
+
+        const backfilled = await prisma.joinRequest.findUniqueOrThrow({
+          where: { id: legacyReq.id },
+        });
+        expect(backfilled.targetBranchId).toBeNull();
+        expect(backfilled.targetClanId).toBe(clanId);
+
+        // Trưởng chi Chi Trưởng KHÔNG thấy; Trưởng họ thấy với routedToRole = CLAN_HEAD (nhất quán với JoinService)
+        const branchQueue = await service.listJoinRequests(branchHeadUser, {
+          status: RequestStatus.PENDING,
+        });
+        expect(branchQueue.items.some((i) => i.id === legacyReq.id)).toBe(false);
+
+        const clanQueue = await service.listJoinRequests(clanHeadUser, {
+          status: RequestStatus.PENDING,
+        });
+        const queuedForHead = clanQueue.items.find((i) => i.id === legacyReq.id);
+        expect(queuedForHead).toBeDefined();
+        expect(queuedForHead?.targetScope.branchId).toBeNull();
+        expect(queuedForHead?.targetScope.routedToRole).toBe(RoleType.CLAN_HEAD);
+      } finally {
+        await prisma.joinRequest.deleteMany({ where: { requesterId: requesterAcc.id } });
+        await prisma.accountProfileLink.deleteMany({ where: { accountId: clanLevelRelAcc.id } });
+        await prisma.memberProfile.deleteMany({
+          where: { id: { in: [clanLevelRelProfile.id, targetBranchProfile.id] } },
+        });
+        await prisma.account.deleteMany({
+          where: { id: { in: [clanLevelRelAcc.id, requesterAcc.id] } },
+        });
+      }
+    });
   });
 });
