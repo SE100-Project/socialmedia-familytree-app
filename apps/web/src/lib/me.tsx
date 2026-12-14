@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import {
   createContext,
   useCallback,
@@ -8,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { api, getToken, isMockMode, onAuthChange, setToken } from './api';
+import { clearTreeFallbackCache } from './tree-api';
 
 export type RoleType = 'CLAN_HEAD' | 'BRANCH_HEAD' | 'TECH_SUPPORT';
 
@@ -71,6 +73,7 @@ const MeContext = createContext<MeContextValue>({
 });
 
 export function MeProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -93,18 +96,22 @@ export function MeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const unsubscribe = onAuthChange(() => {
+      queryClient.clear();
+      clearTreeFallbackCache();
       void fetchMe();
     });
     void fetchMe();
     return () => {
       unsubscribe();
     };
-  }, [fetchMe]);
+  }, [fetchMe, queryClient]);
 
   const logout = useCallback(() => {
+    queryClient.clear();
+    clearTreeFallbackCache();
     setToken(null);
     setUser(null);
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo(
     () => ({ user, loading, refreshMe: fetchMe, logout }),

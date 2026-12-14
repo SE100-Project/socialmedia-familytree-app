@@ -45,24 +45,26 @@ export function layoutFamilyTree(
     const unitWidth = getFamilyWidth(family.members.length);
     graph.setNode(family.id, { width: unitWidth, height: MEMBER_HEIGHT });
 
-    for (let i = 0; i < family.members.length - 1; i++) {
-      const left = family.members[i];
-      const right = family.members[i + 1];
-      edges.push({
-        id: `spouse-${family.id}-${i}`,
-        source: left.id,
-        sourceHandle: 'spouse-out',
-        target: right.id,
-        targetHandle: 'spouse-in',
-        type: 'straight',
-        className: 'family-tree-edge-spouse',
-      });
+    const primary = family.members[0];
+    if (primary) {
+      for (let i = 1; i < family.members.length; i++) {
+        const spouse = family.members[i];
+        const isAdjacentSpouse = i === 1;
+        edges.push({
+          id: `spouse-${family.id}-${i - 1}`,
+          source: primary.id,
+          sourceHandle: isAdjacentSpouse ? 'spouse-out' : 'spouse-multi-out',
+          target: spouse.id,
+          targetHandle: isAdjacentSpouse ? 'spouse-in' : 'spouse-multi-in',
+          type: isAdjacentSpouse ? 'straight' : 'smoothstep',
+          className: 'family-tree-edge-spouse',
+        });
+      }
     }
 
     if (!expandedIds.has(family.id)) continue;
 
     const children = childrenById[family.id] ?? [];
-    const primarySource = family.members[0];
     for (const child of children) {
       if (visited.has(child.id)) continue;
       visited.add(child.id);
@@ -70,10 +72,18 @@ export function layoutFamilyTree(
       graph.setEdge(family.id, child.id);
 
       const childPrimary = child.members[0];
-      if (primarySource && childPrimary) {
+      const matchingSpouses =
+        family.members.length > 2 && child.parentMemberIds?.length
+          ? family.members
+              .slice(1)
+              .filter((spouse) => child.parentMemberIds!.includes(spouse.id))
+          : [];
+      const edgeSource = matchingSpouses.length === 1 ? matchingSpouses[0] : primary;
+
+      if (edgeSource && childPrimary) {
         edges.push({
           id: `child-${family.id}-${child.id}`,
-          source: primarySource.id,
+          source: edgeSource.id,
           sourceHandle: 'descendants',
           target: childPrimary.id,
           targetHandle: 'parent',

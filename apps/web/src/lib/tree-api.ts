@@ -33,6 +33,7 @@ export interface TreeFamilyUnit {
   branchName: string | null;
   members: TreeMember[];
   childCount: number;
+  parentMemberIds?: string[];
 }
 
 export interface TreeBranchSummary {
@@ -43,6 +44,8 @@ export interface TreeBranchSummary {
 export interface TreeRootResponse {
   clanId: string;
   totalProfiles: number;
+  connectedProfiles?: number;
+  unconnectedCount?: number;
   root: TreeFamilyUnit | null;
   childrenByFamilyId: Record<string, TreeFamilyUnit[]>;
   branches: TreeBranchSummary[];
@@ -56,6 +59,8 @@ export interface TreeBranchChildrenResponse {
 export interface ClanTreeIndex {
   clanId: string;
   totalProfiles: number;
+  connectedProfiles: number;
+  unconnectedCount: number;
   rootId: string | null;
   unitsById: Record<string, TreeFamilyUnit>;
   childrenByFamilyId: Record<string, TreeFamilyUnit[]>;
@@ -147,6 +152,8 @@ export function buildClanTreeIndex(
     return {
       clanId,
       totalProfiles: 0,
+      connectedProfiles: 0,
+      unconnectedCount: 0,
       rootId: null,
       unitsById: {},
       childrenByFamilyId: {},
@@ -256,6 +263,7 @@ export function buildClanTreeIndex(
       branchName,
       members,
       childCount: childIds.length,
+      parentMemberIds: Array.from(parentsMap.get(primary.id) ?? []),
     };
 
     unitsById[unit.id] = unit;
@@ -302,9 +310,14 @@ export function buildClanTreeIndex(
     childrenByFamilyId[unit.id] = childUnits;
   }
 
+  const connectedProfiles = placedProfileIds.size;
+  const unconnectedCount = Math.max(0, profiles.length - connectedProfiles);
+
   return {
     clanId,
     totalProfiles: profiles.length,
+    connectedProfiles,
+    unconnectedCount,
     rootId: primaryRootId,
     unitsById,
     childrenByFamilyId,
@@ -342,6 +355,8 @@ export function sliceTreeRootFromIndex(
   return {
     clanId: index.clanId,
     totalProfiles: index.totalProfiles,
+    connectedProfiles: index.connectedProfiles,
+    unconnectedCount: index.unconnectedCount,
     root,
     childrenByFamilyId,
     branches: index.branches,
@@ -390,6 +405,15 @@ async function getOrBuildFallbackIndex(forceRefresh = false): Promise<ClanTreeIn
   return index;
 }
 
+function isMissingEndpoint404(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 404) return false;
+  return (
+    /Cannot (GET|POST|PUT|PATCH|DELETE)/i.test(error.message) ||
+    /Mock chưa hỗ trợ/i.test(error.message) ||
+    error.message === 'Not Found'
+  );
+}
+
 export const treeApi = {
   async getTreeRoot(params: { rootId?: string; depth?: number; refresh?: boolean } = {}): Promise<TreeRootResponse> {
     const depth = params.depth ?? 2;
@@ -400,7 +424,7 @@ export const treeApi = {
     try {
       return await api<TreeRootResponse>(`/tree?${qs.toString()}`);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404) {
+      if (isMissingEndpoint404(error)) {
         const index = await getOrBuildFallbackIndex(params.refresh);
         return sliceTreeRootFromIndex(index, params.rootId, depth);
       }
@@ -412,7 +436,7 @@ export const treeApi = {
     try {
       return await api<TreeBranchChildrenResponse>(`/tree/${encodeURIComponent(familyId)}/children`);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404) {
+      if (isMissingEndpoint404(error)) {
         const index = await getOrBuildFallbackIndex();
         return {
           familyId,

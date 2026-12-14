@@ -1,12 +1,15 @@
 import { ApiError } from '../lib/api';
 import type {
   BranchView,
+  ApproveJoinRequestPayload,
   CreateClanPayload,
   CreateJoinRequestPayload,
   CreateProfilePayload,
   CreateRelationshipPayload,
+  JoinRequestInboxItem,
   JoinRequestRecord,
   MemberProfile,
+  RequestStatus,
   UpdateProfilePayload,
 } from '../lib/genealogy-api';
 import { buildProfileDetailView } from '../lib/profile-detail-api';
@@ -15,10 +18,27 @@ import { createInitialMockState, type MockAccount } from './data';
 
 let db = createInitialMockState();
 let idCounter = 100;
+const joinDecisions = new Map<
+  string,
+  { approved: boolean; reason: string | null; decidedAt: string }
+>();
+const mockTotpSecrets = new Map<string, { secret: string; verified: boolean }>();
+const mockResetTokens = new Map<string, { accountId: string; expiresAt: number }>();
 
-export function resetMockDb(options?: { emptyClan?: boolean }) {
+function seedDemoTotp() {
+  mockTotpSecrets.set('acc-thanh-vien', { secret: 'JBSWY3DPEHPK3PXP', verified: true });
+}
+seedDemoTotp();
+
+export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: string }) {
   db = createInitialMockState();
   idCounter = 100;
+  joinDecisions.clear();
+  mockTotpSecrets.clear();
+  seedDemoTotp();
+  const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
+  if (locked) locked.status = 'LOCKED';
+  mockResetTokens.clear();
   if (options?.emptyClan) {
     db.clan = null;
     db.branches = [];
@@ -66,6 +86,33 @@ function canManageBranchAccount(acc: MockAccount, branchId: string | null): bool
   if (isClanHeadAccount(acc)) return true;
   if (!branchId) return false;
   return acc.roles.some((r) => r.type === 'BRANCH_HEAD' && r.branchId === branchId);
+}
+
+function getJoinRequestScope(
+  request: JoinRequestRecord,
+): { clanId: string; branchId: string | null } | null {
+  const targetProfile = request.targetProfileId
+    ? db.profiles.find((profile) => profile.id === request.targetProfileId)
+    : null;
+  if (targetProfile) {
+    return { clanId: targetProfile.clanId, branchId: targetProfile.branchId };
+  }
+
+  if (request.kind === 'BY_CLAN_CODE') {
+    const clan =
+      db.clan?.clanCode.toUpperCase() === request.referenceCode.toUpperCase() ? db.clan : null;
+    return clan ? { clanId: clan.id, branchId: null } : null;
+  }
+
+  const relative = db.accounts.find(
+    (account) => account.accountCode?.toUpperCase() === request.referenceCode.toUpperCase(),
+  );
+  const relativeProfile = relative?.profileId
+    ? db.profiles.find((profile) => profile.id === relative.profileId)
+    : null;
+  return relative?.clanId
+    ? { clanId: relative.clanId, branchId: relativeProfile?.branchId ?? null }
+    : null;
 }
 
 function toBranchView(branch: (typeof db.branches)[number]): BranchView {
@@ -171,6 +218,62 @@ async function executeMockApi<T>(
     return { id: newAcc.id, accountCode: newAcc.accountCode, phone: newAcc.phone } as T;
   }
 
+  if (pathname === '/auth/forgot-password/verify-totp' && method === 'POST') {
+    const body = parseBody<{ identifier?: string; code?: string }>(init);
+    const key = (body.identifier ?? '').trim().toLowerCase();
+    const account = db.accounts.find(
+      (a) => a.phone?.toLowerCase() === key || a.email?.toLowerCase() === key,
+    );
+    if (!account || account.status === 'LOCKED') {
+      throw new ApiError('Thông tin tài khoản hoặc mã xác thực không chính xác', 400);
+    }
+    const totp = mockTotpSecrets.get(account.id);
+    if (!totp || !totp.verified) {
+      throw new ApiError(
+        'Tài khoản này chưa kích hoạt Google Authenticator. Vui lòng liên hệ Trưởng họ hoặc Kỹ thuật viên để được hỗ trợ.',
+        400,
+      );
+    }
+    if (!/^[0-9]{6}$/.test(body.code ?? '') || body.code === '000000') {
+      throw new ApiError('Thông tin tài khoản hoặc mã xác thực không chính xác', 400);
+    }
+    for (const [key, entry] of mockResetTokens) {
+      if (entry.accountId === account.id) mockResetTokens.delete(key);
+    }
+    const resetToken = `mock-reset-${++idCounter}`;
+    mockResetTokens.set(resetToken, {
+      accountId: account.id,
+      expiresAt: Date.now() + 15 * 60 * 1000,
+    });
+    return {
+      resetToken,
+      expiresInMinutes: 15,
+      message:
+        'Xác thực Google Authenticator thành công. Vui lòng đặt mật khẩu mới với token này trong vòng 15 phút.',
+    } as T;
+  }
+
+  if (pathname === '/auth/reset-password' && method === 'POST') {
+    const body = parseBody<{ resetToken?: string; newPassword?: string }>(init);
+    if (!body.newPassword || body.newPassword.length < 8) {
+      throw new ApiError('Mật khẩu phải từ 8 ký tự trở lên', 400);
+    }
+    const tokenEntry = body.resetToken ? mockResetTokens.get(body.resetToken.trim()) : undefined;
+    if (!tokenEntry || tokenEntry.expiresAt < Date.now()) {
+      throw new ApiError('Mã khôi phục không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện lại.', 400);
+    }
+    const account = db.accounts.find((a) => a.id === tokenEntry.accountId);
+    if (!account || account.status === 'LOCKED') {
+      throw new ApiError('Tài khoản đã bị khóa', 400);
+    }
+    account.password = body.newPassword;
+    mockResetTokens.delete(body.resetToken!.trim());
+    return {
+      success: true,
+      message: 'Đặt lại mật khẩu mới thành công! Bạn có thể dùng mật khẩu mới để đăng nhập.',
+    } as T;
+  }
+
   if (pathname === '/auth/me' && method === 'GET') {
     const account = getCurrentAccount(token);
     const { password: _password, label: _label, ...publicMe } = account;
@@ -178,6 +281,53 @@ async function executeMockApi<T>(
   }
 
   const user = getCurrentAccount(token);
+  if (
+    user.status !== 'ACTIVE' &&
+    ['/auth/change-password', '/auth/totp/setup', '/auth/totp/verify-setup'].includes(pathname)
+  ) {
+    throw new ApiError('Tài khoản không hợp lệ hoặc đã bị khóa', 401);
+  }
+
+  if (pathname === '/auth/change-password' && method === 'POST') {
+    const body = parseBody<{ oldPassword?: string; newPassword?: string }>(init);
+    if (user.password !== body.oldPassword) {
+      throw new ApiError('Mật khẩu hiện tại không chính xác', 400);
+    }
+    if (!body.newPassword || body.newPassword.length < 8) {
+      throw new ApiError('Mật khẩu phải từ 8 ký tự trở lên', 400);
+    }
+    user.password = body.newPassword;
+    return { success: true, message: 'Đổi mật khẩu thành công' } as T;
+  }
+
+  if (pathname === '/auth/totp/setup' && method === 'POST') {
+    const secret = 'JBSWY3DPEHPK3PXP';
+    mockTotpSecrets.set(user.id, { secret, verified: false });
+    const label = encodeURIComponent(user.phone || user.email || user.accountCode || 'member');
+    return {
+      secret,
+      uri: `otpauth://totp/GiaPhaSo:${label}?secret=${secret}&issuer=GiaPhaSo`,
+      message:
+        'Vui lòng quét mã QR vào ứng dụng Google Authenticator và xác nhận mã 6 số để kích hoạt.',
+    } as T;
+  }
+
+  if (pathname === '/auth/totp/verify-setup' && method === 'POST') {
+    const body = parseBody<{ code?: string }>(init);
+    const entry = mockTotpSecrets.get(user.id);
+    if (!entry) {
+      throw new ApiError('Chưa tạo yêu cầu thiết lập Google Authenticator', 400);
+    }
+    if (!/^[0-9]{6}$/.test(body.code ?? '') || body.code === '000000') {
+      throw new ApiError('Mã xác thực không chính xác hoặc đã hết hạn', 400);
+    }
+    entry.verified = true;
+    return {
+      success: true,
+      message:
+        'Kích hoạt Google Authenticator thành công. Bạn có thể sử dụng ứng dụng để khôi phục mật khẩu khi cần.',
+    } as T;
+  }
 
   if (pathname === '/clans' && method === 'POST') {
     const body = parseBody<CreateClanPayload>(init);
@@ -320,6 +470,170 @@ async function executeMockApi<T>(
     } as T;
   }
 
+  if (pathname === '/join-requests' && method === 'GET') {
+    const isBranchHead = user.roles.some((role) => role.type === 'BRANCH_HEAD');
+    if (!isClanHeadAccount(user) && !isBranchHead) {
+      throw new ApiError('Bạn không có quyền xem danh sách yêu cầu gia nhập', 403);
+    }
+
+    const requestedStatus = url.searchParams.get('status') as RequestStatus | null;
+    const managedBranchIds = user.roles
+      .filter((role) => role.type === 'BRANCH_HEAD' && role.branchId)
+      .map((role) => role.branchId as string);
+    const items: JoinRequestInboxItem[] = db.joinRequests.flatMap((request) => {
+      if (requestedStatus && request.status !== requestedStatus) return [];
+      const scope = getJoinRequestScope(request);
+      if (!scope) return [];
+      const inScope = isClanHeadAccount(user)
+        ? scope.clanId === user.clanId
+        : Boolean(scope.branchId && managedBranchIds.includes(scope.branchId));
+      if (!inScope) return [];
+
+      const requester = db.accounts.find((account) => account.id === request.requesterId);
+      if (!requester) return [];
+      return [
+        {
+          ...request,
+          requester: {
+            id: requester.id,
+            accountCode: requester.accountCode ?? null,
+            phone: requester.phone ?? null,
+            email: requester.email ?? null,
+            status: requester.status ?? 'ACTIVE',
+            createdAt: request.createdAt,
+          },
+          targetScope: scope,
+          decision: joinDecisions.get(request.id) ?? null,
+        },
+      ];
+    });
+    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) as T;
+  }
+
+  const approveMatch = pathname.match(/^\/join-requests\/([^/]+)\/approve$/);
+  if (approveMatch && method === 'POST') {
+    const request = db.joinRequests.find((item) => item.id === approveMatch[1]);
+    if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
+    if (request.requesterId === user.id) {
+      throw new ApiError('Người duyệt không được là người tạo yêu cầu (BR-12)', 400);
+    }
+    const scope = getJoinRequestScope(request);
+    if (!scope) throw new ApiError('Không thể xác định dòng họ cho yêu cầu này', 400);
+    if (!canManageBranchAccount(user, scope.branchId) || user.clanId !== scope.clanId) {
+      throw new ApiError('Bạn không có quyền duyệt yêu cầu gia nhập cho phạm vi này', 403);
+    }
+    if (request.status !== 'PENDING') {
+      throw new ApiError('Yêu cầu không còn ở trạng thái chờ duyệt', 409);
+    }
+
+    const body = parseBody<ApproveJoinRequestPayload>(init);
+    const requester = db.accounts.find((account) => account.id === request.requesterId);
+    if (!requester) throw new ApiError('Không tìm thấy tài khoản người gửi', 404);
+    if (requester.status === 'LOCKED') {
+      throw new ApiError('Tài khoản người gửi đang bị khóa', 400);
+    }
+    let profile = body.profileId
+      ? db.profiles.find((item) => item.id === body.profileId)
+      : request.targetProfileId
+        ? db.profiles.find((item) => item.id === request.targetProfileId)
+        : null;
+
+    if (body.profileId && !profile) {
+      throw new ApiError('Không tìm thấy hồ sơ phả hệ cần liên kết', 404);
+    }
+
+    if (profile) {
+      if (profile.clanId !== scope.clanId) {
+        throw new ApiError('Hồ sơ phả hệ không thuộc dòng họ này', 400);
+      }
+      if (!canManageBranchAccount(user, profile.branchId)) {
+        throw new ApiError('Bạn không có quyền liên kết hồ sơ thuộc chi này', 403);
+      }
+      if (profile.status === 'REMOVED') {
+        throw new ApiError('Không thể liên kết hồ sơ đã xóa mềm', 400);
+      }
+      if (profile.status !== 'ALIVE') {
+        throw new ApiError('Chỉ có thể liên kết với hồ sơ còn sống (ALIVE)', 400);
+      }
+      if (profile.accountId) {
+        if (body.profileId) {
+          throw new ApiError('Hồ sơ phả hệ này đã được liên kết với một tài khoản khác', 409);
+        }
+        profile = null;
+      }
+    }
+
+    if (!profile) {
+      const now = new Date().toISOString();
+      const profileData = body.newProfileData;
+      profile = {
+        id: nextUuid(),
+        clanId: scope.clanId,
+        branchId: profileData?.branchId ?? scope.branchId,
+        accountId: requester.id,
+        fullName:
+          profileData?.fullName ?? request.declaredRelation ?? requester.phone ?? 'Thành viên mới',
+        gender: profileData?.gender ?? 'MALE',
+        bio: null,
+        birthDate: profileData?.birthDate ?? null,
+        deathDate: null,
+        deathCalendar: null,
+        status: 'ALIVE',
+        generation: profileData?.generation ?? null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.profiles.push(profile);
+    } else {
+      profile.accountId = requester.id;
+    }
+
+    request.status = 'APPROVED';
+    request.targetProfileId = profile.id;
+    requester.profileId = profile.id;
+    requester.clanId = scope.clanId;
+    requester.profileLinks = [{ clanId: scope.clanId, profileId: profile.id }];
+    joinDecisions.set(request.id, {
+      approved: true,
+      reason: body.reason?.trim() || null,
+      decidedAt: new Date().toISOString(),
+    });
+
+    return {
+      success: true,
+      message: 'Đã duyệt yêu cầu gia nhập và hoàn tất liên kết hồ sơ phả hệ',
+      profileId: profile.id,
+      clanId: scope.clanId,
+    } as T;
+  }
+
+  const rejectMatch = pathname.match(/^\/join-requests\/([^/]+)\/reject$/);
+  if (rejectMatch && method === 'POST') {
+    const request = db.joinRequests.find((item) => item.id === rejectMatch[1]);
+    if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
+    if (request.requesterId === user.id) {
+      throw new ApiError('Người duyệt không được là người tạo yêu cầu (BR-12)', 400);
+    }
+    const scope = getJoinRequestScope(request);
+    if (!scope) throw new ApiError('Không thể xác định dòng họ cho yêu cầu này', 400);
+    if (!canManageBranchAccount(user, scope.branchId) || user.clanId !== scope.clanId) {
+      throw new ApiError('Bạn không có quyền duyệt yêu cầu gia nhập cho phạm vi này', 403);
+    }
+    if (request.status !== 'PENDING') {
+      throw new ApiError('Yêu cầu không còn ở trạng thái chờ duyệt', 409);
+    }
+    const reason = parseBody<{ reason?: string }>(init).reason?.trim();
+    if (!reason)
+      throw new ApiError('Vui lòng nhập lý do từ chối (bắt buộc theo BR-12 / UC-05)', 400);
+    request.status = 'REJECTED';
+    joinDecisions.set(request.id, {
+      approved: false,
+      reason,
+      decidedAt: new Date().toISOString(),
+    });
+    return { success: true, message: 'Đã từ chối yêu cầu gia nhập' } as T;
+  }
+
   const cancelMatch = pathname.match(/^\/join-requests\/([^/]+)\/cancel$/);
   if (cancelMatch && method === 'POST') {
     const reqId = cancelMatch[1];
@@ -439,10 +753,12 @@ async function executeMockApi<T>(
     const gen = url.searchParams.get('generation');
     const status = url.searchParams.get('status');
     const search = url.searchParams.get('search')?.trim().toLowerCase();
+    const unlinkedOnly = url.searchParams.get('unlinkedOnly') === 'true';
     const items = db.profiles.filter((p) => {
       if (branchId && p.branchId !== branchId) return false;
       if (gen && p.generation !== Number(gen)) return false;
       if (status && p.status !== status) return false;
+      if (unlinkedOnly && p.accountId !== null) return false;
       if (search && !p.fullName.toLowerCase().includes(search)) return false;
       return true;
     });
@@ -749,7 +1065,13 @@ async function executeMockApi<T>(
     const rootId = url.searchParams.get('rootId') ?? undefined;
     const depthRaw = Number(url.searchParams.get('depth') ?? '2');
     const depth = Number.isFinite(depthRaw) && depthRaw >= 1 ? Math.min(depthRaw, 10) : 2;
-    const index = buildClanTreeIndex(db.profiles, db.relationships, db.branches, user.clanId);
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
+    const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
+    const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
     return sliceTreeRootFromIndex(index, rootId, depth) as T;
   }
 
@@ -759,7 +1081,13 @@ async function executeMockApi<T>(
       throw new ApiError('Bạn chưa liên kết hồ sơ gia phả để xem cây', 403);
     }
     const familyId = decodeURIComponent(treeChildrenMatch[1]);
-    const index = buildClanTreeIndex(db.profiles, db.relationships, db.branches, user.clanId);
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
+    const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
+    const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
     return {
       familyId,
       children: index.childrenByFamilyId[familyId] ?? [],
