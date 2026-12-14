@@ -1,20 +1,24 @@
 import { beforeEach, expect, it } from 'vitest';
 import { mockApi, resetMockDb } from './handlers';
-import type { Candidates, Invitation } from '../lib/invitations';
+import type { Invitation } from '../lib/invitations';
 import type { Me } from '../lib/me';
 const head = 'mock-token:acc-truong-ho',
   branch = 'mock-token:acc-truong-chi',
   member = 'mock-token:acc-thanh-vien',
   target = 'mock-token:acc-moi';
-const options = (token: string) => mockApi<Candidates>('/invitations/candidates', {}, token);
-const send = (token: string, targetProfileId: string, targetId = 'acc-moi') =>
-  mockApi<Invitation>(
-    '/invitations',
-    { method: 'POST', body: JSON.stringify({ targetId, targetProfileId }) },
-    token,
-  );
+const own = '33333333-3333-4333-8333-333333333308',
+  other = '33333333-3333-4333-8333-333333333304';
+const send = async (token: string, targetProfileId: string, targetAccountCode = 'ACC00099') =>
+  (
+    await mockApi<{ data: Invitation }>(
+      '/invitations',
+      { method: 'POST', body: JSON.stringify({ targetProfileId, targetAccountCode }) },
+      token,
+    )
+  ).data;
+const inbox = () => mockApi<Invitation[]>('/invitations/me', {}, target);
 const respond = (id: string, token = target, decision = 'accept') =>
-  mockApi<Invitation>('/invitations/' + id + '/' + decision, { method: 'POST' }, token);
+  mockApi<{ message: string }>('/invitations/' + id + '/' + decision, { method: 'POST' }, token);
 beforeEach(() => resetMockDb());
 
 it('UC-06 hủy yêu cầu đang chờ khi chấp nhận lời mời và cập nhật danh sách chọn', async () => {
@@ -30,53 +34,50 @@ it('UC-06 hủy yêu cầu đang chờ khi chấp nhận lời mời và cập n
     },
     target,
   );
-  const profileId = (await options(branch)).profiles[0].id;
-  const invite = await send(branch, profileId);
-  await respond(invite.id);
-  await expect(mockApi('/join-requests?status=CANCELLED', {}, head)).resolves.toHaveLength(1);
-  await expect(mockApi('/invitations', {}, target)).resolves.toEqual([]);
-  const remaining = await options(head);
-  expect(remaining.accounts.some((a) => a.id === invite.targetId)).toBe(false);
-  expect(remaining.profiles.some((p) => p.id === profileId)).toBe(false);
+  const first = await send(branch, own, ' acc00099 ');
+  const second = await send(head, other);
+  await respond(first.id);
+  const me = await mockApi<Me>('/auth/me', {}, target);
+  expect(me.profileId).toBe(own);
+  expect(me.profileLinks).toEqual([{ profileId: own, clanId: me.clanId }]);
+  expect(await inbox()).toMatchObject([
+    { id: second.id, status: 'CANCELLED' },
+    { id: first.id, status: 'APPROVED' },
+  ]);
+  await expect(mockApi('/join-requests?status=CANCELLED', {}, head)).resolves.toMatchObject({
+    items: [{ status: 'CANCELLED' }],
+  });
+  await expect(send(head, own)).rejects.toMatchObject({ status: 409 });
 });
-
-it('UC-06 giới hạn hồ sơ theo chi và chỉ cho người quản lý mời', async () => {
-  const all = await options(head),
-    own = await options(branch);
-  expect(all.accounts.map((a) => a.id)).toEqual(['acc-moi']);
-  expect(all.profiles).toHaveLength(2);
-  expect(own.profiles).toHaveLength(1);
-  const other = all.profiles.find((p) => p.id !== own.profiles[0].id)!;
-  await expect(options(member)).rejects.toMatchObject({ status: 403 });
-  await expect(send(branch, other.id)).rejects.toMatchObject({ status: 403 });
-  await expect(send(head, other.id, 'acc-thanh-vien')).rejects.toMatchObject({ status: 409 });
+it('UC-06 kiểm tra quyền và mã tài khoản', async () => {
+  await expect(send(member, own)).rejects.toMatchObject({ status: 403 });
+  await expect(send(branch, other)).rejects.toMatchObject({ status: 403 });
+  await expect(send(head, own, 'ACC00003')).rejects.toMatchObject({ status: 409 });
+  await expect(send(head, own, 'ACC99999')).rejects.toMatchObject({ status: 404 });
 });
-it('UC-06 chỉ người nhận được phản hồi, từ chối không liên kết hồ sơ', async () => {
-  const p = (await options(branch)).profiles[0].id;
-  const invite = await send(branch, p);
-  await expect(send(branch, p)).rejects.toMatchObject({ status: 409 });
-  await expect(mockApi('/invitations', {}, target)).resolves.toEqual([invite]);
-  await expect(mockApi('/invitations', {}, member)).resolves.toEqual([]);
-  await expect(respond(invite.id, member)).rejects.toMatchObject({ status: 404 });
-  await expect(respond(invite.id, target, 'reject')).resolves.toMatchObject({ status: 'REJECTED' });
+it('UC-06 từ chối không liên kết hồ sơ', async () => {
+  const invite = await send(branch, own);
+  await expect(send(branch, own)).rejects.toMatchObject({ status: 409 });
+  await expect(respond(invite.id, member)).rejects.toMatchObject({ status: 403 });
+  await expect(respond('unknown')).rejects.toMatchObject({ status: 404 });
+  await respond(invite.id, target, 'decline');
+  expect(await inbox()).toMatchObject([{ status: 'REJECTED' }]);
   await expect(respond(invite.id)).rejects.toMatchObject({ status: 409 });
   await expect(mockApi('/auth/me', {}, target)).resolves.toMatchObject({ profileId: null });
 });
-it('UC-06 cập nhật /auth/me và báo 409 khi hồ sơ đã có chủ', async () => {
-  const second = await mockApi<{ id: string }>('/auth/register', {
-    method: 'POST',
-    body: JSON.stringify({ phone: '0901000088', password: 'Dev@123456' }),
+it('UC-06 phân trang và hủy lời mời', async () => {
+  const a = await send(head, own),
+    b = await send(head, other);
+  await expect(mockApi('/invitations?limit=1', {}, head)).resolves.toMatchObject({
+    items: [{ id: b.id }],
+    nextCursor: b.id,
   });
-  const p = (await options(head)).profiles[0].id;
-  const first = await send(head, p),
-    competing = await send(head, p, second.id);
-  await expect(mockApi('/auth/me', {}, target)).resolves.toMatchObject({ profileId: null });
-  await respond(first.id);
-  const me = await mockApi<Me>('/auth/me', {}, target);
-  expect(me.profileId).toBe(p);
-  expect(me.profileLinks).toEqual([{ profileId: p, clanId: me.clanId }]);
-  await expect(respond(competing.id, 'mock-token:' + second.id)).rejects.toMatchObject({
-    status: 409,
+  await expect(mockApi('/invitations?limit=1&cursor=' + b.id, {}, head)).resolves.toMatchObject({
+    items: [{ id: a.id }],
+    nextCursor: null,
   });
-  await expect(send(head, p, second.id)).rejects.toMatchObject({ status: 409 });
+  await expect(respond(a.id, target, 'cancel')).rejects.toMatchObject({ status: 403 });
+  await respond(a.id, head, 'cancel');
+  await expect(respond(a.id)).rejects.toMatchObject({ status: 409 });
+  expect((await send(head, own)).status).toBe('PENDING');
 });

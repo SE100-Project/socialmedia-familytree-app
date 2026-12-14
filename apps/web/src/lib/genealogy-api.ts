@@ -215,6 +215,7 @@ export const genealogyApi = {
       generation?: number;
       status?: MemberStatus;
       search?: string;
+      cursor?: string;
       unlinkedOnly?: boolean;
     } = {},
   ) => {
@@ -224,6 +225,7 @@ export const genealogyApi = {
     if (params.generation) qs.set('generation', String(params.generation));
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
+    if (params.cursor) qs.set('cursor', params.cursor);
     if (params.unlinkedOnly) qs.set('unlinkedOnly', 'true');
     return api<PaginatedResult<MemberProfile>>(`/profiles?${qs.toString()}`);
   },
@@ -271,9 +273,14 @@ export const genealogyApi = {
       method: 'POST',
     }),
 
-  listJoinRequests: (status?: RequestStatus) => {
-    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
-    return api<JoinRequestInboxItem[]>(`/join-requests${qs}`);
+  async listJoinRequests(status?: RequestStatus, cursor?: string) {
+    const params = new URLSearchParams();
+    if (status) params.set('status', status);
+    if (cursor) params.set('cursor', cursor);
+    const result = await api<JoinRequestInboxItem[] | PaginatedResult<JoinRequestInboxItem>>(
+      '/join-requests' + (params.size ? '?' + params : ''),
+    );
+    return Array.isArray(result) ? { items: result, nextCursor: null } : result;
   },
 
   approveJoinRequest: (id: string, payload: ApproveJoinRequestPayload) =>

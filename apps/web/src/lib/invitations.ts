@@ -1,27 +1,42 @@
 import { api, isMockMode } from './api';
-
-// UC-06 provisional contract until B1-10 is available.
+import type { PaginatedResult, RequestStatus } from './genealogy-api';
 export const invitationsEnabled =
   isMockMode() || import.meta.env.VITE_ENABLE_INVITATIONS === 'true';
-export type InviteTarget = { targetId: string; targetProfileId: string };
-export type Invitation = InviteTarget & {
+export type InviteTarget = {
+  targetAccountCode: string;
+  targetProfileId: string;
+  proposedRole?: string;
+};
+export type Invitation = {
   id: string;
   senderId: string;
-  senderName: string;
-  profileName: string;
-  clanName: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  targetId: string;
+  targetProfileId: string | null;
+  status: RequestStatus;
+  createdAt: string;
+  proposedRole: string | null;
+  sender: { accountCode: string };
+  target?: { accountCode: string };
+  targetProfile: {
+    fullName: string;
+    clan: { name: string };
+    branch: { name: string } | null;
+  } | null;
 };
-export type Choice = { id: string; label: string };
-export type Candidates = { accounts: Choice[]; profiles: Choice[] };
 export const invitations = {
-  candidates: () => api<Candidates>('/invitations/candidates'),
-  received: () => api<Invitation[]>('/invitations'),
+  received: () => api<Invitation[]>('/invitations/me'),
+  sent: (cursor?: string) =>
+    api<PaginatedResult<Invitation>>(
+      '/invitations?limit=10' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
+    ),
   send: (target: InviteTarget) =>
-    api<Invitation>('/invitations', {
+    api<{ message: string; data: Invitation }>('/invitations', {
       method: 'POST',
-      body: JSON.stringify(target),
+      body: JSON.stringify({
+        ...target,
+        targetAccountCode: target.targetAccountCode.trim().toUpperCase(),
+      }),
     }),
-  respond: (id: string, decision: 'accept' | 'reject') =>
-    api<Invitation>('/invitations/' + id + '/' + decision, { method: 'POST' }),
+  respond: (id: string, action: 'accept' | 'decline' | 'cancel') =>
+    api<{ message: string }>('/invitations/' + id + '/' + action, { method: 'POST' }),
 };

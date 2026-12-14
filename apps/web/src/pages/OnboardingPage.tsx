@@ -61,7 +61,9 @@ function formatOnboardingError(err: unknown): string {
     if (err.status >= 500) return 'Hệ thống đang bận. Vui lòng thử lại sau.';
     return err.message;
   }
-  return err instanceof Error && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
+  return err instanceof Error && err.message
+    ? err.message
+    : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
 }
 
 export function OnboardingPage() {
@@ -172,7 +174,10 @@ export function OnboardingPage() {
         setPendingJoin(null);
         saveStoredJoin(user?.id, null);
         await refreshMe();
-        toast.show('info', 'Yêu cầu này đã được xử lý hoặc không còn ở trạng thái chờ duyệt.');
+        toast.show(
+          'info',
+          'Yêu cầu này đã được xử lý hoặc không còn ở trạng thái chờ duyệt.',
+        );
         return;
       }
       setJoinError(formatOnboardingError(err));
@@ -410,11 +415,17 @@ export function OnboardingPage() {
                 </div>
 
                 <FormField
-                  label={joinKind === 'BY_CLAN_CODE' ? 'Mã gia phả' : 'Mã tài khoản người thân'}
+                  label={
+                    joinKind === 'BY_CLAN_CODE' ? 'Mã gia phả' : 'Mã tài khoản người thân'
+                  }
                   htmlFor="join-ref-code"
                   errorId="join-ref-code-error"
                   required
-                  hint={joinKind === 'BY_CLAN_CODE' ? 'Ví dụ: CLAN-NGUYEN-DG' : 'Ví dụ: ACC00001'}
+                  hint={
+                    joinKind === 'BY_CLAN_CODE'
+                      ? 'Ví dụ: CLAN-NGUYEN-DG'
+                      : 'Ví dụ: ACC00001'
+                  }
                   error={joinRefError}
                 >
                   <Input
