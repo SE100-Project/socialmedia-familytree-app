@@ -14,6 +14,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { Button, Spinner } from '../../components/ui';
+import { useMe } from '../../lib/me';
 import {
   clearTreeFallbackCache,
   treeApi,
@@ -33,13 +34,13 @@ type FamilyMemberNodeData = {
   familyId: string;
   childCount: number;
   hasNextSpouse: boolean;
+  hasMultipleSpouses: boolean;
   expanded: boolean;
   selected: boolean;
   dimmed: boolean;
   branchStatus?: BranchStatus;
   toggleBranch: (familyId: string) => void;
   retryBranch: (familyId: string) => void;
-  selectProfile: (profileId: string) => void;
 };
 
 type FamilyMemberNodeType = Node<FamilyMemberNodeData, 'member'>;
@@ -61,13 +62,13 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
     familyId,
     childCount,
     hasNextSpouse,
+    hasMultipleSpouses,
     expanded,
     selected,
     dimmed,
     branchStatus,
     toggleBranch,
     retryBranch,
-    selectProfile,
   } = data;
 
   const isPrimary = !member.isSpouse;
@@ -88,29 +89,33 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
 
   return (
     <div
-      role="button"
-      tabIndex={0}
       className={classNames}
       aria-label={`${member.displayName}, đời ${member.generation ?? '?'}`}
-      aria-pressed={selected}
-      onClick={() => selectProfile(member.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          selectProfile(member.id);
-        }
-      }}
     >
       {isPrimary ? (
         <>
           <Handle id="parent" type="target" position={Position.Top} />
           <Handle id="descendants" type="source" position={Position.Bottom} />
           {hasNextSpouse && <Handle id="spouse-out" type="source" position={Position.Right} />}
+          {hasMultipleSpouses && (
+            <Handle
+              id="spouse-multi-out"
+              type="source"
+              position={Position.Top}
+              style={{ left: '75%' }}
+            />
+          )}
         </>
       ) : (
         <>
           <Handle id="spouse-in" type="target" position={Position.Left} />
-          {hasNextSpouse && <Handle id="spouse-out" type="source" position={Position.Right} />}
+          <Handle
+            id="spouse-multi-in"
+            type="target"
+            position={Position.Top}
+            style={{ left: '25%' }}
+          />
+          <Handle id="descendants" type="source" position={Position.Bottom} />
         </>
       )}
 
@@ -180,8 +185,11 @@ export interface FamilyTreePageProps {
 function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePageProps) {
   const queryClient = useQueryClient();
   const { fitView } = useReactFlow();
+  const { user } = useMe();
+  const viewerKey = `${user?.id ?? 'anon'}:${user?.clanId ?? 'none'}`;
 
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [rootCollapsed, setRootCollapsed] = useState(false);
   const [branchFilter, setBranchFilter] = useState<string>('');
   const [legendOpen, setLegendOpen] = useState(false);
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
@@ -189,16 +197,16 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const activeSelectedId = selectedProfileId ?? internalSelectedId;
 
   const rootQuery = useQuery({
-    queryKey: ['family-tree', 'root'],
+    queryKey: ['family-tree', viewerKey, 'root'],
     queryFn: () => treeApi.getTreeRoot({ depth: 2 }),
   });
 
   const rootUnit = rootQuery.data?.root ?? null;
   const effectiveExpandedIds = useMemo(() => {
     const next = new Set(expandedIds);
-    if (rootUnit) next.add(rootUnit.id);
+    if (rootUnit && !rootCollapsed) next.add(rootUnit.id);
     return next;
-  }, [expandedIds, rootUnit]);
+  }, [expandedIds, rootCollapsed, rootUnit]);
 
   const observedBranchIds = useMemo(() => {
     if (!rootUnit) return [];
@@ -228,7 +236,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
   const { childrenById, statusById } = useQueries({
     queries: observedBranchIds.map((familyId) => ({
-      queryKey: ['family-tree', 'branch', familyId] as const,
+      queryKey: ['family-tree', viewerKey, 'branch', familyId] as const,
       queryFn: () => treeApi.getTreeChildren(familyId),
       staleTime: Infinity,
     })),
@@ -237,12 +245,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
   const toggleBranch = useCallback(
     (familyId: string) => {
+      if (rootUnit && familyId === rootUnit.id) {
+        setRootCollapsed((collapsed) => !collapsed);
+        return;
+      }
+
       setExpandedIds((current) => {
         const next = new Set(current);
-        if (rootUnit && familyId === rootUnit.id && !current.has(familyId)) {
-          // Gốc đang mở mặc định từ depth=2; bấm lần đầu sẽ thu gọn.
-          return next;
-        }
         if (!next.has(familyId)) {
           next.add(familyId);
           return next;
@@ -254,8 +263,12 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           next.delete(id);
           const children =
             childrenById[id] ??
-            queryClient.getQueryData<TreeBranchChildrenResponse>(['family-tree', 'branch', id])
-              ?.children ??
+            queryClient.getQueryData<TreeBranchChildrenResponse>([
+              'family-tree',
+              viewerKey,
+              'branch',
+              id,
+            ])?.children ??
             [];
           for (const child of children) {
             if (next.has(child.id)) closing.push(child.id);
@@ -264,17 +277,17 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         return next;
       });
     },
-    [childrenById, queryClient, rootUnit],
+    [childrenById, queryClient, rootUnit, viewerKey],
   );
 
   const retryBranch = useCallback(
     (familyId: string) => {
       void queryClient.refetchQueries({
-        queryKey: ['family-tree', 'branch', familyId],
+        queryKey: ['family-tree', viewerKey, 'branch', familyId],
         exact: true,
       });
     },
-    [queryClient],
+    [queryClient, viewerKey],
   );
 
   const selectProfile = useCallback(
@@ -303,13 +316,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           familyId: family.id,
           childCount: family.childCount,
           hasNextSpouse,
+          hasMultipleSpouses: family.members.length > 2,
           expanded: effectiveExpandedIds.has(family.id),
           selected: activeSelectedId === member.id,
           dimmed: Boolean(branchFilter && member.branchId !== branchFilter),
           branchStatus: statusById[family.id],
           toggleBranch,
           retryBranch,
-          selectProfile,
         },
       })) ?? [],
     [
@@ -320,11 +333,11 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       statusById,
       toggleBranch,
       retryBranch,
-      selectProfile,
     ],
   );
 
   function handleResetToRoot() {
+    setRootCollapsed(false);
     setExpandedIds(new Set());
     window.requestAnimationFrame(() => {
       void fitView({ duration: 250, maxZoom: 1 });
@@ -333,10 +346,11 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
   async function handleRefresh() {
     clearTreeFallbackCache();
-    await queryClient.invalidateQueries({ queryKey: ['family-tree'] });
+    await queryClient.invalidateQueries({ queryKey: ['family-tree', viewerKey] });
   }
 
   const totalProfiles = rootQuery.data?.totalProfiles ?? 0;
+  const unconnectedCount = rootQuery.data?.unconnectedCount ?? 0;
   const branches = rootQuery.data?.branches ?? [];
 
   return (
@@ -420,6 +434,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         </div>
       </div>
 
+      {unconnectedCount > 0 && (
+        <div className="family-tree-budget-banner" role="status">
+          Có {unconnectedCount.toLocaleString('vi-VN')} hồ sơ chưa nối quan hệ về gốc cây nên chưa
+          hiển thị trên sơ đồ này.
+        </div>
+      )}
+
       {nodes.length > NODE_BUDGET_LIMIT && (
         <div className="family-tree-budget-banner" role="status">
           Đang mở {nodes.length.toLocaleString('vi-VN')} hồ sơ (vượt mốc khuyến nghị{' '}
@@ -453,6 +474,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             nodesConnectable={false}
             elementsSelectable={false}
             onlyRenderVisibleElements
+            onNodeClick={(_event, node) => selectProfile(node.id)}
             fitView
             fitViewOptions={{ padding: 0.18, maxZoom: 1 }}
             minZoom={0.1}

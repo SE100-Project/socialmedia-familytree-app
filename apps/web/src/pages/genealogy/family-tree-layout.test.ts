@@ -77,7 +77,40 @@ describe('layoutFamilyTree', () => {
     // Không có cạnh vợ/chồng cho người độc thân p2
     expect(result.edges.some((e) => e.id.startsWith('spouse-p2'))).toBe(false);
     expect(result.edges.some((e) => e.id === 'spouse-p1-0')).toBe(true);
-    expect(result.edges.some((e) => e.id === 'spouse-p3-1')).toBe(true);
+
+    // Nhiều phối ngẫu: mọi cạnh SPOUSE đều xuất phát từ người chính p3 (không nối p3s1 -> p3s2)
+    const p3SpouseEdges = result.edges.filter((e) => e.id.startsWith('spouse-p3-'));
+    expect(p3SpouseEdges).toHaveLength(2);
+    expect(p3SpouseEdges.every((e) => e.source === 'p3')).toBe(true);
+    expect(p3SpouseEdges.map((e) => e.target)).toEqual(['p3s1', 'p3s2']);
+  });
+
+  it('nối cạnh con từ đúng phối ngẫu khi có parentMemberIds xác định duy nhất một vợ/chồng', () => {
+    const root: TreeFamilyUnit = {
+      id: 'p1',
+      generation: 1,
+      branchId: null,
+      branchName: null,
+      members: [
+        makeMember('p1', 'Chồng', 1, false),
+        makeMember('p1s1', 'Vợ Cả', 1, true),
+        makeMember('p1s2', 'Vợ Hai', 1, true),
+      ],
+      childCount: 1,
+    };
+    const childFromSecondSpouse: TreeFamilyUnit = {
+      id: 'c1',
+      generation: 2,
+      branchId: null,
+      branchName: null,
+      members: [makeMember('c1', 'Con Vợ Hai', 2, false)],
+      childCount: 0,
+      parentMemberIds: ['p1', 'p1s2'],
+    };
+
+    const result = layoutFamilyTree(root, { p1: [childFromSecondSpouse] }, new Set(['p1']));
+    const childEdge = result.edges.find((e) => e.id === 'child-p1-c1');
+    expect(childEdge?.source).toBe('p1s2');
   });
 
   it('ẩn nhánh con khi thu gọn và hiển thị lại khi mở rộng', () => {

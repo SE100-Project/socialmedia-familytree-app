@@ -1041,7 +1041,13 @@ async function executeMockApi<T>(
     const rootId = url.searchParams.get('rootId') ?? undefined;
     const depthRaw = Number(url.searchParams.get('depth') ?? '2');
     const depth = Number.isFinite(depthRaw) && depthRaw >= 1 ? Math.min(depthRaw, 10) : 2;
-    const index = buildClanTreeIndex(db.profiles, db.relationships, db.branches, user.clanId);
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
+    const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
+    const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
     return sliceTreeRootFromIndex(index, rootId, depth) as T;
   }
 
@@ -1051,7 +1057,13 @@ async function executeMockApi<T>(
       throw new ApiError('Bạn chưa liên kết hồ sơ gia phả để xem cây', 403);
     }
     const familyId = decodeURIComponent(treeChildrenMatch[1]);
-    const index = buildClanTreeIndex(db.profiles, db.relationships, db.branches, user.clanId);
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
+    const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
+    const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
     return {
       familyId,
       children: index.childrenByFamilyId[familyId] ?? [],

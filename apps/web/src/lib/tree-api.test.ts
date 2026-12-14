@@ -77,6 +77,22 @@ describe('buildClanTreeIndex & Mock /tree API', () => {
     expect(sliced.root?.members.map((m) => m.id)).toEqual(['p1', 'p1s']);
     expect(sliced.childrenByFamilyId['p1']?.map((c) => c.id)).toEqual(['p2']);
     expect(sliced.childrenByFamilyId['p2']).toBeUndefined();
+    expect(sliced.unconnectedCount).toBe(0);
+  });
+
+  it('đếm chính xác hồ sơ chưa nối về gốc cây (unconnectedCount)', () => {
+    const profiles: MemberProfile[] = [
+      makeProfile({ id: 'p1', fullName: 'Cụ Tổ', generation: 1 }),
+      makeProfile({ id: 'p2', fullName: 'Con', generation: 2 }),
+      makeProfile({ id: 'isolated', fullName: 'Hồ sơ rời', generation: 2 }),
+    ];
+    const relationships: Relationship[] = [
+      { id: 'r1', type: 'PARENT_CHILD', fromId: 'p1', toId: 'p2', startDate: null, active: true },
+    ];
+
+    const index = buildClanTreeIndex(profiles, relationships, [], 'clan-1');
+    expect(index.connectedProfiles).toBe(2);
+    expect(index.unconnectedCount).toBe(1);
   });
 
   it('trả dữ liệu /tree và /tree/:id/children cho thành viên đã liên kết, từ chối 403 nếu chưa gia nhập', async () => {
