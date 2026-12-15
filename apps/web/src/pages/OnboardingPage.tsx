@@ -352,6 +352,7 @@ export function OnboardingPage() {
               </p>
             </div>
           </div>
+          <Button variant="ghost" size="sm" onClick={() => navigate('/account')}>Bảo mật</Button>
           <Button variant="ghost" size="sm" onClick={() => void logout()} isLoading={loggingOut}>
             Đăng xuất
           </Button>

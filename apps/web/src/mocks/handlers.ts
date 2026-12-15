@@ -21,12 +21,24 @@ const joinDecisions = new Map<
   string,
   { approved: boolean; reason: string | null; decidedAt: string }
 >();
+const mockTotpSecrets = new Map<string, { secret: string; verified: boolean }>();
+const mockResetTokens = new Map<string, { accountId: string; expiresAt: number }>();
 
-export function resetMockDb(options?: { emptyClan?: boolean }) {
+function seedDemoTotp() {
+  mockTotpSecrets.set('acc-thanh-vien', { secret: 'JBSWY3DPEHPK3PXP', verified: true });
+}
+seedDemoTotp();
+
+export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: string }) {
   db = createInitialMockState();
   idCounter = 100;
   revokedTokens = new Set<string>();
   joinDecisions.clear();
+  mockTotpSecrets.clear();
+  seedDemoTotp();
+  const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
+  if (locked) locked.status = 'LOCKED';
+  mockResetTokens.clear();
   if (options?.emptyClan) {
     db.clan = null;
     db.branches = [];
@@ -208,6 +220,62 @@ async function executeMockApi<T>(
     return { id: newAcc.id, accountCode: newAcc.accountCode, phone: newAcc.phone } as T;
   }
 
+  if (pathname === '/auth/forgot-password/verify-totp' && method === 'POST') {
+    const body = parseBody<{ identifier?: string; code?: string }>(init);
+    const key = (body.identifier ?? '').trim().toLowerCase();
+    const account = db.accounts.find(
+      (a) => a.phone?.toLowerCase() === key || a.email?.toLowerCase() === key,
+    );
+    if (!account || account.status === 'LOCKED') {
+      throw new ApiError('Thông tin tài khoản hoặc mã xác thực không chính xác', 400);
+    }
+    const totp = mockTotpSecrets.get(account.id);
+    if (!totp || !totp.verified) {
+      throw new ApiError(
+        'Tài khoản này chưa kích hoạt Google Authenticator. Vui lòng liên hệ Trưởng họ hoặc Kỹ thuật viên để được hỗ trợ.',
+        400,
+      );
+    }
+    if (!/^[0-9]{6}$/.test(body.code ?? '') || body.code === '000000') {
+      throw new ApiError('Thông tin tài khoản hoặc mã xác thực không chính xác', 400);
+    }
+    for (const [key, entry] of mockResetTokens) {
+      if (entry.accountId === account.id) mockResetTokens.delete(key);
+    }
+    const resetToken = `mock-reset-${++idCounter}`;
+    mockResetTokens.set(resetToken, {
+      accountId: account.id,
+      expiresAt: Date.now() + 15 * 60 * 1000,
+    });
+    return {
+      resetToken,
+      expiresInMinutes: 15,
+      message:
+        'Xác thực Google Authenticator thành công. Vui lòng đặt mật khẩu mới với token này trong vòng 15 phút.',
+    } as T;
+  }
+
+  if (pathname === '/auth/reset-password' && method === 'POST') {
+    const body = parseBody<{ resetToken?: string; newPassword?: string }>(init);
+    if (!body.newPassword || body.newPassword.length < 8) {
+      throw new ApiError('Mật khẩu phải từ 8 ký tự trở lên', 400);
+    }
+    const tokenEntry = body.resetToken ? mockResetTokens.get(body.resetToken.trim()) : undefined;
+    if (!tokenEntry || tokenEntry.expiresAt < Date.now()) {
+      throw new ApiError('Mã khôi phục không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện lại.', 400);
+    }
+    const account = db.accounts.find((a) => a.id === tokenEntry.accountId);
+    if (!account || account.status === 'LOCKED') {
+      throw new ApiError('Tài khoản đã bị khóa', 400);
+    }
+    account.password = body.newPassword;
+    mockResetTokens.delete(body.resetToken!.trim());
+    return {
+      success: true,
+      message: 'Đặt lại mật khẩu mới thành công! Bạn có thể dùng mật khẩu mới để đăng nhập.',
+    } as T;
+  }
+
   if (pathname === '/auth/me' && method === 'GET') {
     const account = getCurrentAccount(token);
     const { password: _password, label: _label, ...publicMe } = account;
@@ -221,6 +289,53 @@ async function executeMockApi<T>(
   }
 
   const user = getCurrentAccount(token);
+  if (
+    user.status !== 'ACTIVE' &&
+    ['/auth/change-password', '/auth/totp/setup', '/auth/totp/verify-setup'].includes(pathname)
+  ) {
+    throw new ApiError('Tài khoản không hợp lệ hoặc đã bị khóa', 401);
+  }
+
+  if (pathname === '/auth/change-password' && method === 'POST') {
+    const body = parseBody<{ oldPassword?: string; newPassword?: string }>(init);
+    if (user.password !== body.oldPassword) {
+      throw new ApiError('Mật khẩu hiện tại không chính xác', 400);
+    }
+    if (!body.newPassword || body.newPassword.length < 8) {
+      throw new ApiError('Mật khẩu phải từ 8 ký tự trở lên', 400);
+    }
+    user.password = body.newPassword;
+    return { success: true, message: 'Đổi mật khẩu thành công' } as T;
+  }
+
+  if (pathname === '/auth/totp/setup' && method === 'POST') {
+    const secret = 'JBSWY3DPEHPK3PXP';
+    mockTotpSecrets.set(user.id, { secret, verified: false });
+    const label = encodeURIComponent(user.phone || user.email || user.accountCode || 'member');
+    return {
+      secret,
+      uri: `otpauth://totp/GiaPhaSo:${label}?secret=${secret}&issuer=GiaPhaSo`,
+      message:
+        'Vui lòng quét mã QR vào ứng dụng Google Authenticator và xác nhận mã 6 số để kích hoạt.',
+    } as T;
+  }
+
+  if (pathname === '/auth/totp/verify-setup' && method === 'POST') {
+    const body = parseBody<{ code?: string }>(init);
+    const entry = mockTotpSecrets.get(user.id);
+    if (!entry) {
+      throw new ApiError('Chưa tạo yêu cầu thiết lập Google Authenticator', 400);
+    }
+    if (!/^[0-9]{6}$/.test(body.code ?? '') || body.code === '000000') {
+      throw new ApiError('Mã xác thực không chính xác hoặc đã hết hạn', 400);
+    }
+    entry.verified = true;
+    return {
+      success: true,
+      message:
+        'Kích hoạt Google Authenticator thành công. Bạn có thể sử dụng ứng dụng để khôi phục mật khẩu khi cần.',
+    } as T;
+  }
 
   if (pathname === '/clans' && method === 'POST') {
     const body = parseBody<CreateClanPayload>(init);
