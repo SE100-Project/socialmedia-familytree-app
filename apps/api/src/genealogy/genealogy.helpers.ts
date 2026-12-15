@@ -12,6 +12,7 @@ export const AUDIT_ENTITY_TYPES = {
   MEMBER_PROFILE: 'MEMBER_PROFILE',
   RELATIONSHIP: 'RELATIONSHIP',
   PROFILE_UPDATE_REQUEST: 'PROFILE_UPDATE_REQUEST',
+  ROLE_ASSIGNMENT: 'ROLE_ASSIGNMENT',
   ACCOUNT: 'ACCOUNT',
 } as const;
 
@@ -41,6 +42,41 @@ export function parseOptionalDate(
     throw new BadRequestException(`${fieldLabel} không hợp lệ`);
   }
   return parsed;
+}
+
+const STRICT_ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/;
+
+/**
+ * Kiểm tra và chuẩn hóa chuỗi ngày ISO 8601 nghiêm ngặt (chặn ngày lịch không tồn tại như 2026-02-30
+ * vốn bị `new Date()` tự động cuộn sang tháng sau).
+ */
+export function parseStrictIsoDate(value: string, fieldLabel: string): Date {
+  const trimmed = value.trim();
+  const match = STRICT_ISO_DATE_PREFIX.exec(trimmed);
+  if (!match) {
+    throw new BadRequestException(`${fieldLabel} phải đúng định dạng ISO 8601 (YYYY-MM-DD)`);
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const normalizedUtc = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    Number.isNaN(normalizedUtc.getTime()) ||
+    normalizedUtc.getUTCFullYear() !== year ||
+    normalizedUtc.getUTCMonth() !== month - 1 ||
+    normalizedUtc.getUTCDate() !== day
+  ) {
+    throw new BadRequestException(`${fieldLabel} không phải ngày lịch hợp lệ`);
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new BadRequestException(`${fieldLabel} không hợp lệ`);
+  }
+
+  return normalizedUtc;
 }
 
 /**

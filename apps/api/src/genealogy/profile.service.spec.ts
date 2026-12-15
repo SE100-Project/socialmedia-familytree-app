@@ -148,7 +148,13 @@ function makeStatefulPrismaMock() {
           const current = profiles.get(where.id);
           if (!current) return { count: 0 };
           if (where.clanId && current.clanId !== where.clanId) return { count: 0 };
-          if (where.status?.not && current.status === where.status.not) return { count: 0 };
+          if (where.status !== undefined) {
+            if (typeof where.status === 'object' && where.status !== null && 'not' in where.status) {
+              if (current.status === where.status.not) return { count: 0 };
+            } else if (current.status !== where.status) {
+              return { count: 0 };
+            }
+          }
           if (
             where.updatedAt &&
             current.updatedAt.getTime() !== new Date(where.updatedAt).getTime()
@@ -193,24 +199,56 @@ function makeStatefulPrismaMock() {
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: { where: any }) => {
           return (
-            roleAssignments.find(
-              (r) =>
-                r.clanId === where.clanId &&
-                r.accountId === where.accountId &&
-                r.type === where.type &&
-                (where.validTo === null ? r.validTo === null : true),
-            ) ?? null
+            roleAssignments.find((r) => {
+              if (where.clanId && r.clanId !== where.clanId) return false;
+              if (where.accountId && r.accountId !== where.accountId) return false;
+              if (where.type) {
+                if (typeof where.type === 'object' && 'not' in where.type) {
+                  if (r.type === where.type.not) return false;
+                } else if (r.type !== where.type) {
+                  return false;
+                }
+              }
+              if (where.validTo === null && r.validTo !== null) return false;
+              if (where.OR && !(r.validTo === null || r.validTo > new Date())) return false;
+              return true;
+            }) ?? null
           );
         }),
+        findMany: jest.fn(async ({ where }: { where: any }) =>
+          roleAssignments.filter((r) => {
+            if (where.clanId && r.clanId !== where.clanId) return false;
+            if (where.accountId && r.accountId !== where.accountId) return false;
+            if (where.type) {
+              if (typeof where.type === 'object' && 'not' in where.type) {
+                if (r.type === where.type.not) return false;
+              } else if (r.type !== where.type) {
+                return false;
+              }
+            }
+            if (where.OR && !(r.validTo === null || r.validTo > new Date())) return false;
+            return true;
+          }),
+        ),
         updateMany: jest.fn(async ({ where, data }: { where: any; data: any }) => {
           let count = 0;
           for (const r of roleAssignments) {
+            const typeMatches =
+              !where.type ||
+              (typeof where.type === 'object' && 'not' in where.type
+                ? r.type !== where.type.not
+                : r.type === where.type);
+            const idMatches = !where.id?.in || where.id.in.includes(r.id);
+            const activeMatches =
+              (where.validTo === null ? r.validTo === null : true) &&
+              (!where.OR || r.validTo === null || r.validTo > new Date());
             if (
+              idMatches &&
               (!where.clanId || r.clanId === where.clanId) &&
               (!where.accountId || r.accountId === where.accountId) &&
-              (!where.type || r.type === where.type) &&
+              typeMatches &&
               (!where.branchId || r.branchId === where.branchId) &&
-              (where.validTo === null ? r.validTo === null : true)
+              activeMatches
             ) {
               Object.assign(r, data);
               count++;

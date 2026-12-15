@@ -15,15 +15,17 @@ import { AuthUser, JwtAuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import {
   ApproveProfileUpdateRequestDto,
+  CreateDeathRecordRequestDto,
   CreateProfileUpdateRequestDto,
   CreateRequestMessageDto,
   EscalateProfileUpdateRequestDto,
+  ListDeathRecordRequestsQueryDto,
   ListProfileUpdateRequestsQueryDto,
   RejectProfileUpdateRequestDto,
 } from './profile-update-request.dto';
 import { ProfileUpdateRequestService } from './profile-update-request.service';
 
-@ApiTags('Profile Update Requests (UC-10, UC-12, UC-13)')
+@ApiTags('Profile Update Requests (UC-10, UC-12, UC-13, UC-14)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('profile-update-requests')
@@ -55,6 +57,41 @@ export class ProfileUpdateRequestsController {
   @ApiResponse({ status: 403, description: 'Không có quyền xem hàng đợi duyệt ngoài phạm vi' })
   listRequests(@CurrentUser() user: AuthUser, @Query() query: ListProfileUpdateRequestsQueryDto) {
     return this.updateRequests.listRequests(user, query);
+  }
+
+  @Post('death-records')
+  @ApiOperation({
+    summary:
+      'Gửi yêu cầu ghi nhận thành viên qua đời qua luồng phê duyệt (UC-14 / B2-08): chưa khóa tài khoản khi còn PENDING',
+  })
+  @ApiResponse({
+    status: 201,
+    description:
+      'Đã tạo yêu cầu MARK_DECEASED ở trạng thái PENDING và định tuyến duyệt (tài khoản & vai trò giữ nguyên cho đến khi được duyệt)',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Ngày mất không hợp lệ/ở tương lai, hồ sơ đã mất/xóa mềm, hoặc đang là Trưởng họ đương nhiệm',
+  })
+  @ApiResponse({ status: 409, description: 'Trùng yêu cầu chờ duyệt hoặc xung đột phiên bản hồ sơ' })
+  createDeathRecordRequest(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateDeathRecordRequestDto,
+  ) {
+    return this.updateRequests.createDeathRecordRequest(user, dto);
+  }
+
+  @Get('death-records')
+  @ApiOperation({
+    summary: 'Lấy danh sách yêu cầu ghi nhận qua đời (UC-14 / B2-08) theo phạm vi với phân trang con trỏ',
+  })
+  @ApiResponse({ status: 200, description: 'Danh sách phân trang { items, nextCursor }' })
+  @ApiResponse({ status: 403, description: 'Không có quyền xem hàng đợi duyệt ngoài phạm vi' })
+  listDeathRecordRequests(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListDeathRecordRequestsQueryDto,
+  ) {
+    return this.updateRequests.listDeathRecordRequests(user, query);
   }
 
   @Get(':id')

@@ -3,6 +3,7 @@ import { AuthModule } from '../auth/auth.module';
 import { TreeModule } from '../tree/tree.module';
 import { BranchService } from './branch.service';
 import { ClanService } from './clan.service';
+import { GENEALOGY_DOMAIN_EVENT_BUS, GenealogyDomainEventBus } from './death-record.events';
 import {
   BranchesController,
   ClansController,
@@ -29,6 +30,11 @@ import { RelationshipService } from './relationship.service';
     BranchService,
     ProfileService,
     RelationshipService,
+    GenealogyDomainEventBus,
+    {
+      provide: GENEALOGY_DOMAIN_EVENT_BUS,
+      useExisting: GenealogyDomainEventBus,
+    },
     ProfileUpdateRequestService,
     GenealogyService,
   ],
@@ -37,6 +43,8 @@ import { RelationshipService } from './relationship.service';
     BranchService,
     ProfileService,
     RelationshipService,
+    GenealogyDomainEventBus,
+    GENEALOGY_DOMAIN_EVENT_BUS,
     ProfileUpdateRequestService,
     GenealogyService,
   ],

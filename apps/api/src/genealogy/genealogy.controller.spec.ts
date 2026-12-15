@@ -69,6 +69,8 @@ describe('GenealogyModule & Swagger Contract', () => {
     // B2-07: Profile Update Request & Approval workflow routes
     expect(doc.paths['/profile-update-requests']?.post).toBeDefined();
     expect(doc.paths['/profile-update-requests']?.get).toBeDefined();
+    expect(doc.paths['/profile-update-requests/death-records']?.post).toBeDefined();
+    expect(doc.paths['/profile-update-requests/death-records']?.get).toBeDefined();
     expect(doc.paths['/profile-update-requests/{id}']?.get).toBeDefined();
     expect(doc.paths['/profile-update-requests/{id}/messages']?.post).toBeDefined();
     expect(doc.paths['/profile-update-requests/{id}/cancel']?.post).toBeDefined();

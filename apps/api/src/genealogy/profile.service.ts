@@ -28,6 +28,7 @@ import {
   acquireProfileLifecycleLocks,
   AUDIT_ENTITY_TYPES,
   parseOptionalDate,
+  parseStrictIsoDate,
   resolveMemberClanId,
   toUtcDateKey,
 } from './genealogy.helpers';
@@ -44,6 +45,23 @@ export interface CreateUnlinkedProfileInput {
   generation?: number | null;
   bio?: string | null;
   accountId?: string | null;
+}
+
+export interface ApplyDeathRecordInTxParams {
+  clanId: string;
+  profileId: string;
+  actorId: string;
+  deathDate: string;
+  deathCalendar: CalendarType;
+  burialPlace?: string | null;
+  reason?: string | null;
+  expectedUpdatedAt: Date;
+}
+
+export interface ApplyDeathRecordResult {
+  profile: MemberProfile;
+  lockedAccountId: string | null;
+  revokedRoleIds: string[];
 }
 
 /**
@@ -337,13 +355,14 @@ export class ProfileService {
         ? await this.resolveLinkedAccountIdInTx(tx, clanId, existing)
         : existing.accountId;
 
+    const now = new Date();
     if (nextStatus === MemberStatus.DECEASED && linkedAccountId) {
       const activeHeadRole = await tx.roleAssignment.findFirst({
         where: {
           clanId,
           accountId: linkedAccountId,
           type: RoleType.CLAN_HEAD,
-          validTo: null,
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
       });
       if (activeHeadRole) {
@@ -406,13 +425,15 @@ export class ProfileService {
         where: {
           clanId,
           accountId: linkedAccountId,
-          type: RoleType.BRANCH_HEAD,
-          ...(nextStatus === MemberStatus.DECEASED || existing.branchId === null
-            ? {}
-            : { branchId: existing.branchId }),
-          validTo: null,
+          ...(nextStatus === MemberStatus.DECEASED
+            ? { type: { not: RoleType.CLAN_HEAD } }
+            : {
+                type: RoleType.BRANCH_HEAD,
+                ...(existing.branchId === null ? {} : { branchId: existing.branchId }),
+              }),
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
-        data: { validTo: new Date() },
+        data: { validTo: now },
       });
     }
 
@@ -456,6 +477,197 @@ export class ProfileService {
     });
 
     return after;
+  }
+
+  /**
+   * UC-14 (B2-08): Áp dụng ghi nhận qua đời đã được phê duyệt bên trong một Prisma transaction duy nhất.
+   * - Cập nhật `status = DECEASED`, `deathDate`, `deathCalendar` có kiểm tra khóa lạc quan & chống lặp.
+   * - Giữ nguyên toàn bộ nút và quan hệ trên cây gia phả (BR-13).
+   * - Khóa tài khoản liên kết (`Account.status = LOCKED`, BR-06 / FR-18) và thu hồi mọi vai trò đang giữ.
+   * - Ghi đầy đủ `AuditLog` (`LOCK_ACCOUNT`, `REVOKE_ROLE_ON_DEATH`, `MARK_DECEASED`) trong cùng `tx`.
+   */
+  async applyDeathRecordInTx(
+    tx: Prisma.TransactionClient,
+    params: ApplyDeathRecordInTxParams,
+  ): Promise<ApplyDeathRecordResult> {
+    const {
+      clanId,
+      profileId,
+      actorId,
+      deathDate: rawDeathDate,
+      deathCalendar,
+      burialPlace = null,
+      reason = null,
+      expectedUpdatedAt,
+    } = params;
+
+    if (Number.isNaN(expectedUpdatedAt.getTime())) {
+      throw new BadRequestException('expectedUpdatedAt không hợp lệ');
+    }
+
+    await acquireProfileLifecycleLocks(tx, [profileId]);
+
+    const existing = await tx.memberProfile.findUnique({ where: { id: profileId } });
+    if (!existing || existing.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
+    }
+
+    if (existing.status === MemberStatus.REMOVED) {
+      throw new BadRequestException('Không thể ghi nhận qua đời cho hồ sơ đã xóa mềm');
+    }
+
+    if (existing.status === MemberStatus.DECEASED) {
+      throw new ConflictException('Hồ sơ đã được ghi nhận qua đời trước đó');
+    }
+
+    const parsedDeathDate = parseStrictIsoDate(rawDeathDate, 'Ngày mất');
+    this.validateDeathDateNotFuture(parsedDeathDate);
+    this.validateProfileDatesAndStatus(MemberStatus.DECEASED, existing.birthDate, parsedDeathDate);
+
+    const linkedAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, existing);
+    const now = new Date();
+
+    if (linkedAccountId) {
+      const activeHeadRole = await tx.roleAssignment.findFirst({
+        where: {
+          clanId,
+          accountId: linkedAccountId,
+          type: RoleType.CLAN_HEAD,
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
+        },
+      });
+      if (activeHeadRole) {
+        throw new BadRequestException(
+          'Không thể chuyển hồ sơ Trưởng họ đang đương nhiệm sang trạng thái Đã mất trước khi chuyển giao vai trò',
+        );
+      }
+    }
+
+    // Conditional update requiring ALIVE + expectedUpdatedAt prevents double death-recording races.
+    const updateResult = await tx.memberProfile.updateMany({
+      where: {
+        id: profileId,
+        clanId,
+        updatedAt: expectedUpdatedAt,
+        status: MemberStatus.ALIVE,
+      },
+      data: {
+        status: MemberStatus.DECEASED,
+        deathDate: parsedDeathDate,
+        deathCalendar,
+      },
+    });
+
+    if (updateResult.count === 0) {
+      throw new ConflictException(
+        'Hồ sơ đã bị thay đổi hoặc đã được ghi nhận qua đời bởi thao tác khác, vui lòng tải lại',
+      );
+    }
+
+    let lockedAccountId: string | null = null;
+    const revokedRoleIds: string[] = [];
+
+    if (linkedAccountId) {
+      // 1. Khóa tài khoản liên kết (BR-06 / FR-18) — có hiệu lực ngay ở request kế tiếp qua JwtAuthGuard (NFR-02).
+      const lockResult = await tx.account.updateMany({
+        where: {
+          id: linkedAccountId,
+          status: AccountStatus.ACTIVE,
+        },
+        data: { status: AccountStatus.LOCKED },
+      });
+
+      if (lockResult.count > 0) {
+        lockedAccountId = linkedAccountId;
+        await this.audit.log({
+          actorId,
+          action: 'LOCK_ACCOUNT',
+          entityType: AUDIT_ENTITY_TYPES.ACCOUNT,
+          entityId: linkedAccountId,
+          before: { status: AccountStatus.ACTIVE },
+          after: {
+            status: AccountStatus.LOCKED,
+            clanId,
+            branchId: existing.branchId,
+            triggerProfileId: profileId,
+          },
+          reason,
+          tx,
+        });
+      }
+
+      // 2. Thu hồi toàn bộ vai trò đang hiệu lực trong dòng họ (FR-18) và ghi AuditLog từng vai trò.
+      const activeRoles = await tx.roleAssignment.findMany({
+        where: {
+          clanId,
+          accountId: linkedAccountId,
+          type: { not: RoleType.CLAN_HEAD },
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
+        },
+      });
+
+      if (activeRoles.length > 0) {
+        const activeRoleIds = activeRoles.map((r) => r.id);
+        await tx.roleAssignment.updateMany({
+          where: {
+            id: { in: activeRoleIds },
+            OR: [{ validTo: null }, { validTo: { gt: now } }],
+          },
+          data: { validTo: now },
+        });
+
+        for (const role of activeRoles) {
+          revokedRoleIds.push(role.id);
+          await this.audit.log({
+            actorId,
+            action: 'REVOKE_ROLE_ON_DEATH',
+            entityType: AUDIT_ENTITY_TYPES.ROLE_ASSIGNMENT,
+            entityId: role.id,
+            before: {
+              type: role.type,
+              clanId: role.clanId,
+              branchId: role.branchId,
+              accountId: role.accountId,
+              validTo: role.validTo,
+            },
+            after: {
+              type: role.type,
+              clanId: role.clanId,
+              branchId: role.branchId,
+              accountId: role.accountId,
+              validTo: now,
+              triggerProfileId: profileId,
+            },
+            reason,
+            tx,
+          });
+        }
+      }
+    }
+
+    const after = await tx.memberProfile.findUniqueOrThrow({ where: { id: profileId } });
+
+    await this.audit.log({
+      actorId,
+      action: 'MARK_DECEASED',
+      entityType: AUDIT_ENTITY_TYPES.MEMBER_PROFILE,
+      entityId: profileId,
+      before: existing,
+      after: {
+        ...after,
+        ...(burialPlace ? { burialPlace } : {}),
+        lockedAccountId,
+        revokedRoleIds,
+      },
+      reason,
+      tx,
+    });
+
+    return {
+      profile: after,
+      lockedAccountId,
+      revokedRoleIds,
+    };
   }
 
   /**
@@ -523,13 +735,14 @@ export class ProfileService {
 
     const linkedAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, existing);
 
+    const now = new Date();
     if (linkedAccountId) {
       const activeHeadRole = await tx.roleAssignment.findFirst({
         where: {
           clanId,
           accountId: linkedAccountId,
           type: RoleType.CLAN_HEAD,
-          validTo: null,
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
       });
       if (activeHeadRole) {
@@ -608,6 +821,13 @@ export class ProfileService {
       return value;
     }
     return parseOptionalDate(value, label);
+  }
+
+  private validateDeathDateNotFuture(deathDate: Date): void {
+    const todayUtcKey = toUtcDateKey(new Date());
+    if (toUtcDateKey(deathDate) > todayUtcKey) {
+      throw new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại');
+    }
   }
 
   private validateProfileDatesAndStatus(

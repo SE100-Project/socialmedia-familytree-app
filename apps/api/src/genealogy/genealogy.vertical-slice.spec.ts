@@ -285,10 +285,16 @@ function createVerticalSliceDb() {
           const p = store.profiles[i];
           const updatedAtMatches =
             !where.updatedAt || p.updatedAt.getTime() === new Date(where.updatedAt).getTime();
+          const statusMatches =
+            where.status === undefined
+              ? true
+              : typeof where.status === 'object' && where.status !== null && 'not' in where.status
+                ? p.status !== where.status.not
+                : p.status === where.status;
           if (
             p.id === where.id &&
             (!where.clanId || p.clanId === where.clanId) &&
-            (!where.status?.not || p.status !== where.status.not) &&
+            statusMatches &&
             updatedAtMatches
           ) {
             store.profiles[i] = { ...p, ...data, updatedAt: nextDate() };
@@ -391,6 +397,7 @@ function createVerticalSliceDb() {
       findMany: jest.fn(async ({ where }: any) =>
         store.roles.filter((r) => {
           if (where.clanId && r.clanId !== where.clanId) return false;
+          if (where.accountId && r.accountId !== where.accountId) return false;
           if (where.branchId !== undefined) {
             if (typeof where.branchId === 'object' && where.branchId?.in) {
               if (!r.branchId || !where.branchId.in.includes(r.branchId)) return false;
@@ -398,7 +405,13 @@ function createVerticalSliceDb() {
               return false;
             }
           }
-          if (where.type && r.type !== where.type) return false;
+          if (where.type) {
+            if (typeof where.type === 'object' && 'not' in where.type) {
+              if (r.type === where.type.not) return false;
+            } else if (r.type !== where.type) {
+              return false;
+            }
+          }
           if (where.validTo === null && r.validTo !== null) return false;
           if (where.OR) {
             const active = r.validTo === null || r.validTo > new Date();
@@ -411,15 +424,25 @@ function createVerticalSliceDb() {
         let count = 0;
         for (let i = 0; i < store.roles.length; i++) {
           const r = store.roles[i];
+          const idMatches = !where.id?.in || where.id.in.includes(r.id);
+          const typeMatches =
+            !where.type ||
+            (typeof where.type === 'object' && 'not' in where.type
+              ? r.type !== where.type.not
+              : r.type === where.type);
+          const activeMatches =
+            (where.validTo === null ? r.validTo === null : true) &&
+            (!where.OR || r.validTo === null || r.validTo > new Date());
           if (
+            idMatches &&
             (!where.clanId || r.clanId === where.clanId) &&
             (where.branchId === undefined || r.branchId === where.branchId) &&
-            (!where.type || r.type === where.type) &&
+            typeMatches &&
             (!where.accountId ||
               (typeof where.accountId === 'string'
                 ? r.accountId === where.accountId
                 : !where.accountId.not || r.accountId !== where.accountId.not)) &&
-            (where.validTo === null ? r.validTo === null : true)
+            activeMatches
           ) {
             store.roles[i] = { ...r, ...data };
             count++;
