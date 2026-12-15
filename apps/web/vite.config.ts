@@ -7,8 +7,14 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       port: 5173,
-      // Proxy /api cùng origin cho local và Docker; có thể đổi đích qua API_PROXY_TARGET.
-      proxy: { '/api': env.API_PROXY_TARGET ?? 'http://localhost:3000' },
+      // Proxy /api cùng origin cho local và Docker; bật xfwd để chuyển tiếp X-Forwarded-For
+      // giúp API áp dụng giới hạn đăng nhập riêng theo IP từng client sau proxy tin cậy.
+      proxy: {
+        '/api': {
+          target: env.API_PROXY_TARGET ?? 'http://localhost:3000',
+          xfwd: true,
+        },
+      },
     },
   };
 });

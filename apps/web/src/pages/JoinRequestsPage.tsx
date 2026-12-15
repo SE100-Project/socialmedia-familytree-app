@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ProfilePicker } from '../components/genealogy/ProfilePicker';
 import { Button, FormField, Input, Modal, Table, useToast } from '../components/ui';
 import {
@@ -56,9 +56,16 @@ export function JoinRequestsPage() {
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState('');
 
-  const requestsQuery = useQuery({
+  const requestsQuery = useInfiniteQuery({
     queryKey: ['join-requests', statusFilter],
-    queryFn: () => genealogyApi.listJoinRequests(statusFilter || undefined),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      genealogyApi.listJoinRequests({
+        status: statusFilter || undefined,
+        limit: 20,
+        cursor: pageParam,
+      }),
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: canReview,
   });
   const branchesQuery = useQuery({
@@ -67,13 +74,18 @@ export function JoinRequestsPage() {
     enabled: canReview,
   });
 
+  const requestItems = useMemo(
+    () => requestsQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [requestsQuery.data],
+  );
+
   const selectedRequest =
-    requestsQuery.data?.find((request) => request.id === selectedRequestId) ??
-    requestsQuery.data?.[0] ??
+    requestItems.find((request) => request.id === selectedRequestId) ??
+    requestItems[0] ??
     null;
 
   const decisionRequest =
-    requestsQuery.data?.find((request) => request.id === decisionTargetId) ?? selectedRequest;
+    requestItems.find((request) => request.id === decisionTargetId) ?? selectedRequest;
 
   const requestBranchId = decisionRequest?.targetScope.branchId ?? null;
   const profilesQuery = useQuery({
@@ -253,7 +265,7 @@ export function JoinRequestsPage() {
         <Button
           variant="secondary"
           onClick={() => void requestsQuery.refetch()}
-          isLoading={requestsQuery.isFetching}
+          isLoading={requestsQuery.isFetching && !requestsQuery.isFetchingNextPage}
         >
           Làm mới
         </Button>
@@ -288,7 +300,7 @@ export function JoinRequestsPage() {
       <div className="card">
         <Table
           isLoading={requestsQuery.isLoading}
-          data={requestsQuery.data ?? []}
+          data={requestItems}
           rowKey={(request) => request.id}
           emptyText="Chưa có yêu cầu gia nhập phù hợp."
           columns={[
@@ -346,6 +358,18 @@ export function JoinRequestsPage() {
             },
           ]}
         />
+        {requestsQuery.hasNextPage && (
+          <div style={{ display: 'flex', justifyContent: 'center', marginTop: '0.75rem' }}>
+            <Button
+              type="button"
+              variant="secondary"
+              isLoading={requestsQuery.isFetchingNextPage}
+              onClick={() => void requestsQuery.fetchNextPage()}
+            >
+              Xem thêm
+            </Button>
+          </div>
+        )}
       </div>
 
       {selectedRequest && (
