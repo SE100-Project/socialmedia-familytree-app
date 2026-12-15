@@ -368,6 +368,23 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     });
   }
 
+  const handleCloseDrawer = useCallback(() => {
+    if (!isControlled) {
+      setInternalSelectedId(null);
+    }
+    onSelectProfile?.(null);
+  }, [isControlled, onSelectProfile]);
+
+  const hasExpandableBranch = useMemo(() => {
+    if (!layout) return false;
+    return layout.members.some(
+      (item) =>
+        !item.member.isSpouse &&
+        item.family.childCount > 0 &&
+        !effectiveExpandedIds.has(item.family.id),
+    );
+  }, [layout, effectiveExpandedIds]);
+
   function handleExpandNextLevel() {
     if (rootCollapsed) {
       setRootCollapsed(false);
@@ -377,6 +394,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     const expandable = new Set<string>();
     let projectedCount = nodes.length;
     for (const item of layout.members) {
+      if (item.member.isSpouse || expandable.has(item.family.id)) continue;
       if (item.family.childCount > 0 && !effectiveExpandedIds.has(item.family.id)) {
         if (expandable.size > 0 && projectedCount + item.family.childCount > NODE_BUDGET_LIMIT) {
           break;
@@ -449,7 +467,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             size="sm"
             variant="secondary"
             onClick={handleExpandNextLevel}
-            disabled={!layout || nodes.length >= NODE_BUDGET_LIMIT}
+            disabled={!layout || nodes.length >= NODE_BUDGET_LIMIT || (!rootCollapsed && !hasExpandableBranch)}
           >
             Mở thêm đời
           </Button>
@@ -546,11 +564,8 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
       <ProfileDetailDrawer
         profileId={activeSelectedId}
-        onClose={() => {
-          setInternalSelectedId(null);
-          onSelectProfile?.(null);
-        }}
-        onNavigateProfile={(nextId) => selectProfile(nextId)}
+        onClose={handleCloseDrawer}
+        onNavigateProfile={selectProfile}
       />
     </div>
   );

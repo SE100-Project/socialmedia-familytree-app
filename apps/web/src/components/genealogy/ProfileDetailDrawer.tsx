@@ -126,19 +126,21 @@ export function ProfileDetailDrawer({
   const panelRef = useRef<HTMLElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!profileId) return;
     if (!previousFocusRef.current && document.activeElement instanceof HTMLElement) {
       previousFocusRef.current = document.activeElement;
     }
-    window.requestAnimationFrame(() => {
+    const rafId = window.requestAnimationFrame(() => {
       closeBtnRef.current?.focus();
     });
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && panelRef.current) {
@@ -150,6 +152,11 @@ export function ProfileDetailDrawer({
         if (focusables.length === 0) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
+        if (!panelRef.current.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+          return;
+        }
         if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last.focus();
@@ -160,8 +167,11 @@ export function ProfileDetailDrawer({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [profileId, onClose]);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [profileId]);
 
   useEffect(() => {
     if (profileId) return;
@@ -288,7 +298,11 @@ export function ProfileDetailDrawer({
                         <dt>Ngày mất</dt>
                         <dd>
                           {formatDate(detail.deathDate)}
-                          {detail.deathCalendar ? ` (${formatCalendar(detail.deathCalendar)})` : ''}
+                          {detail.deathCalendar === 'LUNAR'
+                            ? ' (Lịch giỗ âm lịch — theo ngày mất ghi nhận)'
+                            : detail.deathCalendar
+                              ? ` (${formatCalendar(detail.deathCalendar)})`
+                              : ''}
                         </dd>
                       </div>
                     )}

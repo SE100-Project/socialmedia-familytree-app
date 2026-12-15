@@ -306,8 +306,7 @@ function isMissingDetailEndpoint404(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 404) return false;
   return (
     /Cannot (GET|POST|PUT|PATCH|DELETE)/i.test(error.message) ||
-    /Mock chưa hỗ trợ/i.test(error.message) ||
-    error.message === 'Not Found'
+    /Mock chưa hỗ trợ/i.test(error.message)
   );
 }
 

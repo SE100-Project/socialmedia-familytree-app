@@ -1,6 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { genealogyApi, type MemberProfile } from './genealogy-api';
 import { mockApi, resetMockDb } from '../mocks/handlers';
-import { buildProfileDetailView, type ProfileDetailView } from './profile-detail-api';
+import {
+  buildProfileDetailView,
+  profileDetailApi,
+  type ProfileDetailView,
+} from './profile-detail-api';
 
 const ID_THUY_TO = '33333333-3333-4333-8333-333333333301';
 const ID_TRUONG_HO = '33333333-3333-4333-8333-333333333305';
@@ -196,5 +201,65 @@ describe('Profile Detail & Privacy Filtering (UC-18 / FR-53 / BR-13)', () => {
     });
     const anniversary = lunarDeceasedView.events.find((e) => e.kind === 'ANNIVERSARY');
     expect(anniversary?.calendarType).toBeNull();
+  });
+
+  it('truyền tham số cursor qua nhiều trang trong fetchAllProfilesForDetailFallback khi endpoint /detail chưa tồn tại', async () => {
+    const p1: MemberProfile = {
+      id: 'p-1',
+      clanId: 'clan-1',
+      branchId: 'b-1',
+      accountId: null,
+      fullName: 'Người Trang 1',
+      gender: 'MALE',
+      bio: null,
+      birthDate: null,
+      deathDate: null,
+      deathCalendar: null,
+      status: 'ALIVE',
+      generation: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const p2: MemberProfile = {
+      ...p1,
+      id: 'p-2',
+      fullName: 'Người Trang 2',
+      generation: 2,
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'Cannot GET /api/profiles/p-1/detail' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    const getProfileSpy = vi.spyOn(genealogyApi, 'getProfile').mockResolvedValueOnce(p1);
+    const listRelSpy = vi
+      .spyOn(genealogyApi, 'listRelationships')
+      .mockResolvedValueOnce([
+        { id: 'r-1', type: 'PARENT_CHILD', fromId: 'p-1', toId: 'p-2', startDate: null, active: true },
+      ]);
+    const listProfilesSpy = vi
+      .spyOn(genealogyApi, 'listProfiles')
+      .mockResolvedValueOnce({ items: [p1], nextCursor: 'cursor-page-2' })
+      .mockResolvedValueOnce({ items: [p2], nextCursor: null });
+    const listBranchesSpy = vi
+      .spyOn(genealogyApi, 'listBranches')
+      .mockResolvedValueOnce({ items: [], nextCursor: null });
+
+    try {
+      const detail = await profileDetailApi.getProfileDetail('p-1', { profileId: 'p-2' });
+      expect(listProfilesSpy).toHaveBeenNthCalledWith(1, { limit: 100 });
+      expect(listProfilesSpy).toHaveBeenNthCalledWith(2, { limit: 100, cursor: 'cursor-page-2' });
+      expect(detail.relations.children.map((c) => c.id)).toEqual(['p-2']);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(getProfileSpy).toHaveBeenCalledWith('p-1');
+      expect(listRelSpy).toHaveBeenCalledWith('p-1');
+      expect(listBranchesSpy).toHaveBeenCalledWith(50);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
