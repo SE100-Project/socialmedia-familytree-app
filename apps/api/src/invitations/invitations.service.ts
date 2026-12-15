@@ -10,7 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { AuditService } from '../audit/audit.service';
-import { CreateInvitationDto, ListInvitationsQueryDto } from './dto';
+import { CreateInvitationDto, ListInvitationsQueryDto, ListMyInvitationsQueryDto } from './dto';
 
 const PROFILE_SUMMARY_SELECT = {
   id: true,
@@ -25,13 +25,31 @@ const PROFILE_SUMMARY_SELECT = {
   branch: { select: { id: true, name: true } },
 } as const;
 
+/**
+ * Thông tin định danh tối thiểu của tài khoản trong lời mời — không trả phone/email để tránh
+ * dò thu thập PII trước khi người được mời đồng ý gia nhập và tuân thủ PrivacySetting.
+ */
 const ACCOUNT_SUMMARY_SELECT = {
   id: true,
   accountCode: true,
-  phone: true,
-  email: true,
   status: true,
 } as const;
+
+function isPrismaConcurrencyOrUniqueError(err: unknown): boolean {
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === 'P2002' || err.code === 'P2034') {
+      return true;
+    }
+    const dbCode = (err.meta as { code?: unknown } | undefined)?.code;
+    if (dbCode === '40P01' || dbCode === '23505') {
+      return true;
+    }
+  }
+  if (err instanceof Error && /deadlock detected|40P01|23505/i.test(err.message)) {
+    return true;
+  }
+  return false;
+}
 
 @Injectable()
 export class InvitationsService {
@@ -42,9 +60,10 @@ export class InvitationsService {
   ) {}
 
   /**
-   * UC-06 (FR-07, FR-08, BR-05, NFR-01):
+   * UC-06 (FR-07, FR-08, BR-05, NFR-01, NFR-07):
    * Trưởng họ hoặc Trưởng chi chủ động mời tài khoản vào một hồ sơ chưa có chủ trong phạm vi quản lý.
-   * Chỉ khi người được mời xác nhận (accept) hệ thống mới tạo liên kết tài khoản ↔ hồ sơ.
+   * Toàn bộ kiểm tra + tạo lời mời + ghi AuditLog chạy trong một transaction với khóa hàng
+   * theo thứ tự cố định (Account -> MemberProfile) và partial unique index ở DB để chống TOCTOU/race condition.
    */
   async createInvitation(sender: AuthUser, dto: CreateInvitationDto) {
     if (this.policy.isTechSupport(sender)) {
@@ -55,218 +74,202 @@ export class InvitationsService {
     const targetProfileId = dto.targetProfileId.trim();
     const proposedRole = dto.proposedRole?.trim() || null;
 
-    // 1. Kiểm tra hồ sơ đích & phạm vi quyền quản lý (NFR-01)
-    const profile = await this.prisma.memberProfile.findUnique({
-      where: { id: targetProfileId },
-      include: {
-        clan: { select: { id: true, name: true, clanCode: true } },
-        branch: { select: { id: true, name: true } },
-        accountProfileLink: { select: { id: true, accountId: true } },
-      },
-    });
-    if (!profile) {
-      throw new NotFoundException('Hồ sơ thành viên đích không tồn tại');
-    }
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        // 1. Kiểm tra sơ bộ hồ sơ đích & quyền quản lý trước khi tra cứu tài khoản mục tiêu (tránh dò accountCode ngoài phạm vi)
+        const initialProfile = await tx.memberProfile.findUnique({
+          where: { id: targetProfileId },
+          select: { id: true, clanId: true, branchId: true },
+        });
+        if (!initialProfile) {
+          throw new NotFoundException('Hồ sơ thành viên đích không tồn tại');
+        }
+        this.policy.assertCanManageMember(sender, initialProfile.clanId, initialProfile.branchId);
 
-    this.policy.assertCanManageMember(sender, profile.clanId, profile.branchId);
+        // 2. Tra cứu ID tài khoản mục tiêu theo accountCode
+        const targetAccountRef = await tx.account.findUnique({
+          where: { accountCode: targetAccountCode },
+          select: { id: true },
+        });
+        if (!targetAccountRef) {
+          throw new NotFoundException(`Không tìm thấy tài khoản với mã "${targetAccountCode}"`);
+        }
 
-    if (profile.status !== MemberStatus.ALIVE) {
-      throw new BadRequestException(
-        'Chỉ có thể mời liên kết vào hồ sơ thành viên đang còn sống (ALIVE)',
-      );
-    }
-    if (profile.accountId || profile.accountProfileLink) {
-      throw new ConflictException(
-        'Hồ sơ thành viên này đã được liên kết với một tài khoản khác (BR-05)',
-      );
-    }
+        // 3. Khóa hàng theo thứ tự cố định Account -> MemberProfile (đồng nhất với acceptInvitation & approveJoinRequest)
+        await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "Account" WHERE "id" = ${targetAccountRef.id} FOR UPDATE`,
+        );
+        await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "MemberProfile" WHERE "id" = ${targetProfileId} FOR UPDATE`,
+        );
 
-    // 2. Kiểm tra tài khoản được mời
-    const targetAccount = await this.prisma.account.findUnique({
-      where: { accountCode: targetAccountCode },
-      include: {
-        profile: { select: { id: true, clanId: true } },
-        accountProfileLinks: { select: { id: true, clanId: true, profileId: true } },
-        roles: {
+        // 4. Đọc lại trạng thái mới nhất sau khi đã khóa để loại bỏ TOCTOU
+        const [profile, targetAccount] = await Promise.all([
+          tx.memberProfile.findUnique({
+            where: { id: targetProfileId },
+            include: {
+              clan: { select: { id: true, name: true, clanCode: true } },
+              branch: { select: { id: true, name: true } },
+              accountProfileLink: { select: { id: true, accountId: true } },
+            },
+          }),
+          tx.account.findUnique({
+            where: { id: targetAccountRef.id },
+            include: {
+              profile: { select: { id: true, clanId: true } },
+              accountProfileLinks: { select: { id: true, clanId: true, profileId: true } },
+              roles: {
+                where: {
+                  type: RoleType.TECH_SUPPORT,
+                  OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+                },
+                select: { id: true },
+              },
+            },
+          }),
+        ]);
+
+        if (!profile) {
+          throw new NotFoundException('Hồ sơ thành viên đích không tồn tại');
+        }
+        this.policy.assertCanManageMember(sender, profile.clanId, profile.branchId);
+
+        if (profile.status !== MemberStatus.ALIVE) {
+          throw new BadRequestException(
+            'Chỉ có thể mời liên kết vào hồ sơ thành viên đang còn sống (ALIVE)',
+          );
+        }
+        if (profile.accountId || profile.accountProfileLink) {
+          throw new ConflictException(
+            'Hồ sơ thành viên này đã được liên kết với một tài khoản khác (BR-05)',
+          );
+        }
+
+        if (!targetAccount) {
+          throw new NotFoundException(`Không tìm thấy tài khoản với mã "${targetAccountCode}"`);
+        }
+        if (targetAccount.id === sender.id) {
+          throw new BadRequestException('Không thể tự gửi lời mời cho chính tài khoản của bạn');
+        }
+        if (targetAccount.status !== AccountStatus.ACTIVE) {
+          throw new BadRequestException('Tài khoản được mời hiện đang bị khóa hoặc không hoạt động');
+        }
+        if (targetAccount.roles.length > 0) {
+          throw new BadRequestException(
+            'Không thể mời tài khoản Kỹ thuật viên liên kết vào hồ sơ phả hệ',
+          );
+        }
+        if (targetAccount.profile || targetAccount.accountProfileLinks.length > 0) {
+          throw new ConflictException(
+            'Tài khoản này đã được liên kết với một hồ sơ thành viên trong dòng họ (BR-05)',
+          );
+        }
+
+        // 5. Chặn lời mời PENDING trùng cho cùng hồ sơ đích (được bảo vệ kép bởi partial unique index)
+        const existingPending = await tx.invitation.findFirst({
           where: {
-            type: RoleType.TECH_SUPPORT,
-            OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+            status: RequestStatus.PENDING,
+            targetProfileId: profile.id,
           },
           select: { id: true },
-        },
-      },
-    });
-    if (!targetAccount) {
-      throw new NotFoundException(`Không tìm thấy tài khoản với mã "${targetAccountCode}"`);
-    }
-    if (targetAccount.id === sender.id) {
-      throw new BadRequestException('Không thể tự gửi lời mời cho chính tài khoản của bạn');
-    }
-    if (targetAccount.status !== AccountStatus.ACTIVE) {
-      throw new BadRequestException('Tài khoản được mời hiện đang bị khóa hoặc không hoạt động');
-    }
-    if (targetAccount.roles.length > 0) {
-      throw new BadRequestException(
-        'Không thể mời tài khoản Kỹ thuật viên liên kết vào hồ sơ phả hệ',
-      );
-    }
-    if (targetAccount.profile || targetAccount.accountProfileLinks.length > 0) {
-      throw new ConflictException(
-        'Tài khoản này đã được liên kết với một hồ sơ thành viên trong dòng họ (BR-05)',
-      );
-    }
+        });
+        if (existingPending) {
+          throw new ConflictException(
+            'Hồ sơ này đang có lời mời gia nhập chờ xác nhận. Vui lòng hủy lời mời cũ trước khi gửi mới.',
+          );
+        }
 
-    // 3. Chặn lời mời PENDING trùng cho cùng hồ sơ hoặc cùng tài khoản + hồ sơ
-    const existingPending = await this.prisma.invitation.findFirst({
-      where: {
-        status: RequestStatus.PENDING,
-        OR: [
-          { targetId: targetAccount.id, targetProfileId: profile.id },
-          { targetProfileId: profile.id },
-        ],
-      },
-    });
-    if (existingPending) {
-      throw new ConflictException(
-        'Hồ sơ này đang có lời mời gia nhập chờ xác nhận. Vui lòng hủy lời mời cũ trước khi gửi mới.',
-      );
-    }
+        // 6. Tạo lời mời và ghi AuditLog trong cùng transaction (NFR-07)
+        const created = await tx.invitation.create({
+          data: {
+            senderId: sender.id,
+            targetId: targetAccount.id,
+            targetProfileId: profile.id,
+            proposedRole,
+            status: RequestStatus.PENDING,
+          },
+          include: {
+            sender: { select: ACCOUNT_SUMMARY_SELECT },
+            target: { select: ACCOUNT_SUMMARY_SELECT },
+          },
+        });
 
-    // 4. Tạo lời mời và ghi audit trong cùng transaction (NFR-07)
-    const invitation = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.invitation.create({
-        data: {
-          senderId: sender.id,
-          targetId: targetAccount.id,
-          targetProfileId: profile.id,
-          proposedRole,
-          status: RequestStatus.PENDING,
-        },
-        include: {
-          sender: { select: ACCOUNT_SUMMARY_SELECT },
-          target: { select: ACCOUNT_SUMMARY_SELECT },
-        },
+        await this.audit.log({
+          actorId: sender.id,
+          action: 'CREATE_INVITATION',
+          entityType: 'INVITATION',
+          entityId: created.id,
+          after: {
+            senderId: sender.id,
+            targetId: targetAccount.id,
+            targetAccountCode: targetAccount.accountCode,
+            targetProfileId: profile.id,
+            clanId: profile.clanId,
+            branchId: profile.branchId,
+            proposedRole,
+            status: RequestStatus.PENDING,
+          },
+          tx,
+        });
+
+        return {
+          message: 'Đã gửi lời mời gia nhập và liên kết hồ sơ thành công',
+          data: {
+            ...created,
+            targetProfile: {
+              id: profile.id,
+              clanId: profile.clanId,
+              branchId: profile.branchId,
+              fullName: profile.fullName,
+              gender: profile.gender,
+              generation: profile.generation,
+              status: profile.status,
+              clan: profile.clan,
+              branch: profile.branch,
+            },
+          },
+        };
       });
-
-      await this.audit.log({
-        actorId: sender.id,
-        action: 'CREATE_INVITATION',
-        entityType: 'INVITATION',
-        entityId: created.id,
-        after: {
-          senderId: sender.id,
-          targetId: targetAccount.id,
-          targetAccountCode: targetAccount.accountCode,
-          targetProfileId: profile.id,
-          clanId: profile.clanId,
-          branchId: profile.branchId,
-          proposedRole,
-          status: RequestStatus.PENDING,
-        },
-        tx,
-      });
-
-      return created;
-    });
-
-    return {
-      message: 'Đã gửi lời mời gia nhập và liên kết hồ sơ thành công',
-      data: {
-        ...invitation,
-        targetProfile: {
-          id: profile.id,
-          clanId: profile.clanId,
-          branchId: profile.branchId,
-          fullName: profile.fullName,
-          gender: profile.gender,
-          generation: profile.generation,
-          status: profile.status,
-          clan: profile.clan,
-          branch: profile.branch,
-        },
-      },
-    };
+    } catch (err) {
+      if (isPrismaConcurrencyOrUniqueError(err)) {
+        throw new ConflictException(
+          'Hồ sơ này đang có lời mời gia nhập chờ xác nhận. Vui lòng hủy lời mời cũ trước khi gửi mới.',
+        );
+      }
+      throw err;
+    }
   }
 
   /**
-   * UC-06: Người được mời xem danh sách lời mời gửi tới mình.
+   * UC-06: Người được mời xem danh sách lời mời gửi tới mình (hỗ trợ lọc status & phân trang cursor).
    */
-  async listMyInvitations(user: AuthUser) {
-    const invitations = await this.prisma.invitation.findMany({
-      where: { targetId: user.id },
-      include: {
-        sender: { select: ACCOUNT_SUMMARY_SELECT },
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: 50,
-    });
-
-    const profileMap = await this.loadProfileSummaryMap(
-      invitations.map((i) => i.targetProfileId),
-    );
-
-    return invitations.map((item) => ({
-      ...item,
-      targetProfile: item.targetProfileId ? (profileMap.get(item.targetProfileId) ?? null) : null,
-    }));
-  }
-
-  /**
-   * UC-06: Trưởng họ / Trưởng chi xem danh sách lời mời trong phạm vi quản lý (có phân trang cursor).
-   */
-  async listInvitations(user: AuthUser, query: ListInvitationsQueryDto) {
+  async listMyInvitations(user: AuthUser, query: ListMyInvitationsQueryDto = {}) {
     if (this.policy.isTechSupport(user)) {
-      throw new ForbiddenException('Kỹ thuật viên không có quyền xem danh sách lời mời gia nhập');
+      throw new ForbiddenException(
+        'Tài khoản Kỹ thuật viên không có quyền xem lời mời gia nhập dòng họ (NFR-01)',
+      );
     }
 
-    const managedClanIds = user.roles
-      .filter((r) => r.type === RoleType.CLAN_HEAD)
-      .map((r) => r.clanId);
-    const managedBranchIds = user.roles
-      .filter((r) => r.type === RoleType.BRANCH_HEAD && r.branchId)
-      .map((r) => r.branchId as string);
-
-    const isHead = managedClanIds.length > 0;
-    const isBranch = managedBranchIds.length > 0;
-
-    if (!isHead && !isBranch) {
-      throw new ForbiddenException('Bạn không có quyền xem danh sách lời mời gia nhập');
-    }
-
-    // Lấy danh sách ID hồ sơ thuộc phạm vi quản lý của người dùng (O(1) query)
-    const scopeOr: Prisma.MemberProfileWhereInput[] = [];
-    if (isHead) {
-      scopeOr.push({ clanId: { in: managedClanIds } });
-    }
-    if (isBranch) {
-      scopeOr.push({ branchId: { in: managedBranchIds } });
-    }
-
-    const profileWhere: Prisma.MemberProfileWhereInput = {
-      AND: [
-        scopeOr.length === 1 ? scopeOr[0] : { OR: scopeOr },
-        ...(query.branchId ? [{ branchId: query.branchId }] : []),
-      ],
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const where: Prisma.InvitationWhereInput = {
+      targetId: user.id,
+      ...(query.status ? { status: query.status } : {}),
     };
 
-    const allowedProfiles = await this.prisma.memberProfile.findMany({
-      where: profileWhere,
-      select: { id: true },
-    });
-    const allowedProfileIds = allowedProfiles.map((p) => p.id);
-    if (allowedProfileIds.length === 0) {
-      return { items: [], nextCursor: null };
+    if (query.cursor) {
+      const cursorExists = await this.prisma.invitation.findUnique({
+        where: { id: query.cursor },
+        select: { id: true },
+      });
+      if (!cursorExists) {
+        return { items: [], nextCursor: null };
+      }
     }
 
-    const limit = query.limit ?? 20;
     const rows = await this.prisma.invitation.findMany({
-      where: {
-        targetProfileId: { in: allowedProfileIds },
-        ...(query.status ? { status: query.status } : {}),
-      },
+      where,
       include: {
         sender: { select: ACCOUNT_SUMMARY_SELECT },
-        target: { select: ACCOUNT_SUMMARY_SELECT },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
@@ -288,12 +291,144 @@ export class InvitationsService {
   }
 
   /**
-   * UC-06 (FR-07, FR-08, BR-05, NFR-07):
+   * UC-06: Trưởng họ / Trưởng chi xem danh sách lời mời trong phạm vi quản lý (phân trang cursor).
+   * Đẩy điều kiện lọc phạm vi sang SQL JOIN "MemberProfile" để tránh tải toàn bộ MemberProfile.id vào RAM.
+   */
+  async listInvitations(user: AuthUser, query: ListInvitationsQueryDto) {
+    if (this.policy.isTechSupport(user)) {
+      throw new ForbiddenException('Kỹ thuật viên không có quyền xem danh sách lời mời gia nhập');
+    }
+
+    const managedClanIds = Array.from(
+      new Set(user.roles.filter((r) => r.type === RoleType.CLAN_HEAD).map((r) => r.clanId)),
+    );
+    const managedBranchIds = Array.from(
+      new Set(
+        user.roles
+          .filter((r) => r.type === RoleType.BRANCH_HEAD && r.branchId)
+          .map((r) => r.branchId as string),
+      ),
+    );
+
+    const isHead = managedClanIds.length > 0;
+    const isBranch = managedBranchIds.length > 0;
+
+    if (!isHead && !isBranch) {
+      throw new ForbiddenException('Bạn không có quyền xem danh sách lời mời gia nhập');
+    }
+
+    const requestedBranchId = query.branchId?.trim();
+    if (requestedBranchId) {
+      let authorized = managedBranchIds.includes(requestedBranchId);
+      if (!authorized && isHead) {
+        const branch = await this.prisma.branch.findUnique({
+          where: { id: requestedBranchId },
+          select: { id: true, clanId: true },
+        });
+        if (branch && managedClanIds.includes(branch.clanId)) {
+          authorized = true;
+        }
+      }
+      if (!authorized) {
+        throw new ForbiddenException(
+          'Bạn không có quyền xem danh sách lời mời của chi nhánh ngoài phạm vi quản lý (NFR-01)',
+        );
+      }
+    }
+
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const whereClauses: Prisma.Sql[] = [];
+
+    if (requestedBranchId) {
+      whereClauses.push(Prisma.sql`mp."branchId" = ${requestedBranchId}`);
+    } else {
+      const scopeParts: Prisma.Sql[] = [];
+      if (isHead) {
+        scopeParts.push(Prisma.sql`mp."clanId" = ANY(${managedClanIds}::text[])`);
+      }
+      if (isBranch) {
+        scopeParts.push(Prisma.sql`mp."branchId" = ANY(${managedBranchIds}::text[])`);
+      }
+      whereClauses.push(Prisma.sql`(${Prisma.join(scopeParts, ' OR ')})`);
+    }
+
+    if (query.status) {
+      whereClauses.push(Prisma.sql`i."status" = ${query.status}::"RequestStatus"`);
+    }
+
+    if (query.cursor) {
+      const cursorId = query.cursor.trim();
+      const cursorRow = await this.prisma.invitation.findUnique({
+        where: { id: cursorId },
+        select: { id: true },
+      });
+      if (!cursorRow) {
+        return { items: [], nextCursor: null };
+      }
+      // So sánh trực tiếp TIMESTAMP(3) trong PostgreSQL để không bị lệch múi giờ phiên làm việc (UTC vs local TZ)
+      whereClauses.push(
+        Prisma.sql`(
+          i."createdAt" < (SELECT c."createdAt" FROM "Invitation" c WHERE c."id" = ${cursorId})
+          OR (
+            i."createdAt" = (SELECT c."createdAt" FROM "Invitation" c WHERE c."id" = ${cursorId})
+            AND i."id" < ${cursorId}
+          )
+        )`,
+      );
+    }
+
+    const matchedIds = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT i."id"
+      FROM "Invitation" i
+      INNER JOIN "MemberProfile" mp ON mp."id" = i."targetProfileId"
+      WHERE ${Prisma.join(whereClauses, ' AND ')}
+      ORDER BY i."createdAt" DESC, i."id" DESC
+      LIMIT ${limit + 1}
+    `);
+
+    if (matchedIds.length === 0) {
+      return { items: [], nextCursor: null };
+    }
+
+    const hasMore = matchedIds.length > limit;
+    const pageIds = (hasMore ? matchedIds.slice(0, limit) : matchedIds).map((row) => row.id);
+    const nextCursor = hasMore ? pageIds[pageIds.length - 1] : null;
+
+    const rows = await this.prisma.invitation.findMany({
+      where: { id: { in: pageIds } },
+      include: {
+        sender: { select: ACCOUNT_SUMMARY_SELECT },
+        target: { select: ACCOUNT_SUMMARY_SELECT },
+      },
+    });
+    const rowMap = new Map(rows.map((r) => [r.id, r]));
+    const orderedRows = pageIds
+      .map((id) => rowMap.get(id))
+      .filter((r): r is (typeof rows)[number] => Boolean(r));
+
+    const profileMap = await this.loadProfileSummaryMap(orderedRows.map((i) => i.targetProfileId));
+
+    const items = orderedRows.map((item) => ({
+      ...item,
+      targetProfile: item.targetProfileId ? (profileMap.get(item.targetProfileId) ?? null) : null,
+    }));
+
+    return { items, nextCursor };
+  }
+
+  /**
+   * UC-06 (FR-07, FR-08, BR-05, NFR-01, NFR-07):
    * Người được mời xác nhận lời mời -> liên kết tài khoản với hồ sơ đích trong một giao dịch nguyên vẹn.
-   * Nếu có bất kỳ xung đột nào (lời mời đã hủy/từ chối, hồ sơ đã có chủ, tài khoản đã liên kết),
-   * toàn bộ giao dịch hoàn tác và không tạo liên kết.
+   * Khóa hàng Account -> MemberProfile ở đầu transaction để tuần tự hóa thao tác accept/approve đồng thời,
+   * tránh deadlock khi user xác nhận đồng thời 2 lời mời hoặc đua với approveJoinRequest (UC-05).
    */
   async acceptInvitation(user: AuthUser, invitationId: string) {
+    if (this.policy.isTechSupport(user)) {
+      throw new ForbiddenException(
+        'Tài khoản Kỹ thuật viên không được phép xác nhận lời mời và liên kết hồ sơ phả hệ (NFR-01)',
+      );
+    }
+
     const existing = await this.prisma.invitation.findUnique({
       where: { id: invitationId },
     });
@@ -314,7 +449,30 @@ export class InvitationsService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        // 1. Chuyển trạng thái lời mời nguyên tử PENDING -> APPROVED (chống race với cancel/decline)
+        // 1. Khóa hàng theo thứ tự cố định Account -> MemberProfile để chống deadlock (NFR-07)
+        await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "Account" WHERE "id" = ${user.id} FOR UPDATE`,
+        );
+        await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "MemberProfile" WHERE "id" = ${targetProfileId} FOR UPDATE`,
+        );
+
+        // 2. Kiểm tra lại trong DB tài khoản không mang vai trò TECH_SUPPORT đang hiệu lực (NFR-01)
+        const activeTechRole = await tx.roleAssignment.findFirst({
+          where: {
+            accountId: user.id,
+            type: RoleType.TECH_SUPPORT,
+            OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+          },
+          select: { id: true },
+        });
+        if (activeTechRole) {
+          throw new ForbiddenException(
+            'Tài khoản Kỹ thuật viên không được phép xác nhận lời mời và liên kết hồ sơ phả hệ (NFR-01)',
+          );
+        }
+
+        // 3. Chuyển trạng thái lời mời nguyên tử PENDING -> APPROVED (chống race với cancel/decline)
         const updatedInv = await tx.invitation.updateMany({
           where: { id: invitationId, status: RequestStatus.PENDING },
           data: { status: RequestStatus.APPROVED },
@@ -323,7 +481,7 @@ export class InvitationsService {
           throw new ConflictException('Lời mời không còn ở trạng thái chờ xác nhận');
         }
 
-        // 2. Kiểm tra lại tài khoản người được mời chưa liên kết hồ sơ nào (BR-05)
+        // 4. Kiểm tra lại tài khoản người được mời chưa liên kết hồ sơ nào (BR-05)
         const [ownedProfile, existingLink] = await Promise.all([
           tx.memberProfile.findUnique({
             where: { accountId: user.id },
@@ -340,7 +498,7 @@ export class InvitationsService {
           );
         }
 
-        // 3. Kiểm tra & liên kết hồ sơ đích có điều kiện (chống race condition cùng liên kết 1 hồ sơ)
+        // 5. Kiểm tra & liên kết hồ sơ đích có điều kiện (chống race condition cùng liên kết 1 hồ sơ)
         const targetProfile = await tx.memberProfile.findUnique({
           where: { id: targetProfileId },
           select: { id: true, clanId: true, branchId: true, status: true, accountId: true },
@@ -366,7 +524,7 @@ export class InvitationsService {
           );
         }
 
-        // 4. Đồng bộ bảng AccountProfileLink theo ADR-0002
+        // 6. Đồng bộ bảng AccountProfileLink theo ADR-0002
         await tx.accountProfileLink.create({
           data: {
             accountId: user.id,
@@ -375,7 +533,7 @@ export class InvitationsService {
           },
         });
 
-        // 5. Hủy các lời mời hoặc yêu cầu xin gia nhập PENDING khác của cùng tài khoản / hồ sơ
+        // 7. Hủy các lời mời hoặc yêu cầu xin gia nhập PENDING khác của cùng tài khoản / hồ sơ
         await tx.invitation.updateMany({
           where: {
             id: { not: invitationId },
@@ -392,7 +550,7 @@ export class InvitationsService {
           data: { status: RequestStatus.CANCELLED },
         });
 
-        // 6. Ghi audit log nguyên tử (FR-46)
+        // 8. Ghi audit log nguyên tử (FR-46)
         await this.audit.log({
           actorId: user.id,
           action: 'ACCEPT_INVITATION',
@@ -416,7 +574,7 @@ export class InvitationsService {
         };
       });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      if (isPrismaConcurrencyOrUniqueError(err)) {
         throw new ConflictException(
           'Xung đột liên kết hồ sơ: tài khoản hoặc hồ sơ thành viên đã được liên kết đồng thời (BR-05)',
         );
@@ -426,99 +584,126 @@ export class InvitationsService {
   }
 
   /**
-   * UC-06: Người được mời từ chối lời mời (không tạo liên kết).
+   * UC-06: Người được mời từ chối lời mời (không tạo liên kết), bọc cập nhật + AuditLog trong 1 transaction.
    */
   async declineInvitation(user: AuthUser, invitationId: string) {
-    const existing = await this.prisma.invitation.findUnique({
-      where: { id: invitationId },
-    });
-    if (!existing) {
-      throw new NotFoundException('Lời mời gia nhập không tồn tại');
-    }
-    if (existing.targetId !== user.id) {
-      throw new ForbiddenException('Bạn không có quyền từ chối lời mời của tài khoản khác');
-    }
-    if (existing.status !== RequestStatus.PENDING) {
-      throw new ConflictException('Lời mời này không còn ở trạng thái chờ xác nhận');
-    }
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.invitation.findUnique({
+        where: { id: invitationId },
+      });
+      if (!existing) {
+        throw new NotFoundException('Lời mời gia nhập không tồn tại');
+      }
+      if (existing.targetId !== user.id) {
+        throw new ForbiddenException('Bạn không có quyền từ chối lời mời của tài khoản khác');
+      }
+      if (existing.status !== RequestStatus.PENDING) {
+        throw new ConflictException('Lời mời này không còn ở trạng thái chờ xác nhận');
+      }
 
-    const updated = await this.prisma.invitation.updateMany({
-      where: { id: invitationId, status: RequestStatus.PENDING },
-      data: { status: RequestStatus.REJECTED },
-    });
-    if (updated.count === 0) {
-      throw new ConflictException('Lời mời không còn ở trạng thái chờ xác nhận');
-    }
+      const targetProfile = existing.targetProfileId
+        ? await tx.memberProfile.findUnique({
+            where: { id: existing.targetProfileId },
+            select: { clanId: true, branchId: true },
+          })
+        : null;
 
-    await this.audit.log({
-      actorId: user.id,
-      action: 'DECLINE_INVITATION',
-      entityType: 'INVITATION',
-      entityId: invitationId,
-      before: { status: RequestStatus.PENDING },
-      after: { status: RequestStatus.REJECTED },
-    });
+      const updated = await tx.invitation.updateMany({
+        where: { id: invitationId, status: RequestStatus.PENDING },
+        data: { status: RequestStatus.REJECTED },
+      });
+      if (updated.count === 0) {
+        throw new ConflictException('Lời mời không còn ở trạng thái chờ xác nhận');
+      }
 
-    return {
-      success: true,
-      message: 'Đã từ chối lời mời gia nhập',
-    };
+      await this.audit.log({
+        actorId: user.id,
+        action: 'DECLINE_INVITATION',
+        entityType: 'INVITATION',
+        entityId: invitationId,
+        before: { status: RequestStatus.PENDING },
+        after: {
+          status: RequestStatus.REJECTED,
+          targetProfileId: existing.targetProfileId,
+          clanId: targetProfile?.clanId ?? null,
+          branchId: targetProfile?.branchId ?? null,
+        },
+        tx,
+      });
+
+      return {
+        success: true,
+        message: 'Đã từ chối lời mời gia nhập',
+      };
+    });
   }
 
   /**
-   * UC-06: Người gửi hoặc Trưởng họ hủy lời mời khi còn ở trạng thái PENDING.
+   * UC-06 (NFR-01, NFR-02): Hủy lời mời khi còn PENDING dựa trên phạm vi quản lý HIỆN TẠI của hồ sơ đích
+   * (Trưởng họ của dòng họ hoặc Trưởng chi đương nhiệm của chi chứa hồ sơ đích).
+   * Bọc kiểm tra + cập nhật trạng thái + AuditLog trong cùng một transaction.
    */
   async cancelInvitation(user: AuthUser, invitationId: string) {
     if (this.policy.isTechSupport(user)) {
       throw new ForbiddenException('Kỹ thuật viên không có quyền hủy lời mời gia nhập');
     }
 
-    const existing = await this.prisma.invitation.findUnique({
-      where: { id: invitationId },
-    });
-    if (!existing) {
-      throw new NotFoundException('Lời mời gia nhập không tồn tại');
-    }
-
-    let canCancel = existing.senderId === user.id;
-    if (!canCancel && existing.targetProfileId) {
-      const profile = await this.prisma.memberProfile.findUnique({
-        where: { id: existing.targetProfileId },
-        select: { clanId: true },
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.invitation.findUnique({
+        where: { id: invitationId },
       });
-      if (profile && this.policy.isClanHead(user, profile.clanId)) {
-        canCancel = true;
+      if (!existing) {
+        throw new NotFoundException('Lời mời gia nhập không tồn tại');
       }
-    }
-    if (!canCancel) {
-      throw new ForbiddenException('Bạn không có quyền hủy lời mời gia nhập này');
-    }
 
-    if (existing.status !== RequestStatus.PENDING) {
-      throw new ConflictException('Lời mời này không còn ở trạng thái chờ xác nhận');
-    }
+      const targetProfile = existing.targetProfileId
+        ? await tx.memberProfile.findUnique({
+            where: { id: existing.targetProfileId },
+            select: { id: true, clanId: true, branchId: true },
+          })
+        : null;
 
-    const updated = await this.prisma.invitation.updateMany({
-      where: { id: invitationId, status: RequestStatus.PENDING },
-      data: { status: RequestStatus.CANCELLED },
+      // NFR-01 & NFR-02: Luôn căn cứ quyền quản lý HIỆN TẠI trên hồ sơ đích (không dựa vào senderId cũ)
+      const canCancel = targetProfile
+        ? this.policy.canManageMember(user, targetProfile.clanId, targetProfile.branchId)
+        : user.roles.some((r) => r.type === RoleType.CLAN_HEAD);
+
+      if (!canCancel) {
+        throw new ForbiddenException('Bạn không có quyền hủy lời mời gia nhập này');
+      }
+
+      if (existing.status !== RequestStatus.PENDING) {
+        throw new ConflictException('Lời mời này không còn ở trạng thái chờ xác nhận');
+      }
+
+      const updated = await tx.invitation.updateMany({
+        where: { id: invitationId, status: RequestStatus.PENDING },
+        data: { status: RequestStatus.CANCELLED },
+      });
+      if (updated.count === 0) {
+        throw new ConflictException('Lời mời không còn ở trạng thái chờ xác nhận');
+      }
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'CANCEL_INVITATION',
+        entityType: 'INVITATION',
+        entityId: invitationId,
+        before: { status: RequestStatus.PENDING },
+        after: {
+          status: RequestStatus.CANCELLED,
+          targetProfileId: existing.targetProfileId,
+          clanId: targetProfile?.clanId ?? null,
+          branchId: targetProfile?.branchId ?? null,
+        },
+        tx,
+      });
+
+      return {
+        success: true,
+        message: 'Đã hủy lời mời gia nhập thành công',
+      };
     });
-    if (updated.count === 0) {
-      throw new ConflictException('Lời mời không còn ở trạng thái chờ xác nhận');
-    }
-
-    await this.audit.log({
-      actorId: user.id,
-      action: 'CANCEL_INVITATION',
-      entityType: 'INVITATION',
-      entityId: invitationId,
-      before: { status: RequestStatus.PENDING },
-      after: { status: RequestStatus.CANCELLED },
-    });
-
-    return {
-      success: true,
-      message: 'Đã hủy lời mời gia nhập thành công',
-    };
   }
 
   // ───────── HELPER METHODS ─────────

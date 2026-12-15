@@ -23,7 +23,7 @@ export class CreateInvitationDto {
     example: '40be3e41-4758-473e-84a8-665ccabeb24f',
   })
   @trimString()
-  @IsUUID('4', { message: 'ID hồ sơ thành viên không hợp lệ' })
+  @IsUUID('all', { message: 'ID hồ sơ thành viên không hợp lệ' })
   targetProfileId: string;
 
   @ApiPropertyOptional({
@@ -37,7 +37,35 @@ export class CreateInvitationDto {
   proposedRole?: string;
 }
 
+export class ListMyInvitationsQueryDto extends CursorPaginationDto {
+  @ApiPropertyOptional({
+    description: 'Mã con trỏ (UUID bản ghi cuối của trang trước)',
+    example: '40be3e41-4758-473e-84a8-665ccabeb24f',
+  })
+  @trimString()
+  @IsOptional()
+  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  override cursor?: string = undefined;
+
+  @ApiPropertyOptional({
+    enum: RequestStatus,
+    description: 'Lọc theo trạng thái lời mời (PENDING, APPROVED, REJECTED, CANCELLED)',
+  })
+  @IsOptional()
+  @IsEnum(RequestStatus, { message: 'Trạng thái lời mời không hợp lệ' })
+  status?: RequestStatus;
+}
+
 export class ListInvitationsQueryDto extends CursorPaginationDto {
+  @ApiPropertyOptional({
+    description: 'Mã con trỏ (UUID bản ghi cuối của trang trước)',
+    example: '40be3e41-4758-473e-84a8-665ccabeb24f',
+  })
+  @trimString()
+  @IsOptional()
+  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  override cursor?: string = undefined;
+
   @ApiPropertyOptional({
     enum: RequestStatus,
     description: 'Lọc theo trạng thái lời mời (PENDING, APPROVED, REJECTED, CANCELLED)',
@@ -51,6 +79,6 @@ export class ListInvitationsQueryDto extends CursorPaginationDto {
   })
   @trimString()
   @IsOptional()
-  @IsUUID('4', { message: 'ID chi nhánh không hợp lệ' })
+  @IsUUID('all', { message: 'ID chi nhánh không hợp lệ' })
   branchId?: string;
 }
