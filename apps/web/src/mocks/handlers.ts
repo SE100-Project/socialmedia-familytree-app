@@ -1165,6 +1165,9 @@ async function executeMockApi<T>(
     );
     const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
     const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
+    if (!index.unitsById[familyId]) {
+      throw new ApiError('Không tìm thấy hộ gia đình', 404);
+    }
     return {
       familyId,
       children: index.childrenByFamilyId[familyId] ?? [],

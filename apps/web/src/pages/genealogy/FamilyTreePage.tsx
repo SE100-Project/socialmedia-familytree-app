@@ -109,12 +109,14 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
       ) : (
         <>
           <Handle id="spouse-in" type="target" position={Position.Left} />
-          <Handle
-            id="spouse-multi-in"
-            type="target"
-            position={Position.Top}
-            style={{ left: '25%' }}
-          />
+          {hasMultipleSpouses && (
+            <Handle
+              id="spouse-multi-in"
+              type="target"
+              position={Position.Top}
+              style={{ left: '25%' }}
+            />
+          )}
           <Handle id="descendants" type="source" position={Position.Bottom} />
         </>
       )}
@@ -178,7 +180,7 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
 const nodeTypes = { member: FamilyMemberNode } satisfies NodeTypes;
 
 export interface FamilyTreePageProps {
-  onSelectProfile?: (profileId: string) => void;
+  onSelectProfile?: (profileId: string | null) => void;
   selectedProfileId?: string | null;
 }
 
@@ -194,7 +196,8 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const [legendOpen, setLegendOpen] = useState(false);
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
 
-  const activeSelectedId = selectedProfileId ?? internalSelectedId;
+  const isControlled = selectedProfileId !== undefined;
+  const activeSelectedId = isControlled ? selectedProfileId : internalSelectedId;
 
   const rootQuery = useQuery({
     queryKey: ['family-tree', viewerKey, 'root'],
@@ -292,10 +295,12 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
   const selectProfile = useCallback(
     (profileId: string) => {
-      setInternalSelectedId(profileId);
+      if (!isControlled) {
+        setInternalSelectedId(profileId);
+      }
       onSelectProfile?.(profileId);
     },
-    [onSelectProfile],
+    [isControlled, onSelectProfile],
   );
 
   const layout = useMemo(
@@ -397,7 +402,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           </Button>
 
           <Button size="sm" variant="secondary" onClick={handleResetToRoot} disabled={!layout}>
-            Thu gọn gốc
+            Về mặc định
           </Button>
 
           <Button size="sm" variant="ghost" onClick={() => void handleRefresh()}>
@@ -490,9 +495,12 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 }
 
 export function FamilyTreePage(props: FamilyTreePageProps) {
+  const { user } = useMe();
+  const viewerKey = `${user?.id ?? 'anon'}:${user?.clanId ?? 'none'}`;
+
   return (
     <ReactFlowProvider>
-      <FamilyTreeCanvas {...props} />
+      <FamilyTreeCanvas key={viewerKey} {...props} />
     </ReactFlowProvider>
   );
 }
