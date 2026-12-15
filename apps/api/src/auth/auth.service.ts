@@ -4,6 +4,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -14,6 +15,8 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
 import { generateAccountCode } from '../common/account-code';
+import { LoginRateLimitService } from './login-rate-limit.service';
+import { TokenRevocationService } from './token-revocation.service';
 import {
   decryptTotpSecret,
   encryptTotpSecret,
@@ -34,15 +37,21 @@ import {
 @Injectable()
 export class AuthService {
   private readonly totpEncryptionKey: string;
+  private readonly tokenRevocation: TokenRevocationService;
+  private readonly loginRateLimit: LoginRateLimitService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    @Optional() tokenRevocation?: TokenRevocationService,
+    @Optional() loginRateLimit?: LoginRateLimitService,
   ) {
     this.totpEncryptionKey =
       this.config.get<string>('TOTP_ENCRYPTION_KEY') ??
       this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
+    this.tokenRevocation = tokenRevocation ?? new TokenRevocationService(prisma);
+    this.loginRateLimit = loginRateLimit ?? new LoginRateLimitService(prisma);
   }
 
   /** UC-01. Tạo tài khoản; chưa liên kết gia phả => trạng thái "Người đăng ký". */
@@ -51,12 +60,14 @@ export class AuthService {
     if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ');
     const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
 
+    const normalizedEmail = dto.email?.trim().toLowerCase() || null;
+
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const acc = await this.prisma.account.create({
           data: {
             phone,
-            email: dto.email ? dto.email.trim().toLowerCase() : null,
+            email: normalizedEmail,
             passwordHash,
             accountCode: generateAccountCode(),
           },
@@ -74,42 +85,48 @@ export class AuthService {
     throw new ConflictException('Không tạo được mã tài khoản, thử lại');
   }
 
-  private readonly loginAttempts = new Map<string, { attempts: number; blockedUntil?: number }>();
-
-  checkLoginRateLimit(identifierKey: string) {
-    const record = this.loginAttempts.get(identifierKey);
-    if (!record) return;
-
-    const now = Date.now();
-    if (record.blockedUntil && record.blockedUntil > now) {
-      const remainingMinutes = Math.ceil((record.blockedUntil - now) / 60000);
-      throw new HttpException(
-        `Bạn đã nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau ${remainingMinutes} phút.`,
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+  private toRateLimitKey(rawKey: string): string {
+    if (rawKey.startsWith('id:') || rawKey.startsWith('acc:') || rawKey.startsWith('ip:')) {
+      return rawKey;
     }
-
-    if (record.blockedUntil && record.blockedUntil <= now) {
-      this.loginAttempts.delete(identifierKey);
-    }
+    return `id:${rawKey.trim().toLowerCase()}`;
   }
 
-  recordLoginFailure(identifierKey: string) {
-    const now = Date.now();
-    const record = this.loginAttempts.get(identifierKey) ?? { attempts: 0 };
-    record.attempts += 1;
-    if (record.attempts >= 5) {
-      record.blockedUntil = now + 15 * 60 * 1000;
-    }
-    this.loginAttempts.set(identifierKey, record);
+  async checkLoginRateLimit(identifierKey: string) {
+    await this.loginRateLimit.assertAllowed([this.toRateLimitKey(identifierKey)]);
   }
 
-  resetLoginRateLimit(identifierKey: string) {
-    this.loginAttempts.delete(identifierKey);
+  async recordLoginFailure(
+    identifierKey: string,
+    maxAttempts = LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS,
+  ) {
+    await this.loginRateLimit.recordFailure([
+      { key: this.toRateLimitKey(identifierKey), maxAttempts },
+    ]);
+  }
+
+  async resetLoginRateLimit(identifierKey: string) {
+    await this.loginRateLimit.reset([this.toRateLimitKey(identifierKey)]);
+  }
+
+  /**
+   * Cấp access token cho mọi luồng đăng nhập, kèm `jti` ngẫu nhiên để mỗi phiên có JWT riêng:
+   * hai phiên cùng tài khoản cấp trong cùng một giây không trùng token, nên đăng xuất (thu hồi theo hash
+   * token) một phiên không làm mất phiên còn lại.
+   */
+  private issueAccessToken(accountId: string): Promise<string> {
+    return this.jwt.signAsync({ sub: accountId }, { jwtid: crypto.randomUUID() });
+  }
+
+  /** UC-02 / FR-02 / NFR-02: Đăng xuất và lưu hash JWT vào kho chia sẻ để thu hồi ngay ở mọi instance */
+  async logout(token: string) {
+    const decoded = this.jwt.decode(token) as { exp?: number } | null;
+    await this.tokenRevocation.revoke(token, decoded?.exp);
+    return { success: true, message: 'Đăng xuất thành công' };
   }
 
   /** UC-02. Đăng nhập bằng Số điện thoại hoặc Email (CSDL v1.2 §6.2) */
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, clientIp?: string) {
     const rawIdentifier = (dto.identifier ?? dto.phone ?? '').trim();
     if (!rawIdentifier) {
       throw new BadRequestException('Vui lòng nhập số điện thoại hoặc email');
@@ -129,8 +146,23 @@ export class AuthService {
       }
     }
 
-    // NFR-02 / B1-05: Giới hạn tần suất đăng nhập (Rate Limiting / Brute-force protection)
-    this.checkLoginRateLimit(normalizedKey);
+    const normalizedIp = clientIp?.trim();
+    const idKey = `id:${normalizedKey}`;
+    const accKey = acc ? `acc:${acc.id}` : null;
+    const ipKey = normalizedIp ? `ip:${normalizedIp}` : null;
+
+    // NFR-02 / B1-05: Giữ lượt thử nguyên tử trên DB theo định danh, tài khoản và IP client TRƯỚC khi
+    // kiểm tra mật khẩu, để các request đồng thời không cùng vượt qua giới hạn trước khi bộ đếm cập nhật
+    const ipEntry = ipKey
+      ? { key: ipKey, maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS }
+      : null;
+    await this.loginRateLimit.reserveAttempt([
+      { key: idKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
+      ...(accKey
+        ? [{ key: accKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS }]
+        : []),
+      ...(ipEntry ? [ipEntry] : []),
+    ]);
 
     const isPasswordValid =
       acc &&
@@ -139,7 +171,7 @@ export class AuthService {
       (await verify(acc.passwordHash, dto.password));
 
     if (!acc || !isPasswordValid) {
-      this.recordLoginFailure(normalizedKey);
+      // Lượt thất bại đã được tính khi giữ lượt ở trên
       throw new UnauthorizedException('Sai số điện thoại/email hoặc mật khẩu');
     }
 
@@ -150,11 +182,19 @@ export class AuthService {
       throw new UnauthorizedException('Tài khoản không ở trạng thái hoạt động');
     }
 
-    // Đăng nhập thành công -> xóa bỏ đếm lỗi
-    this.resetLoginRateLimit(normalizedKey);
+    // Đăng nhập thành công -> xóa bộ đếm của định danh & tài khoản; bộ đếm IP không bị xóa (tránh lách spray)
+    // mà chỉ trả lại lượt vừa giữ, để IP vẫn chỉ đếm các lần thất bại
+    const keysToReset = [idKey];
+    if (accKey) keysToReset.push(accKey);
+    if (acc.phone) keysToReset.push(`id:${acc.phone}`);
+    if (acc.email) keysToReset.push(`id:${acc.email.toLowerCase()}`);
+    await this.loginRateLimit.reset(keysToReset);
+    if (ipEntry) {
+      await this.loginRateLimit.releaseAttempt([ipEntry]);
+    }
 
     return {
-      accessToken: await this.jwt.signAsync({ sub: acc.id }),
+      accessToken: await this.issueAccessToken(acc.id),
       user: {
         id: acc.id,
         accountCode: acc.accountCode,
@@ -215,7 +255,7 @@ export class AuthService {
         throw new UnauthorizedException('Tài khoản đã bị khóa');
       }
       return {
-        accessToken: await this.jwt.signAsync({ sub: acc.id }),
+        accessToken: await this.issueAccessToken(acc.id),
         user: {
           id: acc.id,
           accountCode: acc.accountCode,
@@ -288,7 +328,7 @@ export class AuthService {
     }
 
     return {
-      accessToken: await this.jwt.signAsync({ sub: acc.id }),
+      accessToken: await this.issueAccessToken(acc.id),
       user: {
         id: acc.id,
         accountCode: acc.accountCode,

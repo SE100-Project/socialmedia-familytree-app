@@ -203,12 +203,19 @@ export function buildClanTreeIndex(
         ? noParentProfiles
         : [...profiles];
 
+  const descendantCountById = new Map<string, number>();
+  for (const candidate of rootCandidates) {
+    descendantCountById.set(
+      candidate.id,
+      countDescendants(candidate.id, childrenMap, spousesMap),
+    );
+  }
+
   const sortedCandidates = [...rootCandidates].sort((a, b) => {
     const genDiff = (a.generation ?? 999) - (b.generation ?? 999);
     if (genDiff !== 0) return genDiff;
     const descDiff =
-      countDescendants(b.id, childrenMap, spousesMap) -
-      countDescendants(a.id, childrenMap, spousesMap);
+      (descendantCountById.get(b.id) ?? 0) - (descendantCountById.get(a.id) ?? 0);
     if (descDiff !== 0) return descDiff;
     return a.createdAt.localeCompare(b.createdAt);
   });
@@ -217,7 +224,6 @@ export function buildClanTreeIndex(
   const unitsById: Record<string, TreeFamilyUnit> = {};
   const childrenByFamilyId: Record<string, TreeFamilyUnit[]> = {};
   const placedProfileIds = new Set<string>();
-  const queuedPrimaryIds = new Set<string>([primaryRootId]);
   const bfsQueue: Array<{ primaryId: string; depth: number }> = [{ primaryId: primaryRootId, depth: 1 }];
 
   const buildUnit = (primaryId: string, fallbackGeneration: number): TreeFamilyUnit | null => {
@@ -235,23 +241,6 @@ export function buildClanTreeIndex(
       members.push(sanitizeTreeMember(spouse, true, branchNameById));
     }
 
-    const childIdSet = new Set<string>();
-    for (const member of members) {
-      for (const childId of childrenMap.get(member.id) ?? []) {
-        if (!placedProfileIds.has(childId) && !queuedPrimaryIds.has(childId)) {
-          childIdSet.add(childId);
-        }
-      }
-    }
-
-    const childIds = Array.from(childIdSet).sort((a, b) => {
-      const pa = profileById.get(a);
-      const pb = profileById.get(b);
-      const genDiff = (pa?.generation ?? 999) - (pb?.generation ?? 999);
-      if (genDiff !== 0) return genDiff;
-      return (pa?.createdAt ?? '').localeCompare(pb?.createdAt ?? '');
-    });
-
     const generation = primary.generation ?? fallbackGeneration;
     const branchId = primary.branchId;
     const branchName = branchId ? (branchNameById.get(branchId) ?? null) : null;
@@ -262,15 +251,11 @@ export function buildClanTreeIndex(
       branchId,
       branchName,
       members,
-      childCount: childIds.length,
+      childCount: 0,
       parentMemberIds: Array.from(parentsMap.get(primary.id) ?? []),
     };
 
     unitsById[unit.id] = unit;
-    for (const childId of childIds) {
-      queuedPrimaryIds.add(childId);
-    }
-
     return unit;
   };
 
@@ -364,9 +349,11 @@ export function sliceTreeRootFromIndex(
 }
 
 let cachedFallback: { tokenKey: string | null; index: ClanTreeIndex } | null = null;
+let pendingFallback: { tokenKey: string | null; promise: Promise<ClanTreeIndex> } | null = null;
 
 export function clearTreeFallbackCache() {
   cachedFallback = null;
+  pendingFallback = null;
 }
 
 async function fetchAllProfilesViaSeedApi(): Promise<MemberProfile[]> {
@@ -393,24 +380,39 @@ async function getOrBuildFallbackIndex(forceRefresh = false): Promise<ClanTreeIn
   if (!forceRefresh && cachedFallback && cachedFallback.tokenKey === tokenKey) {
     return cachedFallback.index;
   }
+  if (!forceRefresh && pendingFallback && pendingFallback.tokenKey === tokenKey) {
+    return pendingFallback.promise;
+  }
 
-  const [profiles, relationships, branchesResult] = await Promise.all([
-    fetchAllProfilesViaSeedApi(),
-    genealogyApi.listRelationships(),
-    genealogyApi.listBranches(50),
-  ]);
+  const promise = (async () => {
+    const [profiles, relationships, branchesResult] = await Promise.all([
+      fetchAllProfilesViaSeedApi(),
+      genealogyApi.listRelationships(),
+      genealogyApi.listBranches(50),
+    ]);
 
-  const index = buildClanTreeIndex(profiles, relationships, branchesResult.items);
-  cachedFallback = { tokenKey, index };
-  return index;
+    const index = buildClanTreeIndex(profiles, relationships, branchesResult.items);
+    if (getToken() === tokenKey) {
+      cachedFallback = { tokenKey, index };
+    }
+    return index;
+  })();
+
+  pendingFallback = { tokenKey, promise };
+  try {
+    return await promise;
+  } finally {
+    if (pendingFallback?.promise === promise) {
+      pendingFallback = null;
+    }
+  }
 }
 
 function isMissingEndpoint404(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 404) return false;
   return (
     /Cannot (GET|POST|PUT|PATCH|DELETE)/i.test(error.message) ||
-    /Mock chưa hỗ trợ/i.test(error.message) ||
-    error.message === 'Not Found'
+    /Mock chưa hỗ trợ/i.test(error.message)
   );
 }
 

@@ -16,6 +16,8 @@ services:
       retries: 10
       start_period: 5s
     restart: unless-stopped
+    networks:
+      - app_net
 
   mailpit:
     image: axllent/mailpit:latest
@@ -23,6 +25,8 @@ services:
       - "127.0.0.1:${SMTP_PORT:-1025}:1025"
       - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
     restart: unless-stopped
+    networks:
+      - app_net
 
   api:
     build:
@@ -39,6 +43,7 @@ services:
       JWT_ACCESS_TTL: 15m
       PORT: 3000
       WEB_ORIGIN: http://localhost:5173
+      TRUST_PROXY: ${TRUST_PROXY:-172.30.0.20}
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
       SMTP_FROM: Gia phả <no-reply@giapha.local>
@@ -64,6 +69,8 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+    networks:
+      - app_net
 
   web:
     build:
@@ -83,6 +90,16 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    networks:
+      app_net:
+        ipv4_address: ${WEB_PROXY_IP:-172.30.0.20}
+
+networks:
+  app_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${DOCKER_SUBNET:-172.30.0.0/24}
 
 volumes:
   pgdata:
