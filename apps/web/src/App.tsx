@@ -6,6 +6,8 @@ import { BranchesPage } from './pages/genealogy/BranchesPage';
 import { ProfilesPage } from './pages/genealogy/ProfilesPage';
 import { RelationshipsPage } from './pages/genealogy/RelationshipsPage';
 import { HomePage } from './pages/HomePage';
+import { AccountSecurityPage } from './pages/AccountSecurityPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { JoinRequestsPage } from './pages/JoinRequestsPage';
 import { LoginPage } from './pages/LoginPage';
 import { OnboardingPage } from './pages/OnboardingPage';
@@ -17,10 +19,11 @@ const NAV_ITEMS = [
   { to: '/branches', label: 'Chi phái' },
   { to: '/profiles', label: 'Hồ sơ' },
   { to: '/relationships', label: 'Quan hệ & Cây' },
+  { to: '/account', label: 'Bảo mật' },
 ];
 
 function AppShell() {
-  const { user, logout } = useMe();
+  const { user, logout, loggingOut } = useMe();
   const canReviewJoinRequests = isClanHead(user) || getManagedBranchIds(user).length > 0;
 
   return (
@@ -33,17 +36,23 @@ function AppShell() {
           </Link>
 
           <nav className="app-nav" aria-label="Điều hướng chính">
-            {NAV_ITEMS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-              >
-                {item.label}
+            {user?.profileId ? (
+              NAV_ITEMS.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                >
+                  {item.label}
+                </NavLink>
+              ))
+            ) : (
+              <NavLink className="nav-link" to="/onboarding">
+                Quay lại
               </NavLink>
-            ))}
-            {canReviewJoinRequests && (
+            )}
+            {user?.profileId && canReviewJoinRequests && (
               <NavLink
                 to="/join-requests"
                 className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
@@ -59,7 +68,7 @@ function AppShell() {
             <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
               {user?.phone ?? user?.email ?? user?.accountCode}
             </span>
-            <Button size="sm" variant="ghost" onClick={logout}>
+            <Button size="sm" variant="ghost" onClick={() => void logout()} isLoading={loggingOut}>
               Đăng xuất
             </Button>
           </div>
@@ -71,6 +80,13 @@ function AppShell() {
       </main>
     </div>
   );
+}
+
+function AuthGuard() {
+  const { user, loading } = useMe();
+  if (loading) return <Spinner fullPage />;
+  if (!user) return <Navigate to="/login" replace />;
+  return <AppShell />;
 }
 
 function MemberGuard() {
@@ -119,8 +135,19 @@ export function App() {
               </GuestGuard>
             }
           />
+          <Route
+            path="/forgot-password"
+            element={
+              <GuestGuard>
+                <ForgotPasswordPage />
+              </GuestGuard>
+            }
+          />
           <Route path="/ui-kit" element={<UiKitPreviewPage />} />
           <Route path="/onboarding" element={<OnboardingGuard />} />
+          <Route element={<AuthGuard />}>
+            <Route path="/account" element={<AccountSecurityPage />} />
+          </Route>
           <Route element={<MemberGuard />}>
             <Route path="/" element={<HomePage />} />
             <Route path="/branches" element={<BranchesPage />} />
