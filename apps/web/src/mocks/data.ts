@@ -1,5 +1,6 @@
 import type { Me } from '../lib/me';
 import type { Clan, JoinRequestRecord, MemberProfile, Relationship } from '../lib/genealogy-api';
+import type { VisibilityScope } from '../lib/profile-detail-api';
 
 export type MockTableRow = { id: number; name: string; status: string };
 export const mockRows: MockTableRow[] = [
@@ -19,6 +20,13 @@ export interface MockBranchRecord {
   headAccountId: string | null;
 }
 
+export interface MockProfileContact {
+  phone: string | null;
+  address: string | null;
+  phoneScope: VisibilityScope;
+  addressScope: VisibilityScope;
+}
+
 export const DEMO_CLAN_ID = '11111111-1111-4111-8111-111111111111';
 export const DEMO_BRANCH_TRUONG_ID = '22222222-2222-4222-8222-222222222201';
 export const DEMO_BRANCH_THU_ID = '22222222-2222-4222-8222-222222222202';
@@ -30,6 +38,7 @@ export function createInitialMockState(): {
   relationships: Relationship[];
   accounts: MockAccount[];
   joinRequests: JoinRequestRecord[];
+  profileContacts: Record<string, MockProfileContact>;
 } {
   const now = '2026-10-25T08:00:00.000Z';
 
@@ -396,5 +405,33 @@ export function createInitialMockState(): {
     },
   ];
 
-  return { clan, branches, profiles, relationships, accounts, joinRequests: [] };
+  const profileContacts: Record<string, MockProfileContact> = {
+    [profiles[4].id]: {
+      phone: '0901000001',
+      address: '12 Nguyễn Huệ, Quận 1, TP.HCM',
+      phoneScope: 'CLAN',
+      addressScope: 'BRANCH',
+    },
+    [profiles[5].id]: {
+      phone: '0901000002',
+      address: '45 Lê Lợi, Hải Phòng',
+      phoneScope: 'BRANCH',
+      addressScope: 'PRIVATE',
+    },
+    [profiles[6].id]: {
+      phone: '0901000003',
+      address: '88 Trần Phú, Đà Nẵng',
+      phoneScope: 'PRIVATE',
+      addressScope: 'BRANCH',
+    },
+    // Dữ liệu nhạy cảm giả lập cho hồ sơ REMOVED để kiểm chứng tuyệt đối không rò rỉ ra API/UI.
+    [profiles[10].id]: {
+      phone: '0999888777',
+      address: 'Địa chỉ bí mật',
+      phoneScope: 'CLAN',
+      addressScope: 'CLAN',
+    },
+  };
+
+  return { clan, branches, profiles, relationships, accounts, joinRequests: [], profileContacts };
 }

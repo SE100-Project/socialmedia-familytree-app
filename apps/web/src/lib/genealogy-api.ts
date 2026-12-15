@@ -230,6 +230,7 @@ export const genealogyApi = {
   listProfiles: (
     params: {
       limit?: number;
+      cursor?: string;
       branchId?: string;
       generation?: number;
       status?: MemberStatus;
@@ -239,6 +240,7 @@ export const genealogyApi = {
   ) => {
     const qs = new URLSearchParams();
     qs.set('limit', String(params.limit ?? 50));
+    if (params.cursor) qs.set('cursor', params.cursor);
     if (params.branchId) qs.set('branchId', params.branchId);
     if (params.generation) qs.set('generation', String(params.generation));
     if (params.status) qs.set('status', params.status);
