@@ -660,6 +660,16 @@ export class JoinService {
     // Thực hiện toàn vẹn trong một Database Transaction duy nhất (NFR-07)
     try {
       return await this.prisma.$transaction(async (tx) => {
+        // 0. Khóa hàng theo thứ tự cố định Account -> MemberProfile (đồng nhất với UC-06 acceptInvitation/createInvitation)
+        await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT "id" FROM "Account" WHERE "id" = ${req.requesterId} FOR UPDATE`,
+        );
+        if (chosenProfileId) {
+          await tx.$queryRaw<Array<{ id: string }>>(
+            Prisma.sql`SELECT "id" FROM "MemberProfile" WHERE "id" = ${chosenProfileId} FOR UPDATE`,
+          );
+        }
+
         // 1. Cập nhật có điều kiện chỉ khi yêu cầu còn PENDING (chống race condition với cancel/approve đồng thời)
         const updated = await tx.joinRequest.updateMany({
           where: {
@@ -759,6 +769,15 @@ export class JoinService {
           },
         });
 
+        // 5b. Đồng bộ UC-05 <-> UC-06: tự động hủy các lời mời PENDING của tài khoản vừa liên kết hoặc hồ sơ vừa có chủ
+        await tx.invitation.updateMany({
+          where: {
+            status: RequestStatus.PENDING,
+            OR: [{ targetId: req.requesterId }, { targetProfileId: finalProfileId }],
+          },
+          data: { status: RequestStatus.CANCELLED },
+        });
+
         // 6. Cập nhật targetProfileId & targetBranchId vào joinRequest để lưu vết
         await tx.joinRequest.update({
           where: { id: requestId },
@@ -804,7 +823,13 @@ export class JoinService {
         };
       });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      if (
+        (err instanceof Prisma.PrismaClientKnownRequestError &&
+          (err.code === 'P2002' ||
+            err.code === 'P2034' ||
+            (err.meta as { code?: unknown } | undefined)?.code === '40P01')) ||
+        (err instanceof Error && /deadlock detected|40P01/i.test(err.message))
+      ) {
         throw new ConflictException(
           'Xung đột liên kết hồ sơ: tài khoản hoặc hồ sơ phả hệ đã được liên kết đồng thời',
         );
