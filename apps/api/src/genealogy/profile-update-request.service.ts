@@ -1,0 +1,2120 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  ApprovalDecision,
+  CalendarType,
+  Gender,
+  MemberProfile,
+  MemberStatus,
+  Prisma,
+  ProfileRequestType,
+  ProfileUpdateRequest,
+  Relationship,
+  RelationType,
+  RequestMessage,
+  RequestStatus,
+  RoleType,
+} from '@prisma/client';
+import { AuditService } from '../audit/audit.service';
+import { AuthUser } from '../auth/auth.guard';
+import { PolicyService } from '../auth/policy.service';
+import { PaginatedResult } from '../common/pagination.dto';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  acquireTxAdvisoryLock,
+  AUDIT_ENTITY_TYPES,
+  isPrismaUniqueError,
+  parseOptionalDate,
+  resolveMemberClanId,
+  toUtcDateKey,
+} from './genealogy.helpers';
+import {
+  ApproveProfileUpdateRequestDto,
+  CreateProfileUpdateRequestDto,
+  CreateRequestMessageDto,
+  EscalateProfileUpdateRequestDto,
+  ListProfileUpdateRequestsQueryDto,
+  RejectProfileUpdateRequestDto,
+} from './profile-update-request.dto';
+import { CreateUnlinkedProfileInput, ProfileService } from './profile.service';
+import { RelationshipService } from './relationship.service';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_GENDERS = new Set<string>(Object.values(Gender));
+const VALID_CALENDARS = new Set<string>(Object.values(CalendarType));
+const VALID_RELATION_TYPES = new Set<string>(Object.values(RelationType));
+const REQUEST_MESSAGE_AUTHOR_SELECT = {
+  id: true,
+  accountCode: true,
+} as const;
+const EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES: ProfileRequestType[] = [
+  ProfileRequestType.EDIT_PROFILE,
+  ProfileRequestType.REMOVE_PROFILE,
+  ProfileRequestType.MARK_DECEASED,
+];
+
+export type RelativeOperation =
+  | 'CREATE_PROFILE'
+  | 'CREATE_RELATIONSHIP'
+  | 'UPDATE_RELATIONSHIP'
+  | 'DEACTIVATE_RELATIONSHIP';
+
+export interface ProfileUpdateRequestRouting {
+  clanId: string;
+  branchId: string | null;
+  routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD';
+  escalated: boolean;
+  escalationReason:
+    | 'CLAN_LEVEL_PROFILE'
+    | 'CROSS_BRANCH'
+    | 'NO_ACTIVE_BRANCH_HEAD'
+    | 'REQUESTER_IS_BRANCH_HEAD'
+    | 'TARGET_IS_BRANCH_HEAD'
+    | 'MANUAL_ESCALATION'
+    | null;
+}
+
+export interface ProfileUpdateRequestDetail extends ProfileUpdateRequest {
+  decision: ApprovalDecision | null;
+  messages: Array<
+    RequestMessage & {
+      author?: { id: string; accountCode: string };
+    }
+  >;
+  routing: ProfileUpdateRequestRouting;
+}
+
+export interface ApproveProfileUpdateResult {
+  success: true;
+  message: string;
+  request: ProfileUpdateRequest;
+  decision: ApprovalDecision;
+  applied: {
+    profile?: MemberProfile;
+    relationship?: Relationship;
+  };
+}
+
+export interface RejectProfileUpdateResult {
+  success: true;
+  message: string;
+  request: ProfileUpdateRequest;
+  decision: ApprovalDecision;
+}
+
+export interface CancelProfileUpdateResult {
+  success: true;
+  message: string;
+  request: ProfileUpdateRequest;
+}
+
+export interface EscalateProfileUpdateResult {
+  success: true;
+  message: string;
+  request: ProfileUpdateRequest;
+  routing: ProfileUpdateRequestRouting;
+}
+
+interface NormalizedProfilePayload {
+  branchId?: string | null;
+  fullName: string;
+  gender: Gender;
+  birthDate?: string | null;
+  deathDate?: string | null;
+  deathCalendar?: CalendarType | null;
+  status?: MemberStatus;
+  generation?: number | null;
+  bio?: string | null;
+}
+
+interface NormalizedEditProfilePayload {
+  expectedUpdatedAt?: string;
+  branchId?: string | null;
+  fullName?: string;
+  gender?: Gender;
+  birthDate?: string | null;
+  deathDate?: string | null;
+  deathCalendar?: CalendarType | null;
+  status?: MemberStatus;
+  generation?: number | null;
+  bio?: string | null;
+}
+
+interface PreparedRequestData {
+  subjectId: string | null;
+  before: Record<string, unknown> | null;
+  proposed: Record<string, unknown>;
+  affectedBranchIds: Array<string | null>;
+  targetAccountId?: string | null;
+  dedupKey: string | null;
+  duplicateCheck: {
+    subjectId?: string;
+    types?: ProfileRequestType[];
+    relationshipId?: string;
+    relationshipPair?: { type: RelationType; fromId: string; toId: string };
+  };
+}
+
+/**
+ * Domain service for UC-10 / UC-12 / UC-13 (B2-07):
+ * Manages genealogy change proposals, evidence discussions (RequestMessage),
+ * scope-based routing & escalation (BR-02 / BR-12), atomic approval/rejection/cancellation (NFR-07),
+ * optimistic conflict verification, and audit trail logging (FR-46).
+ */
+@Injectable()
+export class ProfileUpdateRequestService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly policy: PolicyService,
+    private readonly audit: AuditService,
+    private readonly profileService: ProfileService,
+    private readonly relationshipService: RelationshipService,
+  ) {}
+
+  /**
+   * UC-12 (B2-07): Creates a pending genealogy update request.
+   * Official tree data (MemberProfile / Relationship) is NOT mutated until approved (BR-01).
+   */
+  async createRequest(
+    requester: AuthUser,
+    dto: CreateProfileUpdateRequestDto,
+  ): Promise<ProfileUpdateRequestDetail> {
+    const clanId = resolveMemberClanId(this.policy, requester);
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new BadRequestException('Vui lòng nhập lý do đề nghị cập nhật phả hệ');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, dto);
+
+      if (prepared.dedupKey) {
+        await acquireTxAdvisoryLock(tx, 'profile_update_request_dedup', prepared.dedupKey);
+        await this.assertNoDuplicatePendingInTx(tx, clanId, prepared.duplicateCheck);
+      }
+
+      const routing = await this.resolveRoutingInTx(
+        tx,
+        clanId,
+        requester.id,
+        prepared.affectedBranchIds,
+        prepared.targetAccountId ?? null,
+      );
+
+      const created = await tx.profileUpdateRequest.create({
+        data: {
+          clanId,
+          branchId: routing.branchId,
+          requesterId: requester.id,
+          type: dto.type,
+          subjectId: prepared.subjectId,
+          before: prepared.before ? this.toJson(prepared.before) : Prisma.DbNull,
+          proposed: this.toJson(prepared.proposed),
+          reason,
+          status: RequestStatus.PENDING,
+        },
+        include: {
+          decision: true,
+          messages: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+
+      await this.audit.log({
+        actorId: requester.id,
+        action: 'CREATE_PROFILE_UPDATE_REQUEST',
+        entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
+        entityId: created.id,
+        before: null,
+        after: {
+          id: created.id,
+          clanId: created.clanId,
+          branchId: created.branchId,
+          type: created.type,
+          subjectId: created.subjectId,
+          status: created.status,
+          routing,
+        },
+        reason,
+        tx,
+      });
+
+      return { ...created, routing };
+    });
+  }
+
+  /**
+   * UC-12 / UC-13: Lists genealogy update requests with cursor pagination and RBAC scope filtering.
+   */
+  async listRequests(
+    user: AuthUser,
+    query: ListProfileUpdateRequestsQueryDto,
+  ): Promise<PaginatedResult<ProfileUpdateRequestDetail>> {
+    const clanId = resolveMemberClanId(this.policy, user);
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const isClanHead = this.policy.isClanHead(user, clanId);
+    const managedBranchIds = this.getManagedBranchIds(user, clanId);
+    const isManager = isClanHead || managedBranchIds.length > 0;
+
+    const effectiveScope = query.scope ?? (isManager ? 'all' : 'mine');
+
+    if (effectiveScope === 'inbox' && !isManager) {
+      throw new ForbiddenException('Bạn không có quyền xem hàng đợi duyệt cập nhật phả hệ');
+    }
+
+    if (query.branchId && !isClanHead && effectiveScope === 'inbox') {
+      if (!managedBranchIds.includes(query.branchId)) {
+        throw new ForbiddenException('Bạn không có quyền xem hàng đợi duyệt của chi này');
+      }
+    }
+
+    let accessFilter: Prisma.ProfileUpdateRequestWhereInput;
+    if (effectiveScope === 'mine' || !isManager) {
+      accessFilter = { requesterId: user.id };
+    } else if (effectiveScope === 'inbox') {
+      accessFilter = isClanHead
+        ? { requesterId: { not: user.id } }
+        : {
+            branchId: { in: managedBranchIds },
+            requesterId: { not: user.id },
+          };
+    } else {
+      // scope === 'all' for managers: clan head sees whole clan; branch head sees own requests + managed branches
+      accessFilter = isClanHead
+        ? {}
+        : {
+            OR: [{ requesterId: user.id }, { branchId: { in: managedBranchIds } }],
+          };
+    }
+
+    const where: Prisma.ProfileUpdateRequestWhereInput = {
+      clanId,
+      ...accessFilter,
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.type ? { type: query.type } : {}),
+      ...(query.branchId ? { branchId: query.branchId } : {}),
+      ...(query.subjectId ? { subjectId: query.subjectId } : {}),
+    };
+
+    const rows = await this.prisma.profileUpdateRequest.findMany({
+      where,
+      include: {
+        decision: true,
+        messages: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            author: { select: REQUEST_MESSAGE_AUTHOR_SELECT },
+          },
+        },
+      },
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+
+    return {
+      items: sliced.map((req) => ({
+        ...req,
+        routing: this.buildStoredRouting(req),
+      })),
+      nextCursor,
+    };
+  }
+
+  /**
+   * Returns a single update request with diff (`before`/`proposed`), `decision`, and `messages`.
+   */
+  async getRequestById(user: AuthUser, requestId: string): Promise<ProfileUpdateRequestDetail> {
+    const clanId = resolveMemberClanId(this.policy, user);
+    const req = await this.prisma.profileUpdateRequest.findUnique({
+      where: { id: requestId },
+      include: {
+        decision: true,
+        messages: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            author: { select: REQUEST_MESSAGE_AUTHOR_SELECT },
+          },
+        },
+      },
+    });
+
+    if (!req || req.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy yêu cầu cập nhật phả hệ');
+    }
+
+    this.assertCanViewRequest(user, req);
+    return { ...req, routing: this.buildStoredRouting(req) };
+  }
+
+  /**
+   * Adds a discussion / additional-evidence message (`RequestMessage`) on a PENDING request.
+   * Allowed for the requester and authorized reviewers within scope.
+   */
+  async addMessage(
+    user: AuthUser,
+    requestId: string,
+    dto: CreateRequestMessageDto,
+  ): Promise<RequestMessage> {
+    const clanId = resolveMemberClanId(this.policy, user);
+    const content = dto.content.trim();
+    if (!content) {
+      throw new BadRequestException('Nội dung trao đổi không được để trống');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
+
+      const req = await tx.profileUpdateRequest.findUnique({ where: { id: requestId } });
+      if (!req || req.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy yêu cầu cập nhật phả hệ');
+      }
+
+      this.assertCanViewRequest(user, req);
+
+      if (req.status !== RequestStatus.PENDING) {
+        throw new BadRequestException('Chỉ có thể trao đổi trên yêu cầu đang chờ duyệt');
+      }
+
+      if (dto.requestAdditionalInfo) {
+        if (req.requesterId === user.id || !this.canReviewScope(user, req)) {
+          throw new ForbiddenException(
+            'Chỉ người duyệt trong phạm vi thẩm quyền mới được gửi yêu cầu bổ sung minh chứng',
+          );
+        }
+      }
+
+      const finalContent = dto.requestAdditionalInfo ? `[Yêu cầu bổ sung] ${content}` : content;
+      const message = await tx.requestMessage.create({
+        data: {
+          requestId,
+          accountId: user.id,
+          content: finalContent,
+        },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: dto.requestAdditionalInfo
+          ? 'REQUEST_ADDITIONAL_INFO_PROFILE_UPDATE'
+          : 'MESSAGE_PROFILE_UPDATE_REQUEST',
+        entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
+        entityId: requestId,
+        before: null,
+        after: { messageId: message.id, content: finalContent },
+        tx,
+      });
+
+      return message;
+    });
+  }
+
+  /**
+   * FR-52: Cancels a PENDING request. Only the original requester may cancel.
+   * Uses conditional update (`status = PENDING`) inside a transaction to prevent race with approve/reject.
+   */
+  async cancelRequest(requester: AuthUser, requestId: string): Promise<CancelProfileUpdateResult> {
+    const clanId = resolveMemberClanId(this.policy, requester);
+
+    return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
+
+      const req = await tx.profileUpdateRequest.findUnique({ where: { id: requestId } });
+      if (!req || req.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy yêu cầu cập nhật phả hệ');
+      }
+
+      if (req.requesterId !== requester.id) {
+        throw new ForbiddenException('Bạn không có quyền hủy yêu cầu của người khác');
+      }
+
+      if (req.status !== RequestStatus.PENDING) {
+        throw new ConflictException(
+          'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+        );
+      }
+
+      const updated = await tx.profileUpdateRequest.updateMany({
+        where: { id: requestId, status: RequestStatus.PENDING },
+        data: { status: RequestStatus.CANCELLED },
+      });
+
+      if (updated.count === 0) {
+        throw new ConflictException(
+          'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+        );
+      }
+
+      const cancelled = await tx.profileUpdateRequest.findUniqueOrThrow({
+        where: { id: requestId },
+      });
+
+      await this.audit.log({
+        actorId: requester.id,
+        action: 'CANCEL_PROFILE_UPDATE_REQUEST',
+        entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
+        entityId: requestId,
+        before: { status: req.status },
+        after: { status: cancelled.status },
+        tx,
+      });
+
+      return {
+        success: true,
+        message: 'Đã hủy yêu cầu cập nhật phả hệ thành công',
+        request: cancelled,
+      };
+    });
+  }
+
+  /**
+   * UC-13: Escalates a branch-scoped PENDING request to the Clan Head (`branchId -> null`).
+   */
+  async escalateRequest(
+    reviewer: AuthUser,
+    requestId: string,
+    dto: EscalateProfileUpdateRequestDto,
+  ): Promise<EscalateProfileUpdateResult> {
+    const clanId = resolveMemberClanId(this.policy, reviewer);
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new BadRequestException('Vui lòng nhập lý do chuyển cấp lên Trưởng họ');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
+
+      const req = await tx.profileUpdateRequest.findUnique({ where: { id: requestId } });
+      if (!req || req.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy yêu cầu cập nhật phả hệ');
+      }
+
+      if (req.requesterId === reviewer.id) {
+        throw new BadRequestException('Người tạo yêu cầu không được tự chuyển cấp xử lý (BR-12)');
+      }
+
+      this.assertCanReviewRequest(reviewer, req);
+
+      if (!req.branchId) {
+        throw new BadRequestException('Yêu cầu này đã thuộc thẩm quyền phê duyệt của Trưởng họ');
+      }
+
+      if (req.status !== RequestStatus.PENDING) {
+        throw new ConflictException(
+          'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+        );
+      }
+
+      const updated = await tx.profileUpdateRequest.updateMany({
+        where: { id: requestId, status: RequestStatus.PENDING, branchId: req.branchId },
+        data: { branchId: null },
+      });
+
+      if (updated.count === 0) {
+        throw new ConflictException(
+          'Yêu cầu không còn ở trạng thái chờ duyệt hoặc đã được chuyển cấp trước đó',
+        );
+      }
+
+      await tx.requestMessage.create({
+        data: {
+          requestId,
+          accountId: reviewer.id,
+          content: `[Chuyển cấp lên Trưởng họ] ${reason}`,
+        },
+      });
+
+      const escalated = await tx.profileUpdateRequest.findUniqueOrThrow({
+        where: { id: requestId },
+      });
+
+      const routing: ProfileUpdateRequestRouting = {
+        clanId,
+        branchId: null,
+        routedToRole: RoleType.CLAN_HEAD,
+        escalated: true,
+        escalationReason: 'MANUAL_ESCALATION',
+      };
+
+      await this.audit.log({
+        actorId: reviewer.id,
+        action: 'ESCALATE_PROFILE_UPDATE_REQUEST',
+        entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
+        entityId: requestId,
+        before: { branchId: req.branchId, status: req.status },
+        after: { branchId: null, status: escalated.status, reason },
+        reason,
+        tx,
+      });
+
+      return {
+        success: true,
+        message: 'Đã chuyển cấp yêu cầu cập nhật phả hệ lên Trưởng họ',
+        request: escalated,
+        routing,
+      };
+    });
+  }
+
+  /**
+   * UC-13 (B2-07): Approves a PENDING update request and applies the genealogy mutation atomically
+   * inside a single transaction (request status + target profile/relationship + ApprovalDecision + AuditLog).
+   * Enforces BR-12 (no self-approval), branch/clan scope, optimistic locking, and concurrency safety.
+   */
+  async approveRequest(
+    approver: AuthUser,
+    requestId: string,
+    dto: ApproveProfileUpdateRequestDto = {},
+  ): Promise<ApproveProfileUpdateResult> {
+    const clanId = resolveMemberClanId(this.policy, approver);
+    const decisionReason = dto.reason?.trim() || 'Chấp thuận yêu cầu cập nhật phả hệ';
+
+    return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
+
+      const req = await tx.profileUpdateRequest.findUnique({ where: { id: requestId } });
+      if (!req || req.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy yêu cầu cập nhật phả hệ');
+      }
+
+      // BR-12: Người duyệt bắt buộc khác người tạo
+      if (req.requesterId === approver.id) {
+        throw new BadRequestException('Người duyệt không được là người tạo yêu cầu (BR-12)');
+      }
+
+      this.assertCanReviewRequest(approver, req);
+
+      if (req.status !== RequestStatus.PENDING) {
+        throw new ConflictException(
+          'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+        );
+      }
+
+      // Conditional status transition: guarantees two concurrent approvals only let one succeed.
+      const transitioned = await tx.profileUpdateRequest.updateMany({
+        where: { id: requestId, status: RequestStatus.PENDING },
+        data: { status: RequestStatus.APPROVED },
+      });
+
+      if (transitioned.count === 0) {
+        throw new ConflictException(
+          'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+        );
+      }
+
+      // Apply the domain mutation inside the same transaction; any conflict/cycle rolls back everything.
+      const applied = await this.applyApprovedChangeInTx(tx, approver, req);
+
+      let decision: ApprovalDecision;
+      try {
+        decision = await tx.approvalDecision.create({
+          data: {
+            profileUpdateRequestId: requestId,
+            approverId: approver.id,
+            approved: true,
+            reason: decisionReason,
+          },
+        });
+      } catch (err) {
+        if (isPrismaUniqueError(err)) {
+          throw new ConflictException('Yêu cầu này đã có quyết định phê duyệt');
+        }
+        if (this.isSelfApprovalTriggerError(err)) {
+          throw new BadRequestException('Người duyệt không được là người tạo yêu cầu (BR-12)');
+        }
+        throw err;
+      }
+
+      const approvedRequest = await tx.profileUpdateRequest.findUniqueOrThrow({
+        where: { id: requestId },
+      });
+
+      await this.audit.log({
+        actorId: approver.id,
+        action: 'APPROVE_PROFILE_UPDATE_REQUEST',
+        entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
+        entityId: requestId,
+        before: { status: RequestStatus.PENDING, branchId: req.branchId },
+        after: {
+          status: RequestStatus.APPROVED,
+          decisionId: decision.id,
+          reason: decisionReason,
+          appliedProfileId: applied.profile?.id ?? null,
+          appliedRelationshipId: applied.relationship?.id ?? null,
+        },
+        reason: decisionReason,
+        tx,
+      });
+
+      return {
+        success: true,
+        message: 'Đã phê duyệt và áp dụng thay đổi phả hệ thành công',
+        request: approvedRequest,
+        decision,
+        applied,
+      };
+    });
+  }
+
+  /**
+   * UC-13 (B2-07): Rejects a PENDING update request with a mandatory reason.
+   * Official tree data remains untouched.
+   */
+  async rejectRequest(
+    approver: AuthUser,
+    requestId: string,
+    dto: RejectProfileUpdateRequestDto,
+  ): Promise<RejectProfileUpdateResult> {
+    const clanId = resolveMemberClanId(this.policy, approver);
+    const reason = dto.reason?.trim();
+    if (!reason) {
+      throw new BadRequestException('Vui lòng nhập lý do từ chối (bắt buộc theo BR-12 / UC-13)');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
+
+      const req = await tx.profileUpdateRequest.findUnique({ where: { id: requestId } });
+      if (!req || req.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy yêu cầu cập nhật phả hệ');
+      }
+
+      if (req.requesterId === approver.id) {
+        throw new BadRequestException('Người duyệt không được là người tạo yêu cầu (BR-12)');
+      }
+
+      this.assertCanReviewRequest(approver, req);
+
+      if (req.status !== RequestStatus.PENDING) {
+        throw new ConflictException(
+          'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+        );
+      }
+
+      const transitioned = await tx.profileUpdateRequest.updateMany({
+        where: { id: requestId, status: RequestStatus.PENDING },
+        data: { status: RequestStatus.REJECTED },
+      });
+
+      if (transitioned.count === 0) {
+        throw new ConflictException(
+          'Yêu cầu không còn ở trạng thái chờ duyệt (đã được xử lý hoặc đã hủy)',
+        );
+      }
+
+      let decision: ApprovalDecision;
+      try {
+        decision = await tx.approvalDecision.create({
+          data: {
+            profileUpdateRequestId: requestId,
+            approverId: approver.id,
+            approved: false,
+            reason,
+          },
+        });
+      } catch (err) {
+        if (isPrismaUniqueError(err)) {
+          throw new ConflictException('Yêu cầu này đã có quyết định phê duyệt');
+        }
+        if (this.isSelfApprovalTriggerError(err)) {
+          throw new BadRequestException('Người duyệt không được là người tạo yêu cầu (BR-12)');
+        }
+        throw err;
+      }
+
+      const rejectedRequest = await tx.profileUpdateRequest.findUniqueOrThrow({
+        where: { id: requestId },
+      });
+
+      await this.audit.log({
+        actorId: approver.id,
+        action: 'REJECT_PROFILE_UPDATE_REQUEST',
+        entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
+        entityId: requestId,
+        before: { status: RequestStatus.PENDING },
+        after: { status: RequestStatus.REJECTED, decisionId: decision.id, reason },
+        reason,
+        tx,
+      });
+
+      return {
+        success: true,
+        message: 'Đã từ chối yêu cầu cập nhật phả hệ',
+        request: rejectedRequest,
+        decision,
+      };
+    });
+  }
+
+  // ───────── PRIVATE PREPARATION & VALIDATION HELPERS ─────────
+
+  private async prepareAndValidateCreationInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    dto: CreateProfileUpdateRequestDto,
+  ): Promise<PreparedRequestData> {
+    const raw = dto.proposed ?? {};
+
+    switch (dto.type) {
+      case ProfileRequestType.EDIT_PROFILE:
+        return this.prepareEditProfileInTx(tx, clanId, dto.subjectId, raw);
+
+      case ProfileRequestType.REMOVE_PROFILE:
+        return this.prepareRemoveProfileInTx(tx, clanId, dto.subjectId, raw);
+
+      case ProfileRequestType.MARK_DECEASED:
+        return this.prepareMarkDeceasedInTx(tx, clanId, dto.subjectId, raw);
+
+      case ProfileRequestType.ADD_CHILD:
+        return this.prepareAddChildOrSpouseInTx(tx, clanId, RelationType.PARENT_CHILD, dto.subjectId, raw);
+
+      case ProfileRequestType.ADD_SPOUSE:
+        return this.prepareAddChildOrSpouseInTx(tx, clanId, RelationType.SPOUSE, dto.subjectId, raw);
+
+      case ProfileRequestType.ADD_RELATIVE:
+        return this.prepareAddRelativeInTx(tx, clanId, dto.subjectId, raw);
+
+      default:
+        throw new BadRequestException('Loại yêu cầu cập nhật phả hệ không được hỗ trợ');
+    }
+  }
+
+  private async prepareEditProfileInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    subjectId: string | undefined,
+    raw: Record<string, unknown>,
+  ): Promise<PreparedRequestData> {
+    const subject = await this.requireActiveProfileInTx(tx, clanId, subjectId, 'subjectId');
+    const normalized = this.normalizeEditProfilePayload(raw);
+
+    if (normalized.status === MemberStatus.DECEASED && subject.status !== MemberStatus.DECEASED) {
+      throw new BadRequestException(
+        'Vui lòng sử dụng loại yêu cầu MARK_DECEASED để đề nghị ghi nhận qua đời (UC-14)',
+      );
+    }
+
+    const expectedUpdatedAt = this.resolveBaseUpdatedAt(subject, normalized.expectedUpdatedAt);
+
+    if (normalized.branchId !== undefined && normalized.branchId !== null) {
+      await this.assertBranchExistsInClan(tx, clanId, normalized.branchId);
+    }
+
+    const nextStatus = normalized.status ?? subject.status;
+    const parsedBirth = parseOptionalDate(normalized.birthDate, 'Ngày sinh');
+    const parsedDeath = parseOptionalDate(normalized.deathDate, 'Ngày mất');
+    const effectiveBirth = parsedBirth !== undefined ? parsedBirth : subject.birthDate;
+    const effectiveDeath =
+      nextStatus === MemberStatus.ALIVE && normalized.deathDate === undefined
+        ? null
+        : parsedDeath !== undefined
+          ? parsedDeath
+          : subject.deathDate;
+    const effectiveDeathCalendar =
+      nextStatus === MemberStatus.ALIVE && normalized.deathCalendar === undefined
+        ? null
+        : normalized.deathCalendar !== undefined
+          ? normalized.deathCalendar
+          : subject.deathCalendar;
+    this.validateProfileDatesAndStatus(
+      nextStatus,
+      effectiveBirth,
+      effectiveDeath,
+      effectiveDeathCalendar,
+    );
+
+    const affectedBranchIds: Array<string | null> = [subject.branchId];
+    if (normalized.branchId !== undefined && normalized.branchId !== subject.branchId) {
+      affectedBranchIds.push(normalized.branchId);
+    }
+
+    return {
+      subjectId: subject.id,
+      before: this.snapshotProfile(subject),
+      proposed: { ...normalized, expectedUpdatedAt },
+      affectedBranchIds,
+      dedupKey: `profile:${clanId}:${subject.id}`,
+      duplicateCheck: {
+        subjectId: subject.id,
+        types: EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES,
+      },
+    };
+  }
+
+  private async prepareRemoveProfileInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    subjectId: string | undefined,
+    raw: Record<string, unknown>,
+  ): Promise<PreparedRequestData> {
+    const subject = await this.requireActiveProfileInTx(tx, clanId, subjectId, 'subjectId');
+    const expectedUpdatedAt = this.resolveBaseUpdatedAt(
+      subject,
+      this.readOptionalIsoString(raw.expectedUpdatedAt, 'expectedUpdatedAt') ?? undefined,
+    );
+
+    const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
+    await this.assertNotActiveClanHeadInTx(
+      tx,
+      clanId,
+      targetAccountId,
+      'Không thể đề nghị xóa mềm hồ sơ của Trưởng họ đang đương nhiệm',
+    );
+
+    return {
+      subjectId: subject.id,
+      before: this.snapshotProfile(subject),
+      proposed: { expectedUpdatedAt },
+      affectedBranchIds: [subject.branchId],
+      targetAccountId,
+      dedupKey: `profile:${clanId}:${subject.id}`,
+      duplicateCheck: {
+        subjectId: subject.id,
+        types: EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES,
+      },
+    };
+  }
+
+  private async prepareMarkDeceasedInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    subjectId: string | undefined,
+    raw: Record<string, unknown>,
+  ): Promise<PreparedRequestData> {
+    const subject = await this.requireActiveProfileInTx(tx, clanId, subjectId, 'subjectId');
+    if (subject.status === MemberStatus.DECEASED) {
+      throw new BadRequestException('Hồ sơ đã ở trạng thái Đã mất trước đó');
+    }
+
+    const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
+    await this.assertNotActiveClanHeadInTx(
+      tx,
+      clanId,
+      targetAccountId,
+      'Không thể ghi nhận qua đời cho Trưởng họ đang đương nhiệm trước khi chuyển giao vai trò',
+    );
+
+    const deathDateStr = this.readOptionalIsoString(raw.deathDate, 'Ngày mất');
+    if (!deathDateStr) {
+      throw new BadRequestException('Vui lòng cung cấp ngày mất hợp lệ (ISO 8601)');
+    }
+    const deathDate = parseOptionalDate(deathDateStr, 'Ngày mất') ?? null;
+    this.validateProfileDatesAndStatus(MemberStatus.DECEASED, subject.birthDate, deathDate);
+
+    let deathCalendar: CalendarType | null = CalendarType.SOLAR;
+    if (raw.deathCalendar !== undefined && raw.deathCalendar !== null) {
+      if (typeof raw.deathCalendar !== 'string' || !VALID_CALENDARS.has(raw.deathCalendar)) {
+        throw new BadRequestException('Loại lịch ngày mất phải là SOLAR hoặc LUNAR');
+      }
+      deathCalendar = raw.deathCalendar as CalendarType;
+    }
+
+    const expectedUpdatedAt = this.resolveBaseUpdatedAt(
+      subject,
+      this.readOptionalIsoString(raw.expectedUpdatedAt, 'expectedUpdatedAt') ?? undefined,
+    );
+
+    return {
+      subjectId: subject.id,
+      before: this.snapshotProfile(subject),
+      proposed: {
+        status: MemberStatus.DECEASED,
+        deathDate: deathDateStr,
+        deathCalendar,
+        expectedUpdatedAt,
+      },
+      affectedBranchIds: [subject.branchId],
+      targetAccountId,
+      dedupKey: `profile:${clanId}:${subject.id}`,
+      duplicateCheck: {
+        subjectId: subject.id,
+        types: EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES,
+      },
+    };
+  }
+
+  private async prepareAddChildOrSpouseInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    relationType: RelationType,
+    subjectId: string | undefined,
+    raw: Record<string, unknown>,
+  ): Promise<PreparedRequestData> {
+    const subject = await this.requireActiveProfileInTx(tx, clanId, subjectId, 'subjectId');
+    const startDate = this.readOptionalIsoString(raw.startDate, 'Ngày bắt đầu') ?? null;
+    const hasProfile = raw.profile !== undefined && raw.profile !== null;
+    const hasTargetId = raw.targetProfileId !== undefined && raw.targetProfileId !== null;
+
+    if (hasProfile === hasTargetId) {
+      throw new BadRequestException(
+        'Vui lòng truyền đúng một trong hai trường proposed.profile (tạo hồ sơ mới) hoặc proposed.targetProfileId (liên kết hồ sơ sẵn có)',
+      );
+    }
+
+    if (hasProfile) {
+      if (typeof raw.profile !== 'object' || Array.isArray(raw.profile)) {
+        throw new BadRequestException('proposed.profile phải là đối tượng thông tin hồ sơ');
+      }
+      const profileInput = this.normalizeCreateProfilePayload(
+        raw.profile as Record<string, unknown>,
+      );
+      const effectiveBranchId =
+        profileInput.branchId !== undefined ? profileInput.branchId : subject.branchId;
+      if (effectiveBranchId) {
+        await this.assertBranchExistsInClan(tx, clanId, effectiveBranchId);
+      }
+
+      const effectiveGeneration =
+        profileInput.generation !== undefined
+          ? profileInput.generation
+          : relationType === RelationType.PARENT_CHILD
+            ? subject.generation !== null
+              ? subject.generation + 1
+              : null
+            : subject.generation;
+
+      const normalizedProposedProfile: NormalizedProfilePayload = {
+        ...profileInput,
+        branchId: effectiveBranchId,
+        generation: effectiveGeneration,
+      };
+
+      return {
+        subjectId: subject.id,
+        before: { subject: this.snapshotProfile(subject) },
+        proposed: {
+          profile: normalizedProposedProfile,
+          ...(startDate ? { startDate } : {}),
+        },
+        affectedBranchIds: [subject.branchId, effectiveBranchId],
+        dedupKey: null,
+        duplicateCheck: {},
+      };
+    }
+
+    const targetId = this.readRequiredUuid(raw.targetProfileId, 'proposed.targetProfileId');
+    const target = await this.requireActiveProfileInTx(tx, clanId, targetId, 'targetProfileId');
+
+    await this.relationshipService.validateCreateRelationshipCandidate(tx, {
+      type: relationType,
+      fromId: subject.id,
+      toId: target.id,
+    });
+
+    const canonicalPair = [subject.id, target.id].sort().join(':');
+    return {
+      subjectId: subject.id,
+      before: {
+        subject: this.snapshotProfile(subject),
+        targetProfile: this.snapshotProfile(target),
+      },
+      proposed: {
+        targetProfileId: target.id,
+        ...(startDate ? { startDate } : {}),
+      },
+      affectedBranchIds: [subject.branchId, target.branchId],
+      dedupKey: `rel:${clanId}:${relationType}:${canonicalPair}`,
+      duplicateCheck: {
+        relationshipPair: { type: relationType, fromId: subject.id, toId: target.id },
+      },
+    };
+  }
+
+  private async prepareAddRelativeInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    subjectId: string | undefined,
+    raw: Record<string, unknown>,
+  ): Promise<PreparedRequestData> {
+    const operation = this.resolveRelativeOperation(raw);
+
+    if (operation === 'CREATE_PROFILE') {
+      const profileSource =
+        raw.profile && typeof raw.profile === 'object' && !Array.isArray(raw.profile)
+          ? (raw.profile as Record<string, unknown>)
+          : raw;
+      const profileInput = this.normalizeCreateProfilePayload(profileSource);
+      const effectiveBranchId = profileInput.branchId ?? null;
+      if (effectiveBranchId) {
+        await this.assertBranchExistsInClan(tx, clanId, effectiveBranchId);
+      }
+
+      let subject: MemberProfile | null = null;
+      const affectedBranchIds: Array<string | null> = [effectiveBranchId];
+      let relationType: RelationType | undefined;
+      let relationDirection: 'SUBJECT_TO_NEW' | 'NEW_TO_SUBJECT' | undefined;
+      let startDate: string | null = null;
+
+      if (subjectId) {
+        subject = await this.requireActiveProfileInTx(tx, clanId, subjectId, 'subjectId');
+        affectedBranchIds.push(subject.branchId);
+        if (raw.relationType !== undefined) {
+          if (typeof raw.relationType !== 'string' || !VALID_RELATION_TYPES.has(raw.relationType)) {
+            throw new BadRequestException('relationType phải là PARENT_CHILD hoặc SPOUSE');
+          }
+          relationType = raw.relationType as RelationType;
+          if (raw.relationDirection === undefined) {
+            relationDirection = 'SUBJECT_TO_NEW';
+          } else if (
+            raw.relationDirection === 'SUBJECT_TO_NEW' ||
+            raw.relationDirection === 'NEW_TO_SUBJECT'
+          ) {
+            relationDirection = raw.relationDirection;
+          } else {
+            throw new BadRequestException(
+              'relationDirection phải là SUBJECT_TO_NEW hoặc NEW_TO_SUBJECT',
+            );
+          }
+          startDate = this.readOptionalIsoString(raw.startDate, 'Ngày bắt đầu') ?? null;
+        }
+      }
+
+      return {
+        subjectId: subject?.id ?? null,
+        before: subject ? { subject: this.snapshotProfile(subject) } : null,
+        proposed: {
+          operation: 'CREATE_PROFILE',
+          profile: { ...profileInput, branchId: effectiveBranchId },
+          ...(relationType ? { relationType, relationDirection } : {}),
+          ...(startDate ? { startDate } : {}),
+        },
+        affectedBranchIds,
+        dedupKey: null,
+        duplicateCheck: {},
+      };
+    }
+
+    if (operation === 'CREATE_RELATIONSHIP') {
+      const relSource =
+        raw.relationship && typeof raw.relationship === 'object' && !Array.isArray(raw.relationship)
+          ? (raw.relationship as Record<string, unknown>)
+          : raw;
+
+      if (typeof relSource.type !== 'string' || !VALID_RELATION_TYPES.has(relSource.type)) {
+        throw new BadRequestException('Loại quan hệ phải là PARENT_CHILD hoặc SPOUSE');
+      }
+      const relType = relSource.type as RelationType;
+      const fromId = this.readRequiredUuid(relSource.fromId ?? subjectId, 'fromId');
+      const toId = this.readRequiredUuid(relSource.toId, 'toId');
+      const startDate = this.readOptionalIsoString(relSource.startDate, 'Ngày bắt đầu') ?? null;
+
+      const fromProfile = await this.requireActiveProfileInTx(tx, clanId, fromId, 'fromId');
+      const toProfile = await this.requireActiveProfileInTx(tx, clanId, toId, 'toId');
+
+      let resolvedSubjectId = fromId;
+      if (subjectId !== undefined) {
+        const normalizedSubjectId = this.readRequiredUuid(subjectId, 'subjectId');
+        if (normalizedSubjectId !== fromId && normalizedSubjectId !== toId) {
+          throw new BadRequestException(
+            'subjectId phải khớp với một trong hai hồ sơ tham gia quan hệ (fromId hoặc toId)',
+          );
+        }
+        resolvedSubjectId = normalizedSubjectId;
+      }
+
+      await this.relationshipService.validateCreateRelationshipCandidate(tx, {
+        type: relType,
+        fromId,
+        toId,
+      });
+
+      const canonicalPair = [fromId, toId].sort().join(':');
+      return {
+        subjectId: resolvedSubjectId,
+        before: {
+          fromProfile: this.snapshotProfile(fromProfile),
+          toProfile: this.snapshotProfile(toProfile),
+        },
+        proposed: {
+          operation: 'CREATE_RELATIONSHIP',
+          relationship: {
+            type: relType,
+            fromId,
+            toId,
+            ...(startDate ? { startDate } : {}),
+          },
+        },
+        affectedBranchIds: [fromProfile.branchId, toProfile.branchId],
+        dedupKey: `rel:${clanId}:${relType}:${canonicalPair}`,
+        duplicateCheck: {
+          relationshipPair: { type: relType, fromId, toId },
+        },
+      };
+    }
+
+    // UPDATE_RELATIONSHIP or DEACTIVATE_RELATIONSHIP
+    const relationshipId = this.readRequiredUuid(raw.relationshipId, 'proposed.relationshipId');
+    const existingRel = await tx.relationship.findUnique({
+      where: { id: relationshipId },
+      include: {
+        from: true,
+        to: true,
+      },
+    });
+
+    if (!existingRel || existingRel.from.clanId !== clanId || existingRel.to.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
+
+    if (
+      existingRel.from.status === MemberStatus.REMOVED ||
+      existingRel.to.status === MemberStatus.REMOVED
+    ) {
+      throw new BadRequestException(
+        'Không thể thay đổi hoặc kết thúc quan hệ của hồ sơ đã xóa mềm để bảo toàn cấu trúc cây',
+      );
+    }
+
+    if (!existingRel.active) {
+      throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
+    }
+
+    let resolvedSubjectId = existingRel.fromId;
+    if (subjectId !== undefined) {
+      const normalizedSubjectId = this.readRequiredUuid(subjectId, 'subjectId');
+      if (normalizedSubjectId !== existingRel.fromId && normalizedSubjectId !== existingRel.toId) {
+        throw new BadRequestException(
+          'subjectId phải khớp với một trong hai hồ sơ của quan hệ phả hệ',
+        );
+      }
+      resolvedSubjectId = normalizedSubjectId;
+    }
+
+    const beforeRel = {
+      id: existingRel.id,
+      type: existingRel.type,
+      fromId: existingRel.fromId,
+      toId: existingRel.toId,
+      startDate: existingRel.startDate ? existingRel.startDate.toISOString() : null,
+      active: existingRel.active,
+    };
+
+    if (operation === 'UPDATE_RELATIONSHIP') {
+      if (raw.startDate === undefined) {
+        throw new BadRequestException('Vui lòng truyền trường startDate (hoặc null) để cập nhật quan hệ');
+      }
+      const nextStartDate =
+        raw.startDate === null ? null : this.readOptionalIsoString(raw.startDate, 'Ngày bắt đầu') ?? null;
+
+      return {
+        subjectId: resolvedSubjectId,
+        before: { relationship: beforeRel },
+        proposed: {
+          operation: 'UPDATE_RELATIONSHIP',
+          relationshipId: existingRel.id,
+          startDate: nextStartDate,
+        },
+        affectedBranchIds: [existingRel.from.branchId, existingRel.to.branchId],
+        dedupKey: `rel_id:${clanId}:${existingRel.id}`,
+        duplicateCheck: { relationshipId: existingRel.id },
+      };
+    }
+
+    return {
+      subjectId: resolvedSubjectId,
+      before: { relationship: beforeRel },
+      proposed: {
+        operation: 'DEACTIVATE_RELATIONSHIP',
+        relationshipId: existingRel.id,
+      },
+      affectedBranchIds: [existingRel.from.branchId, existingRel.to.branchId],
+      dedupKey: `rel_id:${clanId}:${existingRel.id}`,
+      duplicateCheck: { relationshipId: existingRel.id },
+    };
+  }
+
+  // ───────── PRIVATE APPLY LOGIC INSIDE APPROVAL TRANSACTION ─────────
+
+  private async applyApprovedChangeInTx(
+    tx: Prisma.TransactionClient,
+    approver: AuthUser,
+    req: ProfileUpdateRequest,
+  ): Promise<{ profile?: MemberProfile; relationship?: Relationship }> {
+    const proposed = (req.proposed ?? {}) as Record<string, unknown>;
+    const before = (req.before ?? null) as Record<string, unknown> | null;
+
+    switch (req.type) {
+      case ProfileRequestType.EDIT_PROFILE: {
+        const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
+        this.assertApproverCanManageBranches(approver, req.clanId, [
+          subject.branchId,
+          ...(proposed.branchId !== undefined ? [proposed.branchId as string | null] : []),
+        ]);
+
+        const baseUpdatedAt = this.extractExpectedUpdatedAt(before, proposed);
+        const updated = await this.profileService.applyProfileUpdateInTx(tx, {
+          clanId: req.clanId,
+          profileId: subject.id,
+          actorId: approver.id,
+          dto: {
+            expectedUpdatedAt: baseUpdatedAt.toISOString(),
+            ...(proposed.branchId !== undefined
+              ? { branchId: proposed.branchId as string | null }
+              : {}),
+            ...(proposed.fullName !== undefined ? { fullName: proposed.fullName as string } : {}),
+            ...(proposed.gender !== undefined ? { gender: proposed.gender as Gender } : {}),
+            ...(proposed.birthDate !== undefined
+              ? { birthDate: proposed.birthDate as string | null }
+              : {}),
+            ...(proposed.deathDate !== undefined
+              ? { deathDate: proposed.deathDate as string | null }
+              : {}),
+            ...(proposed.deathCalendar !== undefined
+              ? { deathCalendar: proposed.deathCalendar as CalendarType | null }
+              : {}),
+            ...(proposed.status !== undefined ? { status: proposed.status as MemberStatus } : {}),
+            ...(proposed.generation !== undefined
+              ? { generation: proposed.generation as number | null }
+              : {}),
+            ...(proposed.bio !== undefined ? { bio: proposed.bio as string | null } : {}),
+          },
+          expectedUpdatedAt: baseUpdatedAt,
+          existing: subject,
+        });
+        return { profile: updated };
+      }
+
+      case ProfileRequestType.REMOVE_PROFILE: {
+        const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
+        this.assertApproverCanManageBranches(approver, req.clanId, [subject.branchId]);
+
+        const baseUpdatedAt = this.extractExpectedUpdatedAt(before, proposed);
+        const removed = await this.profileService.applySoftDeleteInTx(tx, {
+          clanId: req.clanId,
+          profileId: subject.id,
+          actorId: approver.id,
+          expectedUpdatedAt: baseUpdatedAt,
+          existing: subject,
+        });
+        return { profile: removed };
+      }
+
+      case ProfileRequestType.MARK_DECEASED: {
+        const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
+        this.assertApproverCanManageBranches(approver, req.clanId, [subject.branchId]);
+
+        const baseUpdatedAt = this.extractExpectedUpdatedAt(before, proposed);
+        const updated = await this.profileService.applyProfileUpdateInTx(tx, {
+          clanId: req.clanId,
+          profileId: subject.id,
+          actorId: approver.id,
+          dto: {
+            expectedUpdatedAt: baseUpdatedAt.toISOString(),
+            status: MemberStatus.DECEASED,
+            deathDate: proposed.deathDate as string,
+            deathCalendar: (proposed.deathCalendar as CalendarType | null) ?? CalendarType.SOLAR,
+          },
+          expectedUpdatedAt: baseUpdatedAt,
+          existing: subject,
+        });
+        return { profile: updated };
+      }
+
+      case ProfileRequestType.ADD_CHILD:
+      case ProfileRequestType.ADD_SPOUSE: {
+        const relType =
+          req.type === ProfileRequestType.ADD_CHILD
+            ? RelationType.PARENT_CHILD
+            : RelationType.SPOUSE;
+        const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
+        const startDate =
+          typeof proposed.startDate === 'string'
+            ? parseOptionalDate(proposed.startDate, 'Ngày bắt đầu') ?? null
+            : undefined;
+
+        if (proposed.profile && typeof proposed.profile === 'object') {
+          const p = proposed.profile as unknown as NormalizedProfilePayload;
+          const targetBranchId = p.branchId !== undefined ? p.branchId : subject.branchId;
+          this.assertApproverCanManageBranches(approver, req.clanId, [
+            subject.branchId,
+            targetBranchId,
+          ]);
+
+          const createdProfile = await this.createProfileWithAuditInTx(tx, approver.id, {
+            clanId: req.clanId,
+            branchId: targetBranchId,
+            fullName: p.fullName,
+            gender: p.gender,
+            birthDate: p.birthDate ?? null,
+            deathDate: p.deathDate ?? null,
+            deathCalendar: p.deathCalendar ?? null,
+            status: p.status ?? MemberStatus.ALIVE,
+            generation: p.generation ?? null,
+            bio: p.bio ?? null,
+          });
+
+          const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
+            clanId: req.clanId,
+            actorId: approver.id,
+            dto: {
+              type: relType,
+              fromId: subject.id,
+              toId: createdProfile.id,
+              ...(typeof proposed.startDate === 'string' ? { startDate: proposed.startDate } : {}),
+            },
+            startDate,
+          });
+
+          return { profile: createdProfile, relationship: createdRel };
+        }
+
+        const targetId = proposed.targetProfileId as string;
+        const target = await this.requireProfileForApprovalInTx(tx, req.clanId, targetId);
+        this.assertApproverCanManageBranches(approver, req.clanId, [
+          subject.branchId,
+          target.branchId,
+        ]);
+
+        const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
+          clanId: req.clanId,
+          actorId: approver.id,
+          dto: {
+            type: relType,
+            fromId: subject.id,
+            toId: target.id,
+            ...(typeof proposed.startDate === 'string' ? { startDate: proposed.startDate } : {}),
+          },
+          startDate,
+        });
+
+        return { relationship: createdRel };
+      }
+
+      case ProfileRequestType.ADD_RELATIVE: {
+        const operation = this.resolveRelativeOperation(proposed);
+
+        if (operation === 'CREATE_PROFILE') {
+          const p = proposed.profile as unknown as NormalizedProfilePayload;
+          const targetBranchId = p.branchId ?? null;
+          let subject: MemberProfile | null = null;
+          const branches: Array<string | null> = [targetBranchId];
+
+          if (req.subjectId) {
+            subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
+            branches.push(subject.branchId);
+          }
+
+          this.assertApproverCanManageBranches(approver, req.clanId, branches);
+
+          const createdProfile = await this.createProfileWithAuditInTx(tx, approver.id, {
+            clanId: req.clanId,
+            branchId: targetBranchId,
+            fullName: p.fullName,
+            gender: p.gender,
+            birthDate: p.birthDate ?? null,
+            deathDate: p.deathDate ?? null,
+            deathCalendar: p.deathCalendar ?? null,
+            status: p.status ?? MemberStatus.ALIVE,
+            generation: p.generation ?? null,
+            bio: p.bio ?? null,
+          });
+
+          if (subject && typeof proposed.relationType === 'string') {
+            const relType = proposed.relationType as RelationType;
+            const isReverse = proposed.relationDirection === 'NEW_TO_SUBJECT';
+            const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
+              clanId: req.clanId,
+              actorId: approver.id,
+              dto: {
+                type: relType,
+                fromId: isReverse ? createdProfile.id : subject.id,
+                toId: isReverse ? subject.id : createdProfile.id,
+                ...(typeof proposed.startDate === 'string'
+                  ? { startDate: proposed.startDate }
+                  : {}),
+              },
+            });
+            const refreshedProfile =
+              createdProfile.generation === null
+                ? await tx.memberProfile.findUniqueOrThrow({ where: { id: createdProfile.id } })
+                : createdProfile;
+            return { profile: refreshedProfile, relationship: createdRel };
+          }
+
+          return { profile: createdProfile };
+        }
+
+        if (operation === 'CREATE_RELATIONSHIP') {
+          const rel = proposed.relationship as {
+            type: RelationType;
+            fromId: string;
+            toId: string;
+            startDate?: string;
+          };
+          const fromProfile = await this.requireProfileForApprovalInTx(tx, req.clanId, rel.fromId);
+          const toProfile = await this.requireProfileForApprovalInTx(tx, req.clanId, rel.toId);
+          this.assertApproverCanManageBranches(approver, req.clanId, [
+            fromProfile.branchId,
+            toProfile.branchId,
+          ]);
+
+          const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
+            clanId: req.clanId,
+            actorId: approver.id,
+            dto: {
+              type: rel.type,
+              fromId: rel.fromId,
+              toId: rel.toId,
+              ...(rel.startDate ? { startDate: rel.startDate } : {}),
+            },
+          });
+          return { relationship: createdRel };
+        }
+
+        const relationshipId = proposed.relationshipId as string;
+        const existingRel = await tx.relationship.findUnique({
+          where: { id: relationshipId },
+          include: {
+            from: { select: { clanId: true, branchId: true } },
+            to: { select: { clanId: true, branchId: true } },
+          },
+        });
+        if (!existingRel || existingRel.from.clanId !== req.clanId || existingRel.to.clanId !== req.clanId) {
+          throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+        }
+        this.assertApproverCanManageBranches(approver, req.clanId, [
+          existingRel.from.branchId,
+          existingRel.to.branchId,
+        ]);
+
+        if (operation === 'UPDATE_RELATIONSHIP') {
+          const parsedStartDate =
+            proposed.startDate === null
+              ? null
+              : parseOptionalDate(proposed.startDate as string, 'Ngày bắt đầu') ?? null;
+          const updatedRel = await this.relationshipService.applyUpdateRelationshipInTx(tx, {
+            clanId: req.clanId,
+            relationshipId,
+            actorId: approver.id,
+            startDate: parsedStartDate,
+          });
+          return { relationship: updatedRel };
+        }
+
+        const deactivatedRel = await this.relationshipService.applyDeactivateRelationshipInTx(tx, {
+          clanId: req.clanId,
+          relationshipId,
+          actorId: approver.id,
+        });
+        return { relationship: deactivatedRel };
+      }
+    }
+  }
+
+  private async createProfileWithAuditInTx(
+    tx: Prisma.TransactionClient,
+    actorId: string,
+    input: CreateUnlinkedProfileInput,
+  ): Promise<MemberProfile> {
+    const created = await this.profileService.createUnlinkedProfile(input, tx);
+    await this.audit.log({
+      actorId,
+      action: 'CREATE_PROFILE',
+      entityType: AUDIT_ENTITY_TYPES.MEMBER_PROFILE,
+      entityId: created.id,
+      before: null,
+      after: created,
+      tx,
+    });
+    return created;
+  }
+
+  // ───────── ROUTING, PERMISSIONS & DEDUP HELPERS ─────────
+
+  private async resolveRoutingInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    requesterId: string,
+    affectedBranchIds: Array<string | null>,
+    targetAccountId: string | null = null,
+  ): Promise<ProfileUpdateRequestRouting> {
+    if (affectedBranchIds.length === 0 || affectedBranchIds.some((id) => id === null)) {
+      return {
+        clanId,
+        branchId: null,
+        routedToRole: RoleType.CLAN_HEAD,
+        escalated: true,
+        escalationReason: 'CLAN_LEVEL_PROFILE',
+      };
+    }
+
+    const distinctBranches = Array.from(new Set(affectedBranchIds as string[]));
+    if (distinctBranches.length > 1) {
+      return {
+        clanId,
+        branchId: null,
+        routedToRole: RoleType.CLAN_HEAD,
+        escalated: true,
+        escalationReason: 'CROSS_BRANCH',
+      };
+    }
+
+    const singleBranchId = distinctBranches[0];
+    const now = new Date();
+    const activeBranchHeads = await tx.roleAssignment.findMany({
+      where: {
+        clanId,
+        branchId: singleBranchId,
+        type: RoleType.BRANCH_HEAD,
+        OR: [{ validTo: null }, { validTo: { gt: now } }],
+      },
+      select: { accountId: true },
+    });
+
+    if (activeBranchHeads.length === 0) {
+      return {
+        clanId,
+        branchId: null,
+        routedToRole: RoleType.CLAN_HEAD,
+        escalated: true,
+        escalationReason: 'NO_ACTIVE_BRANCH_HEAD',
+      };
+    }
+
+    const hasOtherBranchHead = activeBranchHeads.some((r) => r.accountId !== requesterId);
+    if (!hasOtherBranchHead) {
+      return {
+        clanId,
+        branchId: null,
+        routedToRole: RoleType.CLAN_HEAD,
+        escalated: true,
+        escalationReason: 'REQUESTER_IS_BRANCH_HEAD',
+      };
+    }
+
+    if (targetAccountId && activeBranchHeads.some((r) => r.accountId === targetAccountId)) {
+      return {
+        clanId,
+        branchId: null,
+        routedToRole: RoleType.CLAN_HEAD,
+        escalated: true,
+        escalationReason: 'TARGET_IS_BRANCH_HEAD',
+      };
+    }
+
+    return {
+      clanId,
+      branchId: singleBranchId,
+      routedToRole: RoleType.BRANCH_HEAD,
+      escalated: false,
+      escalationReason: null,
+    };
+  }
+
+  private buildStoredRouting(req: ProfileUpdateRequest): ProfileUpdateRequestRouting {
+    return {
+      clanId: req.clanId,
+      branchId: req.branchId,
+      routedToRole: req.branchId ? RoleType.BRANCH_HEAD : RoleType.CLAN_HEAD,
+      escalated: req.branchId === null,
+      escalationReason: null,
+    };
+  }
+
+  private getManagedBranchIds(user: AuthUser, clanId: string): string[] {
+    return user.roles
+      .filter((r) => r.type === RoleType.BRANCH_HEAD && r.clanId === clanId && r.branchId)
+      .map((r) => r.branchId as string);
+  }
+
+  private canReviewScope(user: AuthUser, req: ProfileUpdateRequest): boolean {
+    if (this.policy.isClanHead(user, req.clanId)) {
+      return true;
+    }
+    if (req.branchId && this.policy.isBranchHead(user, req.branchId)) {
+      return true;
+    }
+    return false;
+  }
+
+  private assertCanViewRequest(user: AuthUser, req: ProfileUpdateRequest): void {
+    if (req.requesterId === user.id || this.canReviewScope(user, req)) {
+      return;
+    }
+    throw new ForbiddenException('Bạn không có quyền xem yêu cầu cập nhật phả hệ này');
+  }
+
+  private assertCanReviewRequest(user: AuthUser, req: ProfileUpdateRequest): void {
+    if (req.branchId === null) {
+      if (!this.policy.isClanHead(user, req.clanId)) {
+        throw new ForbiddenException('Yêu cầu này thuộc thẩm quyền phê duyệt của Trưởng họ');
+      }
+      return;
+    }
+
+    this.policy.assertCanManageMember(user, req.clanId, req.branchId);
+  }
+
+  private assertApproverCanManageBranches(
+    approver: AuthUser,
+    clanId: string,
+    branchIds: Array<string | null>,
+  ): void {
+    for (const branchId of branchIds) {
+      this.policy.assertCanManageMember(approver, clanId, branchId);
+    }
+  }
+
+  private async assertNoDuplicatePendingInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    check: PreparedRequestData['duplicateCheck'],
+  ): Promise<void> {
+    if (check.subjectId && check.types && check.types.length > 0) {
+      const existing = await tx.profileUpdateRequest.findFirst({
+        where: {
+          clanId,
+          subjectId: check.subjectId,
+          status: RequestStatus.PENDING,
+          type: { in: check.types },
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        throw new ConflictException(
+          'Hồ sơ này đang có một yêu cầu cập nhật tương tự ở trạng thái chờ duyệt',
+        );
+      }
+    }
+
+    if (check.relationshipId) {
+      const pendingRelReqs = await tx.profileUpdateRequest.findMany({
+        where: {
+          clanId,
+          status: RequestStatus.PENDING,
+          type: ProfileRequestType.ADD_RELATIVE,
+        },
+        select: { id: true, type: true, subjectId: true, proposed: true },
+      });
+      const dup = pendingRelReqs.find(
+        (r) => (r.proposed as Record<string, unknown> | null)?.relationshipId === check.relationshipId,
+      );
+      if (dup) {
+        throw new ConflictException(
+          'Quan hệ phả hệ này đang có một yêu cầu thay đổi ở trạng thái chờ duyệt',
+        );
+      }
+    }
+
+    if (check.relationshipPair) {
+      const { type, fromId, toId } = check.relationshipPair;
+      const pendingCandidates = await tx.profileUpdateRequest.findMany({
+        where: {
+          clanId,
+          status: RequestStatus.PENDING,
+          type: {
+            in: [
+              ProfileRequestType.ADD_CHILD,
+              ProfileRequestType.ADD_SPOUSE,
+              ProfileRequestType.ADD_RELATIVE,
+            ],
+          },
+        },
+        select: { id: true, type: true, subjectId: true, proposed: true },
+      });
+
+      const dup = pendingCandidates.find((r) => {
+        const p = (r.proposed ?? {}) as Record<string, unknown>;
+        if (r.type === ProfileRequestType.ADD_CHILD && type === RelationType.PARENT_CHILD) {
+          return r.subjectId === fromId && p.targetProfileId === toId;
+        }
+        if (r.type === ProfileRequestType.ADD_SPOUSE && type === RelationType.SPOUSE) {
+          return (
+            (r.subjectId === fromId && p.targetProfileId === toId) ||
+            (r.subjectId === toId && p.targetProfileId === fromId)
+          );
+        }
+        if (r.type === ProfileRequestType.ADD_RELATIVE && p.operation === 'CREATE_RELATIONSHIP') {
+          const rel = (p.relationship ?? {}) as Record<string, unknown>;
+          if (rel.type !== type) return false;
+          if (type === RelationType.SPOUSE) {
+            return (
+              (rel.fromId === fromId && rel.toId === toId) ||
+              (rel.fromId === toId && rel.toId === fromId)
+            );
+          }
+          return rel.fromId === fromId && rel.toId === toId;
+        }
+        return false;
+      });
+
+      if (dup) {
+        throw new ConflictException(
+          'Quan hệ giữa hai hồ sơ này đang có một yêu cầu ở trạng thái chờ duyệt',
+        );
+      }
+    }
+  }
+
+  // ───────── FIELD NORMALIZATION & SNAPSHOT HELPERS ─────────
+
+  private resolveRelativeOperation(raw: Record<string, unknown>): RelativeOperation {
+    if (raw.operation !== undefined) {
+      if (
+        raw.operation === 'CREATE_PROFILE' ||
+        raw.operation === 'CREATE_RELATIONSHIP' ||
+        raw.operation === 'UPDATE_RELATIONSHIP' ||
+        raw.operation === 'DEACTIVATE_RELATIONSHIP'
+      ) {
+        return raw.operation;
+      }
+      throw new BadRequestException(
+        'operation phải là CREATE_PROFILE, CREATE_RELATIONSHIP, UPDATE_RELATIONSHIP hoặc DEACTIVATE_RELATIONSHIP',
+      );
+    }
+
+    if (raw.relationship && typeof raw.relationship === 'object') {
+      return 'CREATE_RELATIONSHIP';
+    }
+    if (raw.relationshipId) {
+      return raw.startDate !== undefined ? 'UPDATE_RELATIONSHIP' : 'DEACTIVATE_RELATIONSHIP';
+    }
+    return 'CREATE_PROFILE';
+  }
+
+  private normalizeCreateProfilePayload(raw: Record<string, unknown>): NormalizedProfilePayload {
+    if (typeof raw.fullName !== 'string' || raw.fullName.trim().length === 0) {
+      throw new BadRequestException('Họ tên thành viên không được để trống');
+    }
+    const fullName = raw.fullName.trim();
+    if (fullName.length > 120) {
+      throw new BadRequestException('Họ tên thành viên không được vượt quá 120 ký tự');
+    }
+
+    if (typeof raw.gender !== 'string' || !VALID_GENDERS.has(raw.gender)) {
+      throw new BadRequestException('Giới tính không hợp lệ');
+    }
+    const gender = raw.gender as Gender;
+
+    let branchId: string | null | undefined = undefined;
+    if (raw.branchId !== undefined) {
+      branchId = raw.branchId === null ? null : this.readRequiredUuid(raw.branchId, 'branchId');
+    }
+
+    const status =
+      raw.status === undefined ? MemberStatus.ALIVE : this.readAllowedProfileStatus(raw.status);
+    const birthDate = this.readOptionalIsoString(raw.birthDate, 'Ngày sinh');
+    const deathDate = this.readOptionalIsoString(raw.deathDate, 'Ngày mất');
+    const deathCalendar = this.readOptionalCalendar(raw.deathCalendar);
+    const generation = this.readOptionalGeneration(raw.generation);
+    const bio = this.readOptionalBio(raw.bio);
+
+    const parsedBirth = parseOptionalDate(birthDate, 'Ngày sinh') ?? null;
+    const parsedDeath = parseOptionalDate(deathDate, 'Ngày mất') ?? null;
+    this.validateProfileDatesAndStatus(status, parsedBirth, parsedDeath, deathCalendar ?? null);
+
+    return {
+      ...(branchId !== undefined ? { branchId } : {}),
+      fullName,
+      gender,
+      ...(birthDate !== undefined ? { birthDate } : {}),
+      ...(deathDate !== undefined ? { deathDate } : {}),
+      ...(deathCalendar !== undefined ? { deathCalendar } : {}),
+      status,
+      ...(generation !== undefined ? { generation } : {}),
+      ...(bio !== undefined ? { bio } : {}),
+    };
+  }
+
+  private normalizeEditProfilePayload(raw: Record<string, unknown>): NormalizedEditProfilePayload {
+    const allowedKeys = new Set([
+      'expectedUpdatedAt',
+      'branchId',
+      'fullName',
+      'gender',
+      'birthDate',
+      'deathDate',
+      'deathCalendar',
+      'status',
+      'generation',
+      'bio',
+    ]);
+    for (const key of Object.keys(raw)) {
+      if (!allowedKeys.has(key)) {
+        throw new BadRequestException(`Trường đề nghị chỉnh sửa không hợp lệ: ${key}`);
+      }
+    }
+
+    const result: NormalizedEditProfilePayload = {};
+    let hasMutationField = false;
+
+    if (raw.expectedUpdatedAt !== undefined) {
+      result.expectedUpdatedAt =
+        this.readOptionalIsoString(raw.expectedUpdatedAt, 'expectedUpdatedAt') ?? undefined;
+    }
+    if (raw.branchId !== undefined) {
+      result.branchId = raw.branchId === null ? null : this.readRequiredUuid(raw.branchId, 'branchId');
+      hasMutationField = true;
+    }
+    if (raw.fullName !== undefined) {
+      if (typeof raw.fullName !== 'string' || raw.fullName.trim().length === 0) {
+        throw new BadRequestException('Họ tên thành viên không được để trống');
+      }
+      if (raw.fullName.trim().length > 120) {
+        throw new BadRequestException('Họ tên thành viên không được vượt quá 120 ký tự');
+      }
+      result.fullName = raw.fullName.trim();
+      hasMutationField = true;
+    }
+    if (raw.gender !== undefined) {
+      if (typeof raw.gender !== 'string' || !VALID_GENDERS.has(raw.gender)) {
+        throw new BadRequestException('Giới tính không hợp lệ');
+      }
+      result.gender = raw.gender as Gender;
+      hasMutationField = true;
+    }
+    if (raw.birthDate !== undefined) {
+      result.birthDate = this.readOptionalIsoString(raw.birthDate, 'Ngày sinh') ?? null;
+      hasMutationField = true;
+    }
+    if (raw.deathDate !== undefined) {
+      result.deathDate = this.readOptionalIsoString(raw.deathDate, 'Ngày mất') ?? null;
+      hasMutationField = true;
+    }
+    if (raw.deathCalendar !== undefined) {
+      result.deathCalendar = this.readOptionalCalendar(raw.deathCalendar) ?? null;
+      hasMutationField = true;
+    }
+    if (raw.status !== undefined) {
+      result.status = this.readAllowedProfileStatus(raw.status);
+      hasMutationField = true;
+    }
+    if (raw.generation !== undefined) {
+      result.generation = this.readOptionalGeneration(raw.generation) ?? null;
+      hasMutationField = true;
+    }
+    if (raw.bio !== undefined) {
+      result.bio = this.readOptionalBio(raw.bio) ?? null;
+      hasMutationField = true;
+    }
+
+    if (!hasMutationField) {
+      throw new BadRequestException('Vui lòng cung cấp ít nhất một trường cần cập nhật cho hồ sơ');
+    }
+
+    return result;
+  }
+
+  private async requireActiveProfileInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    profileId: string | undefined,
+    fieldName: string,
+  ): Promise<MemberProfile> {
+    const id = this.readRequiredUuid(profileId, fieldName);
+    const profile = await tx.memberProfile.findUnique({ where: { id } });
+    if (!profile || profile.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy hồ sơ thành viên trong dòng họ');
+    }
+    if (profile.status === MemberStatus.REMOVED) {
+      throw new BadRequestException('Không thể thực hiện yêu cầu trên hồ sơ đã xóa mềm');
+    }
+    return profile;
+  }
+
+  private async requireProfileForApprovalInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    profileId: string | null,
+  ): Promise<MemberProfile> {
+    if (!profileId) {
+      throw new BadRequestException('Yêu cầu thiếu thông tin hồ sơ đối tượng (subjectId)');
+    }
+    const profile = await tx.memberProfile.findUnique({ where: { id: profileId } });
+    if (!profile || profile.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy hồ sơ thành viên trong dòng họ');
+    }
+    return profile;
+  }
+
+  private async assertBranchExistsInClan(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    branchId: string,
+  ): Promise<void> {
+    const branch = await tx.branch.findUnique({ where: { id: branchId } });
+    if (!branch || branch.clanId !== clanId) {
+      throw new BadRequestException('Chi được chọn không tồn tại trong dòng họ');
+    }
+  }
+
+  private async resolveLinkedAccountIdInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    profile: MemberProfile,
+  ): Promise<string | null> {
+    if (profile.accountId) return profile.accountId;
+    const link = await tx.accountProfileLink.findFirst({
+      where: { profileId: profile.id, clanId },
+      select: { accountId: true },
+    });
+    return link?.accountId ?? null;
+  }
+
+  private async assertNotActiveClanHeadInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    linkedAccountId: string | null,
+    message: string,
+  ): Promise<void> {
+    if (!linkedAccountId) return;
+
+    const now = new Date();
+    const headRole = await tx.roleAssignment.findFirst({
+      where: {
+        clanId,
+        accountId: linkedAccountId,
+        type: RoleType.CLAN_HEAD,
+        OR: [{ validTo: null }, { validTo: { gt: now } }],
+      },
+    });
+    if (headRole) {
+      throw new BadRequestException(message);
+    }
+  }
+
+  private resolveBaseUpdatedAt(subject: MemberProfile, provided?: string): string {
+    const actualIso = subject.updatedAt.toISOString();
+    if (!provided) return actualIso;
+
+    const parsed = new Date(provided);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException('expectedUpdatedAt không hợp lệ');
+    }
+    if (parsed.getTime() !== subject.updatedAt.getTime()) {
+      throw new ConflictException(
+        'Hồ sơ đã bị thay đổi bởi một phiên làm việc khác, vui lòng tải lại trước khi gửi đề nghị',
+      );
+    }
+    return actualIso;
+  }
+
+  private extractExpectedUpdatedAt(
+    before: Record<string, unknown> | null,
+    proposed: Record<string, unknown>,
+  ): Date {
+    const raw =
+      (typeof proposed.expectedUpdatedAt === 'string' ? proposed.expectedUpdatedAt : null) ??
+      (typeof before?.updatedAt === 'string' ? before.updatedAt : null);
+    if (!raw) {
+      throw new BadRequestException('Yêu cầu thiếu thông tin phiên bản cơ sở (expectedUpdatedAt)');
+    }
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException('Phiên bản cơ sở (expectedUpdatedAt) không hợp lệ');
+    }
+    return parsed;
+  }
+
+  private snapshotProfile(profile: MemberProfile): Record<string, unknown> {
+    return {
+      id: profile.id,
+      clanId: profile.clanId,
+      branchId: profile.branchId,
+      fullName: profile.fullName,
+      gender: profile.gender,
+      bio: profile.bio,
+      birthDate: profile.birthDate ? profile.birthDate.toISOString() : null,
+      deathDate: profile.deathDate ? profile.deathDate.toISOString() : null,
+      deathCalendar: profile.deathCalendar,
+      status: profile.status,
+      generation: profile.generation,
+      updatedAt: profile.updatedAt.toISOString(),
+    };
+  }
+
+  private readRequiredUuid(value: unknown, fieldName: string): string {
+    if (typeof value !== 'string' || !UUID_REGEX.test(value.trim())) {
+      throw new BadRequestException(`${fieldName} phải là UUID hợp lệ`);
+    }
+    return value.trim();
+  }
+
+  private readOptionalIsoString(value: unknown, label: string): string | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      throw new BadRequestException(`${label} phải là chuỗi ngày ISO 8601 hợp lệ`);
+    }
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException(`${label} không hợp lệ`);
+    }
+    return value.trim();
+  }
+
+  private readAllowedProfileStatus(value: unknown): MemberStatus {
+    if (value === MemberStatus.ALIVE || value === MemberStatus.DECEASED) {
+      return value;
+    }
+    throw new BadRequestException(
+      'Trạng thái hồ sơ chỉ được là ALIVE hoặc DECEASED (muốn xóa mềm hãy dùng REMOVE_PROFILE)',
+    );
+  }
+
+  private readOptionalCalendar(value: unknown): CalendarType | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== 'string' || !VALID_CALENDARS.has(value)) {
+      throw new BadRequestException('Loại lịch ngày mất phải là SOLAR hoặc LUNAR');
+    }
+    return value as CalendarType;
+  }
+
+  private readOptionalGeneration(value: unknown): number | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 50) {
+      throw new BadRequestException('Đời / thế hệ phải là số nguyên từ 1 đến 50');
+    }
+    return value;
+  }
+
+  private readOptionalBio(value: unknown): string | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== 'string') {
+      throw new BadRequestException('Tiểu sử phải là chuỗi văn bản');
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > 1000) {
+      throw new BadRequestException('Tiểu sử không được vượt quá 1000 ký tự');
+    }
+    return trimmed || null;
+  }
+
+  private validateProfileDatesAndStatus(
+    status: MemberStatus,
+    birthDate: Date | null,
+    deathDate: Date | null,
+    deathCalendar: CalendarType | null = null,
+  ): void {
+    if (status === MemberStatus.ALIVE && deathDate !== null) {
+      throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có ngày mất');
+    }
+    if (status === MemberStatus.ALIVE && deathCalendar !== null) {
+      throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có loại lịch ngày mất');
+    }
+    if (birthDate && deathDate && toUtcDateKey(deathDate) < toUtcDateKey(birthDate)) {
+      throw new BadRequestException('Ngày mất không được nhỏ hơn ngày sinh');
+    }
+  }
+
+  private isSelfApprovalTriggerError(err: unknown): boolean {
+    if (!(err instanceof Error)) return false;
+    const msg = err.message.toLowerCase();
+    return msg.includes('br-12') || msg.includes('tu duyet');
+  }
+
+  private toJson(value: Record<string, unknown>): Prisma.InputJsonValue {
+    return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+  }
+}

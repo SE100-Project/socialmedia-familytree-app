@@ -11,9 +11,10 @@ import {
   RelationshipsController,
 } from './genealogy.controller';
 import { GenealogyModule } from './genealogy.module';
+import { ProfileUpdateRequestsController } from './profile-update-request.controller';
 
 describe('GenealogyModule & Swagger Contract', () => {
-  it('khởi tạo đầy đủ controller/provider và sinh đặc tả Swagger hợp lệ cho UC-07, UC-08, UC-10', async () => {
+  it('khởi tạo đầy đủ controller/provider, sinh Swagger cho UC-07/08/10/12/13 và bỏ lối ghi trực tiếp (BR-01)', async () => {
     process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test-jwt-secret-key';
 
     const moduleRef = await Test.createTestingModule({
@@ -38,6 +39,7 @@ describe('GenealogyModule & Swagger Contract', () => {
     expect(moduleRef.get(BranchesController)).toBeDefined();
     expect(moduleRef.get(ProfilesController)).toBeDefined();
     expect(moduleRef.get(RelationshipsController)).toBeDefined();
+    expect(moduleRef.get(ProfileUpdateRequestsController)).toBeDefined();
 
     const config = new DocumentBuilder()
       .setTitle('Test API')
@@ -54,13 +56,25 @@ describe('GenealogyModule & Swagger Contract', () => {
     expect(doc.paths['/branches/{id}']?.patch).toBeDefined();
     expect(doc.paths['/profiles']?.get).toBeDefined();
     expect(doc.paths['/profiles/duplicates']?.get).toBeDefined();
-    expect(doc.paths['/profiles']?.post).toBeDefined();
     expect(doc.paths['/profiles/{id}']?.get).toBeDefined();
-    expect(doc.paths['/profiles/{id}']?.patch).toBeDefined();
-    expect(doc.paths['/profiles/{id}']?.delete).toBeDefined();
     expect(doc.paths['/relationships']?.get).toBeDefined();
-    expect(doc.paths['/relationships']?.post).toBeDefined();
-    expect(doc.paths['/relationships/{id}']?.delete).toBeDefined();
+
+    // B2-07 / BR-01: Temporary direct-write routes must no longer be exposed over HTTP.
+    expect(doc.paths['/profiles']?.post).toBeUndefined();
+    expect(doc.paths['/profiles/{id}']?.patch).toBeUndefined();
+    expect(doc.paths['/profiles/{id}']?.delete).toBeUndefined();
+    expect(doc.paths['/relationships']?.post).toBeUndefined();
+    expect(doc.paths['/relationships/{id}']?.delete).toBeUndefined();
+
+    // B2-07: Profile Update Request & Approval workflow routes
+    expect(doc.paths['/profile-update-requests']?.post).toBeDefined();
+    expect(doc.paths['/profile-update-requests']?.get).toBeDefined();
+    expect(doc.paths['/profile-update-requests/{id}']?.get).toBeDefined();
+    expect(doc.paths['/profile-update-requests/{id}/messages']?.post).toBeDefined();
+    expect(doc.paths['/profile-update-requests/{id}/cancel']?.post).toBeDefined();
+    expect(doc.paths['/profile-update-requests/{id}/escalate']?.post).toBeDefined();
+    expect(doc.paths['/profile-update-requests/{id}/approve']?.post).toBeDefined();
+    expect(doc.paths['/profile-update-requests/{id}/reject']?.post).toBeDefined();
 
     const listProfilesParams = (doc.paths['/profiles']?.get?.parameters ?? []) as Array<{
       name?: string;

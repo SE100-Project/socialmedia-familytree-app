@@ -162,13 +162,18 @@ export class TreeRepository implements TreeAncestorChecker {
    * `genealogy` chặn vòng khi thêm quan hệ cha–con:
    * `if (await checker.isAncestor(childId, parentId)) throw ...`.
    */
-  async isAncestor(ancestorId: string, descendantId: string): Promise<boolean> {
+  async isAncestor(
+    ancestorId: string,
+    descendantId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
     this.assertId(ancestorId, 'ancestorId');
     this.assertId(descendantId, 'descendantId');
     // Một hồ sơ không là tổ tiên của chính nó; tránh cả một vòng gọi DB vô ích.
     if (ancestorId === descendantId) return false;
 
-    const rows = await this.prisma.$queryRaw<Array<{ isAncestor: boolean }>>(Prisma.sql`
+    const db = tx ?? this.prisma;
+    const rows = await db.$queryRaw<Array<{ isAncestor: boolean }>>(Prisma.sql`
       WITH RECURSIVE ancestors AS (
         SELECT
           m."id"     AS id,
