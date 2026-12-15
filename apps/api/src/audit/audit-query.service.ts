@@ -7,12 +7,11 @@ import {
 import { Prisma, RoleType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.guard';
-import { PolicyService } from '../auth/policy.service';
 import { ListAuditLogsQueryDto } from './dto';
 
 /**
  * Các loại thực thể kỹ thuật / phân quyền mà Kỹ thuật viên (TECH_SUPPORT) được phép tra cứu
- * theo UC-40 mà vẫn đảm bảo NFR-01 (không truy cập dữ liệu nghiệp vụ nội bộ riêng tư của dòng họ).
+ * trong phạm vi dòng họ được phân công theo UC-40 & NFR-01.
  */
 export const TECH_SUPPORT_AUDIT_ENTITY_TYPES = [
   'ACCOUNT',
@@ -22,71 +21,150 @@ export const TECH_SUPPORT_AUDIT_ENTITY_TYPES = [
   'SYSTEM',
 ] as const;
 
+/**
+ * Thông tin định danh tối thiểu của người thực hiện thao tác (không trả phone/email để bảo vệ PrivacySetting).
+ */
 const ACTOR_SUMMARY_SELECT = {
   id: true,
   accountCode: true,
-  phone: true,
-  email: true,
 } as const;
+
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const SENSITIVE_KEY_PATTERN =
+  /(password|secret|token|apikey|api_key|privatekey|private_key|authorization|cookie)/i;
+
+const REDACTED_PLACEHOLDER = '[REDACTED]';
+
+interface AuditLogRow {
+  id: string;
+  entityType: string;
+  entityId: string;
+  action: string;
+  before: Prisma.JsonValue | null;
+  after: Prisma.JsonValue | null;
+  actorId: string | null;
+  reason: string | null;
+  at: Date;
+}
+
+interface ExtractedAuditRoles {
+  managedClanIds: string[];
+  managedBranchIds: string[];
+  techClanIds: string[];
+}
+
+/**
+ * Ẩn đệ quy các trường nhạy cảm (passwordHash, secretEncrypted, tokenHash, totpSecret, resetToken,
+ * accessToken, refreshToken...) trong JSON before/after trước khi trả ra API tra cứu nhật ký.
+ */
+export function redactAuditPayload(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined || depth > 20) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactAuditPayload(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const input = value as Record<string, unknown>;
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(input)) {
+      if (SENSITIVE_KEY_PATTERN.test(key)) {
+        sanitized[key] = REDACTED_PLACEHOLDER;
+      } else {
+        sanitized[key] = redactAuditPayload(val, depth + 1);
+      }
+    }
+    return sanitized;
+  }
+  return value;
+}
 
 @Injectable()
 export class AuditQueryService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly policy: PolicyService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /**
    * UC-40 (FR-46, NFR-01, NFR-10): Tra cứu nhật ký thay đổi có bộ lọc & phân trang cursor.
-   * - Trưởng họ (CLAN_HEAD): xem nhật ký thuộc các dòng họ mình quản lý (có thể lọc thêm theo chi).
-   * - Trưởng chi (BRANCH_HEAD): chỉ xem nhật ký trong phạm vi chi mình phụ trách.
-   * - Kỹ thuật viên (TECH_SUPPORT): chỉ xem nhật ký kỹ thuật / tài khoản / vai trò hệ thống.
-   * - Thành viên thường / tài khoản chưa liên kết: bị từ chối 403.
+   * - Hợp nhất phạm vi của toàn bộ vai trò người dùng đang giữ (CLAN_HEAD / BRANCH_HEAD / TECH_SUPPORT) bằng OR.
+   * - Đẩy lọc phạm vi xuống SQL EXISTS (không tải danh sách MemberProfile.id vào RAM).
+   * - Khớp đầy đủ các log thực tế kể cả khi JSON before/after không chứa clanId/branchId
+   *   (RELATIONSHIP, JOIN_REQUEST, PROFILE_UPDATE_REQUEST, INVITATION, ACCOUNT LOCK_ACCOUNT, ROLE_ASSIGNMENT...).
+   * - Redact đệ quy mọi trường nhạy cảm trong before/after trước khi trả về.
    */
   async listAuditLogs(user: AuthUser, query: ListAuditLogsQueryDto) {
-    const scopeWhere = await this.buildAccessScopeWhere(user, {
+    const scopeSql = await this.buildAccessScopeSql(user, {
       branchId: query.branchId,
       entityType: query.entityType,
     });
 
-    const fromDate = query.from ? new Date(query.from) : undefined;
-    const toDate = query.to ? new Date(query.to) : undefined;
+    const fromDate = this.parseDateBound(query.from, 'start');
+    const toDate = this.parseDateBound(query.to, 'end');
     if (fromDate && toDate && fromDate.getTime() > toDate.getTime()) {
       throw new BadRequestException(
         'Thời điểm bắt đầu (from) không được lớn hơn thời điểm kết thúc (to)',
       );
     }
 
-    const andConditions: Prisma.AuditLogWhereInput[] = [scopeWhere];
+    const whereClauses: Prisma.Sql[] = [Prisma.sql`(${scopeSql})`];
 
-    if (query.entityType) {
-      andConditions.push({ entityType: query.entityType.trim().toUpperCase() });
+    if (query.entityType?.trim()) {
+      whereClauses.push(Prisma.sql`al."entityType" = ${query.entityType.trim().toUpperCase()}`);
     }
-    if (query.entityId) {
-      andConditions.push({ entityId: query.entityId.trim() });
+    if (query.entityId?.trim()) {
+      whereClauses.push(Prisma.sql`al."entityId" = ${query.entityId.trim()}`);
     }
-    if (query.action) {
-      andConditions.push({ action: query.action.trim().toUpperCase() });
+    if (query.action?.trim()) {
+      whereClauses.push(Prisma.sql`al."action" = ${query.action.trim().toUpperCase()}`);
     }
-    if (query.actorId) {
-      andConditions.push({ actorId: query.actorId.trim() });
+    if (query.actorId?.trim()) {
+      whereClauses.push(Prisma.sql`al."actorId" = ${query.actorId.trim()}`);
     }
-    if (fromDate || toDate) {
-      andConditions.push({
-        at: {
-          ...(fromDate ? { gte: fromDate } : {}),
-          ...(toDate ? { lte: toDate } : {}),
-        },
+    if (fromDate) {
+      // Prisma lưu cột DateTime dưới dạng TIMESTAMP(3) không múi giờ (UTC) -> ép chuỗi ISO UTC sang ::timestamp để đồng nhất ở mọi timezone
+      whereClauses.push(Prisma.sql`al."at" >= ${fromDate.toISOString()}::timestamp`);
+    }
+    if (toDate) {
+      whereClauses.push(Prisma.sql`al."at" <= ${toDate.toISOString()}::timestamp`);
+    }
+
+    if (query.cursor?.trim()) {
+      const cursorId = query.cursor.trim();
+      const cursorRow = await this.prisma.auditLog.findUnique({
+        where: { id: cursorId },
+        select: { id: true },
       });
+      if (!cursorRow) {
+        return { items: [], nextCursor: null };
+      }
+      whereClauses.push(
+        Prisma.sql`(
+          al."at" < (SELECT c."at" FROM "AuditLog" c WHERE c."id" = ${cursorId})
+          OR (
+            al."at" = (SELECT c."at" FROM "AuditLog" c WHERE c."id" = ${cursorId})
+            AND al."id" < ${cursorId}
+          )
+        )`,
+      );
     }
 
-    const limit = query.limit ?? 20;
-    const rows = await this.prisma.auditLog.findMany({
-      where: { AND: andConditions },
-      orderBy: [{ at: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
-    });
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const rows = await this.prisma.$queryRaw<AuditLogRow[]>(Prisma.sql`
+      SELECT
+        al."id",
+        al."entityType",
+        al."entityId",
+        al."action",
+        al."before",
+        al."after",
+        al."actorId",
+        al."reason",
+        al."at"
+      FROM "AuditLog" al
+      WHERE ${Prisma.join(whereClauses, ' AND ')}
+      ORDER BY al."at" DESC, al."id" DESC
+      LIMIT ${limit + 1}
+    `);
 
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
@@ -94,66 +172,80 @@ export class AuditQueryService {
 
     const actorMap = await this.loadActorSummaryMap(pageRows.map((row) => row.actorId));
 
-    const items = pageRows.map((row) => ({
-      ...row,
-      actor: row.actorId ? (actorMap.get(row.actorId) ?? null) : null,
-    }));
+    const items = pageRows.map((row) => this.formatAuditRow(row, actorMap));
 
     return { items, nextCursor };
   }
 
   /**
-   * UC-40: Xem chi tiết một bản ghi nhật ký thay đổi (kiểm tra phạm vi quyền truy cập).
+   * UC-40: Xem chi tiết một bản ghi nhật ký thay đổi (tối ưu O(1): kiểm tra quyền cơ bản -> findUnique 404 ->
+   * kiểm tra phạm vi trực tiếp trên đúng 1 bản ghi bằng SQL EXISTS -> redact trường nhạy cảm).
    */
   async getAuditLogById(user: AuthUser, id: string) {
-    const scopeWhere = await this.buildAccessScopeWhere(user, {});
+    // 1. Kiểm tra quyền cơ bản (không truy vấn DB nếu user không có vai trò quản lý / KTV)
+    const roles = this.extractAuditRoles(user);
 
-    const exists = await this.prisma.auditLog.findUnique({
+    // 2. Tra cứu trực tiếp bản ghi theo PK -> trả 404 ngay nếu không tồn tại
+    const row = await this.prisma.auditLog.findUnique({
       where: { id },
-      select: { id: true },
     });
-    if (!exists) {
+    if (!row) {
       throw new NotFoundException('Bản ghi nhật ký thay đổi không tồn tại');
     }
 
-    const row = await this.prisma.auditLog.findFirst({
-      where: { AND: [{ id }, scopeWhere] },
-    });
-    if (!row) {
+    // 3. Đánh giá phạm vi trên đúng 1 dòng AuditLog theo PK index (không tải toàn bộ chi/hồ sơ vào RAM)
+    const scopeSql = this.buildCombinedRoleScopeSql(roles);
+    const matched = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT al."id"
+      FROM "AuditLog" al
+      WHERE al."id" = ${id} AND (${scopeSql})
+      LIMIT 1
+    `);
+    if (matched.length === 0) {
       throw new ForbiddenException('Bạn không có quyền xem bản ghi nhật ký ngoài phạm vi quản lý');
     }
 
     const actorMap = await this.loadActorSummaryMap([row.actorId]);
-
-    return {
-      ...row,
-      actor: row.actorId ? (actorMap.get(row.actorId) ?? null) : null,
-    };
+    return this.formatAuditRow(row, actorMap);
   }
 
   // ───────── HELPER METHODS ─────────
 
-  private async buildAccessScopeWhere(
-    user: AuthUser,
-    filter: { branchId?: string; entityType?: string },
-  ): Promise<Prisma.AuditLogWhereInput> {
-    const isTech = this.policy.isTechSupport(user);
-    const managedClanIds = user.roles
-      .filter((r) => r.type === RoleType.CLAN_HEAD)
-      .map((r) => r.clanId);
-    const managedBranchIds = user.roles
-      .filter((r) => r.type === RoleType.BRANCH_HEAD && r.branchId)
-      .map((r) => r.branchId as string);
+  private extractAuditRoles(user: AuthUser): ExtractedAuditRoles {
+    const managedClanIds = Array.from(
+      new Set(user.roles.filter((r) => r.type === RoleType.CLAN_HEAD).map((r) => r.clanId)),
+    );
+    const managedBranchIds = Array.from(
+      new Set(
+        user.roles
+          .filter((r) => r.type === RoleType.BRANCH_HEAD && r.branchId)
+          .map((r) => r.branchId as string),
+      ),
+    );
+    const techClanIds = Array.from(
+      new Set(user.roles.filter((r) => r.type === RoleType.TECH_SUPPORT).map((r) => r.clanId)),
+    );
 
-    const isHead = managedClanIds.length > 0;
-    const isBranch = managedBranchIds.length > 0;
-
-    if (!isHead && !isBranch && !isTech) {
+    if (
+      managedClanIds.length === 0 &&
+      managedBranchIds.length === 0 &&
+      techClanIds.length === 0
+    ) {
       throw new ForbiddenException('Bạn không có quyền tra cứu nhật ký thay đổi (UC-40)');
     }
 
-    // Kỹ thuật viên (không giữ vai trò Trưởng họ/Trưởng chi): chỉ tra cứu nhóm thực thể kỹ thuật/vai trò
-    if (isTech && !isHead && !isBranch) {
+    return { managedClanIds, managedBranchIds, techClanIds };
+  }
+
+  private async buildAccessScopeSql(
+    user: AuthUser,
+    filter: { branchId?: string; entityType?: string },
+  ): Promise<Prisma.Sql> {
+    const roles = this.extractAuditRoles(user);
+    const { managedClanIds, managedBranchIds, techClanIds } = roles;
+    const isPureTech = managedClanIds.length === 0 && managedBranchIds.length === 0 && techClanIds.length > 0;
+
+    if (isPureTech) {
       if (filter.branchId) {
         throw new ForbiddenException(
           'Kỹ thuật viên không có quyền lọc nhật ký theo chi nhánh nội bộ dòng họ (NFR-01)',
@@ -167,98 +259,262 @@ export class AuditQueryService {
           );
         }
       }
-      return {
-        entityType: { in: [...TECH_SUPPORT_AUDIT_ENTITY_TYPES] },
-      };
+      return this.buildTechSupportScopeSql(techClanIds);
     }
 
-    // Nếu người dùng truyền bộ lọc branchId
-    if (filter.branchId) {
+    // Nếu người dùng lọc theo branchId cụ thể: cho phép nếu branch thuộc managedBranchIds HOẶC thuộc dòng họ managedClanIds
+    if (filter.branchId?.trim()) {
       const requestedBranchId = filter.branchId.trim();
-      if (isHead) {
+      let authorized = managedBranchIds.includes(requestedBranchId);
+
+      if (!authorized && managedClanIds.length > 0) {
         const branch = await this.prisma.branch.findUnique({
           where: { id: requestedBranchId },
           select: { id: true, clanId: true },
         });
-        if (!branch || !managedClanIds.includes(branch.clanId)) {
-          throw new ForbiddenException('Bạn không có quyền tra cứu nhật ký của chi nhánh này');
+        if (branch && managedClanIds.includes(branch.clanId)) {
+          authorized = true;
         }
-      } else if (!managedBranchIds.includes(requestedBranchId)) {
+      }
+
+      if (!authorized) {
         throw new ForbiddenException(
           'Bạn không có quyền tra cứu nhật ký của chi nhánh ngoài phạm vi quản lý (NFR-01)',
         );
       }
 
-      return this.buildBranchScopeWhere([requestedBranchId]);
+      return this.buildBranchScopeSql([requestedBranchId]);
     }
 
-    // Trưởng họ: toàn bộ phạm vi dòng họ (kèm các chi và hồ sơ thuộc dòng họ)
-    if (isHead) {
-      return this.buildClanScopeWhere(managedClanIds);
-    }
-
-    // Trưởng chi: chỉ phạm vi các chi mình phụ trách
-    return this.buildBranchScopeWhere(managedBranchIds);
+    return this.buildCombinedRoleScopeSql(roles);
   }
 
-  private async buildClanScopeWhere(clanIds: string[]): Promise<Prisma.AuditLogWhereInput> {
-    const [branches, profiles] = await Promise.all([
-      this.prisma.branch.findMany({
-        where: { clanId: { in: clanIds } },
-        select: { id: true },
-      }),
-      this.prisma.memberProfile.findMany({
-        where: { clanId: { in: clanIds } },
-        select: { id: true },
-      }),
-    ]);
-
-    const branchIds = branches.map((b) => b.id);
-    const profileIds = profiles.map((p) => p.id);
-
-    const orConditions: Prisma.AuditLogWhereInput[] = [
-      ...clanIds.flatMap<Prisma.AuditLogWhereInput>((clanId) => [
-        { after: { path: ['clanId'], equals: clanId } },
-        { before: { path: ['clanId'], equals: clanId } },
-      ]),
-      { entityType: 'CLAN', entityId: { in: clanIds } },
-    ];
-
-    if (branchIds.length > 0) {
-      orConditions.push({ entityType: 'BRANCH', entityId: { in: branchIds } });
-      for (const branchId of branchIds) {
-        orConditions.push({ after: { path: ['branchId'], equals: branchId } });
-        orConditions.push({ before: { path: ['branchId'], equals: branchId } });
-      }
+  private buildCombinedRoleScopeSql(roles: ExtractedAuditRoles): Prisma.Sql {
+    const predicates: Prisma.Sql[] = [];
+    if (roles.managedClanIds.length > 0) {
+      predicates.push(this.buildClanScopeSql(roles.managedClanIds));
     }
-
-    if (profileIds.length > 0) {
-      orConditions.push({ entityType: 'MEMBER_PROFILE', entityId: { in: profileIds } });
+    if (roles.managedBranchIds.length > 0) {
+      predicates.push(this.buildBranchScopeSql(roles.managedBranchIds));
     }
-
-    return { OR: orConditions };
+    if (roles.techClanIds.length > 0) {
+      predicates.push(this.buildTechSupportScopeSql(roles.techClanIds));
+    }
+    return predicates.length === 1
+      ? predicates[0]
+      : Prisma.sql`(${Prisma.join(predicates, ' OR ')})`;
   }
 
-  private async buildBranchScopeWhere(branchIds: string[]): Promise<Prisma.AuditLogWhereInput> {
-    const profiles = await this.prisma.memberProfile.findMany({
-      where: { branchId: { in: branchIds } },
-      select: { id: true },
-    });
-    const profileIds = profiles.map((p) => p.id);
+  private buildClanScopeSql(clanIds: string[]): Prisma.Sql {
+    return Prisma.sql`(
+      al."after"->>'clanId' = ANY(${clanIds}::text[])
+      OR al."before"->>'clanId' = ANY(${clanIds}::text[])
+      OR EXISTS (
+        SELECT 1 FROM "Branch" b
+        WHERE b."clanId" = ANY(${clanIds}::text[])
+          AND (b."id" = al."after"->>'branchId' OR b."id" = al."before"->>'branchId')
+      )
+      OR (al."entityType" = 'CLAN' AND al."entityId" = ANY(${clanIds}::text[]))
+      OR (al."entityType" = 'BRANCH' AND EXISTS (
+        SELECT 1 FROM "Branch" b
+        WHERE b."id" = al."entityId" AND b."clanId" = ANY(${clanIds}::text[])
+      ))
+      OR (al."entityType" = 'MEMBER_PROFILE' AND EXISTS (
+        SELECT 1 FROM "MemberProfile" mp
+        WHERE mp."id" = al."entityId" AND mp."clanId" = ANY(${clanIds}::text[])
+      ))
+      OR (al."entityType" = 'RELATIONSHIP' AND (
+        EXISTS (
+          SELECT 1
+          FROM "Relationship" r
+          JOIN "MemberProfile" mp_from ON mp_from."id" = r."fromId"
+          JOIN "MemberProfile" mp_to ON mp_to."id" = r."toId"
+          WHERE r."id" = al."entityId"
+            AND (mp_from."clanId" = ANY(${clanIds}::text[]) OR mp_to."clanId" = ANY(${clanIds}::text[]))
+        )
+        OR EXISTS (
+          SELECT 1 FROM "MemberProfile" mp
+          WHERE mp."clanId" = ANY(${clanIds}::text[])
+            AND mp."id" IN (
+              al."after"->>'fromId',
+              al."after"->>'toId',
+              al."before"->>'fromId',
+              al."before"->>'toId'
+            )
+        )
+      ))
+      OR (al."entityType" = 'JOIN_REQUEST' AND EXISTS (
+        SELECT 1
+        FROM "JoinRequest" jr
+        LEFT JOIN "Branch" b ON b."id" = jr."targetBranchId"
+        LEFT JOIN "MemberProfile" mp ON mp."id" = jr."targetProfileId"
+        LEFT JOIN "Clan" c ON UPPER(BTRIM(c."clanCode")) = UPPER(BTRIM(jr."referenceCode"))
+        WHERE jr."id" = al."entityId"
+          AND (
+            jr."targetClanId" = ANY(${clanIds}::text[])
+            OR b."clanId" = ANY(${clanIds}::text[])
+            OR mp."clanId" = ANY(${clanIds}::text[])
+            OR c."id" = ANY(${clanIds}::text[])
+          )
+      ))
+      OR (al."entityType" = 'PROFILE_UPDATE_REQUEST' AND EXISTS (
+        SELECT 1 FROM "ProfileUpdateRequest" pur
+        WHERE pur."id" = al."entityId" AND pur."clanId" = ANY(${clanIds}::text[])
+      ))
+      OR (al."entityType" = 'INVITATION' AND EXISTS (
+        SELECT 1
+        FROM "Invitation" inv
+        JOIN "MemberProfile" mp ON mp."id" = inv."targetProfileId"
+        WHERE inv."id" = al."entityId" AND mp."clanId" = ANY(${clanIds}::text[])
+      ))
+      OR (al."entityType" = 'ROLE_ASSIGNMENT' AND EXISTS (
+        SELECT 1 FROM "RoleAssignment" ra
+        WHERE ra."id" = al."entityId" AND ra."clanId" = ANY(${clanIds}::text[])
+      ))
+      OR (al."entityType" = 'ACCOUNT' AND (
+        EXISTS (
+          SELECT 1 FROM "MemberProfile" mp
+          WHERE mp."clanId" = ANY(${clanIds}::text[])
+            AND (
+              mp."id" = al."after"->>'triggerProfileId'
+              OR mp."id" = al."before"->>'triggerProfileId'
+              OR mp."accountId" = al."entityId"
+            )
+        )
+        OR EXISTS (
+          SELECT 1 FROM "AccountProfileLink" apl
+          WHERE apl."accountId" = al."entityId" AND apl."clanId" = ANY(${clanIds}::text[])
+        )
+        OR EXISTS (
+          SELECT 1 FROM "RoleAssignment" ra
+          WHERE ra."accountId" = al."entityId" AND ra."clanId" = ANY(${clanIds}::text[])
+        )
+      ))
+    )`;
+  }
 
-    const orConditions: Prisma.AuditLogWhereInput[] = [
-      ...branchIds.flatMap<Prisma.AuditLogWhereInput>((branchId) => [
-        { after: { path: ['branchId'], equals: branchId } },
-        { before: { path: ['branchId'], equals: branchId } },
-      ]),
-      { entityType: 'BRANCH', entityId: { in: branchIds } },
-    ];
+  private buildBranchScopeSql(branchIds: string[]): Prisma.Sql {
+    return Prisma.sql`(
+      al."after"->>'branchId' = ANY(${branchIds}::text[])
+      OR al."before"->>'branchId' = ANY(${branchIds}::text[])
+      OR (al."entityType" = 'BRANCH' AND al."entityId" = ANY(${branchIds}::text[]))
+      OR (al."entityType" = 'MEMBER_PROFILE' AND EXISTS (
+        SELECT 1 FROM "MemberProfile" mp
+        WHERE mp."id" = al."entityId" AND mp."branchId" = ANY(${branchIds}::text[])
+      ))
+      OR (al."entityType" = 'RELATIONSHIP' AND (
+        EXISTS (
+          SELECT 1
+          FROM "Relationship" r
+          JOIN "MemberProfile" mp_from ON mp_from."id" = r."fromId"
+          JOIN "MemberProfile" mp_to ON mp_to."id" = r."toId"
+          WHERE r."id" = al."entityId"
+            AND (mp_from."branchId" = ANY(${branchIds}::text[]) OR mp_to."branchId" = ANY(${branchIds}::text[]))
+        )
+        OR EXISTS (
+          SELECT 1 FROM "MemberProfile" mp
+          WHERE mp."branchId" = ANY(${branchIds}::text[])
+            AND mp."id" IN (
+              al."after"->>'fromId',
+              al."after"->>'toId',
+              al."before"->>'fromId',
+              al."before"->>'toId'
+            )
+        )
+      ))
+      OR (al."entityType" = 'JOIN_REQUEST' AND EXISTS (
+        SELECT 1 FROM "JoinRequest" jr
+        WHERE jr."id" = al."entityId" AND jr."targetBranchId" = ANY(${branchIds}::text[])
+      ))
+      OR (al."entityType" = 'PROFILE_UPDATE_REQUEST' AND EXISTS (
+        SELECT 1 FROM "ProfileUpdateRequest" pur
+        WHERE pur."id" = al."entityId" AND pur."branchId" = ANY(${branchIds}::text[])
+      ))
+      OR (al."entityType" = 'INVITATION' AND EXISTS (
+        SELECT 1
+        FROM "Invitation" inv
+        JOIN "MemberProfile" mp ON mp."id" = inv."targetProfileId"
+        WHERE inv."id" = al."entityId" AND mp."branchId" = ANY(${branchIds}::text[])
+      ))
+      OR (al."entityType" = 'ROLE_ASSIGNMENT' AND EXISTS (
+        SELECT 1 FROM "RoleAssignment" ra
+        WHERE ra."id" = al."entityId" AND ra."branchId" = ANY(${branchIds}::text[])
+      ))
+      OR (al."entityType" = 'ACCOUNT' AND EXISTS (
+        SELECT 1 FROM "MemberProfile" mp
+        WHERE mp."branchId" = ANY(${branchIds}::text[])
+          AND (
+            mp."id" = al."after"->>'triggerProfileId'
+            OR mp."id" = al."before"->>'triggerProfileId'
+            OR mp."accountId" = al."entityId"
+          )
+      ))
+    )`;
+  }
 
-    if (profileIds.length > 0) {
-      orConditions.push({ entityType: 'MEMBER_PROFILE', entityId: { in: profileIds } });
+  /**
+   * Phạm vi tra cứu của Kỹ thuật viên (TECH_SUPPORT):
+   * Chỉ giới hạn trong TECH_SUPPORT_AUDIT_ENTITY_TYPES VÀ phải thuộc các clanId được phân công (NFR-01).
+   */
+  private buildTechSupportScopeSql(techClanIds: string[]): Prisma.Sql {
+    const allowedEntityTypes = [...TECH_SUPPORT_AUDIT_ENTITY_TYPES];
+    return Prisma.sql`(
+      al."entityType" = ANY(${allowedEntityTypes}::text[])
+      AND (
+        al."after"->>'clanId' = ANY(${techClanIds}::text[])
+        OR al."before"->>'clanId' = ANY(${techClanIds}::text[])
+        OR (al."entityType" = 'CLAN' AND al."entityId" = ANY(${techClanIds}::text[]))
+        OR (al."entityType" = 'ROLE_ASSIGNMENT' AND EXISTS (
+          SELECT 1 FROM "RoleAssignment" ra
+          WHERE ra."id" = al."entityId" AND ra."clanId" = ANY(${techClanIds}::text[])
+        ))
+        OR (al."entityType" = 'ACCOUNT' AND (
+          EXISTS (
+            SELECT 1 FROM "MemberProfile" mp
+            WHERE mp."clanId" = ANY(${techClanIds}::text[])
+              AND (
+                mp."id" = al."after"->>'triggerProfileId'
+                OR mp."id" = al."before"->>'triggerProfileId'
+                OR mp."accountId" = al."entityId"
+              )
+          )
+          OR EXISTS (
+            SELECT 1 FROM "AccountProfileLink" apl
+            WHERE apl."accountId" = al."entityId" AND apl."clanId" = ANY(${techClanIds}::text[])
+          )
+          OR EXISTS (
+            SELECT 1 FROM "RoleAssignment" ra
+            WHERE ra."accountId" = al."entityId" AND ra."clanId" = ANY(${techClanIds}::text[])
+          )
+        ))
+      )
+    )`;
+  }
+
+  private parseDateBound(raw: string | undefined, bound: 'start' | 'end'): Date | undefined {
+    const trimmed = raw?.trim();
+    if (!trimmed) {
+      return undefined;
     }
+    const parsed = DATE_ONLY_REGEX.test(trimmed)
+      ? new Date(bound === 'end' ? `${trimmed}T23:59:59.999Z` : `${trimmed}T00:00:00.000Z`)
+      : new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException('Giá trị thời gian lọc (from/to) không hợp lệ');
+    }
+    return parsed;
+  }
 
-    return { OR: orConditions };
+  private formatAuditRow(
+    row: AuditLogRow,
+    actorMap: Map<string, { id: string; accountCode: string }>,
+  ) {
+    return {
+      ...row,
+      before: redactAuditPayload(row.before),
+      after: redactAuditPayload(row.after),
+      actor: row.actorId ? (actorMap.get(row.actorId) ?? null) : null,
+    };
   }
 
   private async loadActorSummaryMap(actorIds: Array<string | null>) {
@@ -266,7 +522,7 @@ export class AuditQueryService {
       new Set(actorIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
     );
     if (uniqueIds.length === 0) {
-      return new Map<string, { id: string; accountCode: string; phone: string; email: string | null }>();
+      return new Map<string, { id: string; accountCode: string }>();
     }
 
     const actors = await this.prisma.account.findMany({
