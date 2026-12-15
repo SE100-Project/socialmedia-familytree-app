@@ -100,6 +100,20 @@ describe('PolicyService - Ma trận Phân quyền (NFR-01 / FR-03)', () => {
       expect(service.isLinkedMember(unlinkedUser)).toBe(false);
       expect(() => service.assertLinkedMember(unlinkedUser)).toThrow(ForbiddenException);
     });
+
+    it('ADR-0002: Nhận diện thành viên liên kết qua MemberProfile.accountId + clanId kể cả khi profileLinks rỗng', () => {
+      const profileOnlyMember: AuthUser = {
+        id: 'user-profile-only',
+        profileId: 'profile-only-id',
+        clanId: clanA,
+        profileLinks: [],
+        roles: [],
+      };
+      expect(service.isLinkedMember(profileOnlyMember, clanA)).toBe(true);
+      expect(service.isLinkedMember(profileOnlyMember, clanB)).toBe(false);
+      expect(() => service.assertMember(profileOnlyMember, clanA)).not.toThrow();
+      expect(() => service.assertMember(profileOnlyMember, clanB)).toThrow(ForbiddenException);
+    });
   });
 
   describe('Phân quyền Quỹ và Kiểm duyệt nội dung', () => {

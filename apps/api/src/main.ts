@@ -1,12 +1,23 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/http-exception.filter';
+import { parseTrustProxy } from './common/trust-proxy';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // NFR-02: Chỉ tin X-Forwarded-For từ proxy được cấu hình qua TRUST_PROXY; mặc định dùng IP kết nối trực tiếp
+  if (process.env.TRUST_PROXY?.trim().toLowerCase() === 'true') {
+    new Logger('Bootstrap').warn(
+      'TRUST_PROXY=true không được hỗ trợ (cho phép giả mạo IP). Hãy đặt số hop hoặc dải IP proxy tin cậy.',
+    );
+  }
+  app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
+
   app.setGlobalPrefix('api');
   app.enableCors({ origin: process.env.WEB_ORIGIN ?? 'http://localhost:5173' });
 

@@ -1,0 +1,121 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" modified="2026-11-12T09:00:00.000Z" agent="Antigravity" version="24.0.0" type="device">
+  <diagram id="diag_Production_Deployment_Diagram" name="Production Deployment Diagram">
+    <mxGraphModel dx="1422" dy="762" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1620" pageHeight="920" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="401" parent="1" value="&lt;b&gt;PRODUCTION DEPLOYMENT DIAGRAM (3-TIER ARCHITECTURE)&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size: 11px; font-weight: normal; color: #555555;&quot;&gt;Hệ thống Mạng xã hội Nội bộ và Quản lý Cây Gia phả Dòng họ (High Availability, 24/7 NFR-05, Security NFR-02, Scalability)&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1">
+          <mxGeometry x="450" y="15" width="750" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="402" parent="1" value="&lt;b&gt;CLIENT TIER&lt;/b&gt;" style="swimlane;html=1;startSize=30;horizontal=1;container=1;collapsible=0;rounded=1;arcSize=6;strokeWidth=1.5;fontSize=14;fontStyle=1;align=left;spacingLeft=15;fillColor=#f5f5f5;strokeColor=#9e9e9e;" vertex="1">
+          <mxGeometry x="40" y="70" width="320" height="800" as="geometry" />
+        </mxCell>
+        <mxCell id="403" parent="402" value="«device»&lt;br/&gt;&lt;b&gt;User Workstation / Mobile Device&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;color:#555;&quot;&gt;PC, Laptop, iPad, Smartphone&lt;/font&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#e3f2fd;strokeColor=#1565c0;" vertex="1">
+          <mxGeometry x="20" y="50" width="280" height="260" as="geometry" />
+        </mxCell>
+        <mxCell id="404" parent="403" value="«executionEnvironment»&lt;br/&gt;&lt;b&gt;Modern Web Browser&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;Chrome, Edge, Safari, Firefox&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;dashed=1;strokeWidth=1.2;fillColor=#fdfefe;strokeColor=#78909c;fontSize=11;fontStyle=2;align=center;verticalAlign=top;spacingTop=8;" vertex="1">
+          <mxGeometry x="15" y="60" width="250" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="405" parent="404" value="«artifact»&lt;br/&gt;&lt;b&gt;WebSPA.js Bundle&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;React 19 + HTML5/CSS3&lt;br/&gt;Tree Canvas Renderer (dagre)&lt;br/&gt;Axios HTTP REST Client&lt;/font&gt;" style="shape=note;whiteSpace=wrap;html=1;size=14;verticalAlign=middle;align=center;strokeWidth=1.2;fillColor=#e8eaf6;strokeColor=#3f51b5;fontSize=11;" vertex="1">
+          <mxGeometry x="20" y="55" width="210" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="406" parent="402" value="«device»&lt;br/&gt;&lt;b&gt;User Mobile Device (2FA / Recovery)&lt;/b&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#e8f5e9;strokeColor=#2e7d32;" vertex="1">
+          <mxGeometry x="20" y="350" width="280" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="407" parent="406" value="«executionEnvironment»&lt;br/&gt;&lt;b&gt;Mobile OS (Android / iOS)&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;dashed=1;strokeWidth=1.2;fillColor=#fdfefe;strokeColor=#78909c;fontSize=11;fontStyle=2;align=center;verticalAlign=top;spacingTop=8;" vertex="1">
+          <mxGeometry x="15" y="55" width="250" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="408" parent="407" value="«artifact»&lt;br/&gt;&lt;b&gt;Google Authenticator App&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;Offline TOTP Token Generator&lt;br/&gt;RFC 6238 Standard (30s step)&lt;/font&gt;" style="shape=note;whiteSpace=wrap;html=1;size=14;verticalAlign=middle;align=center;strokeWidth=1.2;fillColor=#e8eaf6;strokeColor=#3f51b5;fontSize=11;fillColor=#c8e6c9;strokeColor=#2e7d32;" vertex="1">
+          <mxGeometry x="20" y="45" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="409" parent="1" value="&lt;b&gt;WEB &amp; APPLICATION TIER (Internal Private Network)&lt;/b&gt;" style="swimlane;html=1;startSize=30;horizontal=1;container=1;collapsible=0;rounded=1;arcSize=6;strokeWidth=1.5;fontSize=14;fontStyle=1;align=left;spacingLeft=15;fillColor=#f5f5f5;strokeColor=#9e9e9e;" vertex="1">
+          <mxGeometry x="400" y="70" width="480" height="800" as="geometry" />
+        </mxCell>
+        <mxCell id="410" parent="409" value="«web server»&lt;br/&gt;&lt;b&gt;Edge Reverse Proxy &amp; Load Balancer&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;Nginx 1.25 / Cloudflare / Traefik&lt;/font&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#fff8e1;strokeColor=#f57f17;" vertex="1">
+          <mxGeometry x="20" y="45" width="440" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="411" parent="410" value="«component»&lt;br/&gt;&lt;b&gt;ReverseProxy &amp; TLS Termination&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;• TLS 1.3 Termination (HTTPS:443)&lt;br/&gt;• Static Asset Caching (/dist: CSS, JS, Fonts)&lt;br/&gt;• Upstream Rate Limiting &amp; DDOS Protection&lt;br/&gt;• Reverse Proxy Load Balancing (/api/* -&gt; App Cluster)&lt;/font&gt;" style="shape=component;whiteSpace=wrap;html=1;rounded=0;strokeWidth=1.5;fillColor=#e1f5fe;strokeColor=#0288d1;fontSize=12;fontStyle=1;align=center;verticalAlign=middle;fillColor=#ffffff;strokeColor=#f57f17;" vertex="1">
+          <mxGeometry x="20" y="55" width="400" height="125" as="geometry" />
+        </mxCell>
+        <mxCell id="412" parent="409" value="«application server» [Cluster 1..N]&lt;br/&gt;&lt;b&gt;Application Server Node(s)&lt;/b&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#ede7f6;strokeColor=#512da8;" vertex="1">
+          <mxGeometry x="20" y="270" width="440" height="250" as="geometry" />
+        </mxCell>
+        <mxCell id="413" parent="412" value="«executionEnvironment»&lt;br/&gt;&lt;b&gt;Node.js 22 LTS Engine (Docker Container)&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;dashed=1;strokeWidth=1.2;fillColor=#fdfefe;strokeColor=#78909c;fontSize=11;fontStyle=2;align=center;verticalAlign=top;spacingTop=8;" vertex="1">
+          <mxGeometry x="15" y="55" width="410" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="414" parent="413" value="«artifact»&lt;br/&gt;&lt;b&gt;FamilyTreeAPI (api/dist/main.js)&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;• NestJS Modular Monolith Runtime&lt;br/&gt;• Gateway, Guards, Filters, Validation&lt;br/&gt;• 16 Domain Services &amp; Approval Engine&lt;br/&gt;• Prisma Client ORM with Connection Pool&lt;/font&gt;" style="shape=note;whiteSpace=wrap;html=1;size=14;verticalAlign=middle;align=center;strokeWidth=1.2;fillColor=#e8eaf6;strokeColor=#3f51b5;fontSize=11;fillColor=#d1c4e9;strokeColor=#512da8;" vertex="1">
+          <mxGeometry x="20" y="45" width="370" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="415" parent="409" value="«application server»&lt;br/&gt;&lt;b&gt;Dedicated Background Worker Node&lt;/b&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#f3e5f5;strokeColor=#7b1fa2;" vertex="1">
+          <mxGeometry x="20" y="545" width="440" height="235" as="geometry" />
+        </mxCell>
+        <mxCell id="416" parent="415" value="«executionEnvironment»&lt;br/&gt;&lt;b&gt;Node.js 22 LTS Runtime (Worker Container)&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;dashed=1;strokeWidth=1.2;fillColor=#fdfefe;strokeColor=#78909c;fontSize=11;fontStyle=2;align=center;verticalAlign=top;spacingTop=8;" vertex="1">
+          <mxGeometry x="15" y="55" width="410" height="165" as="geometry" />
+        </mxCell>
+        <mxCell id="417" parent="416" value="«artifact»&lt;br/&gt;&lt;b&gt;SchedulerService (api/dist/worker.js)&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;• Daily Cron: Auto-generate death anniversaries (UC-15)&lt;br/&gt;• Daily Cron: Scan &amp; queue reminders T-7 and T-1 (UC-27)&lt;br/&gt;• Outbox Dispatcher: Send pending emails with retry (FR-31)&lt;br/&gt;• Election Checker: Auto-close expired sessions&lt;/font&gt;" style="shape=note;whiteSpace=wrap;html=1;size=14;verticalAlign=middle;align=center;strokeWidth=1.2;fillColor=#e8eaf6;strokeColor=#3f51b5;fontSize=11;fillColor=#e1bee7;strokeColor=#7b1fa2;" vertex="1">
+          <mxGeometry x="20" y="45" width="370" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="418" parent="1" value="&lt;b&gt;STORAGE &amp; DATABASE TIER (Private Isolated Subnet)&lt;/b&gt;" style="swimlane;html=1;startSize=30;horizontal=1;container=1;collapsible=0;rounded=1;arcSize=6;strokeWidth=1.5;fontSize=14;fontStyle=1;align=left;spacingLeft=15;fillColor=#f5f5f5;strokeColor=#9e9e9e;" vertex="1">
+          <mxGeometry x="920" y="70" width="360" height="800" as="geometry" />
+        </mxCell>
+        <mxCell id="419" parent="418" value="«database server»&lt;br/&gt;&lt;b&gt;Primary Database Server (Read / Write)&lt;/b&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#e0f2f1;strokeColor=#00796b;" vertex="1">
+          <mxGeometry x="20" y="45" width="320" height="240" as="geometry" />
+        </mxCell>
+        <mxCell id="420" parent="419" value="«executionEnvironment»&lt;br/&gt;&lt;b&gt;PostgreSQL 16 DBMS Engine&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;dashed=1;strokeWidth=1.2;fillColor=#fdfefe;strokeColor=#78909c;fontSize=11;fontStyle=2;align=center;verticalAlign=top;spacingTop=8;" vertex="1">
+          <mxGeometry x="15" y="55" width="290" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="421" parent="420" value="«artifact»&lt;br/&gt;&lt;b&gt;Database: gia_pha (v1.2)&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;• 29 Tables + 28 ENUM types&lt;br/&gt;• Schema Triggers: Cycle, Self-approval, Death-lock&lt;br/&gt;• Views: v_so_du_quy, v_tuong_tac_bai_viet&lt;br/&gt;• WAL Logging, ACID Compliance, Row-level Locks&lt;/font&gt;" style="shape=note;whiteSpace=wrap;html=1;size=14;verticalAlign=middle;align=center;strokeWidth=1.2;fillColor=#e8eaf6;strokeColor=#3f51b5;fontSize=11;fillColor=#b2dfdb;strokeColor=#00796b;" vertex="1">
+          <mxGeometry x="15" y="45" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="422" parent="418" value="«database server»&lt;br/&gt;&lt;b&gt;Read Replica Server (Optional Read-Only)&lt;/b&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#e0f7fa;strokeColor=#00838f;" vertex="1">
+          <mxGeometry x="20" y="310" width="320" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="423" parent="422" value="«executionEnvironment»&lt;br/&gt;&lt;b&gt;PostgreSQL 16 Engine (Read Replica)&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;dashed=1;strokeWidth=1.2;fillColor=#fdfefe;strokeColor=#78909c;fontSize=11;fontStyle=2;align=center;verticalAlign=top;spacingTop=8;" vertex="1">
+          <mxGeometry x="15" y="55" width="290" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="424" parent="423" value="«artifact»&lt;br/&gt;&lt;b&gt;Read-Only gia_pha Replica&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;• Offloads Recursive CTE Tree Queries (UC-16)&lt;br/&gt;• Offloads Heavy Demographic &amp; Fund Reports (UC-34..38)&lt;br/&gt;• Synchronous/Asynchronous WAL Streaming&lt;/font&gt;" style="shape=note;whiteSpace=wrap;html=1;size=14;verticalAlign=middle;align=center;strokeWidth=1.2;fillColor=#e8eaf6;strokeColor=#3f51b5;fontSize=11;fillColor=#b2ebf2;strokeColor=#00838f;" vertex="1">
+          <mxGeometry x="15" y="45" width="260" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="425" parent="418" value="«device»&lt;br/&gt;&lt;b&gt;Backup Storage Server (NFR-06)&lt;/b&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#efebe9;strokeColor=#4e342e;" vertex="1">
+          <mxGeometry x="20" y="565" width="320" height="215" as="geometry" />
+        </mxCell>
+        <mxCell id="426" parent="425" value="«artifact»&lt;br/&gt;&lt;b&gt;Automated Daily Database Snapshots&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;• Automated cron pg_dump snapshot every 24h&lt;br/&gt;• RPO &lt;= 24 hours, RTO &lt;= 4 hours&lt;br/&gt;• Off-site / secondary volume encryption&lt;/font&gt;" style="shape=note;whiteSpace=wrap;html=1;size=14;verticalAlign=middle;align=center;strokeWidth=1.2;fillColor=#e8eaf6;strokeColor=#3f51b5;fontSize=11;fillColor=#d7ccc8;strokeColor=#4e342e;" vertex="1">
+          <mxGeometry x="20" y="65" width="280" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="427" parent="1" value="&lt;b&gt;EXTERNAL CLOUD SERVICES&lt;/b&gt;" style="swimlane;html=1;startSize=30;horizontal=1;container=1;collapsible=0;rounded=1;arcSize=6;strokeWidth=1.5;fontSize=14;fontStyle=1;align=left;spacingLeft=15;fillColor=#f5f5f5;strokeColor=#9e9e9e;" vertex="1">
+          <mxGeometry x="1320" y="70" width="240" height="800" as="geometry" />
+        </mxCell>
+        <mxCell id="428" parent="427" value="«cloud service»&lt;br/&gt;&lt;b&gt;Google Identity Services&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;OpenID Connect / OAuth 2.0&lt;/font&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#e1f5fe;strokeColor=#0288d1;" vertex="1">
+          <mxGeometry x="15" y="60" width="210" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="429" parent="427" value="«cloud service»&lt;br/&gt;&lt;b&gt;Cloud Object Storage&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;AWS S3 / Cloudflare R2 / MinIO&lt;br/&gt;Media &amp; Voucher Storage&lt;/font&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#ede7f6;strokeColor=#512da8;" vertex="1">
+          <mxGeometry x="15" y="320" width="210" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="430" parent="427" value="«server»&lt;br/&gt;&lt;b&gt;Enterprise Mail Gateway&lt;/b&gt;&lt;br/&gt;&lt;font style=&quot;font-size:9px;&quot;&gt;SendGrid / Amazon SES / SMTP&lt;/font&gt;" style="shape=cube;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;darkOpacity=0.08;darkOpacity2=0.15;size=16;strokeWidth=1.5;fontSize=12;fontStyle=1;align=center;verticalAlign=top;spacingTop=20;fillColor=#f1f8e9;strokeColor=#33691e;" vertex="1">
+          <mxGeometry x="15" y="590" width="210" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="431" parent="1" value="HTTPS / TLS 1.3 (Port 443)&#10;[REST API &amp; Static Bundle]" style="endArrow=none;strokeColor=#263238;strokeWidth=1.5;fontSize=11;fontColor=#263238;" edge="1" source="403" target="410" />
+        <mxCell id="432" parent="1" value="User inputs 6-digit TOTP&#10;(Offline, RFC 6238)" style="dashed=1;endArrow=open;strokeColor=#2e7d32;strokeWidth=1.2;fontSize=9;fontColor=#2e7d32;" edge="1" source="406" target="403" />
+        <mxCell id="433" parent="1" value="Google Sign-In Popup&#10;(OAuth2 / OIDC)" style="dashed=1;endArrow=open;strokeColor=#0288d1;strokeWidth=1.2;fontSize=9;fontColor=#0288d1;" edge="1" source="403" target="428">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="300" y="100" />
+              <mxPoint x="800" y="30" />
+              <mxPoint x="1340" y="100" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="434" parent="1" value="HTTP (Port 3000)&#10;[LAN Round-Robin]" style="endArrow=none;strokeColor=#263238;strokeWidth=1.5;fontSize=11;fontColor=#263238;" edge="1" source="410" target="412" />
+        <mxCell id="435" parent="1" value="TCP / SSL (Port 5432)&#10;[Prisma Connection Pool]" style="endArrow=none;strokeColor=#263238;strokeWidth=1.5;fontSize=11;fontColor=#263238;" edge="1" source="412" target="419" />
+        <mxCell id="436" parent="1" value="TCP / SSL (Port 5432)&#10;[Read-Only Queries]" style="dashed=1;endArrow=open;strokeColor=#00838f;strokeWidth=1.2;fontSize=9;fontColor=#00838f;" edge="1" source="412" target="422" />
+        <mxCell id="437" parent="1" value="TCP / SSL (Port 5432)&#10;[Lock &amp; Outbox Polling]" style="endArrow=none;strokeColor=#263238;strokeWidth=1.5;fontSize=11;fontColor=#263238;" edge="1" source="415" target="419" />
+        <mxCell id="438" parent="1" value="PostgreSQL WAL Streaming&#10;(Streaming Replication)" style="dashed=1;endArrow=block;strokeColor=#00796b;strokeWidth=1.5;fontSize=9;fontColor=#00796b;" edge="1" source="419" target="422" />
+        <mxCell id="439" parent="1" value="Automated 24h dump&#10;(pg_dump / rsync)" style="dashed=1;endArrow=open;strokeColor=#4e342e;strokeWidth=1.2;fontSize=9;fontColor=#4e342e;" edge="1" source="419" target="425" />
+        <mxCell id="440" parent="1" value="HTTPS (Port 443)&#10;[JWKS Verification]" style="dashed=1;endArrow=open;strokeColor=#0288d1;strokeWidth=1.2;fontSize=9;fontColor=#0288d1;" edge="1" source="412" target="428" />
+        <mxCell id="441" parent="1" value="HTTPS (Port 443)&#10;[S3 API / Presigned URLs]" style="endArrow=none;strokeColor=#263238;strokeWidth=1.5;fontSize=11;fontColor=#263238;" edge="1" source="412" target="429" />
+        <mxCell id="442" parent="1" value="SMTPS (Port 465 / 587)&#10;[Outbox Email Delivery]" style="endArrow=none;strokeColor=#263238;strokeWidth=1.5;fontSize=11;fontColor=#263238;" edge="1" source="415" target="430" />
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
