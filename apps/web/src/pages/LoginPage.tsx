@@ -145,6 +145,9 @@ export function LoginPage() {
           <Button type="submit" isLoading={submitting} fullWidth size="lg">
             Đăng nhập
           </Button>
+          <div style={{ textAlign: 'right', fontSize: '0.88rem' }}>
+            <Link to="/forgot-password">Quên mật khẩu?</Link>
+          </div>
         </form>
 
         {isMockMode() && (
