@@ -74,6 +74,7 @@ export interface ProfileUpdateRequestRouting {
     | 'CROSS_BRANCH'
     | 'NO_ACTIVE_BRANCH_HEAD'
     | 'REQUESTER_IS_BRANCH_HEAD'
+    | 'TARGET_IS_BRANCH_HEAD'
     | 'MANUAL_ESCALATION'
     | null;
 }
@@ -149,6 +150,7 @@ interface PreparedRequestData {
   before: Record<string, unknown> | null;
   proposed: Record<string, unknown>;
   affectedBranchIds: Array<string | null>;
+  targetAccountId?: string | null;
   dedupKey: string | null;
   duplicateCheck: {
     subjectId?: string;
@@ -201,6 +203,7 @@ export class ProfileUpdateRequestService {
         clanId,
         requester.id,
         prepared.affectedBranchIds,
+        prepared.targetAccountId ?? null,
       );
 
       const created = await tx.profileUpdateRequest.create({
@@ -236,6 +239,7 @@ export class ProfileUpdateRequestService {
           status: created.status,
           routing,
         },
+        reason,
         tx,
       });
 
@@ -547,6 +551,7 @@ export class ProfileUpdateRequestService {
         entityId: requestId,
         before: { branchId: req.branchId, status: req.status },
         after: { branchId: null, status: escalated.status, reason },
+        reason,
         tx,
       });
 
@@ -645,6 +650,7 @@ export class ProfileUpdateRequestService {
           appliedProfileId: applied.profile?.id ?? null,
           appliedRelationshipId: applied.relationship?.id ?? null,
         },
+        reason: decisionReason,
         tx,
       });
 
@@ -735,6 +741,7 @@ export class ProfileUpdateRequestService {
         entityId: requestId,
         before: { status: RequestStatus.PENDING },
         after: { status: RequestStatus.REJECTED, decisionId: decision.id, reason },
+        reason,
         tx,
       });
 
@@ -811,7 +818,18 @@ export class ProfileUpdateRequestService {
         : parsedDeath !== undefined
           ? parsedDeath
           : subject.deathDate;
-    this.validateProfileDatesAndStatus(nextStatus, effectiveBirth, effectiveDeath);
+    const effectiveDeathCalendar =
+      nextStatus === MemberStatus.ALIVE && normalized.deathCalendar === undefined
+        ? null
+        : normalized.deathCalendar !== undefined
+          ? normalized.deathCalendar
+          : subject.deathCalendar;
+    this.validateProfileDatesAndStatus(
+      nextStatus,
+      effectiveBirth,
+      effectiveDeath,
+      effectiveDeathCalendar,
+    );
 
     const affectedBranchIds: Array<string | null> = [subject.branchId];
     if (normalized.branchId !== undefined && normalized.branchId !== subject.branchId) {
@@ -843,10 +861,11 @@ export class ProfileUpdateRequestService {
       this.readOptionalIsoString(raw.expectedUpdatedAt, 'expectedUpdatedAt') ?? undefined,
     );
 
+    const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
     await this.assertNotActiveClanHeadInTx(
       tx,
       clanId,
-      subject,
+      targetAccountId,
       'Không thể đề nghị xóa mềm hồ sơ của Trưởng họ đang đương nhiệm',
     );
 
@@ -855,6 +874,7 @@ export class ProfileUpdateRequestService {
       before: this.snapshotProfile(subject),
       proposed: { expectedUpdatedAt },
       affectedBranchIds: [subject.branchId],
+      targetAccountId,
       dedupKey: `profile:${clanId}:${subject.id}`,
       duplicateCheck: {
         subjectId: subject.id,
@@ -874,10 +894,11 @@ export class ProfileUpdateRequestService {
       throw new BadRequestException('Hồ sơ đã ở trạng thái Đã mất trước đó');
     }
 
+    const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
     await this.assertNotActiveClanHeadInTx(
       tx,
       clanId,
-      subject,
+      targetAccountId,
       'Không thể ghi nhận qua đời cho Trưởng họ đang đương nhiệm trước khi chuyển giao vai trò',
     );
 
@@ -911,6 +932,7 @@ export class ProfileUpdateRequestService {
         expectedUpdatedAt,
       },
       affectedBranchIds: [subject.branchId],
+      targetAccountId,
       dedupKey: `profile:${clanId}:${subject.id}`,
       duplicateCheck: {
         subjectId: subject.id,
@@ -1039,8 +1061,18 @@ export class ProfileUpdateRequestService {
             throw new BadRequestException('relationType phải là PARENT_CHILD hoặc SPOUSE');
           }
           relationType = raw.relationType as RelationType;
-          relationDirection =
-            raw.relationDirection === 'NEW_TO_SUBJECT' ? 'NEW_TO_SUBJECT' : 'SUBJECT_TO_NEW';
+          if (raw.relationDirection === undefined) {
+            relationDirection = 'SUBJECT_TO_NEW';
+          } else if (
+            raw.relationDirection === 'SUBJECT_TO_NEW' ||
+            raw.relationDirection === 'NEW_TO_SUBJECT'
+          ) {
+            relationDirection = raw.relationDirection;
+          } else {
+            throw new BadRequestException(
+              'relationDirection phải là SUBJECT_TO_NEW hoặc NEW_TO_SUBJECT',
+            );
+          }
           startDate = this.readOptionalIsoString(raw.startDate, 'Ngày bắt đầu') ?? null;
         }
       }
@@ -1077,6 +1109,17 @@ export class ProfileUpdateRequestService {
       const fromProfile = await this.requireActiveProfileInTx(tx, clanId, fromId, 'fromId');
       const toProfile = await this.requireActiveProfileInTx(tx, clanId, toId, 'toId');
 
+      let resolvedSubjectId = fromId;
+      if (subjectId !== undefined) {
+        const normalizedSubjectId = this.readRequiredUuid(subjectId, 'subjectId');
+        if (normalizedSubjectId !== fromId && normalizedSubjectId !== toId) {
+          throw new BadRequestException(
+            'subjectId phải khớp với một trong hai hồ sơ tham gia quan hệ (fromId hoặc toId)',
+          );
+        }
+        resolvedSubjectId = normalizedSubjectId;
+      }
+
       await this.relationshipService.validateCreateRelationshipCandidate(tx, {
         type: relType,
         fromId,
@@ -1085,7 +1128,7 @@ export class ProfileUpdateRequestService {
 
       const canonicalPair = [fromId, toId].sort().join(':');
       return {
-        subjectId: subjectId ?? fromId,
+        subjectId: resolvedSubjectId,
         before: {
           fromProfile: this.snapshotProfile(fromProfile),
           toProfile: this.snapshotProfile(toProfile),
@@ -1134,6 +1177,17 @@ export class ProfileUpdateRequestService {
       throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
     }
 
+    let resolvedSubjectId = existingRel.fromId;
+    if (subjectId !== undefined) {
+      const normalizedSubjectId = this.readRequiredUuid(subjectId, 'subjectId');
+      if (normalizedSubjectId !== existingRel.fromId && normalizedSubjectId !== existingRel.toId) {
+        throw new BadRequestException(
+          'subjectId phải khớp với một trong hai hồ sơ của quan hệ phả hệ',
+        );
+      }
+      resolvedSubjectId = normalizedSubjectId;
+    }
+
     const beforeRel = {
       id: existingRel.id,
       type: existingRel.type,
@@ -1151,7 +1205,7 @@ export class ProfileUpdateRequestService {
         raw.startDate === null ? null : this.readOptionalIsoString(raw.startDate, 'Ngày bắt đầu') ?? null;
 
       return {
-        subjectId: subjectId ?? existingRel.fromId,
+        subjectId: resolvedSubjectId,
         before: { relationship: beforeRel },
         proposed: {
           operation: 'UPDATE_RELATIONSHIP',
@@ -1165,7 +1219,7 @@ export class ProfileUpdateRequestService {
     }
 
     return {
-      subjectId: subjectId ?? existingRel.fromId,
+      subjectId: resolvedSubjectId,
       before: { relationship: beforeRel },
       proposed: {
         operation: 'DEACTIVATE_RELATIONSHIP',
@@ -1378,7 +1432,11 @@ export class ProfileUpdateRequestService {
                   : {}),
               },
             });
-            return { profile: createdProfile, relationship: createdRel };
+            const refreshedProfile =
+              createdProfile.generation === null
+                ? await tx.memberProfile.findUniqueOrThrow({ where: { id: createdProfile.id } })
+                : createdProfile;
+            return { profile: refreshedProfile, relationship: createdRel };
           }
 
           return { profile: createdProfile };
@@ -1476,6 +1534,7 @@ export class ProfileUpdateRequestService {
     clanId: string,
     requesterId: string,
     affectedBranchIds: Array<string | null>,
+    targetAccountId: string | null = null,
   ): Promise<ProfileUpdateRequestRouting> {
     if (affectedBranchIds.length === 0 || affectedBranchIds.some((id) => id === null)) {
       return {
@@ -1528,6 +1587,16 @@ export class ProfileUpdateRequestService {
         routedToRole: RoleType.CLAN_HEAD,
         escalated: true,
         escalationReason: 'REQUESTER_IS_BRANCH_HEAD',
+      };
+    }
+
+    if (targetAccountId && activeBranchHeads.some((r) => r.accountId === targetAccountId)) {
+      return {
+        clanId,
+        branchId: null,
+        routedToRole: RoleType.CLAN_HEAD,
+        escalated: true,
+        escalationReason: 'TARGET_IS_BRANCH_HEAD',
       };
     }
 
@@ -1740,7 +1809,7 @@ export class ProfileUpdateRequestService {
 
     const parsedBirth = parseOptionalDate(birthDate, 'Ngày sinh') ?? null;
     const parsedDeath = parseOptionalDate(deathDate, 'Ngày mất') ?? null;
-    this.validateProfileDatesAndStatus(status, parsedBirth, parsedDeath);
+    this.validateProfileDatesAndStatus(status, parsedBirth, parsedDeath, deathCalendar ?? null);
 
     return {
       ...(branchId !== undefined ? { branchId } : {}),
@@ -1877,28 +1946,34 @@ export class ProfileUpdateRequestService {
     }
   }
 
-  private async assertNotActiveClanHeadInTx(
+  private async resolveLinkedAccountIdInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
     profile: MemberProfile,
+  ): Promise<string | null> {
+    if (profile.accountId) return profile.accountId;
+    const link = await tx.accountProfileLink.findFirst({
+      where: { profileId: profile.id, clanId },
+      select: { accountId: true },
+    });
+    return link?.accountId ?? null;
+  }
+
+  private async assertNotActiveClanHeadInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    linkedAccountId: string | null,
     message: string,
   ): Promise<void> {
-    let linkedAccountId = profile.accountId;
-    if (!linkedAccountId) {
-      const link = await tx.accountProfileLink.findFirst({
-        where: { profileId: profile.id, clanId },
-        select: { accountId: true },
-      });
-      linkedAccountId = link?.accountId ?? null;
-    }
     if (!linkedAccountId) return;
 
+    const now = new Date();
     const headRole = await tx.roleAssignment.findFirst({
       where: {
         clanId,
         accountId: linkedAccountId,
         type: RoleType.CLAN_HEAD,
-        validTo: null,
+        OR: [{ validTo: null }, { validTo: { gt: now } }],
       },
     });
     if (headRole) {
@@ -2020,9 +2095,13 @@ export class ProfileUpdateRequestService {
     status: MemberStatus,
     birthDate: Date | null,
     deathDate: Date | null,
+    deathCalendar: CalendarType | null = null,
   ): void {
     if (status === MemberStatus.ALIVE && deathDate !== null) {
       throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có ngày mất');
+    }
+    if (status === MemberStatus.ALIVE && deathCalendar !== null) {
+      throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có loại lịch ngày mất');
     }
     if (birthDate && deathDate && toUtcDateKey(deathDate) < toUtcDateKey(birthDate)) {
       throw new BadRequestException('Ngày mất không được nhỏ hơn ngày sinh');

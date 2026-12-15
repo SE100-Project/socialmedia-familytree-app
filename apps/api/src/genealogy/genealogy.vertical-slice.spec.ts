@@ -373,12 +373,17 @@ function createVerticalSliceDb() {
                     'not' in where.branchId
                   ? r.branchId !== null && r.branchId !== where.branchId.not
                   : r.branchId === where.branchId;
+            const activeMatches = where.OR
+              ? r.validTo === null || r.validTo > new Date()
+              : where.validTo === null
+                ? r.validTo === null
+                : true;
             return (
               r.clanId === where.clanId &&
               branchMatches &&
               r.type === where.type &&
               r.accountId === where.accountId &&
-              (where.validTo === null ? r.validTo === null : true)
+              activeMatches
             );
           }) ?? null
         );

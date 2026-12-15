@@ -48,6 +48,7 @@ interface InMemoryStore {
     entityId: string;
     before: unknown;
     after: unknown;
+    reason: string | null;
     createdAt: Date;
   }>;
   accountStatuses: Map<string, AccountStatus>;
@@ -165,6 +166,10 @@ function createInMemoryHarness() {
             if (where.accountId && r.accountId !== where.accountId) return false;
             if (where.type && r.type !== where.type) return false;
             if (where.validTo === null && r.validTo !== null) return false;
+            if (where.OR) {
+              const active = r.validTo === null || r.validTo > new Date();
+              if (!active) return false;
+            }
             return true;
           }) ?? null
         );
@@ -357,6 +362,7 @@ function createInMemoryHarness() {
           entityId: data.entityId,
           before: data.before ?? null,
           after: data.after ?? null,
+          reason: data.reason ?? null,
           createdAt: nextDate(),
         };
         store.auditLogs.push(row);
@@ -1075,5 +1081,185 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
         select: { id: true },
       }),
     );
+  });
+
+  it('PR #24 Zelrious review fixes: validate subjectId & relationDirection, ghi AuditLog.reason, chuyển cấp khi nhắm vào Trưởng chi, sync generation & chặn deathCalendar khi ALIVE', async () => {
+    const { service, relationshipService, store } = harness;
+
+    // 1. Validate subjectId ở ADD_RELATIVE (CREATE_RELATIONSHIP / UPDATE_RELATIONSHIP / DEACTIVATE_RELATIONSHIP)
+    const bogusSubjectId = randomUUID();
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        subjectId: bogusSubjectId,
+        proposed: {
+          operation: 'CREATE_RELATIONSHIP',
+          relationship: {
+            type: RelationType.SPOUSE,
+            fromId: profileA.id,
+            toId: profileB.id,
+          },
+        },
+        reason: 'subjectId không khớp fromId/toId',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // subjectId khớp toId -> hợp lệ
+    const relCreateReq = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      subjectId: profileB.id,
+      proposed: {
+        operation: 'CREATE_RELATIONSHIP',
+        relationship: {
+          type: RelationType.SPOUSE,
+          fromId: profileA.id,
+          toId: profileB.id,
+        },
+      },
+      reason: 'subjectId khớp toId hợp lệ',
+    });
+    expect(relCreateReq.subjectId).toBe(profileB.id);
+    await service.cancelRequest(memberA, relCreateReq.id);
+
+    const existingRel = await relationshipService.createRelationship(clanHead, {
+      type: RelationType.PARENT_CHILD,
+      fromId: ancestorProfile.id,
+      toId: profileA.id,
+    });
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        subjectId: bogusSubjectId,
+        proposed: {
+          operation: 'UPDATE_RELATIONSHIP',
+          relationshipId: existingRel.id,
+          startDate: '1990-01-01',
+        },
+        reason: 'subjectId không thuộc quan hệ',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        subjectId: bogusSubjectId,
+        proposed: {
+          operation: 'DEACTIVATE_RELATIONSHIP',
+          relationshipId: existingRel.id,
+        },
+        reason: 'subjectId không thuộc quan hệ khi hủy',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // 2. Validate tường minh relationDirection trong ADD_RELATIVE (CREATE_PROFILE)
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        subjectId: profileA.id,
+        proposed: {
+          operation: 'CREATE_PROFILE',
+          profile: { fullName: 'Bố Mới', gender: Gender.MALE, branchId: branchA },
+          relationType: RelationType.PARENT_CHILD,
+          relationDirection: 'NEW_TO_SUBJCT', // cố tình sai chính tả
+        },
+        reason: 'Kiểm tra chặn sai chính tả relationDirection',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // 3. ADD_RELATIVE (CREATE_PROFILE + relationType) trả về applied.profile.generation đã đồng bộ từ DB
+    const reqSyncGen = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      subjectId: profileA.id, // generation = 4
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Con Mới Đồng Bộ Đời', gender: Gender.FEMALE, branchId: branchA },
+        relationType: RelationType.PARENT_CHILD,
+        relationDirection: 'SUBJECT_TO_NEW',
+      },
+      reason: 'Thêm con chưa nhập đời để kiểm tra đồng bộ generation',
+    });
+    const approvedSyncGen = await service.approveRequest(branchHeadA, reqSyncGen.id, {
+      reason: 'Duyệt thêm con đồng bộ đời',
+    });
+    expect(approvedSyncGen.applied.profile?.generation).toBe(5);
+
+    // 4. Truyền reason vào trường top-level của AuditLog (create / escalate / approve / reject)
+    expect(
+      store.auditLogs.find(
+        (a) => a.action === 'CREATE_PROFILE_UPDATE_REQUEST' && a.entityId === reqSyncGen.id,
+      )?.reason,
+    ).toBe('Thêm con chưa nhập đời để kiểm tra đồng bộ generation');
+    expect(
+      store.auditLogs.find(
+        (a) => a.action === 'APPROVE_PROFILE_UPDATE_REQUEST' && a.entityId === reqSyncGen.id,
+      )?.reason,
+    ).toBe('Duyệt thêm con đồng bộ đời');
+
+    const reqAuditEscRej = await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      proposed: { bio: 'Kiểm tra audit reason' },
+      reason: 'Lý do gửi sửa',
+    });
+    await service.escalateRequest(branchHeadA, reqAuditEscRej.id, { reason: 'Lý do chuyển cấp' });
+    await service.rejectRequest(clanHead, reqAuditEscRej.id, { reason: 'Lý do từ chối' });
+    expect(
+      store.auditLogs.find(
+        (a) => a.action === 'ESCALATE_PROFILE_UPDATE_REQUEST' && a.entityId === reqAuditEscRej.id,
+      )?.reason,
+    ).toBe('Lý do chuyển cấp');
+    expect(
+      store.auditLogs.find(
+        (a) => a.action === 'REJECT_PROFILE_UPDATE_REQUEST' && a.entityId === reqAuditEscRej.id,
+      )?.reason,
+    ).toBe('Lý do từ chối');
+
+    // 5. Tự động chuyển cấp lên Trưởng họ khi REMOVE_PROFILE / MARK_DECEASED nhắm vào hồ sơ Trưởng chi đang đương nhiệm
+    const bhAProfileId = branchHeadA.profileId!;
+    const reqRemoveBh = await service.createRequest(memberA, {
+      type: ProfileRequestType.REMOVE_PROFILE,
+      subjectId: bhAProfileId,
+      proposed: {},
+      reason: 'Đề nghị xóa mềm hồ sơ Trưởng chi A',
+    });
+    expect(reqRemoveBh.branchId).toBeNull();
+    expect(reqRemoveBh.routing.routedToRole).toBe(RoleType.CLAN_HEAD);
+    expect(reqRemoveBh.routing.escalationReason).toBe('TARGET_IS_BRANCH_HEAD');
+    // Trưởng chi A không được tự duyệt yêu cầu nhắm vào chính mình
+    await expect(service.approveRequest(branchHeadA, reqRemoveBh.id, {})).rejects.toThrow(
+      ForbiddenException,
+    );
+    await service.cancelRequest(memberA, reqRemoveBh.id);
+
+    const reqDeathBh = await service.createRequest(memberA, {
+      type: ProfileRequestType.MARK_DECEASED,
+      subjectId: bhAProfileId,
+      proposed: { deathDate: '2026-09-01' },
+      reason: 'Ghi nhận qua đời Trưởng chi A',
+    });
+    expect(reqDeathBh.branchId).toBeNull();
+    expect(reqDeathBh.routing.escalationReason).toBe('TARGET_IS_BRANCH_HEAD');
+    await service.cancelRequest(memberA, reqDeathBh.id);
+
+    // 6. assertNotActiveClanHeadInTx nhất quán với validTo > now (chặn khi vai trò còn hạn tương lai)
+    const clanHeadRole = store.roles.find((r) => r.type === RoleType.CLAN_HEAD)!;
+    clanHeadRole.validTo = new Date(Date.now() + 86_400_000);
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.REMOVE_PROFILE,
+        subjectId: clanHead.profileId!,
+        proposed: {},
+        reason: 'Thử xóa Trưởng họ có validTo ở tương lai',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // 7. Chặn EDIT_PROFILE đặt deathCalendar khác null trên hồ sơ ALIVE
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileA.id,
+        proposed: { deathCalendar: CalendarType.LUNAR },
+        reason: 'Đặt lịch ngày mất cho người còn sống',
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 });
