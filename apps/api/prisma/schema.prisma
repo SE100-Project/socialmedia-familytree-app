@@ -128,6 +128,7 @@ model Clan {
   accountProfileLinks AccountProfileLink[]
   electionSessions    ElectionSession[]
   electionVotes       ElectionVote[]
+  joinRequests        JoinRequest[]
 }
 
 /// 3.2 Bảng chi
@@ -143,6 +144,7 @@ model Branch {
   funds         Fund[]
   posts         Post[]
   electionVotes ElectionVote[]
+  joinRequests  JoinRequest[]
 
   @@unique([clanId, name])
 }
@@ -292,12 +294,20 @@ model JoinRequest {
   kind             JoinRequestKind
   referenceCode    String
   declaredRelation String?
+  targetClanId     String?
+  targetBranchId   String?
   targetProfileId  String?
   status           RequestStatus   @default(PENDING)
   createdAt        DateTime        @default(now())
 
-  requester Account           @relation(fields: [requesterId], references: [id])
-  decision  ApprovalDecision?
+  requester    Account           @relation(fields: [requesterId], references: [id])
+  targetClan   Clan?             @relation(fields: [targetClanId], references: [id], onDelete: Restrict)
+  targetBranch Branch?           @relation(fields: [targetBranchId], references: [id], onDelete: Restrict)
+  decision     ApprovalDecision?
+
+  @@index([targetClanId, status, createdAt])
+  @@index([targetBranchId, status])
+  @@index([requesterId, createdAt])
 }
 
 /// 3.10 Bảng loi_moi_gia_nhap
@@ -628,4 +638,27 @@ model FinancialVoucher {
 
   @@index([fundTransactionId])
   @@index([contributionRequestId])
+}
+
+// ───────── BẢO MẬT PHIÊN & CHỐNG BRUTE-FORCE CHIA SẺ (FR-02 / NFR-02) ─────────
+
+/// Danh sách hash JWT đã đăng xuất (chia sẻ giữa các instance, TTL theo exp của token)
+model RevokedToken {
+  tokenHash String   @id
+  expiresAt DateTime
+  revokedAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+/// Bộ đếm giới hạn tần suất đăng nhập chia sẻ giữa các instance (atomic + TTL cửa sổ)
+model LoginRateLimit {
+  key          String    @id
+  attempts     Int       @default(0)
+  windowEndsAt DateTime
+  blockedUntil DateTime?
+  updatedAt    DateTime  @updatedAt
+
+  @@index([windowEndsAt])
+  @@index([blockedUntil])
 }

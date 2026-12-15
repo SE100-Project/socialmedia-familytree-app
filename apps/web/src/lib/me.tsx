@@ -5,10 +5,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { api, getToken, isMockMode, onAuthChange, setToken } from './api';
+import { useOptionalToast } from '../components/ui/Toast';
+import { ApiError, api, getToken, isMockMode, onAuthChange, setToken } from './api';
 import { clearTreeFallbackCache } from './tree-api';
 
 export type RoleType = 'CLAN_HEAD' | 'BRANCH_HEAD' | 'TECH_SUPPORT';
@@ -61,21 +63,26 @@ export function formatRoleLabel(user: Me | null): string {
 type MeContextValue = {
   user: Me | null;
   loading: boolean;
+  loggingOut: boolean;
   refreshMe: () => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 };
 
 const MeContext = createContext<MeContextValue>({
   user: null,
   loading: true,
+  loggingOut: false,
   refreshMe: async () => {},
-  logout: () => {},
+  logout: async () => {},
 });
 
 export function MeProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  const toast = useOptionalToast();
   const [user, setUser] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const loggingOutRef = useRef(false);
 
   const fetchMe = useCallback(async () => {
     if (!isMockMode() && !getToken()) {
@@ -106,16 +113,49 @@ export function MeProvider({ children }: { children: ReactNode }) {
     };
   }, [fetchMe, queryClient]);
 
-  const logout = useCallback(() => {
-    queryClient.clear();
-    clearTreeFallbackCache();
-    setToken(null);
-    setUser(null);
-  }, [queryClient]);
+  const logout = useCallback(async () => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    setLoggingOut(true);
+
+    const currentToken = getToken();
+    let serverRevokeFailed = false;
+
+    try {
+      if (currentToken) {
+        try {
+          await api<{ success?: boolean; message?: string }>('/auth/logout', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${currentToken}` },
+          });
+        } catch (err) {
+          // HTTP 401 nghĩa là phiên trên máy chủ đã hết hạn hoặc đã được thu hồi trước đó.
+          if (!(err instanceof ApiError && err.status === 401)) {
+            serverRevokeFailed = true;
+          }
+        }
+      }
+    } finally {
+      // Luôn xóa token trước rồi mới dọn cache/trạng thái local để tránh refetch lại bằng token cũ.
+      setToken(null);
+      queryClient.clear();
+      clearTreeFallbackCache();
+      setUser(null);
+      loggingOutRef.current = false;
+      setLoggingOut(false);
+    }
+
+    if (serverRevokeFailed) {
+      toast?.show(
+        'warning',
+        'Đã đăng xuất trên thiết bị này, nhưng chưa thể thu hồi phiên trên máy chủ.',
+      );
+    }
+  }, [queryClient, toast]);
 
   const value = useMemo(
-    () => ({ user, loading, refreshMe: fetchMe, logout }),
-    [user, loading, fetchMe, logout],
+    () => ({ user, loading, loggingOut, refreshMe: fetchMe, logout }),
+    [user, loading, loggingOut, fetchMe, logout],
   );
 
   return <MeContext.Provider value={value}>{children}</MeContext.Provider>;
