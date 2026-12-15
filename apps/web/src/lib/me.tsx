@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import {
   createContext,
   useCallback,
@@ -10,6 +11,7 @@ import {
 } from 'react';
 import { useOptionalToast } from '../components/ui/Toast';
 import { ApiError, api, getToken, isMockMode, onAuthChange, setToken } from './api';
+import { clearTreeFallbackCache } from './tree-api';
 
 export type RoleType = 'CLAN_HEAD' | 'BRANCH_HEAD' | 'TECH_SUPPORT';
 
@@ -75,6 +77,7 @@ const MeContext = createContext<MeContextValue>({
 });
 
 export function MeProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const toast = useOptionalToast();
   const [user, setUser] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
@@ -100,13 +103,15 @@ export function MeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const unsubscribe = onAuthChange(() => {
+      queryClient.clear();
+      clearTreeFallbackCache();
       void fetchMe();
     });
     void fetchMe();
     return () => {
       unsubscribe();
     };
-  }, [fetchMe]);
+  }, [fetchMe, queryClient]);
 
   const logout = useCallback(async () => {
     if (loggingOutRef.current) return;
@@ -131,8 +136,10 @@ export function MeProvider({ children }: { children: ReactNode }) {
         }
       }
     } finally {
-      // Luôn xóa token và trạng thái local kể cả khi yêu cầu mạng lỗi để người dùng thoát khỏi giao diện.
+      // Luôn xóa token trước rồi mới dọn cache/trạng thái local để tránh refetch lại bằng token cũ.
       setToken(null);
+      queryClient.clear();
+      clearTreeFallbackCache();
       setUser(null);
       loggingOutRef.current = false;
       setLoggingOut(false);
@@ -144,7 +151,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
         'Đã đăng xuất trên thiết bị này, nhưng chưa thể thu hồi phiên trên máy chủ.',
       );
     }
-  }, [toast]);
+  }, [queryClient, toast]);
 
   const value = useMemo(
     () => ({ user, loading, loggingOut, refreshMe: fetchMe, logout }),

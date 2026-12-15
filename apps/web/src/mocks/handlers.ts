@@ -12,6 +12,7 @@ import type {
   RequestStatus,
   UpdateProfilePayload,
 } from '../lib/genealogy-api';
+import { buildClanTreeIndex, sliceTreeRootFromIndex } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
 
 let db = createInitialMockState();
@@ -1132,6 +1133,45 @@ async function executeMockApi<T>(
     };
     db.relationships.push(created);
     return created as T;
+  }
+
+  if (pathname === '/tree' && method === 'GET') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ gia phả để xem cây', 403);
+    }
+    const rootId = url.searchParams.get('rootId') ?? undefined;
+    const depthRaw = Number(url.searchParams.get('depth') ?? '2');
+    const depth = Number.isFinite(depthRaw) && depthRaw >= 1 ? Math.min(depthRaw, 10) : 2;
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
+    const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
+    const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
+    return sliceTreeRootFromIndex(index, rootId, depth) as T;
+  }
+
+  const treeChildrenMatch = pathname.match(/^\/tree\/([^/]+)\/children$/);
+  if (treeChildrenMatch && method === 'GET') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ gia phả để xem cây', 403);
+    }
+    const familyId = decodeURIComponent(treeChildrenMatch[1]);
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
+    const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
+    const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
+    if (!index.unitsById[familyId]) {
+      throw new ApiError('Không tìm thấy hộ gia đình', 404);
+    }
+    return {
+      familyId,
+      children: index.childrenByFamilyId[familyId] ?? [],
+    } as T;
   }
 
   throw new ApiError(`Mock chưa hỗ trợ ${method} ${pathname}`, 404);
