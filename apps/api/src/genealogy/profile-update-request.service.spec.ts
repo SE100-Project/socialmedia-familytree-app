@@ -909,4 +909,171 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     // NotFound cho ID không tồn tại
     await expect(service.getRequestById(clanHead, randomUUID())).rejects.toThrow(NotFoundException);
   });
+
+  it('PR #24 review fixes: ẩn phone/email ở RequestMessage.author, kiểm tra quyền trước trong escalateRequest, select tối giản khi dedup và đồng bộ chặn trùng PENDING', async () => {
+    const { service, prisma, relationshipService } = harness;
+
+    // 1. Tạo yêu cầu cấp họ (Chi B chưa có Trưởng chi -> branchId = null)
+    const clanLevelReq = await service.createRequest(memberB, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileB.id,
+      proposed: { bio: 'Cập nhật ở chi chưa có Trưởng chi' },
+      reason: 'Kiểm tra thứ tự quyền escalate và ẩn PII author',
+    });
+    expect(clanLevelReq.branchId).toBeNull();
+
+    // 2. escalateRequest: kiểm tra quyền (403) trước khi kiểm tra !req.branchId (400)
+    await expect(
+      service.escalateRequest(memberA, clanLevelReq.id, { reason: 'Thành viên thường gọi escalate' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      service.escalateRequest(branchHeadA, clanLevelReq.id, { reason: 'Trưởng chi A gọi escalate' }),
+    ).rejects.toThrow(ForbiddenException);
+    // Trưởng họ có quyền review yêu cầu cấp họ -> nhận 400 vì đã thuộc thẩm quyền Trưởng họ
+    await expect(
+      service.escalateRequest(clanHead, clanLevelReq.id, { reason: 'Trưởng họ gọi escalate' }),
+    ).rejects.toThrow(BadRequestException);
+
+    // 3. listRequests & getRequestById chỉ select { id, accountCode } cho messages.author (không lộ phone/email)
+    prisma.profileUpdateRequest.findUnique.mockClear();
+    prisma.profileUpdateRequest.findMany.mockClear();
+    await service.getRequestById(memberB, clanLevelReq.id);
+    expect(prisma.profileUpdateRequest.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({
+          messages: expect.objectContaining({
+            include: { author: { select: { id: true, accountCode: true } } },
+          }),
+        }),
+      }),
+    );
+
+    await service.listRequests(memberB, { scope: 'mine' });
+    expect(prisma.profileUpdateRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({
+          messages: expect.objectContaining({
+            include: { author: { select: { id: true, accountCode: true } } },
+          }),
+        }),
+      }),
+    );
+
+    // 4. Thống nhất chặn trùng PENDING giữa EDIT_PROFILE, REMOVE_PROFILE, MARK_DECEASED
+    // Đang có EDIT_PROFILE PENDING trên profileB -> chặn cả REMOVE_PROFILE và MARK_DECEASED
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.REMOVE_PROFILE,
+        subjectId: profileB.id,
+        proposed: {},
+        reason: 'Không được tạo REMOVE_PROFILE khi đang có EDIT_PROFILE chờ duyệt',
+      }),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.MARK_DECEASED,
+        subjectId: profileB.id,
+        proposed: { deathDate: '2026-08-01' },
+        reason: 'Không được tạo MARK_DECEASED khi đang có EDIT_PROFILE chờ duyệt',
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    // Hủy EDIT_PROFILE -> tạo REMOVE_PROFILE PENDING -> chặn cả EDIT_PROFILE và MARK_DECEASED
+    await service.cancelRequest(memberB, clanLevelReq.id);
+    const pendingRemove = await service.createRequest(memberB, {
+      type: ProfileRequestType.REMOVE_PROFILE,
+      subjectId: profileB.id,
+      proposed: {},
+      reason: 'Thử xóa mềm profileB',
+    });
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileB.id,
+        proposed: { bio: 'Sửa khi đang có REMOVE_PROFILE' },
+        reason: 'Phải bị chặn trùng',
+      }),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.MARK_DECEASED,
+        subjectId: profileB.id,
+        proposed: { deathDate: '2026-08-02' },
+        reason: 'Phải bị chặn trùng',
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    // Hủy REMOVE_PROFILE -> tạo MARK_DECEASED PENDING -> chặn cả EDIT_PROFILE và REMOVE_PROFILE
+    await service.cancelRequest(memberB, pendingRemove.id);
+    await service.createRequest(memberB, {
+      type: ProfileRequestType.MARK_DECEASED,
+      subjectId: profileB.id,
+      proposed: { deathDate: '2026-08-03' },
+      reason: 'Thử ghi nhận qua đời profileB',
+    });
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileB.id,
+        proposed: { bio: 'Sửa khi đang có MARK_DECEASED' },
+        reason: 'Phải bị chặn trùng',
+      }),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.REMOVE_PROFILE,
+        subjectId: profileB.id,
+        proposed: {},
+        reason: 'Xóa khi đang có MARK_DECEASED',
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    // 5. assertNoDuplicatePendingInTx dùng select tối giản (không tải cột before)
+    prisma.profileUpdateRequest.findFirst.mockClear();
+    prisma.profileUpdateRequest.findMany.mockClear();
+    const rel = await relationshipService.createRelationship(clanHead, {
+      type: RelationType.PARENT_CHILD,
+      fromId: ancestorProfile.id,
+      toId: profileA.id,
+    });
+    await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'UPDATE_RELATIONSHIP',
+        relationshipId: rel.id,
+        startDate: '1991-01-01',
+      },
+      reason: 'Kiểm tra select tối giản trong dedup relationshipId',
+    });
+    expect(prisma.profileUpdateRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: { id: true, type: true, subjectId: true, proposed: true },
+      }),
+    );
+
+    prisma.profileUpdateRequest.findMany.mockClear();
+    await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_SPOUSE,
+      subjectId: profileA.id,
+      proposed: { targetProfileId: profileB.id },
+      reason: 'Kiểm tra select tối giản trong dedup relationshipPair',
+    });
+    expect(prisma.profileUpdateRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: { id: true, type: true, subjectId: true, proposed: true },
+      }),
+    );
+
+    await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      proposed: { bio: 'Kiểm tra select id trong findFirst dedup' },
+      reason: 'Kiểm tra select tối giản trong dedup profile',
+    });
+    expect(prisma.profileUpdateRequest.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: { id: true },
+      }),
+    );
+  });
 });

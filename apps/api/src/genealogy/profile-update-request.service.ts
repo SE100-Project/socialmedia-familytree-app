@@ -48,6 +48,15 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const VALID_GENDERS = new Set<string>(Object.values(Gender));
 const VALID_CALENDARS = new Set<string>(Object.values(CalendarType));
 const VALID_RELATION_TYPES = new Set<string>(Object.values(RelationType));
+const REQUEST_MESSAGE_AUTHOR_SELECT = {
+  id: true,
+  accountCode: true,
+} as const;
+const EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES: ProfileRequestType[] = [
+  ProfileRequestType.EDIT_PROFILE,
+  ProfileRequestType.REMOVE_PROFILE,
+  ProfileRequestType.MARK_DECEASED,
+];
 
 export type RelativeOperation =
   | 'CREATE_PROFILE'
@@ -73,7 +82,7 @@ export interface ProfileUpdateRequestDetail extends ProfileUpdateRequest {
   decision: ApprovalDecision | null;
   messages: Array<
     RequestMessage & {
-      author?: { id: string; accountCode: string; phone: string; email: string | null };
+      author?: { id: string; accountCode: string };
     }
   >;
   routing: ProfileUpdateRequestRouting;
@@ -294,7 +303,7 @@ export class ProfileUpdateRequestService {
         messages: {
           orderBy: { createdAt: 'asc' },
           include: {
-            author: { select: { id: true, accountCode: true, phone: true, email: true } },
+            author: { select: REQUEST_MESSAGE_AUTHOR_SELECT },
           },
         },
       },
@@ -328,7 +337,7 @@ export class ProfileUpdateRequestService {
         messages: {
           orderBy: { createdAt: 'asc' },
           include: {
-            author: { select: { id: true, accountCode: true, phone: true, email: true } },
+            author: { select: REQUEST_MESSAGE_AUTHOR_SELECT },
           },
         },
       },
@@ -488,11 +497,11 @@ export class ProfileUpdateRequestService {
         throw new BadRequestException('Người tạo yêu cầu không được tự chuyển cấp xử lý (BR-12)');
       }
 
+      this.assertCanReviewRequest(reviewer, req);
+
       if (!req.branchId) {
         throw new BadRequestException('Yêu cầu này đã thuộc thẩm quyền phê duyệt của Trưởng họ');
       }
-
-      this.assertCanReviewRequest(reviewer, req);
 
       if (req.status !== RequestStatus.PENDING) {
         throw new ConflictException(
@@ -817,11 +826,7 @@ export class ProfileUpdateRequestService {
       dedupKey: `profile:${clanId}:${subject.id}`,
       duplicateCheck: {
         subjectId: subject.id,
-        types: [
-          ProfileRequestType.EDIT_PROFILE,
-          ProfileRequestType.REMOVE_PROFILE,
-          ProfileRequestType.MARK_DECEASED,
-        ],
+        types: EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES,
       },
     };
   }
@@ -853,7 +858,7 @@ export class ProfileUpdateRequestService {
       dedupKey: `profile:${clanId}:${subject.id}`,
       duplicateCheck: {
         subjectId: subject.id,
-        types: [ProfileRequestType.REMOVE_PROFILE],
+        types: EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES,
       },
     };
   }
@@ -909,7 +914,7 @@ export class ProfileUpdateRequestService {
       dedupKey: `profile:${clanId}:${subject.id}`,
       duplicateCheck: {
         subjectId: subject.id,
-        types: [ProfileRequestType.MARK_DECEASED, ProfileRequestType.REMOVE_PROFILE],
+        types: EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES,
       },
     };
   }
@@ -1602,6 +1607,7 @@ export class ProfileUpdateRequestService {
           status: RequestStatus.PENDING,
           type: { in: check.types },
         },
+        select: { id: true },
       });
       if (existing) {
         throw new ConflictException(
@@ -1617,6 +1623,7 @@ export class ProfileUpdateRequestService {
           status: RequestStatus.PENDING,
           type: ProfileRequestType.ADD_RELATIVE,
         },
+        select: { id: true, type: true, subjectId: true, proposed: true },
       });
       const dup = pendingRelReqs.find(
         (r) => (r.proposed as Record<string, unknown> | null)?.relationshipId === check.relationshipId,
@@ -1642,6 +1649,7 @@ export class ProfileUpdateRequestService {
             ],
           },
         },
+        select: { id: true, type: true, subjectId: true, proposed: true },
       });
 
       const dup = pendingCandidates.find((r) => {
