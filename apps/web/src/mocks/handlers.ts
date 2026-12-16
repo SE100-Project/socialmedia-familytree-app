@@ -13,6 +13,7 @@ import type {
   RequestStatus,
   UpdateProfilePayload,
 } from '../lib/genealogy-api';
+import { buildProfileDetailView } from '../lib/profile-detail-api';
 import { buildClanTreeIndex, sliceTreeRootFromIndex } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
 
@@ -58,6 +59,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
     db.profiles = [];
     db.relationships = [];
     db.joinRequests = [];
+    db.profileContacts = {};
     db.accounts = db.accounts.map((acc) => ({
       ...acc,
       clanId: null,
@@ -1012,6 +1014,35 @@ async function executeMockApi<T>(
     };
     db.profiles.push(created);
     return created as T;
+  }
+
+  const profileDetailMatch = pathname.match(/^\/profiles\/([^/]+)\/detail$/);
+  if (profileDetailMatch && method === 'GET') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ gia phả để xem chi tiết', 403);
+    }
+    const targetId = decodeURIComponent(profileDetailMatch[1]);
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const target = clanProfiles.find((p) => p.id === targetId);
+    if (!target) throw new ApiError('Không tìm thấy hồ sơ thành viên', 404);
+
+    const viewerProfile = clanProfiles.find((p) => p.id === user.profileId) ?? null;
+    const clanBranches = db.branches
+      .filter((b) => b.clanId === user.clanId)
+      .map((b) => ({ id: b.id, name: b.name }));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
+    return buildProfileDetailView({
+      target,
+      viewerProfileId: user.profileId,
+      viewerBranchId: viewerProfile?.branchId ?? null,
+      relationships: clanRelationships,
+      allProfiles: clanProfiles,
+      branches: clanBranches,
+      contact: db.profileContacts[target.id] ?? null,
+    }) as T;
   }
 
   const profileMatch = pathname.match(/^\/profiles\/([^/]+)$/);
