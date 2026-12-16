@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import * as apiModule from './api';
 import { genealogyApi, type MemberProfile } from './genealogy-api';
 import { mockApi, resetMockDb } from '../mocks/handlers';
 import {
@@ -250,8 +249,6 @@ describe('Profile Detail & Privacy Filtering (UC-18 / FR-53 / BR-13)', () => {
       .spyOn(genealogyApi, 'listBranches')
       .mockResolvedValueOnce({ items: [], nextCursor: null });
 
-    vi.stubEnv('VITE_USE_MOCK', 'false');
-    apiModule.setToken('test-token');
     try {
       const detail = await profileDetailApi.getProfileDetail('p-1', { profileId: 'p-2' });
       expect(listProfilesSpy).toHaveBeenNthCalledWith(1, { limit: 100 });
@@ -262,8 +259,6 @@ describe('Profile Detail & Privacy Filtering (UC-18 / FR-53 / BR-13)', () => {
       expect(listRelSpy).toHaveBeenCalledWith('p-1');
       expect(listBranchesSpy).toHaveBeenCalledWith(50);
     } finally {
-      vi.unstubAllEnvs();
-      apiModule.setToken(null);
       vi.restoreAllMocks();
     }
   });
