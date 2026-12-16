@@ -1,3 +1,4 @@
+import { KeyRound, ShieldCheck } from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
@@ -120,6 +121,13 @@ export function ForgotPasswordPage() {
           title="Khôi phục mật khẩu"
           subtitle="Xác thực bằng Google Authenticator (TOTP)"
         />
+        <div className="auth-privacy-banner">
+          <ShieldCheck size={16} aria-hidden="true" />
+          <span>
+            Để bảo vệ tài khoản gia đình, hệ thống yêu cầu xác minh mã 6 số từ ứng dụng Google
+            Authenticator trước khi đặt lại mật khẩu.
+          </span>
+        </div>
 
         {step === 'verify' && (
           <form onSubmit={onVerifyTotp} noValidate className="stack-md">
@@ -271,6 +279,7 @@ export function ForgotPasswordPage() {
             )}
 
             <Button type="submit" isLoading={submitting} fullWidth size="lg">
+              <KeyRound size={18} aria-hidden="true" />
               Đặt lại mật khẩu
             </Button>
           </form>

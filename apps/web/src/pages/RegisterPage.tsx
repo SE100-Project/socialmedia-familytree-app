@@ -1,3 +1,4 @@
+import { Lock, UserPlus } from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
@@ -78,10 +79,19 @@ export function RegisterPage() {
   return (
     <div className="auth-wrapper">
       <main className="auth-card">
-        <AuthBrandHeader
-          title="Đăng ký tài khoản"
-          subtitle="Tạo tài khoản mới để khởi tạo hoặc gia nhập dòng họ"
-        />
+        <div className="stack-sm">
+          <AuthBrandHeader
+            title="Đăng ký tài khoản"
+            subtitle="Tạo tài khoản để xin gia nhập hoặc khởi tạo dòng họ"
+          />
+          <div className="auth-privacy-banner">
+            <Lock size={16} aria-hidden="true" />
+            <span>
+              Sau khi đăng ký, bạn sẽ gửi yêu cầu tham gia dòng họ hoặc nhận lời mời từ Trưởng họ /
+              Trưởng chi trước khi xem thông tin gia đình.
+            </span>
+          </div>
+        </div>
 
         <form onSubmit={onSubmit} noValidate className="stack-md">
           <FormField
@@ -181,6 +191,7 @@ export function RegisterPage() {
           )}
 
           <Button type="submit" isLoading={submitting} fullWidth size="lg">
+            <UserPlus size={18} aria-hidden="true" />
             Đăng ký
           </Button>
         </form>

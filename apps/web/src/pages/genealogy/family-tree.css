@@ -51,10 +51,33 @@
   gap: 8px;
 }
 
+.family-tree-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 205px;
+}
+
+.family-tree-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.family-tree-search-input {
+  min-height: 36px;
+  padding: 6px 10px 6px 32px;
+  font-size: 0.85rem;
+}
+
 .family-tree-branch-select {
-  min-width: 170px;
-  max-width: 100%;
-  min-height: 38px;
+  width: auto;
+  min-width: 175px;
+  max-width: 220px;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 0.85rem;
 }
 
 .family-tree-legend-toggle {
@@ -258,11 +281,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   margin-top: auto;
 }
 
 .family-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   min-height: 28px;
   padding: 2px 8px;
   border: 1px solid var(--border-strong);
@@ -270,8 +296,9 @@
   background: var(--bg-surface);
   color: var(--brand-primary);
   font-family: inherit;
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -281,9 +308,12 @@
 }
 
 .family-tree-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   margin-left: auto;
   min-height: 28px;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
@@ -291,6 +321,7 @@
   font-family: inherit;
   font-size: 0.72rem;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -314,7 +345,7 @@
 }
 
 .family-tree-canvas .react-flow__edge-path {
-  stroke: #9c8f7d;
+  stroke: #94a3b8;
   stroke-width: 1.75;
 }
 
@@ -323,7 +354,22 @@
   stroke-width: 2;
 }
 
+.family-tree-minimap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
 @media (max-width: 640px) {
+  .family-tree-minimap {
+    display: none;
+  }
+
+  .family-tree-search {
+    width: 100%;
+  }
+
   .family-tree-toolbar {
     padding: 10px;
   }

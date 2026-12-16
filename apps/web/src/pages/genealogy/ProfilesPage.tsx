@@ -1,5 +1,6 @@
-import { FormEvent, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import {
@@ -30,7 +31,15 @@ export function ProfilesPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
+
+  useEffect(() => {
+    const q = searchParams.get('q');
+    if (q !== null) {
+      setSearch(q);
+    }
+  }, [searchParams]);
   const [branchFilter, setBranchFilter] = useState('');
   const [generationFilter, setGenerationFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<MemberStatus | ''>('');

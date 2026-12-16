@@ -1,3 +1,4 @@
+import { LogOut, Shield, TreePine, Trees, UserPlus } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ReceivedInvitations } from '../components/Invitations';
 import { invitationsEnabled } from '../lib/invitations';
@@ -343,10 +344,12 @@ export function OnboardingPage() {
       <main className="onboarding-card">
         <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
           <div className="auth-brand-header">
-            <span className="app-brand-crest">GP</span>
+            <span className="app-brand-crest" aria-hidden="true">
+              <Trees size={20} strokeWidth={2.2} />
+            </span>
             <div style={{ minWidth: 0 }}>
               <h1 className="page-title" style={{ fontSize: '1.35rem' }}>
-                Chào mừng đến với Gia Phả Dòng Họ
+                Chào mừng đến với Gia Phả Số
               </h1>
               <p className="page-subtitle">
                 Tài khoản <strong>{user?.phone ?? user?.email ?? user?.id}</strong>
@@ -354,10 +357,16 @@ export function OnboardingPage() {
               </p>
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => navigate('/account')}>Bảo mật</Button>
-          <Button variant="ghost" size="sm" onClick={() => void logout()} isLoading={loggingOut}>
-            Đăng xuất
-          </Button>
+          <div className="row-wrap">
+            <Button variant="ghost" size="sm" onClick={() => navigate('/account')}>
+              <Shield size={15} aria-hidden="true" />
+              Bảo mật
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void logout()} isLoading={loggingOut}>
+              <LogOut size={15} aria-hidden="true" />
+              Đăng xuất
+            </Button>
+          </div>
         </div>
 
         {invitationsEnabled && user && (
@@ -385,6 +394,7 @@ export function OnboardingPage() {
             onClick={() => setMode('join')}
             onKeyDown={onTabKeyDown}
           >
+            <UserPlus size={17} aria-hidden="true" />
             Xin gia nhập dòng họ (UC-04)
           </button>
           <button
@@ -399,6 +409,7 @@ export function OnboardingPage() {
             onClick={() => setMode('create')}
             onKeyDown={onTabKeyDown}
           >
+            <TreePine size={17} aria-hidden="true" />
             Khởi tạo dòng họ mới (UC-07)
           </button>
         </div>
