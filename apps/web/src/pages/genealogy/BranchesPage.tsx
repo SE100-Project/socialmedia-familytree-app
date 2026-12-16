@@ -195,8 +195,8 @@ export function BranchesPage() {
 
       {!canEdit && (
         <div className="alert alert-info">
-          Bạn đang xem ở chế độ chỉ đọc. Chỉ <strong>Trưởng họ</strong> mới có quyền tạo chi, đổi
-          tên hoặc chỉ định Trưởng chi.
+          Bạn đang xem ở chế độ chỉ đọc. Chỉ <strong>Trưởng họ</strong> mới được tạo chi, đổi tên
+          hoặc chỉ định Trưởng chi.
         </div>
       )}
 
@@ -334,7 +334,7 @@ export function BranchesPage() {
           <FormField
             label="Trưởng chi"
             htmlFor="edit-branch-head"
-            hint="Chỉ chọn thành viên còn sống đã có tài khoản thuộc chi này hoặc chưa thuộc chi nào (việc bổ nhiệm không làm thay đổi quan hệ huyết thống)."
+            hint="Chỉ chọn thành viên còn sống đã có tài khoản thuộc chi này hoặc chưa thuộc chi nào."
           >
             <select
               id="edit-branch-head"

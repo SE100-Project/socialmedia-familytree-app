@@ -172,7 +172,7 @@ export function ProfilesPage() {
         await queryClient.invalidateQueries({ queryKey: ['profiles'] });
         setConflictDetected(true);
         setFormError(
-          'Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại và bỏ thay đổi chưa lưu" bên dưới để xem dữ liệu mới nhất trước khi lưu.',
+          'Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại và bỏ thay đổi chưa lưu" bên dưới để cập nhật dữ liệu mới trước khi lưu.',
         );
         return;
       }
@@ -295,8 +295,7 @@ export function ProfilesPage() {
         <div>
           <h1 className="page-title">Hồ sơ Thành viên</h1>
           <p className="page-subtitle">
-            Tra cứu và quản lý thông tin thành viên theo chi phái, đảm bảo đồng bộ dữ liệu và giữ
-            nguyên mạch kết nối trên cây gia phả.
+            Quản lý thông tin các thành viên trong dòng họ và phạm vi chi được phân công.
           </p>
         </div>
 
@@ -631,8 +630,8 @@ export function ProfilesPage() {
       >
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
           Hồ sơ <strong>{deletingProfile?.fullName}</strong> sẽ chuyển sang trạng thái{' '}
-          <strong>Khuyết danh</strong>. Vị trí và các mối liên kết gia đình vẫn được giữ nguyên để
-          không làm gián đoạn cây gia phả.
+          <strong>Khuyết danh</strong>. Nút và các liên kết phả hệ vẫn được giữ nguyên để không làm
+          đứt cây gia phả.
         </p>
       </Modal>
 

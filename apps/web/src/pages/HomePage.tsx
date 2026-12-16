@@ -255,7 +255,10 @@ export function HomePage() {
   }, [branches.data?.items, myProfile?.branchId]);
 
   const authorDisplay =
-    myProfile?.fullName ?? user?.phone ?? user?.email ?? user?.accountCode ?? 'Thành viên gia tộc';
+    myProfile?.fullName ??
+    user?.displayName ??
+    user?.phone ??
+    user?.email ?? user?.accountCode ?? 'Thành viên gia tộc';
   const authorInitials = (() => {
     const parts = authorDisplay.trim().split(/\s+/).filter(Boolean);
     if (parts.length >= 2) {

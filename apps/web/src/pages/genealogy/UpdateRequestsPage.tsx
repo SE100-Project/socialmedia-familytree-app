@@ -52,7 +52,7 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
 function formatApiError(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 409) {
-      return `Dữ liệu vừa có thay đổi mới: ${err.message}. Vui lòng tải lại danh sách mới nhất.`;
+      return `Dữ liệu đã có thay đổi mới: ${err.message}. Vui lòng tải lại danh sách mới nhất.`;
     }
     return err.message;
   }
@@ -313,8 +313,8 @@ export function UpdateRequestsPage() {
         <div>
           <h1 className="page-title">Đề nghị cập nhật phả hệ &amp; Ghi nhận qua đời</h1>
           <p className="page-subtitle">
-            Mọi thay đổi thông tin gia phả đều đi qua quy trình phê duyệt. Cây gia phả giữ nguyên
-            trong khi đề nghị đang chờ xử lý.
+            Mọi thay đổi phả hệ đều đi qua quy trình phê duyệt. Cây gia phả không thay đổi khi yêu
+            cầu đang chờ duyệt.
           </p>
         </div>
 
@@ -532,8 +532,7 @@ export function UpdateRequestsPage() {
                       <div role="status" className="alert alert-info row-wrap">
                         <AlertTriangle size={16} aria-hidden="true" />
                         <span>
-                          Bạn là người gửi đề nghị này nên cần một quản lý khác kiểm tra và phê
-                          duyệt.
+                          Bạn là người tạo đề nghị này nên không thể tự phê duyệt hoặc từ chối.
                         </span>
                       </div>
                     ) : (

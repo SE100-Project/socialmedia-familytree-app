@@ -51,12 +51,32 @@ export function validateEmailOptional(value: string): string | null {
   return null;
 }
 
+export function validateDisplayName(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return 'Vui lòng nhập họ và tên của bạn.';
+  }
+  if (trimmed.length < 2) {
+    return 'Họ và tên phải có ít nhất 2 ký tự.';
+  }
+  if (trimmed.length > 120) {
+    return 'Họ và tên không được vượt quá 120 ký tự.';
+  }
+  return null;
+}
+
 export function validatePassword(value: string, minLength = 1): string | null {
   if (!value) {
     return 'Vui lòng nhập mật khẩu.';
   }
+  if (!value.trim()) {
+    return 'Mật khẩu không được chỉ chứa khoảng trắng.';
+  }
   if (value.length < minLength) {
     return `Mật khẩu phải có ít nhất ${minLength} ký tự.`;
+  }
+  if (value.length > 128) {
+    return 'Mật khẩu không được vượt quá 128 ký tự.';
   }
   return null;
 }

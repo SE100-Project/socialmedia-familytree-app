@@ -76,15 +76,26 @@ function nextUuid(): string {
 }
 
 /** Kiểm tra thông tin cá nhân tự khai giống PersonalInfoDto phía API. */
-function validateMockPersonalInfo(body: {
-  fullName?: string;
-  gender?: string;
-  birthDate?: string | null;
-}): { fullName: string; gender: 'MALE' | 'FEMALE' | 'OTHER'; birthDate: string | null } {
-  const fullName = (body.fullName ?? '').trim().replace(/\s+/g, ' ');
-  if (fullName.length < 2) throw new ApiError('Họ và tên phải có ít nhất 2 ký tự', 400);
-  if (body.gender !== 'MALE' && body.gender !== 'FEMALE' && body.gender !== 'OTHER') {
-    throw new ApiError('Giới tính không hợp lệ (MALE, FEMALE, OTHER)', 400);
+function validateMockPersonalInfo(
+  body: { displayName?: string; gender?: string; birthDate?: string | null },
+  { required }: { required: boolean },
+): {
+  displayName: string | null;
+  gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+  birthDate: string | null;
+} {
+  const displayName = (body.displayName ?? '').trim().replace(/\s+/g, ' ') || null;
+  if (required && !displayName) throw new ApiError('Vui lòng nhập họ và tên', 400);
+  if (displayName && displayName.length < 2) {
+    throw new ApiError('Họ và tên phải có ít nhất 2 ký tự', 400);
+  }
+  if (displayName && displayName.length > 120) {
+    throw new ApiError('Họ và tên không được vượt quá 120 ký tự', 400);
+  }
+  const gender = body.gender || null;
+  if (required && !gender) throw new ApiError('Vui lòng chọn giới tính', 400);
+  if (gender !== null && gender !== 'MALE' && gender !== 'FEMALE' && gender !== 'OTHER') {
+    throw new ApiError('Giới tính không hợp lệ', 400);
   }
   const birthDate = body.birthDate?.trim() || null;
   if (birthDate) {
@@ -95,7 +106,7 @@ function validateMockPersonalInfo(body: {
       throw new ApiError('Ngày sinh không được ở tương lai', 400);
     }
   }
-  return { fullName, gender: body.gender, birthDate };
+  return { displayName, gender, birthDate };
 }
 
 function parseBody<T>(init?: RequestInit): T {
@@ -236,27 +247,33 @@ async function executeMockApi<T>(
       phone?: string;
       email?: string;
       password?: string;
-      fullName?: string;
+      displayName?: string;
       gender?: 'MALE' | 'FEMALE' | 'OTHER';
       birthDate?: string;
     }>(init);
-    const personal = validateMockPersonalInfo(body);
+    // Giống RegisterDto: họ tên / giới tính tùy chọn ở API (giao diện bắt buộc)
+    const personal = validateMockPersonalInfo(body, { required: false });
     const phone = (body.phone ?? '').trim();
     if (!phone) throw new ApiError('Vui lòng nhập số điện thoại', 400);
     if (!body.password || body.password.length < 8) {
       throw new ApiError('Mật khẩu phải từ 8 ký tự trở lên', 400);
     }
+    if (!body.password.trim()) {
+      throw new ApiError('Mật khẩu không được chỉ chứa khoảng trắng', 400);
+    }
     if (db.accounts.some((a) => a.phone === phone)) {
       throw new ApiError('Số điện thoại đã được đăng ký', 409);
     }
+    const displayName = personal.displayName;
     const newAcc: MockAccount = {
       id: `acc-${++idCounter}`,
       accountCode: `ACC${String(idCounter).padStart(5, '0')}`,
+      displayName,
       phone,
       email: body.email?.trim() || null,
       password: body.password,
-      label: 'Tài khoản mới đăng ký',
-      ...personal,
+      label: displayName ?? 'Tài khoản mới đăng ký',
+      personalInfo: personal,
       status: 'ACTIVE',
       profileId: null,
       clanId: null,
@@ -267,8 +284,8 @@ async function executeMockApi<T>(
     return {
       id: newAcc.id,
       accountCode: newAcc.accountCode,
+      displayName: newAcc.displayName ?? null,
       phone: newAcc.phone,
-      fullName: newAcc.fullName,
     } as T;
   }
 
@@ -330,14 +347,21 @@ async function executeMockApi<T>(
 
   if (pathname === '/auth/me' && method === 'GET') {
     const account = getCurrentAccount(token);
+    const linkedProfile = account.profileId
+      ? db.profiles.find((p) => p.id === account.profileId)
+      : null;
     const { password: _password, label: _label, ...publicMe } = account;
-    return publicMe as T;
+    return {
+      ...publicMe,
+      displayName: linkedProfile?.fullName ?? account.displayName ?? null,
+    } as T;
   }
 
   if (pathname === '/auth/me/personal-info' && method === 'PATCH') {
     const account = getCurrentAccount(token);
-    const personal = validateMockPersonalInfo(parseBody(init));
-    Object.assign(account, personal);
+    const personal = validateMockPersonalInfo(parseBody(init), { required: true });
+    account.personalInfo = personal;
+    if (!account.profileId) account.displayName = personal.displayName;
     return {
       success: true,
       message: 'Đã cập nhật thông tin cá nhân',
@@ -581,8 +605,8 @@ async function executeMockApi<T>(
     if (!declaredRelation) {
       throw new ApiError(
         body.kind === 'BY_ACCOUNT_CODE'
-          ? 'Vui lòng khai báo mối quan hệ với người thân (FR-04)'
-          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)',
+          ? 'Vui lòng khai báo mối quan hệ với người thân.'
+          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ.',
         400,
       );
     }
@@ -741,13 +765,13 @@ async function executeMockApi<T>(
             requester: {
               id: requester.id,
               accountCode: requester.accountCode ?? null,
+              displayName: requester.displayName ?? null,
               phone: requester.phone ?? null,
               email: requester.email ?? null,
               status: requester.status ?? 'ACTIVE',
               createdAt: request.createdAt,
-              fullName: requester.fullName ?? null,
-              gender: requester.gender ?? null,
-              birthDate: requester.birthDate ?? null,
+              gender: requester.personalInfo?.gender ?? null,
+              birthDate: requester.personalInfo?.birthDate ?? null,
             },
             targetScope: {
               ...scope,
@@ -829,7 +853,7 @@ async function executeMockApi<T>(
         throw new ApiError('Không thể liên kết hồ sơ đã xóa mềm', 400);
       }
       if (profile.status !== 'ALIVE') {
-        throw new ApiError('Chỉ có thể liên kết với hồ sơ còn sống (ALIVE)', 400);
+        throw new ApiError('Chỉ có thể liên kết với hồ sơ đang còn sống', 400);
       }
       if (profile.accountId) {
         throw new ApiError('Hồ sơ phả hệ này đã được liên kết với một tài khoản khác', 409);
@@ -1120,7 +1144,7 @@ async function executeMockApi<T>(
     if (!fullName) throw new ApiError('Họ tên không được để trống', 400);
     const status = body.status ?? 'ALIVE';
     if (status === 'ALIVE' && body.deathDate) {
-      throw new ApiError('Hồ sơ còn sống (ALIVE) không thể có ngày mất', 400);
+      throw new ApiError('Hồ sơ còn sống không thể có ngày mất', 400);
     }
     const now = new Date().toISOString();
     const created: MemberProfile = {
@@ -1207,7 +1231,7 @@ async function executeMockApi<T>(
       found.deathDate = null;
     }
     if (nextStatus === 'ALIVE' && found.deathDate) {
-      throw new ApiError('Hồ sơ còn sống (ALIVE) không thể có ngày mất', 400);
+      throw new ApiError('Hồ sơ còn sống không thể có ngày mất', 400);
     }
     if (
       found.birthDate &&
@@ -1927,7 +1951,7 @@ async function executeMockApi<T>(
 
     // BR-12: Người tạo không thể tự duyệt/từ chối
     if (found.requesterId === user.id) {
-      throw new ApiError('Người tạo đề nghị không thể tự phê duyệt hoặc từ chối (BR-12)', 400);
+      throw new ApiError('Người tạo đề nghị không thể tự phê duyệt hoặc từ chối', 400);
     }
 
     const managedBranches = new Set(

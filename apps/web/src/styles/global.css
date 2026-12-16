@@ -3494,3 +3494,21 @@ tr:has(.row-select.is-selected) {
 .review-layout--single {
   grid-template-columns: minmax(0, 1fr);
 }
+
+.register-code-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-page);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.register-code-card code {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--brand-primary);
+}

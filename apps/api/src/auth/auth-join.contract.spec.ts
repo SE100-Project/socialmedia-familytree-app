@@ -15,7 +15,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthController } from './auth.controller';
 import { AuthModule } from './auth.module';
-import { LoginDto, RegisterDto } from './dto';
+import { LoginDto, PersonalInfoDto, RegisterDto } from './dto';
 
 describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..08)', () => {
   it('sinh đầy đủ đặc tả Swagger OpenAPI cho /auth/* và /join-requests/* cùng schema DTO', async () => {
@@ -101,7 +101,7 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
         phone: ' 0901234567 ',
         email: '   ',
         password: 'Password123!',
-        fullName: '  Nguyễn Thảo Vy ',
+        displayName: '  Nguyễn Thảo Vy ',
         gender: 'FEMALE',
         birthDate: '',
       },
@@ -109,15 +109,25 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
     );
     expect(regOk.phone).toBe('0901234567');
     expect(regOk.email).toBeUndefined();
-    expect(regOk.fullName).toBe('Nguyễn Thảo Vy');
+    expect(regOk.displayName).toBe('Nguyễn Thảo Vy');
     expect(regOk.birthDate).toBeUndefined();
 
-    // UC-01: thiếu họ tên / giới tính bị từ chối
+    // Họ tên / giới tính tùy chọn ở tầng API (bắt buộc trên giao diện), nhưng giới tính sai bị từ chối
+    const regMinimal = await pipe.transform(
+      { phone: '0901234567', password: 'Password123!' },
+      { type: 'body', metatype: RegisterDto },
+    );
+    expect(regMinimal.displayName).toBeUndefined();
     await expect(
       pipe.transform(
-        { phone: '0901234567', password: 'Password123!' },
+        { phone: '0901234567', password: 'Password123!', gender: 'UNKNOWN' },
         { type: 'body', metatype: RegisterDto },
       ),
+    ).rejects.toThrow();
+
+    // PersonalInfoDto (cập nhật thông tin cá nhân): bắt buộc họ tên và giới tính
+    await expect(
+      pipe.transform({ displayName: ' ' }, { type: 'body', metatype: PersonalInfoDto }),
     ).rejects.toThrow();
 
     // Ngày sinh sai định dạng bị từ chối
@@ -126,7 +136,7 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
         {
           phone: '0901234567',
           password: 'Password123!',
-          fullName: 'Nguyễn Thảo Vy',
+          displayName: 'Nguyễn Thảo Vy',
           gender: 'FEMALE',
           birthDate: '20/05/1998',
         },
@@ -141,7 +151,7 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
           phone: '0901234567',
           email: 'sai-dinh-dang',
           password: 'Password123!',
-          fullName: 'Nguyễn Thảo Vy',
+          displayName: 'Nguyễn Thảo Vy',
           gender: 'FEMALE',
         },
         { type: 'body', metatype: RegisterDto },

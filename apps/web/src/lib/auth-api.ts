@@ -20,7 +20,7 @@ export interface ForgotPasswordVerifyTotpResponse {
 export type PersonalGender = 'MALE' | 'FEMALE' | 'OTHER';
 
 export interface PersonalInfo {
-  fullName: string;
+  displayName: string;
   gender: PersonalGender;
   birthDate?: string | null;
 }
@@ -35,7 +35,7 @@ export interface RegisterResponse {
   id: string;
   accountCode: string;
   phone: string;
-  fullName?: string | null;
+  displayName?: string | null;
 }
 
 export const authApi = {

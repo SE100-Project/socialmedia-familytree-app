@@ -131,7 +131,7 @@ export function RelationshipsPage() {
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Quan hệ &amp; Sơ đồ Thế hệ</h1>
+          <h1 className="page-title">Quan hệ &amp; Sơ đồ Cây Phả hệ</h1>
           <p className="page-subtitle">
             Thiết lập liên kết cha/mẹ – con hoặc vợ – chồng (chặn trùng lặp và vòng lặp tổ tiên) và
             quan sát cấu trúc các đời trong dòng họ.

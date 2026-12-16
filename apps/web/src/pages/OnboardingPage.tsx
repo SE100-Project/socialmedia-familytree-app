@@ -140,8 +140,12 @@ export function OnboardingPage() {
   const [ancestorName, setAncestorName] = useState('');
   const [ancestorGender, setAncestorGender] = useState<Gender>('MALE');
   const [ancestorStatus, setAncestorStatus] = useState<'DECEASED' | 'ALIVE'>('DECEASED');
-  const [creatorName, setCreatorName] = useState(user?.fullName ?? '');
-  const [creatorGender, setCreatorGender] = useState<Gender>(user?.gender ?? 'MALE');
+  const [creatorName, setCreatorName] = useState(
+    () => user?.personalInfo?.displayName ?? user?.displayName ?? '',
+  );
+  const [creatorGender, setCreatorGender] = useState<Gender>(
+    () => user?.personalInfo?.gender ?? 'MALE',
+  );
   const [creatorGeneration, setCreatorGeneration] = useState('3');
   const [createErrors, setCreateErrors] = useState<CreateClanErrors>({});
   const [createError, setCreateError] = useState('');
@@ -398,9 +402,17 @@ export function OnboardingPage() {
     : hasInvites && !showFormDespiteInvites
       ? 'invite'
       : mode;
-  const personalMissing = !user?.fullName;
+  const personal = user?.personalInfo ?? null;
+  const myName = personal?.displayName ?? user?.displayName ?? null;
+  const personalMissing = !myName;
   const genderLabel =
-    user?.gender === 'MALE' ? 'Nam' : user?.gender === 'FEMALE' ? 'Nữ' : user?.gender ? 'Khác' : null;
+    personal?.gender === 'MALE'
+      ? 'Nam'
+      : personal?.gender === 'FEMALE'
+        ? 'Nữ'
+        : personal?.gender
+          ? 'Khác'
+          : null;
 
   const stepLabel =
     view === 'pending'
@@ -421,9 +433,9 @@ export function OnboardingPage() {
           </div>
           <h1 className="hero-title">Chào mừng bạn đến với Gia Phả Số</h1>
           <p className="hero-subtitle">
-            {user?.fullName ? (
+            {myName ? (
               <>
-                Xin chào <strong>{user.fullName}</strong>.{' '}
+                Xin chào <strong>{myName}</strong>.{' '}
               </>
             ) : null}
             Để xem cây gia phả và bảng tin, bạn cần được liên kết với một hồ sơ trong dòng họ.
@@ -717,10 +729,10 @@ export function OnboardingPage() {
                   </p>
                 ) : (
                   <p className="applicant-summary-body">
-                    <strong>{user?.fullName}</strong>
+                    <strong>{myName}</strong>
                     {genderLabel ? ` · ${genderLabel}` : ''}
-                    {user?.birthDate
-                      ? ` · Sinh ${user.birthDate.slice(0, 10).split('-').reverse().join('/')}`
+                    {personal?.birthDate
+                      ? ` · Sinh ${personal.birthDate.slice(0, 10).split('-').reverse().join('/')}`
                       : ''}
                     {user?.phone ? ` · ${user.phone}` : ''}
                   </p>

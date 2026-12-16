@@ -55,7 +55,7 @@ const member: Me = {
   profileId: 'prof-2',
   clanId: 'clan-1',
   roles: [],
-  fullName: 'Nguyễn Thảo Vy',
+  displayName: 'Nguyễn Thảo Vy',
 };
 
 const clanHead: Me = {
@@ -63,7 +63,7 @@ const clanHead: Me = {
   id: 'acc-1',
   accountCode: 'ACC00001',
   profileId: 'prof-1',
-  fullName: 'Nguyễn Văn An',
+  displayName: 'Nguyễn Văn An',
   roles: [{ type: 'CLAN_HEAD', clanId: 'clan-1', branchId: null }],
 };
 

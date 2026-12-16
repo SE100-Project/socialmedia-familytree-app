@@ -18,7 +18,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
 import {
   DropdownMenu,
@@ -31,7 +31,6 @@ import {
 import { useOptionalToast } from './components/ui/Toast';
 import { getInitials } from './lib/text';
 import { isMockMode } from './lib/api';
-import { genealogyApi } from './lib/genealogy-api';
 import {
   canViewAuditLogs,
   formatRoleLabel,
@@ -209,30 +208,8 @@ function AppShell() {
   const canReviewJoinRequests = isClanHead(user) || getManagedBranchIds(user).length > 0;
   const showAuditLink = canViewAuditLogs(user);
 
-  const [profileFullName, setProfileFullName] = useState<string | null>(null);
-
-  useEffect(() => {
-    const profileId = user?.profileId;
-    // Ưu tiên họ tên người dùng tự khai trên tài khoản; chỉ tra hồ sơ khi tài khoản chưa có tên.
-    if (!profileId || user?.fullName) {
-      setProfileFullName(null);
-      return;
-    }
-    let cancelled = false;
-    void genealogyApi
-      .getProfile(profileId)
-      .then((profile) => {
-        if (!cancelled && profile?.fullName) setProfileFullName(profile.fullName);
-      })
-      .catch(() => {
-        /* giữ nhãn dự phòng nếu không tải được tên hồ sơ */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.profileId, user?.fullName]);
-
-  const knownName = user?.fullName?.trim() || profileFullName;
+  // displayName từ /auth/me: ưu tiên họ tên hồ sơ đã liên kết, sau đó là tên tự khai khi đăng ký.
+  const knownName = user?.displayName?.trim() || null;
   const userDisplayName = knownName
     ? knownName
     : pureTech

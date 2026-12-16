@@ -46,6 +46,8 @@ export function isMockMode(): boolean {
 
 export function sanitizeUiMessage(message: string): string {
   return message
+    // Bỏ cả cụm trong ngoặc có mã nội bộ, vd "(bắt buộc theo BR-12 / UC-05)", "(B1-05)"
+    .replace(/\s*\([^)]*\b(?:UC|FR|BR|NFR|ADR|B\d|F\d)-\d+[^)]*\)/gi, '')
     .replace(/\s*\((?:UC|BR|FR|NFR|ADR)-\d+(?:\s*\/\s*(?:UC|BR|FR|NFR|ADR)-\d+)*\)/gi, '')
     .replace(/\s*\((?:TECH_SUPPORT|CLAN_HEAD|BRANCH_HEAD|TOTP|REMOVED|PENDING|APPROVED|REJECTED|CANCELLED)\)/gi, '')
     .replace(/\b(?:UC|BR|FR|NFR|ADR)-\d+\b/gi, '')
@@ -85,13 +87,13 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const rawMsg = body.message;
-    const message = Array.isArray(rawMsg)
+    const joined = Array.isArray(rawMsg)
       ? rawMsg.join(', ')
       : typeof rawMsg === 'string'
         ? rawMsg
         : 'Không thể xử lý yêu cầu. Vui lòng thử lại.';
     throw new ApiError(
-      sanitizeUiMessage(message),
+      sanitizeUiMessage(joined) || `Lỗi ${res.status}`,
       res.status,
       typeof body.code === 'string' ? body.code : undefined,
     );

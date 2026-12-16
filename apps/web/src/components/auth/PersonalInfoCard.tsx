@@ -3,7 +3,8 @@ import { useState, type FormEvent } from 'react';
 import { Button, FormField, Input, useToast } from '../ui';
 import { authApi, type PersonalGender } from '../../lib/auth-api';
 import { useMe } from '../../lib/me';
-import { validateBirthDate, validateFullName } from '../../pages/RegisterPage';
+import { validateDisplayName } from '../../lib/authValidation';
+import { validateBirthDate } from '../../pages/RegisterPage';
 
 const GENDER_OPTIONS: Array<{ value: PersonalGender; label: string }> = [
   { value: 'MALE', label: 'Nam' },
@@ -22,6 +23,7 @@ function formatBirthDate(value?: string | null): string {
  */
 export function PersonalInfoCard() {
   const { user, refreshMe } = useMe();
+  const info = user?.personalInfo ?? null;
   const toast = useToast();
   const [editing, setEditing] = useState(false);
   const [fullName, setFullName] = useState('');
@@ -34,9 +36,9 @@ export function PersonalInfoCard() {
   const [saving, setSaving] = useState(false);
 
   function startEdit() {
-    setFullName(user?.fullName ?? '');
-    setGender(user?.gender ?? '');
-    setBirthDate(user?.birthDate ? user.birthDate.slice(0, 10) : '');
+    setFullName(info?.displayName ?? '');
+    setGender(info?.gender ?? '');
+    setBirthDate(info?.birthDate ? info.birthDate.slice(0, 10) : '');
     setErrors({});
     setSubmitError('');
     setEditing(true);
@@ -46,7 +48,7 @@ export function PersonalInfoCard() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     const next = {
-      fullName: validateFullName(fullName),
+      fullName: validateDisplayName(fullName) ?? undefined,
       gender: gender ? undefined : 'Vui lòng chọn giới tính',
       birthDate: validateBirthDate(birthDate),
     };
@@ -59,7 +61,7 @@ export function PersonalInfoCard() {
     setSubmitError('');
     try {
       const res = await authApi.updatePersonalInfo({
-        fullName: fullName.trim().replace(/\s+/g, ' '),
+        displayName: fullName.trim().replace(/\s+/g, ' '),
         gender: gender as PersonalGender,
         ...(birthDate ? { birthDate } : {}),
       });
@@ -73,7 +75,7 @@ export function PersonalInfoCard() {
     }
   }
 
-  const genderLabel = GENDER_OPTIONS.find((g) => g.value === user?.gender)?.label ?? 'Chưa khai';
+  const genderLabel = GENDER_OPTIONS.find((g) => g.value === info?.gender)?.label ?? 'Chưa khai';
 
   return (
     <section className="card stack-md" aria-labelledby="personal-info-title">
@@ -102,7 +104,7 @@ export function PersonalInfoCard() {
         <dl className="detail-grid">
           <div>
             <dt>Họ và tên</dt>
-            <dd>{user?.fullName || 'Chưa khai'}</dd>
+            <dd>{info?.displayName || 'Chưa khai'}</dd>
           </div>
           <div>
             <dt>Giới tính</dt>
@@ -110,7 +112,7 @@ export function PersonalInfoCard() {
           </div>
           <div>
             <dt>Ngày sinh</dt>
-            <dd>{formatBirthDate(user?.birthDate)}</dd>
+            <dd>{formatBirthDate(info?.birthDate)}</dd>
           </div>
         </dl>
       ) : (

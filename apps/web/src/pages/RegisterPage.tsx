@@ -1,4 +1,14 @@
-import { ArrowLeft, ArrowRight, Lock, UserPlus } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Copy,
+  Lock,
+  LogIn,
+  Trees,
+  UserPlus,
+} from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
@@ -9,6 +19,7 @@ import { authApi, type PersonalGender } from '../lib/auth-api';
 import {
   formatAuthError,
   normalizePhone,
+  validateDisplayName,
   validateEmailOptional,
   validatePassword,
   validatePhone,
@@ -17,7 +28,7 @@ import {
 type Step = 'personal' | 'login';
 
 type RegisterFieldErrors = {
-  fullName?: string;
+  displayName?: string;
   gender?: string;
   birthDate?: string;
   phone?: string;
@@ -36,14 +47,6 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function validateFullName(value: string): string | undefined {
-  const name = value.trim().replace(/\s+/g, ' ');
-  if (!name) return 'Vui lòng nhập họ và tên';
-  if (name.length < 2) return 'Họ và tên phải có ít nhất 2 ký tự';
-  if (name.length > 120) return 'Họ và tên không vượt quá 120 ký tự';
-  return undefined;
-}
-
 export function validateBirthDate(value: string): string | undefined {
   if (!value) return undefined;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'Ngày sinh không hợp lệ';
@@ -56,7 +59,7 @@ export function RegisterPage() {
   const toast = useOptionalToast();
   const [step, setStep] = useState<Step>('personal');
 
-  const [fullName, setFullName] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [gender, setGender] = useState<PersonalGender | ''>('');
   const [birthDate, setBirthDate] = useState('');
 
@@ -67,9 +70,12 @@ export function RegisterPage() {
 
   const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
   const [error, setError] = useState('');
-  const [successInfo, setSuccessInfo] = useState<{ accountCode: string; phone: string } | null>(
-    null,
-  );
+  const [successInfo, setSuccessInfo] = useState<{
+    accountCode: string;
+    displayName: string;
+    phone: string;
+  } | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const nameRef = useRef<HTMLInputElement>(null);
@@ -86,12 +92,12 @@ export function RegisterPage() {
   function onNext(e: FormEvent) {
     e.preventDefault();
     const errors: RegisterFieldErrors = {
-      fullName: validateFullName(fullName),
+      displayName: validateDisplayName(displayName) ?? undefined,
       gender: gender ? undefined : 'Vui lòng chọn giới tính',
       birthDate: validateBirthDate(birthDate),
     };
     setFieldErrors(errors);
-    if (errors.fullName) return nameRef.current?.focus();
+    if (errors.displayName) return nameRef.current?.focus();
     if (errors.gender) return document.getElementById('register-gender-MALE')?.focus();
     if (errors.birthDate) return birthRef.current?.focus();
     setStep('login');
@@ -106,8 +112,11 @@ export function RegisterPage() {
       phone: validatePhone(phone) ?? undefined,
       email: validateEmailOptional(email) ?? undefined,
       password: validatePassword(password, 8) ?? undefined,
-      confirmPassword:
-        confirmPassword !== password ? 'Mật khẩu nhập lại không khớp' : undefined,
+      confirmPassword: !confirmPassword
+        ? 'Vui lòng nhập lại mật khẩu để xác nhận.'
+        : confirmPassword !== password
+          ? 'Xác nhận mật khẩu chưa khớp.'
+          : undefined,
     };
     setFieldErrors(errors);
     if (errors.phone) return phoneRef.current?.focus();
@@ -116,10 +125,11 @@ export function RegisterPage() {
     if (errors.confirmPassword) return confirmRef.current?.focus();
 
     const normalizedPhone = normalizePhone(phone);
+    const trimmedName = displayName.trim().replace(/\s+/g, ' ');
     setSubmitting(true);
     try {
       const res = await authApi.register({
-        fullName: fullName.trim().replace(/\s+/g, ' '),
+        displayName: trimmedName,
         gender: gender as PersonalGender,
         ...(birthDate ? { birthDate } : {}),
         phone: normalizedPhone,
@@ -140,7 +150,12 @@ export function RegisterPage() {
         );
         setToken(accessToken);
       } catch {
-        setSuccessInfo({ accountCode: res.accountCode, phone: normalizedPhone });
+        // Không tự đăng nhập được: hiển thị mã tài khoản để người dùng đăng nhập thủ công.
+        setSuccessInfo({
+          accountCode: res.accountCode,
+          displayName: res.displayName ?? trimmedName,
+          phone: normalizedPhone,
+        });
       }
       setPassword('');
       setConfirmPassword('');
@@ -151,8 +166,40 @@ export function RegisterPage() {
     }
   }
 
+  async function onCopyCode() {
+    if (!successInfo) return;
+    try {
+      await navigator.clipboard.writeText(successInfo.accountCode);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      /* trình duyệt chặn clipboard */
+    }
+  }
+
   return (
-    <div className="auth-wrapper">
+    <div className="auth-wrapper login-layout">
+      <aside className="login-hero" aria-label="Giới thiệu Gia Phả Số">
+        <div className="login-hero-brand">
+          <span className="app-brand-crest" aria-hidden="true">
+            <Trees size={20} strokeWidth={2.2} />
+          </span>
+          <span>Gia Phả Số</span>
+        </div>
+        <div className="login-hero-copy">
+          <span className="login-hero-eyebrow">Gia nhập gia tộc</span>
+          <h2>
+            Kết nối nguồn cội,
+            <br />
+            gìn giữ gia phong.
+          </h2>
+          <p>
+            Đăng ký tài khoản cá nhân để xin gia nhập dòng họ, nhận lời mời từ Trưởng họ hoặc khởi
+            tạo cây gia phả cho gia đình mình.
+          </p>
+        </div>
+      </aside>
+
       <main className="auth-card">
         <div className="stack-sm">
           <AuthBrandHeader
@@ -180,9 +227,33 @@ export function RegisterPage() {
         </ol>
 
         {successInfo ? (
-          <div role="status" className="alert alert-success">
-            Đăng ký thành công! Mã tài khoản của bạn là <strong>{successInfo.accountCode}</strong>.{' '}
-            <Link to="/login" state={{ identifier: successInfo.phone }}>
+          <div role="status" className="stack-md">
+            <div className="alert alert-success stack-sm">
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <CheckCircle2 size={20} aria-hidden="true" />
+                <strong>Đăng ký tài khoản thành công!</strong>
+              </div>
+              <p style={{ margin: 0 }}>
+                Xin chào <strong>{successInfo.displayName}</strong>. Tài khoản của bạn đã sẵn sàng
+                với số điện thoại <strong>{successInfo.phone}</strong>.
+              </p>
+            </div>
+            <div className="register-code-card">
+              <span>Mã tài khoản (gửi cho Trưởng họ / Trưởng chi nếu cần mời trực tiếp)</span>
+              <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+                <code>{successInfo.accountCode}</code>
+                <Button type="button" size="sm" variant="secondary" onClick={() => void onCopyCode()}>
+                  {copiedCode ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                  {copiedCode ? 'Đã sao chép' : 'Sao chép mã'}
+                </Button>
+              </div>
+            </div>
+            <Link
+              to="/login"
+              state={{ identifier: successInfo.phone }}
+              className="ui-btn ui-btn--primary ui-btn--lg ui-btn--full"
+            >
+              <LogIn size={18} aria-hidden="true" />
               Đăng nhập ngay
             </Link>
           </div>
@@ -194,24 +265,27 @@ export function RegisterPage() {
             </p>
             <FormField
               label="Họ và tên"
-              htmlFor="register-fullname"
-              errorId="register-fullname-error"
+              htmlFor="register-display-name"
+              errorId="register-display-name-error"
               required
-              error={fieldErrors.fullName}
+              hint="Giúp Trưởng họ / Trưởng chi nhận diện bạn khi duyệt gia nhập"
+              error={fieldErrors.displayName}
             >
               <Input
                 ref={nameRef}
-                id="register-fullname"
+                id="register-display-name"
                 placeholder="Ví dụ: Nguyễn Thảo Vy"
-                value={fullName}
+                value={displayName}
                 maxLength={120}
                 autoComplete="name"
-                hasError={Boolean(fieldErrors.fullName)}
-                aria-invalid={Boolean(fieldErrors.fullName)}
-                aria-describedby={fieldErrors.fullName ? 'register-fullname-error' : undefined}
+                hasError={Boolean(fieldErrors.displayName)}
+                aria-invalid={Boolean(fieldErrors.displayName)}
+                aria-describedby={
+                  fieldErrors.displayName ? 'register-display-name-error' : undefined
+                }
                 onChange={(e) => {
-                  setFullName(e.target.value);
-                  clearFieldError('fullName');
+                  setDisplayName(e.target.value);
+                  clearFieldError('displayName');
                 }}
               />
             </FormField>
@@ -278,7 +352,7 @@ export function RegisterPage() {
           <form onSubmit={onSubmit} noValidate className="stack-md" aria-label="Thông tin đăng nhập">
             <div className="register-summary">
               <div>
-                <strong>{fullName.trim()}</strong>
+                <strong>{displayName.trim()}</strong>
                 <span>
                   {GENDER_OPTIONS.find((g) => g.value === gender)?.label}
                   {birthDate ? ` · Sinh ${birthDate.split('-').reverse().join('/')}` : ''}

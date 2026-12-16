@@ -56,9 +56,11 @@ export class AuthService {
   }
 
   /** Chuẩn hóa + kiểm tra thông tin cá nhân tự khai (họ tên, giới tính, ngày sinh). */
-  private normalizePersonalInfo(dto: PersonalInfoDto) {
-    const fullName = dto.fullName.trim().replace(/\s+/g, ' ');
-    if (fullName.length < 2) throw new BadRequestException('Họ và tên phải có ít nhất 2 ký tự');
+  private normalizePersonalInfo(dto: Partial<PersonalInfoDto>) {
+    const displayName = dto.displayName?.trim().replace(/\s+/g, ' ') || null;
+    if (displayName !== null && displayName.length < 2) {
+      throw new BadRequestException('Họ và tên phải có ít nhất 2 ký tự');
+    }
 
     let birthDate: Date | null = null;
     if (dto.birthDate) {
@@ -74,14 +76,34 @@ export class AuthService {
         throw new BadRequestException('Năm sinh phải từ 1900 trở về sau');
       }
     }
-    return { fullName, gender: dto.gender, birthDate };
+    return { displayName, gender: dto.gender ?? null, birthDate };
   }
 
   /** UC-01. Tạo tài khoản; chưa liên kết gia phả => trạng thái "Người đăng ký". */
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, clientIp?: string) {
+    if (clientIp) {
+      // Giữ lượt nguyên tử theo IP (chống request đồng thời vượt hạn mức)
+      try {
+        await this.loginRateLimit.reserveAttempt([
+          { key: `reg:ip:${clientIp}`, maxAttempts: 10 },
+        ]);
+      } catch (e) {
+        if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+          throw new HttpException(
+            'Bạn đã tạo tài khoản quá nhiều lần trong thời gian ngắn. Vui lòng thử lại sau ít phút.',
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
+        }
+        throw e;
+      }
+    }
+
     const phone = normalizeVnPhone(dto.phone);
     if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ');
     const personal = this.normalizePersonalInfo(dto);
+    if (!dto.password || !dto.password.trim()) {
+      throw new BadRequestException('Mật khẩu không được chỉ chứa khoảng trắng');
+    }
     const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
 
     const normalizedEmail = dto.email?.trim().toLowerCase() || null;
@@ -92,9 +114,9 @@ export class AuthService {
           data: {
             phone,
             email: normalizedEmail,
+            displayName: personal.displayName,
             passwordHash,
             accountCode: generateAccountCode(),
-            fullName: personal.fullName,
             gender: personal.gender,
             birthDate: personal.birthDate,
           },
@@ -102,8 +124,8 @@ export class AuthService {
         return {
           id: acc.id,
           accountCode: acc.accountCode,
+          displayName: acc.displayName ?? null,
           phone: acc.phone,
-          fullName: acc.fullName,
         };
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
@@ -411,13 +433,13 @@ export class AuthService {
     const updated = await this.prisma.account.update({
       where: { id: userId },
       data: personal,
-      select: { fullName: true, gender: true, birthDate: true },
+      select: { displayName: true, gender: true, birthDate: true },
     });
     return {
       success: true,
       message: 'Đã cập nhật thông tin cá nhân',
       data: {
-        fullName: updated.fullName,
+        displayName: updated.displayName,
         gender: updated.gender,
         birthDate: updated.birthDate ? updated.birthDate.toISOString().slice(0, 10) : null,
       },

@@ -19,7 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { generateTotpCode } from '../common/totp';
 
 describe('AuthService Integration Test', () => {
-  const personal = { fullName: 'Người Kiểm Thử', gender: 'FEMALE' as const, birthDate: '1995-08-20' };
+  const personal = { displayName: 'Người Kiểm Thử', gender: 'FEMALE' as const, birthDate: '1995-08-20' };
   const originalMethods = {
     reserveAttempt: LoginRateLimitService.prototype.reserveAttempt,
     recordFailure: LoginRateLimitService.prototype.recordFailure,
@@ -134,23 +134,23 @@ describe('AuthService Integration Test', () => {
 
   it('UC-01: Lưu họ tên, giới tính, ngày sinh tự khai và trả về qua cập nhật thông tin cá nhân', async () => {
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
-    expect(acc.fullName).toBe('Người Kiểm Thử');
+    expect(acc.displayName).toBe('Người Kiểm Thử');
     expect(acc.gender).toBe('FEMALE');
     expect(acc.birthDate?.toISOString().slice(0, 10)).toBe('1995-08-20');
 
     const res = await service.updatePersonalInfo(acc.id, {
-      fullName: '  Nguyễn   Thảo Vy ',
+      displayName: '  Nguyễn   Thảo Vy ',
       gender: 'FEMALE',
       birthDate: '1996-01-02',
     });
-    expect(res.data).toEqual({ fullName: 'Nguyễn Thảo Vy', gender: 'FEMALE', birthDate: '1996-01-02' });
+    expect(res.data).toEqual({ displayName: 'Nguyễn Thảo Vy', gender: 'FEMALE', birthDate: '1996-01-02' });
   });
 
   it('UC-01: Từ chối ngày sinh ở tương lai', async () => {
     const future = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
     await expect(
-      service.updatePersonalInfo(acc.id, { fullName: 'Nguyễn Thảo Vy', gender: 'FEMALE', birthDate: future }),
+      service.updatePersonalInfo(acc.id, { displayName: 'Nguyễn Thảo Vy', gender: 'FEMALE', birthDate: future }),
     ).rejects.toThrow(BadRequestException);
   });
 

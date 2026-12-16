@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import { setToken } from '../lib/api';
 import { MeProvider } from '../lib/me';
-import { RegisterPage, validateBirthDate, validateFullName } from './RegisterPage';
+import { validateDisplayName } from '../lib/authValidation';
+import { RegisterPage, validateBirthDate } from './RegisterPage';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -36,10 +37,10 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
     setToken(null);
   });
 
-  it('validateFullName / validateBirthDate chặn dữ liệu sai', () => {
-    expect(validateFullName('  ')).toBeTruthy();
-    expect(validateFullName('A')).toBeTruthy();
-    expect(validateFullName('Nguyễn Văn A')).toBeUndefined();
+  it('validateDisplayName / validateBirthDate chặn dữ liệu sai', () => {
+    expect(validateDisplayName('  ')).toBeTruthy();
+    expect(validateDisplayName('A')).toBeTruthy();
+    expect(validateDisplayName('Nguyễn Văn A')).toBeNull();
     expect(validateBirthDate('')).toBeUndefined();
     expect(validateBirthDate('1899-12-31')).toBeTruthy();
     expect(validateBirthDate('2999-01-01')).toBeTruthy();
@@ -50,7 +51,7 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith('/auth/register')) {
-        return jsonResponse({ success: true, accountCode: 'ACC00123', fullName: 'Trần Thị B' }, 201);
+        return jsonResponse({ success: true, accountCode: 'ACC00123', displayName: 'Trần Thị B' }, 201);
       }
       if (url.endsWith('/auth/login')) {
         return jsonResponse({ accessToken: 'tok' });
@@ -65,7 +66,7 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
     renderPage();
 
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/ }));
-    expect(await screen.findByText('Vui lòng nhập họ và tên')).toBeTruthy();
+    expect(await screen.findByText('Vui lòng nhập họ và tên của bạn.')).toBeTruthy();
     expect(screen.getByText('Vui lòng chọn giới tính')).toBeTruthy();
     expect(screen.queryByLabelText(/Số điện thoại/)).toBeNull();
 
@@ -89,7 +90,7 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
     const registerCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/auth/register'));
     const body = JSON.parse(String(registerCall?.[1]?.body));
     expect(body).toMatchObject({
-      fullName: 'Trần Thị B',
+      displayName: 'Trần Thị B',
       gender: 'FEMALE',
       birthDate: '1999-03-04',
       phone: '0912345678',

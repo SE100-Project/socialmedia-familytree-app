@@ -24,6 +24,7 @@ export interface UserRole {
 export interface Me {
   id: string;
   accountCode?: string;
+  displayName?: string | null;
   phone?: string | null;
   email?: string | null;
   status?: string;
@@ -31,10 +32,15 @@ export interface Me {
   clanId: string | null;
   profileLinks?: Array<{ clanId: string; profileId: string }>;
   roles: UserRole[];
-  /** Thông tin cá nhân người dùng tự khai khi đăng ký (độc lập với hồ sơ phả hệ). */
-  fullName?: string | null;
-  gender?: 'MALE' | 'FEMALE' | 'OTHER' | null;
-  birthDate?: string | null;
+  /**
+   * Thông tin cá nhân tài khoản tự khai khi đăng ký (độc lập với hồ sơ phả hệ).
+   * `displayName` ở trên ưu tiên tên hồ sơ đã liên kết; `personalInfo.displayName` là tên tự khai.
+   */
+  personalInfo?: {
+    displayName: string | null;
+    gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+    birthDate: string | null;
+  } | null;
 }
 
 export function isClanHead(user: Me | null): boolean {

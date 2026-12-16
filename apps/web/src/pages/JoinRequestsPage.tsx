@@ -48,7 +48,7 @@ function formatDate(value: string | null | undefined): string {
 
 function requesterName(request: JoinRequestInboxItem): string {
   return (
-    request.requester.fullName?.trim() ||
+    request.requester.displayName?.trim() ||
     request.requester.accountCode ||
     request.requester.phone ||
     request.requester.email ||
@@ -58,7 +58,7 @@ function requesterName(request: JoinRequestInboxItem): string {
 
 /** Mức độ trùng khớp giữa thông tin người xin và hồ sơ trên cây (để gợi ý). */
 function matchScore(request: JoinRequestInboxItem, profile: MemberProfile): number {
-  const name = normalizeSearchText(request.requester.fullName ?? '');
+  const name = normalizeSearchText(request.requester.displayName ?? '');
   if (!name) return 0;
   const profileName = normalizeSearchText(profile.fullName);
   let score = 0;
@@ -227,7 +227,7 @@ export function JoinRequestsPage() {
       setApprovalMode('existing');
       setProfileId('');
       // Điền sẵn hồ sơ mới từ thông tin người xin tự khai khi đăng ký.
-      setNewProfileName(r.fullName ?? '');
+      setNewProfileName(r.displayName?.trim() ?? '');
       setNewProfileGender(r.gender ?? 'MALE');
       setNewProfileBirthDate(r.birthDate ? r.birthDate.slice(0, 10) : '');
       setNewProfileGeneration('');
@@ -490,7 +490,7 @@ export function JoinRequestsPage() {
                 <dl className="detail-grid">
                   <div>
                     <dt>Họ và tên</dt>
-                    <dd>{selectedRequest.requester.fullName || 'Chưa khai'}</dd>
+                    <dd>{selectedRequest.requester.displayName || 'Chưa khai'}</dd>
                   </div>
                   <div>
                     <dt>Giới tính</dt>
@@ -682,10 +682,10 @@ export function JoinRequestsPage() {
                       {[
                         {
                           label: 'Họ tên',
-                          a: decisionRequest.requester.fullName || '—',
+                          a: decisionRequest.requester.displayName || '—',
                           b: chosenProfile.fullName,
                           same:
-                            normalizeSearchText(decisionRequest.requester.fullName ?? '') ===
+                            normalizeSearchText(decisionRequest.requester.displayName ?? '') ===
                             normalizeSearchText(chosenProfile.fullName),
                         },
                         {
@@ -728,7 +728,7 @@ export function JoinRequestsPage() {
                   htmlFor="join-new-profile-name"
                   required
                   hint={
-                    decisionRequest?.requester.fullName
+                    decisionRequest?.requester.displayName
                       ? 'Đã điền sẵn từ thông tin người xin'
                       : 'Người xin chưa khai họ tên — hãy hỏi lại trước khi tạo hồ sơ'
                   }
