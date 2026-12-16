@@ -1,3 +1,4 @@
+import type { Invitation, InviteTarget } from '../lib/invitations';
 import { ApiError } from '../lib/api';
 import type {
   BranchView,
@@ -16,8 +17,18 @@ import { buildProfileDetailView } from '../lib/profile-detail-api';
 import { buildClanTreeIndex, sliceTreeRootFromIndex } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
 
+function paginate<R extends { id: string }>(rows: R[], url: URL) {
+  const cursor = url.searchParams.get('cursor');
+  const start = cursor ? rows.findIndex((row) => row.id === cursor) + 1 : 0;
+  const limit = Number(url.searchParams.get('limit') || 20);
+  if ((cursor && !start) || !Number.isInteger(limit) || limit < 1)
+    throw new ApiError('Thông tin phân trang không hợp lệ.', 400);
+  const items = rows.slice(start, start + limit);
+  return { items, nextCursor: start + limit < rows.length ? items[items.length - 1].id : null };
+}
 let db = createInitialMockState();
 let idCounter = 100;
+const invites: Invitation[] = [];
 let revokedTokens = new Set<string>();
 const joinDecisions = new Map<
   string,
@@ -36,6 +47,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
   idCounter = 100;
   revokedTokens = new Set<string>();
   joinDecisions.clear();
+  invites.length = 0;
   mockTotpSecrets.clear();
   seedDemoTotp();
   const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
@@ -338,6 +350,116 @@ async function executeMockApi<T>(
       message:
         'Kích hoạt Google Authenticator thành công. Bạn có thể sử dụng ứng dụng để khôi phục mật khẩu khi cần.',
     } as T;
+  }
+
+  if (pathname === '/invitations' || pathname.startsWith('/invitations/')) {
+    if (user.status !== 'ACTIVE') throw new ApiError('Tài khoản bị khóa.', 403);
+    const tech = (a: MockAccount) => a.roles.some((role) => role.type === 'TECH_SUPPORT');
+    const managed = (p: MemberProfile) =>
+      user.clanId === p.clanId && canManageBranchAccount(user, p.branchId);
+    const linked = (a: MockAccount) => a.profileId || a.clanId || a.profileLinks?.length;
+    if (pathname === '/invitations/me' && method === 'GET') {
+      const status = url.searchParams.get('status');
+      return {
+        items: invites
+          .filter((i) => i.targetId === user.id && (!status || i.status === status))
+          .slice(0, 50)
+          .map(({ target, ...item }) => item),
+        nextCursor: null,
+      } as T;
+    }
+    if (pathname === '/invitations') {
+      if (
+        tech(user) ||
+        !user.profileId ||
+        !db.clan ||
+        user.clanId !== db.clan.id ||
+        !(isClanHeadAccount(user) || db.branches.some((b) => canManageBranchAccount(user, b.id)))
+      )
+        throw new ApiError('Bạn không có quyền quản lý lời mời.', 403);
+      if (method === 'GET') {
+        const status = url.searchParams.get('status'),
+          branch = url.searchParams.get('branchId');
+        const rows = invites.filter(
+          (i) =>
+            db.profiles.some(
+              (p) => p.id === i.targetProfileId && managed(p) && (!branch || branch === p.branchId),
+            ) &&
+            (!status || status === i.status),
+        );
+        return paginate(rows, url) as T;
+      }
+      if (method === 'POST') {
+        const body = parseBody<InviteTarget>(init);
+        const code = body.targetAccountCode?.trim().toUpperCase();
+        if (!code || code.length > 64) throw new ApiError('Mã tài khoản không hợp lệ.', 400);
+        const p = db.profiles.find((p) => p.id === body.targetProfileId);
+        if (!p) throw new ApiError('Không tìm thấy hồ sơ.', 404);
+        if (!managed(p)) throw new ApiError('Hồ sơ ngoài phạm vi quản lý.', 403);
+        if (p.status !== 'ALIVE') throw new ApiError('Chỉ mời được người còn sống.', 400);
+        if (p.accountId) throw new ApiError('Hồ sơ đã liên kết.', 409);
+        const target = db.accounts.find((a) => a.accountCode === code);
+        if (!target) throw new ApiError('Không tìm thấy mã tài khoản.', 404);
+        if (target.id === user.id || tech(target) || target.status !== 'ACTIVE')
+          throw new ApiError('Không thể mời tài khoản này.', 400);
+        if (linked(target)) throw new ApiError('Tài khoản đã liên kết.', 409);
+        if (invites.some((i) => i.status === 'PENDING' && i.targetProfileId === p.id))
+          throw new ApiError('Hồ sơ đang có lời mời. Hãy hủy lời mời cũ trước.', 409);
+        const branch = db.branches.find((b) => b.id === p.branchId);
+        const data: Invitation = {
+          id: nextUuid(),
+          createdAt: new Date().toISOString(),
+          senderId: user.id,
+          targetId: target.id,
+          targetProfileId: p.id,
+          status: 'PENDING',
+          proposedRole: body.proposedRole ?? null,
+          sender: { accountCode: user.accountCode! },
+          target: { accountCode: code },
+          targetProfile: {
+            clanId: p.clanId,
+            branchId: p.branchId,
+            fullName: p.fullName,
+            clan: { id: db.clan.id, name: db.clan.name },
+            branch: branch ? { id: branch.id, name: branch.name } : null,
+          },
+        };
+        invites.unshift(data);
+        return { message: 'Đã gửi lời mời gia nhập.', data } as T;
+      }
+    }
+    const match = pathname.match(/^[/]invitations[/]([^/]+)[/](accept|decline|cancel)$/);
+    if (!match || method !== 'POST') throw new ApiError('Không tìm thấy thao tác.', 404);
+    const invite = invites.find((i) => i.id === match[1]);
+    if (!invite) throw new ApiError('Không tìm thấy lời mời.', 404);
+    const p = db.profiles.find((p) => p.id === invite.targetProfileId);
+    const cancel = match[2] === 'cancel';
+    if (
+      cancel
+        ? tech(user) || !(p ? managed(p) : isClanHeadAccount(user))
+        : invite.targetId !== user.id
+    )
+      throw new ApiError('Bạn không có quyền xử lý lời mời.', 403);
+    if (invite.status !== 'PENDING') throw new ApiError('Lời mời không còn chờ phản hồi.', 409);
+    if (cancel || match[2] === 'decline') {
+      invite.status = cancel ? 'CANCELLED' : 'REJECTED';
+      return { message: cancel ? 'Đã hủy lời mời.' : 'Đã từ chối lời mời.' } as T;
+    }
+    if (!p) throw new ApiError('Hồ sơ không còn tồn tại.', 404);
+    if (tech(user) || linked(user) || p.accountId || p.status !== 'ALIVE')
+      throw new ApiError('Hồ sơ hoặc tài khoản đã liên kết hoặc không còn hợp lệ.', 409);
+    p.accountId = user.id;
+    user.profileId = p.id;
+    user.clanId = p.clanId;
+    user.profileLinks = [{ clanId: p.clanId, profileId: p.id }];
+    invite.status = 'APPROVED';
+    for (const i of invites)
+      if (i.status === 'PENDING' && (i.targetId === user.id || i.targetProfileId === p.id))
+        i.status = 'CANCELLED';
+    for (const request of db.joinRequests)
+      if (request.requesterId === user.id && request.status === 'PENDING')
+        request.status = 'CANCELLED';
+    return { message: 'Đã gia nhập dòng họ.', profileId: p.id, clanId: p.clanId } as T;
   }
 
   if (pathname === '/clans' && method === 'POST') {
