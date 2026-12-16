@@ -24,7 +24,7 @@ export type Invitation = {
   } | null;
 };
 export const invitations = {
-  received: () => api<Invitation[]>('/invitations/me'),
+  received: () => api<PaginatedResult<Invitation>>('/invitations/me?limit=50'),
   sent: (cursor?: string) =>
     api<PaginatedResult<Invitation>>(
       '/invitations?limit=10' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),

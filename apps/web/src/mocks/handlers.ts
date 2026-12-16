@@ -359,10 +359,13 @@ async function executeMockApi<T>(
       user.clanId === p.clanId && canManageBranchAccount(user, p.branchId);
     const linked = (a: MockAccount) => a.profileId || a.clanId || a.profileLinks?.length;
     if (pathname === '/invitations/me' && method === 'GET') {
-      return invites
-        .filter((i) => i.targetId === user.id)
-        .slice(0, 50)
-        .map(({ target, ...item }) => item) as T;
+      return {
+        items: invites
+          .filter((i) => i.targetId === user.id)
+          .slice(0, 50)
+          .map(({ target, ...item }) => item),
+        nextCursor: null,
+      } as T;
     }
     if (pathname === '/invitations') {
       if (

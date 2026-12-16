@@ -1,5 +1,6 @@
 import { beforeEach, expect, it } from 'vitest';
 import { mockApi, resetMockDb } from './handlers';
+import type { PaginatedResult } from '../lib/genealogy-api';
 import type { Invitation } from '../lib/invitations';
 import type { Me } from '../lib/me';
 const head = 'mock-token:acc-truong-ho',
@@ -16,7 +17,7 @@ const send = async (token: string, targetProfileId: string, targetAccountCode = 
       token,
     )
   ).data;
-const inbox = () => mockApi<Invitation[]>('/invitations/me', {}, target);
+const inbox = () => mockApi<PaginatedResult<Invitation>>('/invitations/me', {}, target);
 const respond = (id: string, token = target, decision = 'accept') =>
   mockApi<{ message: string }>('/invitations/' + id + '/' + decision, { method: 'POST' }, token);
 beforeEach(() => resetMockDb());
@@ -40,7 +41,7 @@ it('UC-06 hủy yêu cầu đang chờ khi chấp nhận lời mời và cập n
   const me = await mockApi<Me>('/auth/me', {}, target);
   expect(me.profileId).toBe(own);
   expect(me.profileLinks).toEqual([{ profileId: own, clanId: me.clanId }]);
-  expect(await inbox()).toMatchObject([
+  expect((await inbox()).items).toMatchObject([
     { id: second.id, status: 'CANCELLED' },
     { id: first.id, status: 'APPROVED' },
   ]);
@@ -61,7 +62,7 @@ it('UC-06 từ chối không liên kết hồ sơ', async () => {
   await expect(respond(invite.id, member)).rejects.toMatchObject({ status: 403 });
   await expect(respond('unknown')).rejects.toMatchObject({ status: 404 });
   await respond(invite.id, target, 'decline');
-  expect(await inbox()).toMatchObject([{ status: 'REJECTED' }]);
+  expect((await inbox()).items).toMatchObject([{ status: 'REJECTED' }]);
   await expect(respond(invite.id)).rejects.toMatchObject({ status: 409 });
   await expect(mockApi('/auth/me', {}, target)).resolves.toMatchObject({ profileId: null });
 });

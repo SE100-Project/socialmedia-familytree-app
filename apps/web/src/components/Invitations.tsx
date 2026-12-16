@@ -202,7 +202,7 @@ export function ReceivedInvitations({
   const inbox = useQuery({
     queryKey: ['invitations', userId],
     queryFn: invitations.received,
-    select: (items) => items.filter((i) => i.status === 'PENDING'),
+    select: (res) => res.items.filter((i) => i.status === 'PENDING'),
     retry: false,
     gcTime: 0,
   });

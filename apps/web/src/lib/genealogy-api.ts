@@ -235,7 +235,6 @@ export const genealogyApi = {
       generation?: number;
       status?: MemberStatus;
       search?: string;
-      cursor?: string;
       unlinkedOnly?: boolean;
     } = {},
   ) => {
