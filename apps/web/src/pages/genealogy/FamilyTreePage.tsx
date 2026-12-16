@@ -13,6 +13,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { memo, useCallback, useMemo, useState } from 'react';
+import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
 import { Button, Spinner } from '../../components/ui';
 import { useMe } from '../../lib/me';
 import {
@@ -41,6 +42,7 @@ type FamilyMemberNodeData = {
   branchStatus?: BranchStatus;
   toggleBranch: (familyId: string) => void;
   retryBranch: (familyId: string) => void;
+  selectProfile: (profileId: string) => void;
 };
 
 type FamilyMemberNodeType = Node<FamilyMemberNodeData, 'member'>;
@@ -69,6 +71,7 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
     branchStatus,
     toggleBranch,
     retryBranch,
+    selectProfile,
   } = data;
 
   const isPrimary = !member.isSpouse;
@@ -139,40 +142,54 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
         {subLabel ? ` · ${subLabel}` : ''}
       </div>
 
-      {isPrimary && childCount > 0 && (
-        <div className="family-tree-node-actions">
-          <button
-            type="button"
-            className="family-tree-toggle nodrag nopan"
-            aria-label={`${expanded ? 'Thu gọn' : 'Mở nhánh'} ${member.displayName}`}
-            aria-expanded={expanded}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleBranch(familyId);
-            }}
-          >
-            {expanded ? 'Thu gọn' : `Mở nhánh (${childCount})`}
-          </button>
-
-          {expanded && branchStatus === 'pending' && (
-            <span className="family-tree-branch-state" role="status">
-              Đang tải…
-            </span>
-          )}
-          {expanded && branchStatus === 'error' && (
+      <div className="family-tree-node-actions">
+        {isPrimary && childCount > 0 && (
+          <>
             <button
               type="button"
               className="family-tree-toggle nodrag nopan"
+              aria-label={`${expanded ? 'Thu gọn' : 'Mở nhánh'} ${member.displayName}`}
+              aria-expanded={expanded}
               onClick={(e) => {
                 e.stopPropagation();
-                retryBranch(familyId);
+                toggleBranch(familyId);
               }}
             >
-              Thử lại
+              {expanded ? 'Thu gọn' : `Mở nhánh (${childCount})`}
             </button>
-          )}
-        </div>
-      )}
+
+            {expanded && branchStatus === 'pending' && (
+              <span className="family-tree-branch-state" role="status">
+                Đang tải…
+              </span>
+            )}
+            {expanded && branchStatus === 'error' && (
+              <button
+                type="button"
+                className="family-tree-toggle nodrag nopan"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  retryBranch(familyId);
+                }}
+              >
+                Thử lại
+              </button>
+            )}
+          </>
+        )}
+
+        <button
+          type="button"
+          className="family-tree-detail-btn nodrag nopan"
+          aria-label={`Xem chi tiết ${member.displayName}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            selectProfile(member.id);
+          }}
+        >
+          Chi tiết
+        </button>
+      </div>
     </div>
   );
 });
@@ -328,6 +345,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           branchStatus: statusById[family.id],
           toggleBranch,
           retryBranch,
+          selectProfile,
         },
       })) ?? [],
     [
@@ -338,6 +356,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       statusById,
       toggleBranch,
       retryBranch,
+      selectProfile,
     ],
   );
 
@@ -346,6 +365,49 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     setExpandedIds(new Set());
     window.requestAnimationFrame(() => {
       void fitView({ duration: 250, maxZoom: 1 });
+    });
+  }
+
+  const handleCloseDrawer = useCallback(() => {
+    if (!isControlled) {
+      setInternalSelectedId(null);
+    }
+    onSelectProfile?.(null);
+  }, [isControlled, onSelectProfile]);
+
+  const hasExpandableBranch = useMemo(() => {
+    if (!layout) return false;
+    return layout.members.some(
+      (item) =>
+        !item.member.isSpouse &&
+        item.family.childCount > 0 &&
+        !effectiveExpandedIds.has(item.family.id),
+    );
+  }, [layout, effectiveExpandedIds]);
+
+  function handleExpandNextLevel() {
+    if (rootCollapsed) {
+      setRootCollapsed(false);
+      return;
+    }
+    if (!layout || nodes.length >= NODE_BUDGET_LIMIT) return;
+    const expandable = new Set<string>();
+    let projectedCount = nodes.length;
+    for (const item of layout.members) {
+      if (item.member.isSpouse || expandable.has(item.family.id)) continue;
+      if (item.family.childCount > 0 && !effectiveExpandedIds.has(item.family.id)) {
+        if (expandable.size > 0 && projectedCount + item.family.childCount > NODE_BUDGET_LIMIT) {
+          break;
+        }
+        expandable.add(item.family.id);
+        projectedCount += item.family.childCount;
+      }
+    }
+    if (expandable.size === 0) return;
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      for (const id of expandable) next.add(id);
+      return next;
     });
   }
 
@@ -399,6 +461,15 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             disabled={!layout}
           >
             Căn giữa
+          </Button>
+
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={handleExpandNextLevel}
+            disabled={!layout || nodes.length >= NODE_BUDGET_LIMIT || (!rootCollapsed && !hasExpandableBranch)}
+          >
+            Mở thêm đời
           </Button>
 
           <Button size="sm" variant="secondary" onClick={handleResetToRoot} disabled={!layout}>
@@ -490,6 +561,12 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           </ReactFlow>
         )}
       </section>
+
+      <ProfileDetailDrawer
+        profileId={activeSelectedId}
+        onClose={handleCloseDrawer}
+        onNavigateProfile={selectProfile}
+      />
     </div>
   );
 }
