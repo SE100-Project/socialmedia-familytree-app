@@ -18,6 +18,8 @@
  *   --seed=<S>         Seed PRNG tất định để tái lập dữ liệu (mặc định: 20260316)
  *   --explain          In kế hoạch thực thi EXPLAIN (ANALYZE, BUFFERS) & danh sách index
  *   --verify-cycle     Kiểm chứng chống vòng lặp bằng cạnh ngược trong transaction rollback
+ *                      (CẢNH BÁO: lấy ACCESS EXCLUSIVE lock trên bảng "Relationship"; mặc định chỉ cho phép DB local)
+ *   --allow-remote     Cho phép chạy --verify-cycle trên DATABASE_URL không phải localhost/127.0.0.1/::1
  *   --keep             Giữ lại clan test BENCH_TREE_CTE_* sau khi chạy
  *   --cleanup-only     Chỉ xoá các clan test BENCH_TREE_CTE_* còn sót rồi thoát
  *   --dry-run          Chỉ sinh cây giả lập trong bộ nhớ và in thống kê, không kết nối DB
@@ -30,53 +32,29 @@ import { dirname, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-
-interface PrismaTxClient {
-  $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
-  $executeRaw(query: TemplateStringsArray, ...values: unknown[]): Promise<number>;
-  $executeRawUnsafe(query: string, ...values: unknown[]): Promise<number>;
-  clan: {
-    create(args: { data: { id: string; clanCode: string; name: string } }): Promise<unknown>;
-    findMany(args: {
-      where: { clanCode: { startsWith: string } };
-      select: { id: true };
-    }): Promise<Array<{ id: string }>>;
-    deleteMany(args: { where: { id: { in: string[] } } }): Promise<unknown>;
-  };
-  branch: {
-    createMany(args: {
-      data: Array<{ id: string; clanId: string; name: string }>;
-    }): Promise<unknown>;
-    deleteMany(args: { where: { clanId: { in: string[] } } }): Promise<unknown>;
-  };
-  memberProfile: {
-    createMany(args: { data: ProfileSeed[] }): Promise<unknown>;
-    deleteMany(args: { where: { clanId: { in: string[] } } }): Promise<unknown>;
-  };
-  relationship: {
-    createMany(args: { data: RelationshipSeed[] }): Promise<unknown>;
-  };
-}
-
-interface PrismaClientType extends PrismaTxClient {
-  $connect(): Promise<void>;
-  $disconnect(): Promise<void>;
-  $transaction<T>(fn: (tx: PrismaTxClient) => Promise<T>): Promise<T>;
-}
+import type {
+  Gender,
+  MemberStatus,
+  PrismaClient as PrismaClientType,
+  RelationType,
+} from '@prisma/client';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const REPO_ROOT = resolve(__dirname, '..');
 
 // Tải @prisma/client từ workspace apps/api để chạy mượt trực tiếp từ thư mục gốc monorepo
-const apiRequire = createRequire(resolve(REPO_ROOT, 'apps/api/package.json'));
-const { PrismaClient } = apiRequire('@prisma/client') as {
-  PrismaClient: new () => PrismaClientType;
-};
+function loadPrismaClient(): new () => PrismaClientType {
+  const apiRequire = createRequire(resolve(REPO_ROOT, 'apps/api/package.json'));
+  const { PrismaClient } = apiRequire('@prisma/client') as {
+    PrismaClient: new () => PrismaClientType;
+  };
+  return PrismaClient;
+}
 
-type GenderValue = 'MALE' | 'FEMALE';
-type MemberStatusValue = 'ALIVE' | 'DECEASED';
-type RelationTypeValue = 'PARENT_CHILD' | 'SPOUSE';
+type GenderValue = Extract<Gender, 'MALE' | 'FEMALE'>;
+type MemberStatusValue = Extract<MemberStatus, 'ALIVE' | 'DECEASED'>;
+type RelationTypeValue = RelationType;
 
 interface ProfileSeed {
   id: string;
@@ -157,6 +135,34 @@ interface PgIndexRow {
 }
 
 const BENCH_CLAN_PREFIX = 'BENCH_TREE_CTE_';
+const LOCAL_DB_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+
+function extractDatabaseHost(databaseUrl: string): string | null {
+  try {
+    const parsed = new URL(databaseUrl);
+    const rawHost = parsed.hostname || parsed.searchParams.get('host') || '';
+    const normalized = rawHost
+      .trim()
+      .replace(/^\[|\]$/g, '')
+      .toLowerCase();
+    return normalized.length > 0 ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+function assertSafeForVerifyCycle(databaseUrl: string, allowRemote: boolean): void {
+  if (allowRemote) return;
+  const host = extractDatabaseHost(databaseUrl);
+  if (!host || !LOCAL_DB_HOSTS.has(host)) {
+    throw new Error(
+      `Đã chặn --verify-cycle vì DATABASE_URL trỏ tới host "${host ?? '<không xác định>'}" ` +
+        'không phải local (localhost / 127.0.0.1 / ::1). ' +
+        'Cờ --verify-cycle thực thi ALTER TABLE "Relationship" DISABLE TRIGGER và giữ ACCESS EXCLUSIVE lock ' +
+        'trên toàn bảng "Relationship". Nếu chắc chắn muốn chạy trên DB remote, hãy truyền thêm --allow-remote.',
+    );
+  }
+}
 
 function loadEnvIfNeeded(): void {
   if (process.env.DATABASE_URL) return;
@@ -224,7 +230,10 @@ Tuỳ chọn:
   --warmup=<W>       Số lần chạy làm nóng trước khi đo (mặc định: 2)
   --seed=<S>         Seed tất định cho bộ sinh dữ liệu (mặc định: 20260316)
   --explain          In EXPLAIN (ANALYZE, BUFFERS) và danh sách index liên quan
-  --verify-cycle     Kiểm chứng mảng path chống vòng lặp trên cạnh ngược (rollback)
+  --verify-cycle     Kiểm chứng mảng path chống vòng lặp trên cạnh ngược (rollback).
+                     CẢNH BÁO: Thực thi ALTER TABLE "Relationship" DISABLE TRIGGER, giữ ACCESS EXCLUSIVE
+                     lock trên toàn bảng "Relationship". Mặc định bị chặn nếu DB không phải local.
+  --allow-remote     Cho phép chạy --verify-cycle trên DATABASE_URL không phải localhost/127.0.0.1/::1
   --keep             Không xoá dữ liệu test sau khi benchmark kết thúc
   --cleanup-only     Chỉ dọn các dòng họ ${BENCH_CLAN_PREFIX}* cũ rồi thoát
   --dry-run          Chỉ sinh dữ liệu trong bộ nhớ và in thống kê, không kết nối DB
@@ -552,13 +561,15 @@ function buildSyntheticTree(
 /**
  * Truy vấn chính (B3-00): Lấy toàn bộ hậu duệ của một nút gốc bất kỳ
  * qua PostgreSQL Recursive CTE (`WITH RECURSIVE`), truyền `maxDepth`
- * và dùng mảng `path TEXT[]` (`NOT (r."toId" = ANY(d.path))`) chống vòng lặp vô hạn.
+ * và dùng mảng `path TEXT[]` (`NOT (c.id = ANY(d.path))`) chống vòng lặp vô hạn.
  *
- * Thiết kế tối ưu:
- * - Bước đệ quy chỉ chạm bảng `"Relationship"` (tận dụng index trên `(type, fromId, toId)`),
- *   tránh join `"MemberProfile"` lặp lại ở mỗi tầng.
+ * Thiết kế đồng bộ BR-13 & ADR-0002 (và `TreeRepository` ở B3-01):
+ * - Bảo toàn nút đã xoá mềm (`status = 'REMOVED'`) xuyên suốt bước đệ quy và kết quả (BR-13)
+ *   để không làm đứt nhánh con cháu phía dưới; che thông tin định danh thành `'Khuyết danh'`
+ *   ở tầng projection/service.
+ * - Lan truyền `clan_id` qua bước đệ quy (`INNER JOIN "MemberProfile" c ON c.id = r."toId" AND c."clanId" = d.clan_id`)
+ *   để cô lập dòng họ ở mọi bước nhảy (ADR-0002), giữ WorkTable gọn nhẹ.
  * - `DISTINCT ON (id)` khử trùng lặp nếu tồn tại đường đi hội tụ (diamond/DAG).
- * - Join `"MemberProfile"` một lần ở bước cuối và lọc `clanId` + `status <> 'REMOVED'`.
  */
 async function queryDescendantsCte(
   prisma: PrismaClientType,
@@ -570,28 +581,32 @@ async function queryDescendantsCte(
     WITH RECURSIVE descendants AS (
       SELECT
         m.id,
+        m."clanId" AS clan_id,
         0 AS depth,
         NULL::text AS "parentId",
         ARRAY[m.id]::text[] AS path
       FROM "MemberProfile" m
       WHERE m.id = ${rootId}
         AND m."clanId" = ${clanId}
-        AND m.status <> 'REMOVED'::"MemberStatus"
 
       UNION ALL
 
       SELECT
-        r."toId" AS id,
+        c.id AS id,
+        c."clanId" AS clan_id,
         d.depth + 1 AS depth,
         d.id AS "parentId",
-        d.path || r."toId" AS path
-      FROM "Relationship" r
-      INNER JOIN descendants d
+        d.path || c.id AS path
+      FROM descendants d
+      INNER JOIN "Relationship" r
         ON r."fromId" = d.id
-      WHERE r.type = 'PARENT_CHILD'::"RelationType"
-        AND r.active = true
-        AND d.depth < ${maxDepth}
-        AND NOT (r."toId" = ANY(d.path))
+       AND r.type = 'PARENT_CHILD'::"RelationType"
+       AND r.active = true
+      INNER JOIN "MemberProfile" c
+        ON c.id = r."toId"
+       AND c."clanId" = d.clan_id
+      WHERE d.depth < ${maxDepth}
+        AND NOT (c.id = ANY(d.path))
     ),
     unique_descendants AS (
       SELECT DISTINCT ON (id)
@@ -605,7 +620,10 @@ async function queryDescendantsCte(
     SELECT
       m.id,
       m."branchId",
-      m."fullName",
+      CASE
+        WHEN m.status = 'REMOVED'::"MemberStatus" THEN 'Khuyết danh'
+        ELSE m."fullName"
+      END AS "fullName",
       m.gender::text AS gender,
       m.status::text AS status,
       m.generation,
@@ -616,8 +634,7 @@ async function queryDescendantsCte(
     INNER JOIN "MemberProfile" m
       ON m.id = ud.id
     WHERE m."clanId" = ${clanId}
-      AND m.status <> 'REMOVED'::"MemberStatus"
-    ORDER BY ud.depth ASC, m.generation ASC, m."fullName" ASC
+    ORDER BY ud.depth ASC, m.generation ASC, "fullName" ASC
   `;
 }
 
@@ -625,6 +642,11 @@ async function queryDescendantsCte(
  * Biến thể đầy đủ cho UI cây gia phả (UC-16):
  * Lấy hậu duệ từ `rootId` đến `maxDepth` kèm toàn bộ vợ/chồng (`SPOUSE`)
  * trong cùng một lần gọi DB.
+ *
+ * Lưu ý tối ưu:
+ * - Tách điều kiện `OR` trong `spouse_links` thành `UNION ALL` để planner tận dụng index
+ *   trên cả `"fromId"` (`Relationship_type_fromId_toId_key`) và `"toId"` (`Relationship_toId_idx`).
+ * - Tuân thủ BR-13: giữ nguyên nút `REMOVED` và che `fullName` thành `'Khuyết danh'`.
  */
 async function querySubtreeWithSpousesCte(
   prisma: PrismaClientType,
@@ -636,28 +658,32 @@ async function querySubtreeWithSpousesCte(
     WITH RECURSIVE descendants AS (
       SELECT
         m.id,
+        m."clanId" AS clan_id,
         0 AS depth,
         NULL::text AS "parentId",
         ARRAY[m.id]::text[] AS path
       FROM "MemberProfile" m
       WHERE m.id = ${rootId}
         AND m."clanId" = ${clanId}
-        AND m.status <> 'REMOVED'::"MemberStatus"
 
       UNION ALL
 
       SELECT
-        r."toId" AS id,
+        c.id AS id,
+        c."clanId" AS clan_id,
         d.depth + 1 AS depth,
         d.id AS "parentId",
-        d.path || r."toId" AS path
-      FROM "Relationship" r
-      INNER JOIN descendants d
+        d.path || c.id AS path
+      FROM descendants d
+      INNER JOIN "Relationship" r
         ON r."fromId" = d.id
-      WHERE r.type = 'PARENT_CHILD'::"RelationType"
-        AND r.active = true
-        AND d.depth < ${maxDepth}
-        AND NOT (r."toId" = ANY(d.path))
+       AND r.type = 'PARENT_CHILD'::"RelationType"
+       AND r.active = true
+      INNER JOIN "MemberProfile" c
+        ON c.id = r."toId"
+       AND c."clanId" = d.clan_id
+      WHERE d.depth < ${maxDepth}
+        AND NOT (c.id = ANY(d.path))
     ),
     unique_descendants AS (
       SELECT DISTINCT ON (id)
@@ -669,18 +695,33 @@ async function querySubtreeWithSpousesCte(
     ),
     spouse_links AS (
       SELECT DISTINCT ON ("spouseId")
-        CASE
-          WHEN r."fromId" = ud.id THEN r."toId"
-          ELSE r."fromId"
-        END AS "spouseId",
-        ud.id AS "partnerId",
-        ud.depth
-      FROM "Relationship" r
-      INNER JOIN unique_descendants ud
-        ON r."fromId" = ud.id OR r."toId" = ud.id
-      WHERE r.type = 'SPOUSE'::"RelationType"
-        AND r.active = true
-      ORDER BY "spouseId", ud.depth ASC
+        "spouseId",
+        "partnerId",
+        depth
+      FROM (
+        SELECT
+          r."toId" AS "spouseId",
+          ud.id AS "partnerId",
+          ud.depth
+        FROM unique_descendants ud
+        INNER JOIN "Relationship" r
+          ON r."fromId" = ud.id
+         AND r.type = 'SPOUSE'::"RelationType"
+         AND r.active = true
+
+        UNION ALL
+
+        SELECT
+          r."fromId" AS "spouseId",
+          ud.id AS "partnerId",
+          ud.depth
+        FROM unique_descendants ud
+        INNER JOIN "Relationship" r
+          ON r."toId" = ud.id
+         AND r.type = 'SPOUSE'::"RelationType"
+         AND r.active = true
+      ) s
+      ORDER BY "spouseId", depth ASC
     ),
     all_nodes AS (
       SELECT
@@ -705,7 +746,10 @@ async function querySubtreeWithSpousesCte(
     SELECT
       m.id,
       m."branchId",
-      m."fullName",
+      CASE
+        WHEN m.status = 'REMOVED'::"MemberStatus" THEN 'Khuyết danh'
+        ELSE m."fullName"
+      END AS "fullName",
       m.gender::text AS gender,
       m.status::text AS status,
       m.generation,
@@ -717,8 +761,7 @@ async function querySubtreeWithSpousesCte(
     INNER JOIN "MemberProfile" m
       ON m.id = an.id
     WHERE m."clanId" = ${clanId}
-      AND m.status <> 'REMOVED'::"MemberStatus"
-    ORDER BY an.depth ASC, an."isSpouse" ASC, m.generation ASC, m."fullName" ASC
+    ORDER BY an.depth ASC, an."isSpouse" ASC, m.generation ASC, "fullName" ASC
   `;
 }
 
@@ -733,28 +776,32 @@ async function explainDescendantsCte(
     WITH RECURSIVE descendants AS (
       SELECT
         m.id,
+        m."clanId" AS clan_id,
         0 AS depth,
         NULL::text AS "parentId",
         ARRAY[m.id]::text[] AS path
       FROM "MemberProfile" m
       WHERE m.id = ${rootId}
         AND m."clanId" = ${clanId}
-        AND m.status <> 'REMOVED'::"MemberStatus"
 
       UNION ALL
 
       SELECT
-        r."toId" AS id,
+        c.id AS id,
+        c."clanId" AS clan_id,
         d.depth + 1 AS depth,
         d.id AS "parentId",
-        d.path || r."toId" AS path
-      FROM "Relationship" r
-      INNER JOIN descendants d
+        d.path || c.id AS path
+      FROM descendants d
+      INNER JOIN "Relationship" r
         ON r."fromId" = d.id
-      WHERE r.type = 'PARENT_CHILD'::"RelationType"
-        AND r.active = true
-        AND d.depth < ${maxDepth}
-        AND NOT (r."toId" = ANY(d.path))
+       AND r.type = 'PARENT_CHILD'::"RelationType"
+       AND r.active = true
+      INNER JOIN "MemberProfile" c
+        ON c.id = r."toId"
+       AND c."clanId" = d.clan_id
+      WHERE d.depth < ${maxDepth}
+        AND NOT (c.id = ANY(d.path))
     ),
     unique_descendants AS (
       SELECT DISTINCT ON (id)
@@ -768,7 +815,10 @@ async function explainDescendantsCte(
     SELECT
       m.id,
       m."branchId",
-      m."fullName",
+      CASE
+        WHEN m.status = 'REMOVED'::"MemberStatus" THEN 'Khuyết danh'
+        ELSE m."fullName"
+      END AS "fullName",
       m.gender::text AS gender,
       m.status::text AS status,
       m.generation,
@@ -779,8 +829,7 @@ async function explainDescendantsCte(
     INNER JOIN "MemberProfile" m
       ON m.id = ud.id
     WHERE m."clanId" = ${clanId}
-      AND m.status <> 'REMOVED'::"MemberStatus"
-    ORDER BY ud.depth ASC, m.generation ASC, m."fullName" ASC
+    ORDER BY ud.depth ASC, m.generation ASC, "fullName" ASC
   `;
   return rows.map((r) => r['QUERY PLAN']);
 }
@@ -789,7 +838,7 @@ async function listRelevantIndexes(prisma: PrismaClientType): Promise<PgIndexRow
   return prisma.$queryRaw<PgIndexRow[]>`
     SELECT tablename, indexname, indexdef
     FROM pg_indexes
-    WHERE schemaname = 'public'
+    WHERE schemaname = current_schema()
       AND tablename IN ('MemberProfile', 'Relationship')
     ORDER BY tablename ASC, indexname ASC
   `;
@@ -824,16 +873,17 @@ async function measureQuery<T extends { depth: number }>(
 }
 
 /**
- * Kiểm chứng cơ chế `NOT (r."toId" = ANY(d.path))` trong thực tế:
+ * Kiểm chứng cơ chế `NOT (c.id = ANY(d.path))` trong thực tế:
  * Mở transaction, tạm tắt trigger `trg_relationship_no_cycle` cục bộ trong transaction,
- * chèn cạnh ngược `deepestLeaf -> root` tạo vòng lặp thật, chạy CTE với `maxDepth = 20`,
+ * chèn cạnh ngược `cycleSourceId -> rootId` tạo vòng lặp thật, chạy CTE với đúng `maxDepth`,
  * xác nhận truy vấn kết thúc an toàn không lặp vô hạn, rồi ROLLBACK hoàn toàn.
  */
 async function verifyCycleProtection(
   prisma: PrismaClientType,
   clanId: string,
   rootId: string,
-  leafId: string,
+  cycleSourceId: string,
+  maxDepth: number,
   expectedRowCount: number,
 ): Promise<{ elapsedMs: number; returnedRows: number; uniqueRows: number; passed: boolean }> {
   const rollbackSentinel = new Error('BENCH_CYCLE_VERIFY_ROLLBACK');
@@ -849,7 +899,7 @@ async function verifyCycleProtection(
         VALUES (
           ${`bench-cycle-${Date.now()}`},
           'PARENT_CHILD'::"RelationType",
-          ${leafId},
+          ${cycleSourceId},
           ${rootId},
           true
         )
@@ -860,28 +910,32 @@ async function verifyCycleProtection(
         WITH RECURSIVE descendants AS (
           SELECT
             m.id,
+            m."clanId" AS clan_id,
             0 AS depth,
             NULL::text AS "parentId",
             ARRAY[m.id]::text[] AS path
           FROM "MemberProfile" m
           WHERE m.id = ${rootId}
             AND m."clanId" = ${clanId}
-            AND m.status <> 'REMOVED'::"MemberStatus"
 
           UNION ALL
 
           SELECT
-            r."toId" AS id,
+            c.id AS id,
+            c."clanId" AS clan_id,
             d.depth + 1 AS depth,
             d.id AS "parentId",
-            d.path || r."toId" AS path
-          FROM "Relationship" r
-          INNER JOIN descendants d
+            d.path || c.id AS path
+          FROM descendants d
+          INNER JOIN "Relationship" r
             ON r."fromId" = d.id
-          WHERE r.type = 'PARENT_CHILD'::"RelationType"
-            AND r.active = true
-            AND d.depth < 20
-            AND NOT (r."toId" = ANY(d.path))
+           AND r.type = 'PARENT_CHILD'::"RelationType"
+           AND r.active = true
+          INNER JOIN "MemberProfile" c
+            ON c.id = r."toId"
+           AND c."clanId" = d.clan_id
+          WHERE d.depth < ${maxDepth}
+            AND NOT (c.id = ANY(d.path))
         ),
         unique_descendants AS (
           SELECT DISTINCT ON (id)
@@ -895,7 +949,10 @@ async function verifyCycleProtection(
         SELECT
           m.id,
           m."branchId",
-          m."fullName",
+          CASE
+            WHEN m.status = 'REMOVED'::"MemberStatus" THEN 'Khuyết danh'
+            ELSE m."fullName"
+          END AS "fullName",
           m.gender::text AS gender,
           m.status::text AS status,
           m.generation,
@@ -906,7 +963,6 @@ async function verifyCycleProtection(
         INNER JOIN "MemberProfile" m
           ON m.id = ud.id
         WHERE m."clanId" = ${clanId}
-          AND m.status <> 'REMOVED'::"MemberStatus"
       `;
       const elapsedMs = performance.now() - t0;
       const uniqueRows = new Set(rows.map((r) => r.id)).size;
@@ -1081,15 +1137,24 @@ async function runScaleBenchmark(
     );
 
     if (verifyCycle) {
+      // Chọn nút sâu nhất có `depth < branchFullDepth` để cạnh ngược chắc chắn bị duyệt ở bước đệ quy
+      const expandableRows = fullRows.filter((r) => r.depth < branchFullDepth);
+      const cycleSourceRow = expandableRows.at(-1) ?? {
+        id: tree.deepestLeafId,
+        depth: branchFullDepth,
+        generation: tree.generationStats.size,
+      };
+      const cycleSourceGen = cycleSourceRow.generation ?? cycleSourceRow.depth + 1;
       const cycleResult = await verifyCycleProtection(
         prisma,
         clanId,
         tree.rootId,
-        tree.deepestLeafId,
+        cycleSourceRow.id,
+        branchFullDepth,
         fullDescendantCount,
       );
       console.log(
-        `Kiểm chứng chống vòng lặp (cạnh ngược G7 -> G1, rollback): ` +
+        `Kiểm chứng chống vòng lặp (cạnh ngược G${cycleSourceGen} -> G1, maxDepth=${branchFullDepth}, rollback): ` +
           `passed=${cycleResult.passed}, rows=${cycleResult.returnedRows}/${fullDescendantCount}, ` +
           `unique=${cycleResult.uniqueRows}, time=${cycleResult.elapsedMs.toFixed(2)}ms`,
       );
@@ -1117,10 +1182,17 @@ async function runScaleBenchmark(
     if (keepData) {
       console.log(`\n[Giữ dữ liệu] Clan test "${clanCode}" (id=${clanId}) được giữ lại (--keep).`);
     } else {
-      const deleted = await cleanupBenchClans(prisma, clanId);
-      console.log(
-        `\n[Cleanup] Đã xoá sạch ${deleted} clan test "${clanCode}" — không ảnh hưởng dữ liệu dev.`,
-      );
+      try {
+        const deleted = await cleanupBenchClans(prisma, clanId);
+        console.log(
+          `\n[Cleanup] Đã xoá sạch ${deleted} clan test "${clanCode}" — không ảnh hưởng dữ liệu dev.`,
+        );
+      } catch (cleanupErr) {
+        console.error(
+          `\n[Cleanup][CẢNH BÁO] Không thể dọn clan test "${clanCode}" (id=${clanId}):`,
+          cleanupErr,
+        );
+      }
     }
   }
 }
@@ -1135,6 +1207,7 @@ async function main(): Promise<void> {
       seed: { type: 'string', default: '20260316' },
       explain: { type: 'boolean', default: false },
       'verify-cycle': { type: 'boolean', default: false },
+      'allow-remote': { type: 'boolean', default: false },
       keep: { type: 'boolean', default: false },
       'cleanup-only': { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
@@ -1190,6 +1263,11 @@ async function main(): Promise<void> {
     );
   }
 
+  if (values['verify-cycle']) {
+    assertSafeForVerifyCycle(process.env.DATABASE_URL, values['allow-remote']);
+  }
+
+  const PrismaClient = loadPrismaClient();
   const prisma = new PrismaClient();
   try {
     await prisma.$connect();
