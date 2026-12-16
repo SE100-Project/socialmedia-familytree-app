@@ -279,13 +279,25 @@ export function RegisterPage() {
         </div>
 
         <ol className="form-stepper" aria-label="Các bước đăng ký">
-          <li className={`form-step ${step === 'personal' ? 'is-current' : 'is-done'}`}>
+          <li className={`form-step ${!otpChallenge && step === 'personal' ? 'is-current' : 'is-done'}`}>
             <span className="form-step-index">1</span>
             <span>Thông tin của bạn</span>
           </li>
-          <li className={`form-step ${step === 'login' ? 'is-current' : ''}`}>
+          <li
+            className={`form-step ${
+              otpChallenge || successInfo ? 'is-done' : step === 'login' ? 'is-current' : ''
+            }`}
+          >
             <span className="form-step-index">2</span>
             <span>Thông tin đăng nhập</span>
+          </li>
+          <li
+            className={`form-step ${
+              successInfo ? 'is-done' : otpChallenge ? 'is-current' : ''
+            }`}
+          >
+            <span className="form-step-index">3</span>
+            <span>Xác minh OTP</span>
           </li>
         </ol>
 

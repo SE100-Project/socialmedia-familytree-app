@@ -47,11 +47,24 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
     expect(validateBirthDate('1990-05-20')).toBeUndefined();
   });
 
-  it('không cho sang bước 2 khi thiếu họ tên / giới tính, sau đó gửi đủ thông tin cá nhân khi đăng ký', async () => {
+  it('không cho sang bước 2 khi thiếu họ tên / giới tính, sau đó gửi đủ thông tin cá nhân qua bước xác minh OTP', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith('/auth/register')) {
-        return jsonResponse({ success: true, accountCode: 'ACC00123', displayName: 'Trần Thị B' }, 201);
+      if (url.endsWith('/auth/register/request-otp')) {
+        return jsonResponse({
+          challengeToken: 'tok-challenge',
+          channel: 'PHONE',
+          maskedTarget: '091****678',
+          expiresInSeconds: 300,
+          resendAfterSeconds: 60,
+          devOtp: '123456',
+        });
+      }
+      if (url.endsWith('/auth/register/verify-otp')) {
+        return jsonResponse(
+          { id: 'u1', accountCode: 'ACC00123', displayName: 'Trần Thị B', phone: '0912345678' },
+          201,
+        );
       }
       if (url.endsWith('/auth/login')) {
         return jsonResponse({ accessToken: 'tok' });
@@ -82,18 +95,39 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
       expect(input).toBeTruthy();
       fireEvent.change(input, { target: { value: 'Abc@12345' } });
     }
-    fireEvent.click(screen.getByRole('button', { name: /Tạo tài khoản/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục xác minh/ }));
 
     await waitFor(() => {
-      expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/auth/register'))).toBe(true);
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).endsWith('/auth/register/request-otp')),
+      ).toBe(true);
     });
-    const registerCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/auth/register'));
-    const body = JSON.parse(String(registerCall?.[1]?.body));
-    expect(body).toMatchObject({
+    const reqOtpCall = fetchMock.mock.calls.find(([u]) =>
+      String(u).endsWith('/auth/register/request-otp'),
+    );
+    const reqBody = JSON.parse(String(reqOtpCall?.[1]?.body));
+    expect(reqBody).toMatchObject({
       displayName: 'Trần Thị B',
       gender: 'FEMALE',
       birthDate: '1999-03-04',
       phone: '0912345678',
+    });
+
+    const firstOtpInput = await screen.findByLabelText('Chữ số thứ 1 trong 6 số');
+    fireEvent.change(firstOtpInput, { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận & Tạo tài khoản/ }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).endsWith('/auth/register/verify-otp')),
+      ).toBe(true);
+    });
+    const verifyCall = fetchMock.mock.calls.find(([u]) =>
+      String(u).endsWith('/auth/register/verify-otp'),
+    );
+    expect(JSON.parse(String(verifyCall?.[1]?.body))).toEqual({
+      challengeToken: 'tok-challenge',
+      code: '123456',
     });
   });
 });
