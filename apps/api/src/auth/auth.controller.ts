@@ -10,6 +10,7 @@ import {
   PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
+  VerifyRegisterOtpDto,
   VerifyTotpSetupDto,
 } from './dto';
 import { AuthUser, JwtAuthGuard } from './auth.guard';
@@ -28,6 +29,23 @@ export class AuthController {
   @ApiResponse({ status: 429, description: 'Vượt quá giới hạn số lần đăng ký từ cùng một IP' })
   register(@Body() dto: RegisterDto, @Req() req?: Request) {
     return this.auth.register(dto, this.extractClientIp(req));
+  }
+
+  @Post('register/request-otp')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Bước 1 đăng ký: gửi mã xác minh 6 số tới Email/SĐT' })
+  @ApiResponse({ status: 200, description: 'Trả về challengeToken và thông tin đích đã che' })
+  @ApiResponse({ status: 409, description: 'Số điện thoại hoặc email đã được đăng ký' })
+  requestRegisterOtp(@Body() dto: RegisterDto, @Req() req?: Request) {
+    return this.auth.requestRegisterOtp(dto, this.extractClientIp(req));
+  }
+
+  @Post('register/verify-otp')
+  @ApiOperation({ summary: 'Bước 2 đăng ký: xác minh mã OTP 6 số và tạo tài khoản' })
+  @ApiResponse({ status: 201, description: 'Xác minh thành công và tạo tài khoản mới' })
+  @ApiResponse({ status: 400, description: 'Mã xác minh sai hoặc đã hết hạn' })
+  verifyRegisterOtp(@Body() dto: VerifyRegisterOtpDto) {
+    return this.auth.verifyRegisterOtp(dto);
   }
 
   @Post('login')

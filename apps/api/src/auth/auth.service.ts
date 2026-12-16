@@ -4,6 +4,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   Optional,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -32,11 +33,25 @@ import {
   PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
+  VerifyRegisterOtpDto,
   VerifyTotpSetupDto,
 } from './dto';
 
+interface RegisterOtpPayload {
+  purpose: 'register-otp';
+  jti: string;
+  phone: string;
+  email: string | null;
+  displayName: string | null;
+  gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+  birthDate: Date | string | null;
+  passwordHash: string;
+  otpHash: string;
+}
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private readonly totpEncryptionKey: string;
   private readonly tokenRevocation: TokenRevocationService;
   private readonly loginRateLimit: LoginRateLimitService;
@@ -81,6 +96,129 @@ export class AuthService {
 
   /** UC-01. Tạo tài khoản; chưa liên kết gia phả => trạng thái "Người đăng ký". */
   async register(dto: RegisterDto, clientIp?: string) {
+    const validated = await this.validateRegisterInput(dto, clientIp);
+    const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
+    return this.createLocalAccount({
+      ...validated,
+      passwordHash,
+    });
+  }
+
+  /**
+   * Bước 1 đăng ký có xác minh OTP 6 số: kiểm tra hợp lệ + trùng lặp, phát hành challengeToken (TTL 5 phút).
+   * - Nếu có email và cấu hình RESEND_API_KEY, gửi email thật qua Resend.
+   * - Ở môi trường phát triển / đồ án (không phải production hoặc bật REGISTER_OTP_DEV_PREVIEW), log & trả `devOtp`.
+   */
+  async requestRegisterOtp(dto: RegisterDto, clientIp?: string) {
+    const { phone, email, displayName, gender, birthDate } = await this.validateRegisterInput(
+      dto,
+      clientIp,
+    );
+
+    const existing = await this.prisma.account.findFirst({
+      where: {
+        OR: [{ phone }, ...(email ? [{ email }] : [])],
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new ConflictException('Số điện thoại hoặc email đã được đăng ký');
+    }
+
+    const passwordHash = await hash(dto.password);
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const challengeId = crypto.randomUUID();
+    const otpHash = this.hashRegisterOtp(challengeId, otp);
+
+    const challengeToken = await this.jwt.signAsync(
+      {
+        purpose: 'register-otp',
+        jti: challengeId,
+        phone,
+        email,
+        displayName,
+        gender,
+        birthDate,
+        passwordHash,
+        otpHash,
+      } satisfies RegisterOtpPayload,
+      { expiresIn: '5m' },
+    );
+
+    const channel = email ? 'EMAIL' : 'PHONE';
+    const maskedTarget = email ? this.maskEmail(email) : this.maskPhone(phone);
+
+    if (email && process.env.RESEND_API_KEY) {
+      await this.sendEmailOtpViaResend(email, otp, displayName).catch((err: unknown) => {
+        this.logger.warn(`Không thể gửi email OTP qua Resend: ${String(err)}`);
+      });
+    } else {
+      this.logger.log(`[RegisterOTP] ${maskedTarget} (${channel}) -> ${otp}`);
+    }
+
+    const devPreview =
+      process.env.REGISTER_OTP_DEV_PREVIEW === 'true' || process.env.NODE_ENV !== 'production';
+
+    return {
+      challengeToken,
+      channel,
+      maskedTarget,
+      expiresInSeconds: 300,
+      resendAfterSeconds: 60,
+      ...(devPreview ? { devOtp: otp } : {}),
+    };
+  }
+
+  /** Bước 2 đăng ký: xác minh mã OTP 6 số (tối đa 5 lần thử) và tạo tài khoản. */
+  async verifyRegisterOtp(dto: VerifyRegisterOtpDto) {
+    let payload: RegisterOtpPayload;
+    try {
+      payload = await this.jwt.verifyAsync<RegisterOtpPayload>(dto.challengeToken);
+    } catch {
+      throw new BadRequestException(
+        'Mã xác minh đã hết hạn hoặc không hợp lệ. Vui lòng yêu cầu gửi lại mã mới.',
+      );
+    }
+
+    if (payload?.purpose !== 'register-otp' || !payload.jti || !payload.otpHash) {
+      throw new BadRequestException('Phiên xác minh không hợp lệ.');
+    }
+
+    const attemptKey = `reg:otp:${payload.jti}`;
+    try {
+      await this.loginRateLimit.reserveAttempt([{ key: attemptKey, maxAttempts: 5 }]);
+    } catch (e) {
+      if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        throw new HttpException(
+          'Bạn đã nhập sai mã xác minh quá 5 lần. Vui lòng yêu cầu gửi lại mã mới.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      throw e;
+    }
+
+    const actualHex = this.hashRegisterOtp(payload.jti, dto.code.trim());
+    const expectedBuf = Buffer.from(payload.otpHash, 'hex');
+    const actualBuf = Buffer.from(actualHex, 'hex');
+    const matched =
+      expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!matched) {
+      throw new BadRequestException('Mã xác minh 6 số không đúng. Vui lòng kiểm tra lại.');
+    }
+
+    await this.loginRateLimit.reset([attemptKey]).catch(() => undefined);
+    return this.createLocalAccount({
+      phone: payload.phone,
+      email: payload.email,
+      displayName: payload.displayName,
+      gender: payload.gender,
+      birthDate: payload.birthDate ? new Date(payload.birthDate) : null,
+      passwordHash: payload.passwordHash,
+    });
+  }
+
+  private async validateRegisterInput(dto: RegisterDto, clientIp?: string) {
     if (clientIp) {
       // Giữ lượt nguyên tử theo IP (chống request đồng thời vượt hạn mức)
       try {
@@ -104,21 +242,35 @@ export class AuthService {
     if (!dto.password || !dto.password.trim()) {
       throw new BadRequestException('Mật khẩu không được chỉ chứa khoảng trắng');
     }
-    const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
 
-    const normalizedEmail = dto.email?.trim().toLowerCase() || null;
+    return {
+      phone,
+      email: dto.email?.trim().toLowerCase() || null,
+      displayName: personal.displayName,
+      gender: personal.gender,
+      birthDate: personal.birthDate,
+    };
+  }
 
+  private async createLocalAccount(input: {
+    phone: string;
+    email: string | null;
+    displayName: string | null;
+    gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+    birthDate: Date | null;
+    passwordHash: string;
+  }) {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const acc = await this.prisma.account.create({
           data: {
-            phone,
-            email: normalizedEmail,
-            displayName: personal.displayName,
-            passwordHash,
+            phone: input.phone,
+            email: input.email,
+            displayName: input.displayName,
+            passwordHash: input.passwordHash,
             accountCode: generateAccountCode(),
-            gender: personal.gender,
-            birthDate: personal.birthDate,
+            gender: input.gender,
+            birthDate: input.birthDate,
           },
         });
         return {
@@ -137,6 +289,41 @@ export class AuthService {
       }
     }
     throw new ConflictException('Không tạo được mã tài khoản, thử lại');
+  }
+
+  private hashRegisterOtp(challengeId: string, otp: string): string {
+    return crypto.createHash('sha256').update(`${challengeId}:${otp}`).digest('hex');
+  }
+
+  private maskPhone(phone: string): string {
+    if (phone.length <= 6) return phone;
+    return `${phone.slice(0, 3)}****${phone.slice(-3)}`;
+  }
+
+  private maskEmail(email: string): string {
+    const [local, domain] = email.split('@');
+    if (!domain) return email;
+    const prefix = local.slice(0, Math.min(2, local.length));
+    return `${prefix}***@${domain}`;
+  }
+
+  private async sendEmailOtpViaResend(email: string, otp: string, displayName: string | null) {
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) return;
+    const from = process.env.EMAIL_FROM ?? 'Gia Pha So <onboarding@resend.dev>';
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: [email],
+        subject: `[Gia Phả Số] Mã xác minh đăng ký: ${otp}`,
+        text: `Xin chào ${displayName ?? 'bạn'},\n\nMã xác minh đăng ký tài khoản Gia Phả Số của bạn là: ${otp}\nMã có hiệu lực trong 5 phút.`,
+      }),
+    });
   }
 
   private toRateLimitKey(rawKey: string): string {

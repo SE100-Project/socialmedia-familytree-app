@@ -469,4 +469,66 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
       }),
     ).resolves.toHaveProperty('accessToken');
   });
+
+  it('hỗ trợ đăng ký 2 bước qua mã xác minh OTP 6 số và chặn SĐT trùng hoặc mã sai', async () => {
+    await expect(
+      mockApi('/auth/register/request-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          displayName: 'Trùng Số',
+          phone: '0901000001',
+          password: 'Password@123',
+        }),
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const challenge = await mockApi<{
+      challengeToken: string;
+      channel: string;
+      maskedTarget: string;
+      devOtp?: string;
+    }>('/auth/register/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({
+        displayName: 'Nguyễn Văn OTP',
+        phone: '0988777666',
+        email: 'vanotp@giapha.vn',
+        password: 'Password@123',
+      }),
+    });
+
+    expect(challenge.channel).toBe('EMAIL');
+    expect(challenge.maskedTarget).toContain('***@giapha.vn');
+    expect(challenge.devOtp).toMatch(/^\d{6}$/);
+
+    await expect(
+      mockApi('/auth/register/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          challengeToken: challenge.challengeToken,
+          code: '000000',
+        }),
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const created = await mockApi<{ accountCode: string; displayName: string; phone: string }>(
+      '/auth/register/verify-otp',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          challengeToken: challenge.challengeToken,
+          code: challenge.devOtp,
+        }),
+      },
+    );
+    expect(created.accountCode).toMatch(/^ACC/);
+    expect(created.displayName).toBe('Nguyễn Văn OTP');
+    expect(created.phone).toBe('0988777666');
+
+    const login = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0988777666', password: 'Password@123' }),
+    });
+    expect(login.accessToken).toBeTruthy();
+  });
 });

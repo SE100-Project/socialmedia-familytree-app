@@ -6,16 +6,17 @@ import {
   Copy,
   Lock,
   LogIn,
+  ShieldCheck,
   Trees,
   UserPlus,
 } from 'lucide-react';
-import { FormEvent, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
+import { AuthBrandHeader, OtpCodeInput, PasswordInput } from '../components/auth/AuthFormBits';
 import { Button, FormField, Input } from '../components/ui';
 import { useOptionalToast } from '../components/ui/Toast';
 import { api, setToken } from '../lib/api';
-import { authApi, type PersonalGender } from '../lib/auth-api';
+import { authApi, type PersonalGender, type RegisterOtpRequestResponse } from '../lib/auth-api';
 import {
   formatAuthError,
   normalizePhone,
@@ -70,6 +71,10 @@ export function RegisterPage() {
 
   const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
   const [error, setError] = useState('');
+  const [otpChallenge, setOtpChallenge] = useState<RegisterOtpRequestResponse | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpError, setOtpError] = useState<string | undefined>();
+  const [resendSeconds, setResendSeconds] = useState(0);
   const [successInfo, setSuccessInfo] = useState<{
     accountCode: string;
     displayName: string;
@@ -84,6 +89,13 @@ export function RegisterPage() {
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
+  const otpRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (resendSeconds <= 0) return;
+    const timer = window.setTimeout(() => setResendSeconds((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendSeconds]);
 
   function clearFieldError(field: keyof RegisterFieldErrors) {
     if (fieldErrors[field]) setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
@@ -102,6 +114,23 @@ export function RegisterPage() {
     if (errors.birthDate) return birthRef.current?.focus();
     setStep('login');
     window.setTimeout(() => phoneRef.current?.focus(), 0);
+  }
+
+  async function requestOtpChallenge() {
+    const normalizedPhone = normalizePhone(phone);
+    const trimmedName = displayName.trim().replace(/\s+/g, ' ');
+    const res = await authApi.requestRegisterOtp({
+      displayName: trimmedName,
+      gender: gender as PersonalGender,
+      ...(birthDate ? { birthDate } : {}),
+      phone: normalizedPhone,
+      password,
+      ...(email.trim() ? { email: email.trim() } : {}),
+    });
+    setOtpChallenge(res);
+    setOtpCode('');
+    setOtpError(undefined);
+    setResendSeconds(res.resendAfterSeconds);
   }
 
   async function onSubmit(e: FormEvent) {
@@ -124,18 +153,38 @@ export function RegisterPage() {
     if (errors.password) return passwordRef.current?.focus();
     if (errors.confirmPassword) return confirmRef.current?.focus();
 
-    const normalizedPhone = normalizePhone(phone);
-    const trimmedName = displayName.trim().replace(/\s+/g, ' ');
     setSubmitting(true);
     try {
-      const res = await authApi.register({
-        displayName: trimmedName,
-        gender: gender as PersonalGender,
-        ...(birthDate ? { birthDate } : {}),
-        phone: normalizedPhone,
-        password,
-        ...(email.trim() ? { email: email.trim() } : {}),
+      await requestOtpChallenge();
+    } catch (err) {
+      setError(formatAuthError(err, 'register'));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function onVerifyOtp(e: FormEvent) {
+    e.preventDefault();
+    if (!otpChallenge) return;
+    setError('');
+    const trimmedCode = otpCode.trim();
+    if (!/^[0-9]{6}$/.test(trimmedCode)) {
+      setOtpError('Mã xác minh phải gồm đúng 6 chữ số.');
+      otpRef.current?.focus();
+      return;
+    }
+
+    setOtpError(undefined);
+    setSubmitting(true);
+    try {
+      const normalizedPhone = normalizePhone(phone);
+      const trimmedName = displayName.trim().replace(/\s+/g, ' ');
+      const res = await authApi.verifyRegisterOtp({
+        challengeToken: otpChallenge.challengeToken,
+        code: trimmedCode,
       });
+      setOtpChallenge(null);
+      setOtpCode('');
 
       // Đăng nhập luôn để chuyển thẳng sang bước tham gia dòng họ.
       try {
@@ -145,20 +194,34 @@ export function RegisterPage() {
         });
         toast?.show(
           'success',
-          `Đăng ký thành công. Mã tài khoản của bạn là ${res.accountCode}.`,
-          6000,
+          `Chào mừng ${res.displayName ?? trimmedName}! Mã tài khoản: ${res.accountCode}`,
         );
+        setPassword('');
+        setConfirmPassword('');
         setToken(accessToken);
+        return;
       } catch {
-        // Không tự đăng nhập được: hiển thị mã tài khoản để người dùng đăng nhập thủ công.
         setSuccessInfo({
           accountCode: res.accountCode,
           displayName: res.displayName ?? trimmedName,
-          phone: normalizedPhone,
+          phone: res.phone || normalizedPhone,
         });
+        setPassword('');
+        setConfirmPassword('');
       }
-      setPassword('');
-      setConfirmPassword('');
+    } catch (err) {
+      setError(formatAuthError(err, 'register'));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function onResendOtp() {
+    if (resendSeconds > 0 || submitting) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      await requestOtpChallenge();
     } catch (err) {
       setError(formatAuthError(err, 'register'));
     } finally {
@@ -257,6 +320,98 @@ export function RegisterPage() {
               Đăng nhập ngay
             </Link>
           </div>
+        ) : otpChallenge ? (
+          <form onSubmit={onVerifyOtp} noValidate className="stack-md">
+            <div className="alert alert-info stack-sm">
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <ShieldCheck size={18} aria-hidden="true" />
+                <strong>Xác minh {otpChallenge.channel === 'EMAIL' ? 'Email' : 'Số điện thoại'}</strong>
+              </div>
+              <p style={{ margin: 0 }}>
+                Hệ thống đã gửi mã xác minh 6 chữ số tới{' '}
+                <strong>{otpChallenge.maskedTarget}</strong>. Mã có hiệu lực trong 5 phút.
+              </p>
+            </div>
+
+            {otpChallenge.devOtp && (
+              <div
+                role="note"
+                className="card row-wrap"
+                style={{
+                  background: 'var(--brand-primary-soft)',
+                  borderColor: 'var(--brand-primary)',
+                  padding: '10px 14px',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <span style={{ fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+                  Mã dùng thử (môi trường demo):
+                </span>
+                <code style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--brand-primary)' }}>
+                  {otpChallenge.devOtp}
+                </code>
+              </div>
+            )}
+
+            <FormField
+              label="Mã xác minh 6 số"
+              htmlFor="register-otp-code"
+              errorId="register-otp-code-error"
+              required
+              error={otpError}
+            >
+              <OtpCodeInput
+                ref={otpRef}
+                id="register-otp-code"
+                value={otpCode}
+                hasError={Boolean(otpError)}
+                describedBy={otpError ? 'register-otp-code-error' : undefined}
+                disabled={submitting}
+                onChange={(val) => {
+                  setOtpCode(val);
+                  if (otpError) setOtpError(undefined);
+                }}
+              />
+            </FormField>
+
+            {error && (
+              <div role="alert" className="alert alert-error">
+                {error}
+              </div>
+            )}
+
+            <Button type="submit" isLoading={submitting} fullWidth size="lg">
+              <CheckCircle2 size={18} aria-hidden="true" />
+              Xác nhận &amp; Tạo tài khoản
+            </Button>
+
+            <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={submitting}
+                onClick={() => {
+                  setOtpChallenge(null);
+                  setOtpCode('');
+                  setOtpError(undefined);
+                  setError('');
+                }}
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                Sửa thông tin
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={resendSeconds > 0 || submitting}
+                onClick={() => void onResendOtp()}
+              >
+                {resendSeconds > 0 ? `Gửi lại sau ${resendSeconds}s` : 'Gửi lại mã'}
+              </Button>
+            </div>
+          </form>
         ) : step === 'personal' ? (
           <form onSubmit={onNext} noValidate className="stack-md" aria-label="Thông tin của bạn">
             <p className="muted-text">
@@ -476,7 +631,7 @@ export function RegisterPage() {
               </Button>
               <Button type="submit" isLoading={submitting} size="lg">
                 <UserPlus size={18} aria-hidden="true" />
-                Tạo tài khoản
+                Tiếp tục xác minh
               </Button>
             </div>
           </form>

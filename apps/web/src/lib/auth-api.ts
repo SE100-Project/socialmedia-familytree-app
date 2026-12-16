@@ -38,9 +38,32 @@ export interface RegisterResponse {
   displayName?: string | null;
 }
 
+export interface RegisterOtpRequestResponse {
+  challengeToken: string;
+  channel: 'EMAIL' | 'PHONE';
+  maskedTarget: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  devOtp?: string;
+}
+
+export type RegisterVerifyOtpResponse = RegisterResponse;
+
 export const authApi = {
   register: (payload: RegisterPayload) =>
     api<RegisterResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  requestRegisterOtp: (payload: Partial<PersonalInfo> & { phone: string; email?: string; password: string }) =>
+    api<RegisterOtpRequestResponse>('/auth/register/request-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  verifyRegisterOtp: (payload: { challengeToken: string; code: string }) =>
+    api<RegisterVerifyOtpResponse>('/auth/register/verify-otp', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

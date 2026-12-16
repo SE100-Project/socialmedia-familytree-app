@@ -36,6 +36,23 @@ const joinDecisions = new Map<
 >();
 const mockTotpSecrets = new Map<string, { secret: string; verified: boolean }>();
 const mockResetTokens = new Map<string, { accountId: string; expiresAt: number }>();
+const mockRegisterChallenges = new Map<
+  string,
+  {
+    displayName: string | null;
+    phone: string;
+    email: string | null;
+    password: string;
+    personalInfo: {
+      displayName: string | null;
+      gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+      birthDate: string | null;
+    };
+    otp: string;
+    attempts: number;
+    expiresAt: number;
+  }
+>();
 
 function seedDemoTotp() {
   mockTotpSecrets.set('acc-thanh-vien', { secret: 'JBSWY3DPEHPK3PXP', verified: true });
@@ -53,6 +70,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
   const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
   if (locked) locked.status = 'LOCKED';
   mockResetTokens.clear();
+  mockRegisterChallenges.clear();
   if (options?.emptyClan) {
     db.clan = null;
     db.branches = [];
@@ -242,16 +260,14 @@ async function executeMockApi<T>(
     return { accessToken: `mock-token:${account.id}:${++idCounter}`, user: account } as T;
   }
 
-  if (pathname === '/auth/register' && method === 'POST') {
-    const body = parseBody<{
-      phone?: string;
-      email?: string;
-      password?: string;
-      displayName?: string;
-      gender?: 'MALE' | 'FEMALE' | 'OTHER';
-      birthDate?: string;
-    }>(init);
-    // Giống RegisterDto: họ tên / giới tính tùy chọn ở API (giao diện bắt buộc)
+  function validateMockRegisterBody(body: {
+    displayName?: string;
+    phone?: string;
+    email?: string;
+    password?: string;
+    gender?: 'MALE' | 'FEMALE' | 'OTHER';
+    birthDate?: string;
+  }) {
     const personal = validateMockPersonalInfo(body, { required: false });
     const phone = (body.phone ?? '').trim();
     if (!phone) throw new ApiError('Vui lòng nhập số điện thoại', 400);
@@ -261,19 +277,50 @@ async function executeMockApi<T>(
     if (!body.password.trim()) {
       throw new ApiError('Mật khẩu không được chỉ chứa khoảng trắng', 400);
     }
-    if (db.accounts.some((a) => a.phone === phone)) {
-      throw new ApiError('Số điện thoại đã được đăng ký', 409);
+    const email = body.email?.trim().toLowerCase() || null;
+    if (
+      db.accounts.some(
+        (a) => a.phone === phone || (email && a.email?.toLowerCase() === email),
+      )
+    ) {
+      throw new ApiError('Số điện thoại hoặc email đã được đăng ký', 409);
     }
-    const displayName = personal.displayName;
+    return {
+      phone,
+      email,
+      displayName: personal.displayName,
+      password: body.password,
+      personalInfo: personal,
+    };
+  }
+
+  function createMockAccount(input: {
+    displayName: string | null;
+    phone: string;
+    email: string | null;
+    password: string;
+    personalInfo: {
+      displayName: string | null;
+      gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+      birthDate: string | null;
+    };
+  }) {
+    if (
+      db.accounts.some(
+        (a) => a.phone === input.phone || (input.email && a.email?.toLowerCase() === input.email),
+      )
+    ) {
+      throw new ApiError('Số điện thoại hoặc email đã được đăng ký', 409);
+    }
     const newAcc: MockAccount = {
       id: `acc-${++idCounter}`,
       accountCode: `ACC${String(idCounter).padStart(5, '0')}`,
-      displayName,
-      phone,
-      email: body.email?.trim() || null,
-      password: body.password,
-      label: displayName ?? 'Tài khoản mới đăng ký',
-      personalInfo: personal,
+      displayName: input.displayName,
+      phone: input.phone,
+      email: input.email,
+      password: input.password,
+      label: input.displayName ?? 'Tài khoản mới đăng ký',
+      personalInfo: input.personalInfo,
       status: 'ACTIVE',
       profileId: null,
       clanId: null,
@@ -286,7 +333,71 @@ async function executeMockApi<T>(
       accountCode: newAcc.accountCode,
       displayName: newAcc.displayName ?? null,
       phone: newAcc.phone,
+    };
+  }
+
+  if (pathname === '/auth/register/request-otp' && method === 'POST') {
+    const body = parseBody<{
+      displayName?: string;
+      phone?: string;
+      email?: string;
+      password?: string;
+    }>(init);
+    const validated = validateMockRegisterBody(body);
+    const otp = String(100000 + ((++idCounter * 7919) % 900000));
+    const challengeToken = `mock-reg-otp:${idCounter}`;
+    mockRegisterChallenges.set(challengeToken, {
+      ...validated,
+      otp,
+      attempts: 0,
+      expiresAt: Date.now() + 5 * 60_000,
+    });
+    const maskedTarget = validated.email
+      ? `${validated.email.slice(0, 2)}***@${validated.email.split('@')[1] ?? ''}`
+      : `${validated.phone.slice(0, 3)}****${validated.phone.slice(-3)}`;
+    return {
+      challengeToken,
+      channel: validated.email ? 'EMAIL' : 'PHONE',
+      maskedTarget,
+      expiresInSeconds: 300,
+      resendAfterSeconds: 60,
+      devOtp: otp,
     } as T;
+  }
+
+  if (pathname === '/auth/register/verify-otp' && method === 'POST') {
+    const body = parseBody<{ challengeToken?: string; code?: string }>(init);
+    const entry = body.challengeToken ? mockRegisterChallenges.get(body.challengeToken) : undefined;
+    if (!entry || entry.expiresAt < Date.now()) {
+      throw new ApiError(
+        'Mã xác minh đã hết hạn hoặc không hợp lệ. Vui lòng yêu cầu gửi lại mã mới.',
+        400,
+      );
+    }
+    entry.attempts += 1;
+    if (entry.attempts > 5) {
+      mockRegisterChallenges.delete(body.challengeToken!);
+      throw new ApiError(
+        'Bạn đã nhập sai mã xác minh quá 5 lần. Vui lòng yêu cầu gửi lại mã mới.',
+        429,
+      );
+    }
+    if ((body.code ?? '').trim() !== entry.otp) {
+      throw new ApiError('Mã xác minh 6 số không đúng. Vui lòng kiểm tra lại.', 400);
+    }
+    mockRegisterChallenges.delete(body.challengeToken!);
+    return createMockAccount(entry) as T;
+  }
+
+  if (pathname === '/auth/register' && method === 'POST') {
+    const body = parseBody<{
+      displayName?: string;
+      phone?: string;
+      email?: string;
+      password?: string;
+    }>(init);
+    const validated = validateMockRegisterBody(body);
+    return createMockAccount(validated) as T;
   }
 
   if (pathname === '/auth/forgot-password/verify-totp' && method === 'POST') {

@@ -103,6 +103,26 @@ export class RegisterDto {
   password: string;
 }
 
+export class VerifyRegisterOtpDto {
+  @ApiProperty({
+    description: 'Mã phiên thử thách OTP trả về từ bước yêu cầu mã xác minh',
+  })
+  @trimString()
+  @IsString()
+  @IsNotEmpty({ message: 'Thiếu mã phiên xác minh' })
+  @MaxLength(2048)
+  challengeToken: string;
+
+  @ApiProperty({
+    description: 'Mã xác minh 6 chữ số',
+    example: '123456',
+  })
+  @trimString()
+  @IsString()
+  @Matches(/^[0-9]{6}$/, { message: 'Mã xác minh phải gồm đúng 6 chữ số' })
+  code: string;
+}
+
 export class LoginDto {
   @ApiPropertyOptional({
     description: 'Số điện thoại hoặc Email đăng nhập (UC-02 / CSDL v1.2 §6.2)',
