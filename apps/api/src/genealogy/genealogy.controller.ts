@@ -119,6 +119,15 @@ export class ProfilesController {
     return this.profileService.findPotentialDuplicates(user, query);
   }
 
+  @Get(':id/detail')
+  @ApiOperation({
+    summary:
+      'Get member profile detail with relations and PrivacySetting contact masking (B3-03 / UC-17, UC-18)',
+  })
+  getProfileDetail(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.profileService.getProfileDetail(user, id);
+  }
+
   @Get(':id')
   @ApiOperation({
     summary: 'Get member profile detail (includes updatedAt for optimistic locking)',
