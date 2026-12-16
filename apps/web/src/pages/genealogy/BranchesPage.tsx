@@ -134,7 +134,7 @@ export function BranchesPage() {
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Quản lý Chi phái (UC-08)</h1>
+          <h1 className="page-title">Quản lý Chi phái</h1>
           <p className="page-subtitle">
             Danh sách các chi trong dòng họ, số lượng thành viên hoạt động và Trưởng chi đương
             nhiệm.
@@ -195,8 +195,8 @@ export function BranchesPage() {
 
       {!canEdit && (
         <div className="alert alert-info">
-          Bạn đang xem ở chế độ chỉ đọc. Theo quy định <strong>UC-08</strong>, chỉ{' '}
-          <strong>Trưởng họ (CLAN_HEAD)</strong> mới được tạo chi, đổi tên hoặc chỉ định Trưởng chi.
+          Bạn đang xem ở chế độ chỉ đọc. Chỉ <strong>Trưởng họ</strong> mới được tạo chi, đổi tên
+          hoặc chỉ định Trưởng chi.
         </div>
       )}
 
@@ -334,7 +334,7 @@ export function BranchesPage() {
           <FormField
             label="Trưởng chi"
             htmlFor="edit-branch-head"
-            hint="Chỉ chọn thành viên còn sống đã có tài khoản thuộc chi này hoặc chưa thuộc chi nào (BR-04 không thay đổi quan hệ huyết thống)."
+            hint="Chỉ chọn thành viên còn sống đã có tài khoản thuộc chi này hoặc chưa thuộc chi nào."
           >
             <select
               id="edit-branch-head"

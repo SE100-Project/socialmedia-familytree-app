@@ -158,7 +158,7 @@ export function AccountSecurityPage() {
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Tài khoản &amp; Bảo mật (UC-03)</h1>
+          <h1 className="page-title">Tài khoản &amp; Bảo mật</h1>
           <p className="page-subtitle">
             Đổi mật khẩu chủ động và thiết lập Google Authenticator (TOTP) để khôi phục khi quên mật
             khẩu.
@@ -173,6 +173,11 @@ export function AccountSecurityPage() {
             Thông tin tài khoản
           </div>
           <div style={{ fontSize: '0.96rem' }}>
+            {user?.displayName && (
+              <>
+                <strong>Họ và tên:</strong> {user.displayName} ·{' '}
+              </>
+            )}
             <strong>Mã tài khoản:</strong> <code>{user?.accountCode ?? '—'}</code> ·{' '}
             <strong>Liên hệ:</strong> {user?.phone ?? user?.email ?? '—'}
           </div>

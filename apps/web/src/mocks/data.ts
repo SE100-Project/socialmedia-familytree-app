@@ -393,6 +393,7 @@ export function createInitialMockState(): {
     {
       id: 'acc-moi',
       accountCode: 'ACC00099',
+      displayName: 'Nguyễn Minh An',
       phone: '0901000099',
       email: 'nguoidungmoi@giapha.vn',
       password: 'Dev@123456',

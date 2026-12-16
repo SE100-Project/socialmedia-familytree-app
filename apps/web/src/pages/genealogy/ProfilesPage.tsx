@@ -158,7 +158,7 @@ export function ProfilesPage() {
         await queryClient.invalidateQueries({ queryKey: ['profiles'] });
         setConflictDetected(true);
         setFormError(
-          'Xung đột phiên bản (409): Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại và bỏ thay đổi chưa lưu" bên dưới để cập nhật dữ liệu mới trước khi lưu.',
+          'Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại và bỏ thay đổi chưa lưu" bên dưới để cập nhật dữ liệu mới trước khi lưu.',
         );
         return;
       }
@@ -276,10 +276,9 @@ export function ProfilesPage() {
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hồ sơ Thành viên (UC-10)</h1>
+          <h1 className="page-title">Hồ sơ Thành viên</h1>
           <p className="page-subtitle">
-            Quản lý hồ sơ trong phạm vi chi, hỗ trợ khóa lạc quan chống ghi đè đồng thời và xóa mềm
-            giữ nguyên nút phả hệ (BR-13).
+            Quản lý thông tin các thành viên trong dòng họ và phạm vi chi được phân công.
           </p>
         </div>
 
@@ -614,8 +613,8 @@ export function ProfilesPage() {
       >
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
           Hồ sơ <strong>{deletingProfile?.fullName}</strong> sẽ chuyển sang trạng thái{' '}
-          <strong>Khuyết danh (REMOVED)</strong>. Nút và các liên kết phả hệ vẫn được giữ nguyên để
-          không làm đứt cây gia phả (BR-13).
+          <strong>Khuyết danh</strong>. Nút và các liên kết phả hệ vẫn được giữ nguyên để không làm
+          đứt cây gia phả.
         </p>
       </Modal>
     </div>

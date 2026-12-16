@@ -98,7 +98,7 @@ export function OnboardingPage() {
   const [ancestorName, setAncestorName] = useState('');
   const [ancestorGender, setAncestorGender] = useState<Gender>('MALE');
   const [ancestorStatus, setAncestorStatus] = useState<'DECEASED' | 'ALIVE'>('DECEASED');
-  const [creatorName, setCreatorName] = useState('');
+  const [creatorName, setCreatorName] = useState(() => user?.displayName ?? '');
   const [creatorGender, setCreatorGender] = useState<Gender>('MALE');
   const [creatorGeneration, setCreatorGeneration] = useState('3');
   const [createErrors, setCreateErrors] = useState<CreateClanErrors>({});
@@ -352,7 +352,8 @@ export function OnboardingPage() {
                 Chào mừng đến với Gia Phả Số
               </h1>
               <p className="page-subtitle">
-                Tài khoản <strong>{user?.phone ?? user?.email ?? user?.id}</strong>
+                Tài khoản{' '}
+                <strong>{user?.displayName ?? user?.phone ?? user?.email ?? user?.id}</strong>
                 {user?.accountCode ? ` (${user.accountCode})` : ''} chưa liên kết hồ sơ thành viên.
               </p>
             </div>
@@ -395,7 +396,7 @@ export function OnboardingPage() {
             onKeyDown={onTabKeyDown}
           >
             <UserPlus size={17} aria-hidden="true" />
-            Xin gia nhập dòng họ (UC-04)
+            Xin gia nhập dòng họ
           </button>
           <button
             ref={createTabRef}
@@ -410,7 +411,7 @@ export function OnboardingPage() {
             onKeyDown={onTabKeyDown}
           >
             <TreePine size={17} aria-hidden="true" />
-            Khởi tạo dòng họ mới (UC-07)
+            Khởi tạo dòng họ mới
           </button>
         </div>
 
@@ -494,7 +495,7 @@ export function OnboardingPage() {
                 )}
 
                 <h2 className="card-title" style={{ marginBottom: 0 }}>
-                  Gửi yêu cầu xin gia nhập (UC-04)
+                  Gửi yêu cầu xin gia nhập
                 </h2>
 
                 <div className="stack-sm">
@@ -622,14 +623,13 @@ export function OnboardingPage() {
           >
             <div className="alert alert-info">
               Nếu hệ thống chưa có dòng họ nào, bạn có thể{' '}
-              <strong>Khởi tạo dòng họ đầu tiên</strong> (UC-07) ngay bên dưới và trở thành Trưởng
-              họ.
+              <strong>Khởi tạo dòng họ đầu tiên</strong> ngay bên dưới và trở thành Trưởng họ.
             </div>
 
             <form onSubmit={onInitClan} noValidate className="stack-md">
               <div className="card stack-md">
                 <h2 className="card-title" style={{ marginBottom: 0 }}>
-                  1. Thông tin Dòng họ (UC-07)
+                  1. Thông tin Dòng họ
                 </h2>
                 <div className="grid-2">
                   <FormField

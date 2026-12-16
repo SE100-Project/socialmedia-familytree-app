@@ -209,22 +209,32 @@ async function executeMockApi<T>(
   }
 
   if (pathname === '/auth/register' && method === 'POST') {
-    const body = parseBody<{ phone?: string; email?: string; password?: string }>(init);
+    const body = parseBody<{
+      displayName?: string;
+      phone?: string;
+      email?: string;
+      password?: string;
+    }>(init);
     const phone = (body.phone ?? '').trim();
     if (!phone) throw new ApiError('Vui lòng nhập số điện thoại', 400);
     if (!body.password || body.password.length < 8) {
       throw new ApiError('Mật khẩu phải từ 8 ký tự trở lên', 400);
     }
+    if (!body.password.trim()) {
+      throw new ApiError('Mật khẩu không được chỉ chứa khoảng trắng', 400);
+    }
     if (db.accounts.some((a) => a.phone === phone)) {
       throw new ApiError('Số điện thoại đã được đăng ký', 409);
     }
+    const displayName = body.displayName?.trim() || null;
     const newAcc: MockAccount = {
       id: `acc-${++idCounter}`,
       accountCode: `ACC${String(idCounter).padStart(5, '0')}`,
+      displayName,
       phone,
       email: body.email?.trim() || null,
       password: body.password,
-      label: 'Tài khoản mới đăng ký',
+      label: displayName ?? 'Tài khoản mới đăng ký',
       status: 'ACTIVE',
       profileId: null,
       clanId: null,
@@ -232,7 +242,12 @@ async function executeMockApi<T>(
       roles: [],
     };
     db.accounts.push(newAcc);
-    return { id: newAcc.id, accountCode: newAcc.accountCode, phone: newAcc.phone } as T;
+    return {
+      id: newAcc.id,
+      accountCode: newAcc.accountCode,
+      displayName: newAcc.displayName ?? null,
+      phone: newAcc.phone,
+    } as T;
   }
 
   if (pathname === '/auth/forgot-password/verify-totp' && method === 'POST') {
@@ -293,8 +308,14 @@ async function executeMockApi<T>(
 
   if (pathname === '/auth/me' && method === 'GET') {
     const account = getCurrentAccount(token);
+    const linkedProfile = account.profileId
+      ? db.profiles.find((p) => p.id === account.profileId)
+      : null;
     const { password: _password, label: _label, ...publicMe } = account;
-    return publicMe as T;
+    return {
+      ...publicMe,
+      displayName: linkedProfile?.fullName ?? account.displayName ?? null,
+    } as T;
   }
 
   if (pathname === '/auth/logout' && method === 'POST') {
@@ -533,8 +554,8 @@ async function executeMockApi<T>(
     if (!declaredRelation) {
       throw new ApiError(
         body.kind === 'BY_ACCOUNT_CODE'
-          ? 'Vui lòng khai báo mối quan hệ với người thân (FR-04)'
-          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)',
+          ? 'Vui lòng khai báo mối quan hệ với người thân.'
+          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ.',
         400,
       );
     }
@@ -693,6 +714,7 @@ async function executeMockApi<T>(
             requester: {
               id: requester.id,
               accountCode: requester.accountCode ?? null,
+              displayName: requester.displayName ?? null,
               phone: requester.phone ?? null,
               email: requester.email ?? null,
               status: requester.status ?? 'ACTIVE',
@@ -721,7 +743,7 @@ async function executeMockApi<T>(
     const request = db.joinRequests.find((item) => item.id === approveMatch[1]);
     if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
     if (request.requesterId === user.id) {
-      throw new ApiError('Người duyệt không được là người tạo yêu cầu (BR-12)', 400);
+      throw new ApiError('Người duyệt không được là người tạo yêu cầu', 400);
     }
     const scope = getJoinRequestScope(request);
     if (!scope) throw new ApiError('Không thể xác định dòng họ cho yêu cầu này', 400);
@@ -778,7 +800,7 @@ async function executeMockApi<T>(
         throw new ApiError('Không thể liên kết hồ sơ đã xóa mềm', 400);
       }
       if (profile.status !== 'ALIVE') {
-        throw new ApiError('Chỉ có thể liên kết với hồ sơ còn sống (ALIVE)', 400);
+        throw new ApiError('Chỉ có thể liên kết với hồ sơ đang còn sống', 400);
       }
       if (profile.accountId) {
         throw new ApiError('Hồ sơ phả hệ này đã được liên kết với một tài khoản khác', 409);
@@ -835,7 +857,7 @@ async function executeMockApi<T>(
     const request = db.joinRequests.find((item) => item.id === rejectMatch[1]);
     if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
     if (request.requesterId === user.id) {
-      throw new ApiError('Người duyệt không được là người tạo yêu cầu (BR-12)', 400);
+      throw new ApiError('Người duyệt không được là người tạo yêu cầu', 400);
     }
     const scope = getJoinRequestScope(request);
     if (!scope) throw new ApiError('Không thể xác định dòng họ cho yêu cầu này', 400);
@@ -847,7 +869,7 @@ async function executeMockApi<T>(
     }
     const reason = parseBody<{ reason?: string }>(init).reason?.trim();
     if (!reason)
-      throw new ApiError('Vui lòng nhập lý do từ chối (bắt buộc theo BR-12 / UC-05)', 400);
+      throw new ApiError('Vui lòng nhập lý do từ chối', 400);
     request.status = 'REJECTED';
     joinDecisions.set(request.id, {
       approved: false,
@@ -998,7 +1020,7 @@ async function executeMockApi<T>(
     if (!fullName) throw new ApiError('Họ tên không được để trống', 400);
     const status = body.status ?? 'ALIVE';
     if (status === 'ALIVE' && body.deathDate) {
-      throw new ApiError('Hồ sơ còn sống (ALIVE) không thể có ngày mất', 400);
+      throw new ApiError('Hồ sơ còn sống không thể có ngày mất', 400);
     }
     const now = new Date().toISOString();
     const created: MemberProfile = {
@@ -1085,7 +1107,7 @@ async function executeMockApi<T>(
       found.deathDate = null;
     }
     if (nextStatus === 'ALIVE' && found.deathDate) {
-      throw new ApiError('Hồ sơ còn sống (ALIVE) không thể có ngày mất', 400);
+      throw new ApiError('Hồ sơ còn sống không thể có ngày mất', 400);
     }
     if (
       found.birthDate &&
@@ -1805,7 +1827,7 @@ async function executeMockApi<T>(
 
     // BR-12: Người tạo không thể tự duyệt/từ chối
     if (found.requesterId === user.id) {
-      throw new ApiError('Người tạo đề nghị không thể tự phê duyệt hoặc từ chối (BR-12)', 400);
+      throw new ApiError('Người tạo đề nghị không thể tự phê duyệt hoặc từ chối', 400);
     }
 
     const managedBranches = new Set(

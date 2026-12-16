@@ -48,6 +48,7 @@ export interface JoinRequestInboxItem extends JoinRequestRecord {
   requester: {
     id: string;
     accountCode: string | null;
+    displayName?: string | null;
     phone: string | null;
     email: string | null;
     status: string;
@@ -245,7 +246,6 @@ export const genealogyApi = {
     if (params.generation) qs.set('generation', String(params.generation));
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
-    if (params.cursor) qs.set('cursor', params.cursor);
     if (params.unlinkedOnly) qs.set('unlinkedOnly', 'true');
     return api<PaginatedResult<MemberProfile>>(`/profiles?${qs.toString()}`);
   },

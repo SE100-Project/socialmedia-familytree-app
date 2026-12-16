@@ -55,12 +55,33 @@ export class AuthService {
   }
 
   /** UC-01. Tạo tài khoản; chưa liên kết gia phả => trạng thái "Người đăng ký". */
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, clientIp?: string) {
+    if (clientIp) {
+      // Giữ lượt nguyên tử theo IP (chống request đồng thời vượt hạn mức)
+      try {
+        await this.loginRateLimit.reserveAttempt([
+          { key: `reg:ip:${clientIp}`, maxAttempts: 10 },
+        ]);
+      } catch (e) {
+        if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+          throw new HttpException(
+            'Bạn đã tạo tài khoản quá nhiều lần trong thời gian ngắn. Vui lòng thử lại sau ít phút.',
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
+        }
+        throw e;
+      }
+    }
+
     const phone = normalizeVnPhone(dto.phone);
     if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ');
+    if (!dto.password || !dto.password.trim()) {
+      throw new BadRequestException('Mật khẩu không được chỉ chứa khoảng trắng');
+    }
     const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
 
     const normalizedEmail = dto.email?.trim().toLowerCase() || null;
+    const displayName = dto.displayName?.trim() || null;
 
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
@@ -68,11 +89,17 @@ export class AuthService {
           data: {
             phone,
             email: normalizedEmail,
+            displayName,
             passwordHash,
             accountCode: generateAccountCode(),
           },
         });
-        return { id: acc.id, accountCode: acc.accountCode, phone: acc.phone };
+        return {
+          id: acc.id,
+          accountCode: acc.accountCode,
+          displayName: acc.displayName ?? null,
+          phone: acc.phone,
+        };
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
           const target = String(e.meta?.target ?? '');

@@ -24,6 +24,7 @@ export interface UserRole {
 export interface Me {
   id: string;
   accountCode?: string;
+  displayName?: string | null;
   phone?: string | null;
   email?: string | null;
   status?: string;

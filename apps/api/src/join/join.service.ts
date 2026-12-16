@@ -235,7 +235,7 @@ export class JoinService {
         },
         include: {
           requester: {
-            select: { id: true, accountCode: true, phone: true, email: true },
+            select: { id: true, accountCode: true, displayName: true, phone: true, email: true },
           },
         },
       });
@@ -404,6 +404,7 @@ export class JoinService {
           select: {
             id: true,
             accountCode: true,
+            displayName: true,
             phone: true,
             email: true,
             status: true,

@@ -44,6 +44,13 @@ export function isMockMode(): boolean {
   return import.meta.env.VITE_USE_MOCK === 'true';
 }
 
+function sanitizeUserMessage(message: string): string {
+  return message
+    .replace(/\s*\([^)]*\b(?:UC|FR|BR|NFR|ADR|B\d|F\d)-\d+[^)]*\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (isMockMode()) {
     try {
@@ -66,11 +73,12 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const rawMsg = body.message;
-    const message = Array.isArray(rawMsg)
+    const joined = Array.isArray(rawMsg)
       ? rawMsg.join(', ')
       : typeof rawMsg === 'string'
         ? rawMsg
         : `Lỗi ${res.status}`;
+    const message = sanitizeUserMessage(joined) || `Lỗi ${res.status}`;
     throw new ApiError(message, res.status, typeof body.code === 'string' ? body.code : undefined);
   }
   return res.json() as Promise<T>;

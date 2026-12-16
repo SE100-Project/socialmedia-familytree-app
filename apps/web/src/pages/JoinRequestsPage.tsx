@@ -38,7 +38,10 @@ function statusBadgeClass(status: RequestStatus): string {
 }
 
 function requesterLabel(request: JoinRequestInboxItem): string {
-  return request.requester.accountCode ?? request.requester.phone ?? request.requester.email ?? '—';
+  const name = request.requester.displayName?.trim();
+  const codeOrContact =
+    request.requester.accountCode ?? request.requester.phone ?? request.requester.email ?? '—';
+  return name ? `${name} (${codeOrContact})` : codeOrContact;
 }
 
 export function JoinRequestsPage() {
@@ -175,7 +178,7 @@ export function JoinRequestsPage() {
     if (mode === 'approve') {
       setApprovalMode('existing');
       setProfileId('');
-      setNewProfileName('');
+      setNewProfileName(selectedRequest.requester.displayName?.trim() ?? '');
       setNewProfileGender('MALE');
       setNewProfileGeneration('');
     }
@@ -245,7 +248,7 @@ export function JoinRequestsPage() {
       <div className="stack-md">
         <div className="page-header">
           <div>
-            <h1 className="page-title">Hộp duyệt gia nhập (UC-05)</h1>
+            <h1 className="page-title">Hộp duyệt gia nhập</h1>
           </div>
         </div>
         <div role="alert" className="alert alert-error">
@@ -259,7 +262,7 @@ export function JoinRequestsPage() {
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hộp duyệt gia nhập (UC-05)</h1>
+          <h1 className="page-title">Hộp duyệt gia nhập</h1>
           <p className="page-subtitle">
             Xem chi tiết yêu cầu, liên kết hồ sơ phả hệ hoặc từ chối với lý do.
           </p>

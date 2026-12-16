@@ -13,6 +13,7 @@ import { TokenRevocationService } from './token-revocation.service';
 export interface AuthUser {
   id: string;
   accountCode?: string;
+  displayName?: string | null;
   phone?: string;
   email?: string | null;
   status?: string;
@@ -50,7 +51,7 @@ export class JwtAuthGuard implements CanActivate {
     const acc = await this.prisma.account.findUnique({
       where: { id: sub },
       include: {
-        profile: { select: { id: true, clanId: true } },
+        profile: { select: { id: true, clanId: true, fullName: true } },
         accountProfileLinks: { select: { clanId: true, profileId: true } },
         roles: { where: { OR: [{ validTo: null }, { validTo: { gt: new Date() } }] } },
       },
@@ -66,6 +67,7 @@ export class JwtAuthGuard implements CanActivate {
     const user: AuthUser = {
       id: acc.id,
       accountCode: acc.accountCode,
+      displayName: acc.profile?.fullName ?? acc.displayName ?? null,
       phone: acc.phone,
       email: acc.email,
       status: acc.status,

@@ -49,7 +49,8 @@ function AppShell() {
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
   const canReviewJoinRequests = isClanHead(user) || getManagedBranchIds(user).length > 0;
-  const userLabel = user?.phone ?? user?.email ?? user?.accountCode ?? 'Thành viên';
+  const userLabel =
+    user?.displayName ?? user?.phone ?? user?.email ?? user?.accountCode ?? 'Thành viên';
 
   function onQuickSearch(e: FormEvent) {
     e.preventDefault();

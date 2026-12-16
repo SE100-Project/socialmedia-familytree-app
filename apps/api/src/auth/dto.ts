@@ -21,6 +21,16 @@ const emptyToUndefined = () =>
   });
 
 export class RegisterDto {
+  @ApiPropertyOptional({
+    description: 'Họ và tên hiển thị của người đăng ký (tùy chọn ở tầng API, bắt buộc trên giao diện)',
+    example: 'Nguyễn Văn Nam',
+  })
+  @emptyToUndefined()
+  @IsOptional()
+  @IsString({ message: 'Họ và tên phải là chuỗi văn bản' })
+  @MaxLength(120, { message: 'Họ và tên không được vượt quá 120 ký tự' })
+  displayName?: string;
+
   @ApiProperty({
     description: 'Số điện thoại Việt Nam (bắt buộc theo FR-01, hỗ trợ 0xxx hoặc +84xxx)',
     example: '0901234567',
@@ -42,13 +52,14 @@ export class RegisterDto {
   email?: string;
 
   @ApiProperty({
-    description: 'Mật khẩu tài khoản (tối thiểu 8 ký tự)',
+    description: 'Mật khẩu tài khoản (tối thiểu 8 ký tự, không chỉ gồm khoảng trắng)',
     example: 'MatKhau@123',
     minLength: 8,
   })
   @IsString()
   @MinLength(8, { message: 'Mật khẩu phải từ 8 ký tự trở lên' })
   @MaxLength(128, { message: 'Mật khẩu không được vượt quá 128 ký tự' })
+  @Matches(/\S/, { message: 'Mật khẩu không được chỉ chứa khoảng trắng' })
   password: string;
 }
 
@@ -91,13 +102,14 @@ export class ChangePasswordDto {
   oldPassword: string;
 
   @ApiProperty({
-    description: 'Mật khẩu mới (tối thiểu 8 ký tự)',
+    description: 'Mật khẩu mới (tối thiểu 8 ký tự, không chỉ gồm khoảng trắng)',
     example: 'NewPass@456',
     minLength: 8,
   })
   @IsString()
   @MinLength(8, { message: 'Mật khẩu phải từ 8 ký tự trở lên' })
   @MaxLength(128, { message: 'Mật khẩu không được vượt quá 128 ký tự' })
+  @Matches(/\S/, { message: 'Mật khẩu không được chỉ chứa khoảng trắng' })
   newPassword: string;
 }
 
@@ -145,13 +157,14 @@ export class ResetPasswordDto {
   resetToken: string;
 
   @ApiProperty({
-    description: 'Mật khẩu mới (tối thiểu 8 ký tự)',
+    description: 'Mật khẩu mới (tối thiểu 8 ký tự, không chỉ gồm khoảng trắng)',
     example: 'BrandNewPass@789',
     minLength: 8,
   })
   @IsString()
   @MinLength(8, { message: 'Mật khẩu phải từ 8 ký tự trở lên' })
   @MaxLength(128, { message: 'Mật khẩu không được vượt quá 128 ký tự' })
+  @Matches(/\S/, { message: 'Mật khẩu không được chỉ chứa khoảng trắng' })
   newPassword: string;
 }
 

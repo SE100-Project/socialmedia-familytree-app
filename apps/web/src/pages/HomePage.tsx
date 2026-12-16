@@ -237,7 +237,8 @@ export function HomePage() {
   const removedCount = allProfiles.filter((p) => p.status === 'REMOVED').length;
   const maxGeneration = allProfiles.reduce((max, p) => Math.max(max, p.generation ?? 0), 0);
 
-  const authorDisplay = user?.phone ?? user?.email ?? user?.accountCode ?? 'Thành viên gia tộc';
+  const authorDisplay =
+    user?.displayName ?? user?.phone ?? user?.email ?? user?.accountCode ?? 'Thành viên gia tộc';
   const authorInitials = authorDisplay.slice(0, 2).toUpperCase();
   const visibleStories = useMemo(() => activeStories(stories, Date.now()), [stories]);
 

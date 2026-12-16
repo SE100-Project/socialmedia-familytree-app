@@ -21,11 +21,12 @@ export class AuthController {
 
   @Post('register')
   @ApiOperation({ summary: 'UC-01. Đăng ký tài khoản mới bằng số điện thoại' })
-  @ApiResponse({ status: 201, description: 'Tạo tài khoản thành công, trả về id, accountCode, phone' })
+  @ApiResponse({ status: 201, description: 'Tạo tài khoản thành công, trả về id, accountCode, displayName, phone' })
   @ApiResponse({ status: 400, description: 'Số điện thoại hoặc dữ liệu đầu vào không hợp lệ' })
   @ApiResponse({ status: 409, description: 'Số điện thoại hoặc email đã được đăng ký' })
-  register(@Body() dto: RegisterDto) {
-    return this.auth.register(dto);
+  @ApiResponse({ status: 429, description: 'Vượt quá giới hạn số lần đăng ký từ cùng một IP' })
+  register(@Body() dto: RegisterDto, @Req() req?: Request) {
+    return this.auth.register(dto, this.extractClientIp(req));
   }
 
   @Post('login')
@@ -74,6 +75,7 @@ export class AuthController {
     return {
       id: user.id,
       accountCode: user.accountCode,
+      displayName: user.displayName ?? null,
       phone: user.phone,
       email: user.email,
       status: user.status,

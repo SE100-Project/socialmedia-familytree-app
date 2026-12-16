@@ -184,6 +184,7 @@ model MemberProfile {
 model Account {
   id           String        @id @default(uuid())
   accountCode  String        @unique
+  displayName  String?
   phone        String        @unique
   email        String?       @unique
   passwordHash String?
