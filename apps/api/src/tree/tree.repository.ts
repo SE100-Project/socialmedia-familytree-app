@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { Gender } from '@prisma/client';
+import type { Gender, MemberStatus } from '@prisma/client';
 import type { TreeAncestorChecker } from '../genealogy/tree-ancestor.port';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TreeMemberNode } from './tree.types';
@@ -21,79 +21,106 @@ interface TreeRow {
   id: string;
   fullName: string;
   gender: string;
+  status: string;
   generation: number | null;
   clanId: string;
+  branchId: string | null;
   depth: number;
 }
 
 /**
- * Truy vấn cây gia phả bằng PostgreSQL Recursive CTE (B3-00, ADR tree-cte).
+ * Truy vấn cây gia phả bằng PostgreSQL Recursive CTE (`WITH RECURSIVE`) qua `prisma.$queryRaw`
+ * (B3-01 / UC-16, tuân theo thiết kế tại `docs/adr/0003-recursive-cte-tree-query.md` và `adr-tree-cte.md`).
  *
  * Nguyên tắc chung của cả 3 truy vấn:
- *   - Chỉ đi theo quan hệ `PARENT_CHILD` đang `active = true`
- *     (`CHA_CON`/`ME_CON` trong báo cáo CSDL đều lưu là `PARENT_CHILD`;
- *     cha hay mẹ phân biệt bằng `gender` của hồ sơ nguồn).
- *   - `path TEXT[]` mang theo đường đi: gặp lại hồ sơ đã thăm thì cắt nhánh,
- *     nên dữ liệu có vòng cũng không lặp vô hạn.
- *   - `clanId` được lan truyền từ hồ sơ gốc xuống từng bước (`c."clanId" = d.clan_id`)
- *     để không bao giờ đi sang dòng họ khác, kể cả khi dữ liệu quan hệ bị lỗi.
- *   - `UNION ALL` thay cho `UNION`: rẻ hơn và `path` đã đảm bảo không lặp.
+ *   - Chỉ duyệt quan hệ `PARENT_CHILD` còn hiệu lực (`active = true`); không đi theo `SPOUSE`.
+ *   - Loại trừ hồ sơ đã xoá mềm (`status <> 'REMOVED'::"MemberStatus"`) ở cả nút gốc và mọi bước đệ quy.
+ *   - Bảo toàn ranh giới dòng họ (`clanId`): có thể truyền `clanId` tường minh để kiểm tra ngay ở nút gốc,
+ *     đồng thời luôn lan truyền `clan_id` qua từng bước (`p/c."clanId" = a/d.clan_id`) để chặn cạnh chéo dòng họ.
+ *   - Dùng mảng `path TEXT[]` (`NOT (id = ANY(path))`) kết hợp giới hạn `maxDepth` để chống vòng lặp vô hạn.
+ *   - Giữ WorkTable đệ quy gọn nhẹ (chỉ mang `id`, `clan_id`, `depth`, `path`), khử trùng lặp DAG bằng
+ *     `DISTINCT ON (id)` trong SQL rồi mới `JOIN "MemberProfile"` một lần ở bước cuối.
  *
  * `depth` trả ra = số đời tính từ hồ sơ gốc (1 = cha/mẹ hoặc con trực tiếp).
- * Hồ sơ gốc không nằm trong kết quả của cả hai hàm duyệt.
+ * Hồ sơ gốc không nằm trong kết quả của `getAncestors` và `getDescendants`.
  */
 @Injectable()
 export class TreeRepository implements TreeAncestorChecker {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Lấy các đời tổ tiên của `profileId` (cha/mẹ, ông/bà, ...), gần trước xa sau.
+   * Lấy các đời tổ tiên của `profileId` (cha/mẹ, ông/bà, cụ, ...), gần trước xa sau.
    *
-   * @param maxDepth số đời tối đa (1 = chỉ cha/mẹ). Mặc định {@link DEFAULT_TREE_DEPTH},
-   *                 kẹp trong [1, {@link MAX_TREE_DEPTH}].
+   * @param profileId ID hồ sơ gốc
+   * @param maxDepth  số đời tối đa (1 = chỉ cha/mẹ). Mặc định {@link DEFAULT_TREE_DEPTH},
+   *                  kẹp trong `[1, MAX_TREE_DEPTH]`.
+   * @param clanId    (tuỳ chọn) lọc cưỡng bức theo dòng họ ngay tại nút gốc (ADR-0002).
    */
-  async getAncestors(profileId: string, maxDepth?: number): Promise<TreeMemberNode[]> {
+  async getAncestors(
+    profileId: string,
+    maxDepth?: number,
+    clanId?: string,
+  ): Promise<TreeMemberNode[]> {
     this.assertId(profileId, 'profileId');
+    if (clanId !== undefined) {
+      this.assertId(clanId, 'clanId');
+    }
     const depth = this.normalizeDepth(maxDepth);
+    const clanFilter = clanId !== undefined ? Prisma.sql`AND m."clanId" = ${clanId}` : Prisma.empty;
 
     const rows = await this.prisma.$queryRaw<TreeRow[]>(Prisma.sql`
       WITH RECURSIVE ancestors AS (
         SELECT
-          m."id"           AS id,
-          m."fullName"     AS "fullName",
-          m."gender"::text AS gender,
-          m."generation"   AS generation,
-          m."clanId"       AS clan_id,
-          0::int           AS depth,
+          m."id"                AS id,
+          m."clanId"            AS clan_id,
+          0::int                AS depth,
           ARRAY[m."id"]::text[] AS path
         FROM "MemberProfile" m
         WHERE m."id" = ${profileId}
+          AND m."status" <> 'REMOVED'::"MemberStatus"
+          ${clanFilter}
 
         UNION ALL
 
         SELECT
-          p."id",
-          p."fullName",
-          p."gender"::text,
-          p."generation",
-          p."clanId",
-          a.depth + 1,
-          a.path || p."id"
+          p."id"          AS id,
+          p."clanId"      AS clan_id,
+          a.depth + 1     AS depth,
+          a.path || p."id" AS path
         FROM ancestors a
-        JOIN "Relationship" r
+        INNER JOIN "Relationship" r
           ON r."toId" = a.id
-         AND r."type" = 'PARENT_CHILD'
+         AND r."type" = 'PARENT_CHILD'::"RelationType"
          AND r."active" = true
-        JOIN "MemberProfile" p
+        INNER JOIN "MemberProfile" p
           ON p."id" = r."fromId"
          AND p."clanId" = a.clan_id
+         AND p."status" <> 'REMOVED'::"MemberStatus"
         WHERE a.depth < ${depth}
           AND NOT (p."id" = ANY(a.path))
+      ),
+      unique_ancestors AS (
+        SELECT DISTINCT ON (id)
+          id,
+          depth
+        FROM ancestors
+        WHERE depth >= 1
+        ORDER BY id, depth ASC
       )
-      SELECT id, "fullName", gender, generation, clan_id AS "clanId", depth
-      FROM ancestors
-      WHERE depth >= 1
-      ORDER BY depth, "fullName"
+      SELECT
+        m."id"           AS id,
+        m."fullName"     AS "fullName",
+        m."gender"::text AS gender,
+        m."status"::text AS status,
+        m."generation"   AS generation,
+        m."clanId"       AS "clanId",
+        m."branchId"     AS "branchId",
+        ua.depth         AS depth
+      FROM unique_ancestors ua
+      INNER JOIN "MemberProfile" m
+        ON m."id" = ua.id
+      WHERE m."status" <> 'REMOVED'::"MemberStatus"
+      ORDER BY ua.depth ASC, m."fullName" ASC
     `);
 
     return this.toNodes(rows);
@@ -102,65 +129,90 @@ export class TreeRepository implements TreeAncestorChecker {
   /**
    * Lấy các đời hậu duệ của `profileId` (con, cháu, chắt, ...), gần trước xa sau.
    *
-   * Luôn có giới hạn độ sâu: nếu caller không truyền, dùng {@link DEFAULT_TREE_DEPTH};
-   * nếu truyền, kẹp trong [1, {@link MAX_TREE_DEPTH}]. Kèm `path` để dữ liệu có vòng
-   * vẫn dừng đúng.
+   * Luôn có giới hạn độ sâu (`maxDepth`) và mảng `path TEXT[]` chống vòng lặp vô hạn.
    *
-   * @param maxDepth số đời tối đa (1 = chỉ con trực tiếp).
+   * @param profileId ID hồ sơ gốc
+   * @param maxDepth  số đời tối đa (1 = chỉ con trực tiếp). Mặc định {@link DEFAULT_TREE_DEPTH},
+   *                  kẹp trong `[1, MAX_TREE_DEPTH]`.
+   * @param clanId    (tuỳ chọn) lọc cưỡng bức theo dòng họ ngay tại nút gốc (ADR-0002).
    */
-  async getDescendants(profileId: string, maxDepth?: number): Promise<TreeMemberNode[]> {
+  async getDescendants(
+    profileId: string,
+    maxDepth?: number,
+    clanId?: string,
+  ): Promise<TreeMemberNode[]> {
     this.assertId(profileId, 'profileId');
+    if (clanId !== undefined) {
+      this.assertId(clanId, 'clanId');
+    }
     const depth = this.normalizeDepth(maxDepth);
+    const clanFilter = clanId !== undefined ? Prisma.sql`AND m."clanId" = ${clanId}` : Prisma.empty;
 
     const rows = await this.prisma.$queryRaw<TreeRow[]>(Prisma.sql`
       WITH RECURSIVE descendants AS (
         SELECT
-          m."id"           AS id,
-          m."fullName"     AS "fullName",
-          m."gender"::text AS gender,
-          m."generation"   AS generation,
-          m."clanId"       AS clan_id,
-          0::int           AS depth,
+          m."id"                AS id,
+          m."clanId"            AS clan_id,
+          0::int                AS depth,
           ARRAY[m."id"]::text[] AS path
         FROM "MemberProfile" m
         WHERE m."id" = ${profileId}
+          AND m."status" <> 'REMOVED'::"MemberStatus"
+          ${clanFilter}
 
         UNION ALL
 
         SELECT
-          c."id",
-          c."fullName",
-          c."gender"::text,
-          c."generation",
-          c."clanId",
-          d.depth + 1,
-          d.path || c."id"
+          c."id"           AS id,
+          c."clanId"       AS clan_id,
+          d.depth + 1      AS depth,
+          d.path || c."id" AS path
         FROM descendants d
-        JOIN "Relationship" r
+        INNER JOIN "Relationship" r
           ON r."fromId" = d.id
-         AND r."type" = 'PARENT_CHILD'
+         AND r."type" = 'PARENT_CHILD'::"RelationType"
          AND r."active" = true
-        JOIN "MemberProfile" c
+        INNER JOIN "MemberProfile" c
           ON c."id" = r."toId"
          AND c."clanId" = d.clan_id
+         AND c."status" <> 'REMOVED'::"MemberStatus"
         WHERE d.depth < ${depth}
           AND NOT (c."id" = ANY(d.path))
+      ),
+      unique_descendants AS (
+        SELECT DISTINCT ON (id)
+          id,
+          depth
+        FROM descendants
+        WHERE depth >= 1
+        ORDER BY id, depth ASC
       )
-      SELECT id, "fullName", gender, generation, clan_id AS "clanId", depth
-      FROM descendants
-      WHERE depth >= 1
-      ORDER BY depth, "fullName"
+      SELECT
+        m."id"           AS id,
+        m."fullName"     AS "fullName",
+        m."gender"::text AS gender,
+        m."status"::text AS status,
+        m."generation"   AS generation,
+        m."clanId"       AS "clanId",
+        m."branchId"     AS "branchId",
+        ud.depth         AS depth
+      FROM unique_descendants ud
+      INNER JOIN "MemberProfile" m
+        ON m."id" = ud.id
+      WHERE m."status" <> 'REMOVED'::"MemberStatus"
+      ORDER BY ud.depth ASC, m."fullName" ASC
     `);
 
     return this.toNodes(rows);
   }
 
   /**
-   * Kiểm tra `ancestorId` có phải tổ tiên của `descendantId` (cùng dòng họ, còn hiệu lực).
+   * Kiểm tra nhanh `ancestorId` có phải tổ tiên (trực tiếp hoặc gián tiếp) của `descendantId`
+   * trong cùng dòng họ, chỉ tính các quan hệ `PARENT_CHILD` còn hiệu lực (`active = true`)
+   * và các hồ sơ chưa bị xoá mềm (`status <> 'REMOVED'`).
    *
-   * Đây là implementation của port `TREE_ANCESTOR_CHECKER` (B3-01) để module
-   * `genealogy` chặn vòng khi thêm quan hệ cha–con:
-   * `if (await checker.isAncestor(childId, parentId)) throw ...`.
+   * Implement port `TreeAncestorChecker` (`TREE_ANCESTOR_CHECKER`) cho BE-2 (`RelationshipService`)
+   * dùng chặn vòng lặp tổ tiên khi thêm quan hệ cha–con và hôn nhân trực hệ.
    */
   async isAncestor(
     ancestorId: string,
@@ -169,61 +221,66 @@ export class TreeRepository implements TreeAncestorChecker {
   ): Promise<boolean> {
     this.assertId(ancestorId, 'ancestorId');
     this.assertId(descendantId, 'descendantId');
-    // Một hồ sơ không là tổ tiên của chính nó; tránh cả một vòng gọi DB vô ích.
+    // Một hồ sơ không phải tổ tiên của chính nó; tránh 1 round-trip DB không cần thiết.
     if (ancestorId === descendantId) return false;
 
     const db = tx ?? this.prisma;
     const rows = await db.$queryRaw<Array<{ isAncestor: boolean }>>(Prisma.sql`
       WITH RECURSIVE ancestors AS (
         SELECT
-          m."id"     AS id,
-          m."clanId" AS clan_id,
-          1::int     AS depth,
+          m."id"                AS id,
+          m."clanId"            AS clan_id,
+          0::int                AS depth,
           ARRAY[m."id"]::text[] AS path
         FROM "MemberProfile" m
         WHERE m."id" = ${descendantId}
+          AND m."status" <> 'REMOVED'::"MemberStatus"
 
         UNION ALL
 
         SELECT
-          p."id",
-          p."clanId",
-          a.depth + 1,
-          a.path || p."id"
+          p."id"           AS id,
+          p."clanId"       AS clan_id,
+          a.depth + 1      AS depth,
+          a.path || p."id" AS path
         FROM ancestors a
-        JOIN "Relationship" r
+        INNER JOIN "Relationship" r
           ON r."toId" = a.id
-         AND r."type" = 'PARENT_CHILD'
+         AND r."type" = 'PARENT_CHILD'::"RelationType"
          AND r."active" = true
-        JOIN "MemberProfile" p
+        INNER JOIN "MemberProfile" p
           ON p."id" = r."fromId"
          AND p."clanId" = a.clan_id
+         AND p."status" <> 'REMOVED'::"MemberStatus"
         WHERE a.depth < ${ANCESTOR_SAFETY_DEPTH}
           AND NOT (p."id" = ANY(a.path))
       )
       SELECT EXISTS (
-        SELECT 1 FROM ancestors WHERE id = ${ancestorId} AND depth > 1
+        SELECT 1
+        FROM ancestors
+        WHERE id = ${ancestorId}
+          AND depth >= 1
       ) AS "isAncestor"
     `);
 
     return rows[0]?.isAncestor === true;
   }
 
-  /** Chuẩn hoá dữ liệu thô của Prisma thành node có kiểu rõ ràng, bỏ trùng nếu có. */
+  /** Chuẩn hoá dữ liệu thô từ Prisma thành `TreeMemberNode`, chống trùng phòng thủ. */
   private toNodes(rows: TreeRow[]): TreeMemberNode[] {
     const seen = new Set<string>();
     const nodes: TreeMemberNode[] = [];
     for (const row of rows) {
-      // Có hôn nhân cận huyết, một hồ sơ có thể tới được bằng 2 nhánh:
-      // giữ lần xuất hiện đầu tiên (depth nhỏ nhất vì đã ORDER BY depth).
       if (seen.has(row.id)) continue;
       seen.add(row.id);
       nodes.push({
         id: row.id,
         fullName: row.fullName,
         gender: row.gender as Gender,
+        status: row.status as MemberStatus,
         generation: row.generation,
         clanId: row.clanId,
+        branchId: row.branchId,
         depth: row.depth,
       });
     }
