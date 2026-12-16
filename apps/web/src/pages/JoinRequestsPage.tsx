@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { SendInvitation } from '../components/Invitations';
+import { invitationsEnabled } from '../lib/invitations';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ProfilePicker } from '../components/genealogy/ProfilePicker';
 import { Button, FormField, Input, Modal, Table, useToast } from '../components/ui';
@@ -68,6 +70,7 @@ export function JoinRequestsPage() {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: canReview,
   });
+  const requests = requestsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const branchesQuery = useQuery({
     queryKey: ['branches'],
     queryFn: () => genealogyApi.listBranches(50),
@@ -270,6 +273,8 @@ export function JoinRequestsPage() {
           Làm mới
         </Button>
       </div>
+
+      {invitationsEnabled && user && <SendInvitation key={user.id} userId={user.id} />}
 
       {requestsQuery.isError && (
         <div role="alert" className="alert alert-error">
