@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import type { Gender, MemberStatus } from '@prisma/client';
+import { MemberStatus, Prisma } from '@prisma/client';
+import type { Gender } from '@prisma/client';
 import type { TreeAncestorChecker } from '../genealogy/tree-ancestor.port';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TreeMemberNode } from './tree.types';
@@ -10,6 +10,9 @@ export const DEFAULT_TREE_DEPTH = 10;
 
 /** Trần độ sâu: luôn có giới hạn, tránh truy vấn bùng nổ nếu caller truyền số lớn. */
 export const MAX_TREE_DEPTH = 100;
+
+/** Tên hiển thị thay thế cho hồ sơ đã xoá mềm (`MemberStatus.REMOVED`) theo BR-13. */
+export const ANONYMOUS_MEMBER_NAME = 'Khuyết danh';
 
 /**
  * Chốt an toàn cho `isAncestor` — phòng trường hợp mảng `path` bị vô hiệu bởi
@@ -34,12 +37,15 @@ interface TreeRow {
  *
  * Nguyên tắc chung của cả 3 truy vấn:
  *   - Chỉ duyệt quan hệ `PARENT_CHILD` còn hiệu lực (`active = true`); không đi theo `SPOUSE`.
- *   - Loại trừ hồ sơ đã xoá mềm (`status <> 'REMOVED'::"MemberStatus"`) ở cả nút gốc và mọi bước đệ quy.
+ *   - Bảo toàn nút đã xoá mềm (`status = REMOVED`) xuyên suốt tầng đệ quy theo BR-13 để không làm
+ *     đứt gãy thế hệ con cháu còn sống và giữ `isAncestor` nhất quán với trigger DB `fn_check_ancestor_cycle`;
+ *     khi trả kết quả `TreeMemberNode[]`, `toNodes` che `fullName` thành `'Khuyết danh'` với nút `REMOVED`.
  *   - Bảo toàn ranh giới dòng họ (`clanId`): có thể truyền `clanId` tường minh để kiểm tra ngay ở nút gốc,
  *     đồng thời luôn lan truyền `clan_id` qua từng bước (`p/c."clanId" = a/d.clan_id`) để chặn cạnh chéo dòng họ.
  *   - Dùng mảng `path TEXT[]` (`NOT (id = ANY(path))`) kết hợp giới hạn `maxDepth` để chống vòng lặp vô hạn.
- *   - Giữ WorkTable đệ quy gọn nhẹ (chỉ mang `id`, `clan_id`, `depth`, `path`), khử trùng lặp DAG bằng
- *     `DISTINCT ON (id)` trong SQL rồi mới `JOIN "MemberProfile"` một lần ở bước cuối.
+ *   - Giữ WorkTable đệ quy gọn nhẹ (chỉ mang `id`, `clan_id`, `depth`, `path`): bước đệ quy chỉ `INNER JOIN "MemberProfile"`
+ *     để kiểm tra phòng thủ `clanId`, sau đó khử trùng lặp DAG bằng `DISTINCT ON (id)` rồi mới `JOIN "MemberProfile"`
+ *     ở `SELECT` cuối để lấy đầy đủ thuộc tính hồ sơ cần trả ra.
  *
  * `depth` trả ra = số đời tính từ hồ sơ gốc (1 = cha/mẹ hoặc con trực tiếp).
  * Hồ sơ gốc không nằm trong kết quả của `getAncestors` và `getDescendants`.
@@ -51,9 +57,12 @@ export class TreeRepository implements TreeAncestorChecker {
   /**
    * Lấy các đời tổ tiên của `profileId` (cha/mẹ, ông/bà, cụ, ...), gần trước xa sau.
    *
-   * @param profileId ID hồ sơ gốc
-   * @param maxDepth  số đời tối đa (1 = chỉ cha/mẹ). Mặc định {@link DEFAULT_TREE_DEPTH},
-   *                  kẹp trong `[1, MAX_TREE_DEPTH]`.
+   * Lưu ý bảo trì: giữ cấu trúc điều kiện lọc (`active`, `clanId`, `path`, không lọc `REMOVED` theo BR-13)
+   * đối xứng với {@link getDescendants}.
+   *
+   * @param profileId ID hồ sơ gốc (được trim trước khi truy vấn)
+   * @param maxDepth  số đời tối đa (`>= 1`; 1 = chỉ cha/mẹ). Mặc định {@link DEFAULT_TREE_DEPTH},
+   *                  kẹp trần tại {@link MAX_TREE_DEPTH}; ném `BadRequestException` nếu `< 1` hoặc không nguyên.
    * @param clanId    (tuỳ chọn) lọc cưỡng bức theo dòng họ ngay tại nút gốc (ADR-0002).
    */
   async getAncestors(
@@ -61,12 +70,13 @@ export class TreeRepository implements TreeAncestorChecker {
     maxDepth?: number,
     clanId?: string,
   ): Promise<TreeMemberNode[]> {
-    this.assertId(profileId, 'profileId');
-    if (clanId !== undefined) {
-      this.assertId(clanId, 'clanId');
-    }
+    const normalizedProfileId = this.assertId(profileId, 'profileId');
+    const normalizedClanId = clanId !== undefined ? this.assertId(clanId, 'clanId') : undefined;
     const depth = this.normalizeDepth(maxDepth);
-    const clanFilter = clanId !== undefined ? Prisma.sql`AND m."clanId" = ${clanId}` : Prisma.empty;
+    const clanFilter =
+      normalizedClanId !== undefined
+        ? Prisma.sql`AND m."clanId" = ${normalizedClanId}`
+        : Prisma.empty;
 
     const rows = await this.prisma.$queryRaw<TreeRow[]>(Prisma.sql`
       WITH RECURSIVE ancestors AS (
@@ -76,16 +86,15 @@ export class TreeRepository implements TreeAncestorChecker {
           0::int                AS depth,
           ARRAY[m."id"]::text[] AS path
         FROM "MemberProfile" m
-        WHERE m."id" = ${profileId}
-          AND m."status" <> 'REMOVED'::"MemberStatus"
+        WHERE m."id" = ${normalizedProfileId}
           ${clanFilter}
 
         UNION ALL
 
         SELECT
-          p."id"          AS id,
-          p."clanId"      AS clan_id,
-          a.depth + 1     AS depth,
+          p."id"           AS id,
+          p."clanId"       AS clan_id,
+          a.depth + 1      AS depth,
           a.path || p."id" AS path
         FROM ancestors a
         INNER JOIN "Relationship" r
@@ -95,7 +104,6 @@ export class TreeRepository implements TreeAncestorChecker {
         INNER JOIN "MemberProfile" p
           ON p."id" = r."fromId"
          AND p."clanId" = a.clan_id
-         AND p."status" <> 'REMOVED'::"MemberStatus"
         WHERE a.depth < ${depth}
           AND NOT (p."id" = ANY(a.path))
       ),
@@ -119,7 +127,6 @@ export class TreeRepository implements TreeAncestorChecker {
       FROM unique_ancestors ua
       INNER JOIN "MemberProfile" m
         ON m."id" = ua.id
-      WHERE m."status" <> 'REMOVED'::"MemberStatus"
       ORDER BY ua.depth ASC, m."fullName" ASC
     `);
 
@@ -130,10 +137,12 @@ export class TreeRepository implements TreeAncestorChecker {
    * Lấy các đời hậu duệ của `profileId` (con, cháu, chắt, ...), gần trước xa sau.
    *
    * Luôn có giới hạn độ sâu (`maxDepth`) và mảng `path TEXT[]` chống vòng lặp vô hạn.
+   * Lưu ý bảo trì: giữ cấu trúc điều kiện lọc (`active`, `clanId`, `path`, không lọc `REMOVED` theo BR-13)
+   * đối xứng với {@link getAncestors}.
    *
-   * @param profileId ID hồ sơ gốc
-   * @param maxDepth  số đời tối đa (1 = chỉ con trực tiếp). Mặc định {@link DEFAULT_TREE_DEPTH},
-   *                  kẹp trong `[1, MAX_TREE_DEPTH]`.
+   * @param profileId ID hồ sơ gốc (được trim trước khi truy vấn)
+   * @param maxDepth  số đời tối đa (`>= 1`; 1 = chỉ con trực tiếp). Mặc định {@link DEFAULT_TREE_DEPTH},
+   *                  kẹp trần tại {@link MAX_TREE_DEPTH}; ném `BadRequestException` nếu `< 1` hoặc không nguyên.
    * @param clanId    (tuỳ chọn) lọc cưỡng bức theo dòng họ ngay tại nút gốc (ADR-0002).
    */
   async getDescendants(
@@ -141,12 +150,13 @@ export class TreeRepository implements TreeAncestorChecker {
     maxDepth?: number,
     clanId?: string,
   ): Promise<TreeMemberNode[]> {
-    this.assertId(profileId, 'profileId');
-    if (clanId !== undefined) {
-      this.assertId(clanId, 'clanId');
-    }
+    const normalizedProfileId = this.assertId(profileId, 'profileId');
+    const normalizedClanId = clanId !== undefined ? this.assertId(clanId, 'clanId') : undefined;
     const depth = this.normalizeDepth(maxDepth);
-    const clanFilter = clanId !== undefined ? Prisma.sql`AND m."clanId" = ${clanId}` : Prisma.empty;
+    const clanFilter =
+      normalizedClanId !== undefined
+        ? Prisma.sql`AND m."clanId" = ${normalizedClanId}`
+        : Prisma.empty;
 
     const rows = await this.prisma.$queryRaw<TreeRow[]>(Prisma.sql`
       WITH RECURSIVE descendants AS (
@@ -156,8 +166,7 @@ export class TreeRepository implements TreeAncestorChecker {
           0::int                AS depth,
           ARRAY[m."id"]::text[] AS path
         FROM "MemberProfile" m
-        WHERE m."id" = ${profileId}
-          AND m."status" <> 'REMOVED'::"MemberStatus"
+        WHERE m."id" = ${normalizedProfileId}
           ${clanFilter}
 
         UNION ALL
@@ -175,7 +184,6 @@ export class TreeRepository implements TreeAncestorChecker {
         INNER JOIN "MemberProfile" c
           ON c."id" = r."toId"
          AND c."clanId" = d.clan_id
-         AND c."status" <> 'REMOVED'::"MemberStatus"
         WHERE d.depth < ${depth}
           AND NOT (c."id" = ANY(d.path))
       ),
@@ -199,7 +207,6 @@ export class TreeRepository implements TreeAncestorChecker {
       FROM unique_descendants ud
       INNER JOIN "MemberProfile" m
         ON m."id" = ud.id
-      WHERE m."status" <> 'REMOVED'::"MemberStatus"
       ORDER BY ud.depth ASC, m."fullName" ASC
     `);
 
@@ -208,8 +215,11 @@ export class TreeRepository implements TreeAncestorChecker {
 
   /**
    * Kiểm tra nhanh `ancestorId` có phải tổ tiên (trực tiếp hoặc gián tiếp) của `descendantId`
-   * trong cùng dòng họ, chỉ tính các quan hệ `PARENT_CHILD` còn hiệu lực (`active = true`)
-   * và các hồ sơ chưa bị xoá mềm (`status <> 'REMOVED'`).
+   * trong cùng dòng họ, chỉ tính các quan hệ `PARENT_CHILD` còn hiệu lực (`active = true`),
+   * bao gồm cả nút trung gian đã xoá mềm (`status = REMOVED`) để đồng bộ tuyệt đối với
+   * trigger DB `fn_check_ancestor_cycle` và BR-13.
+   *
+   * Dừng mở rộng nhánh ngay khi chạm `ancestorId` (`AND NOT (a.id = ...)`) để giảm số dòng duyệt.
    *
    * Implement port `TreeAncestorChecker` (`TREE_ANCESTOR_CHECKER`) cho BE-2 (`RelationshipService`)
    * dùng chặn vòng lặp tổ tiên khi thêm quan hệ cha–con và hôn nhân trực hệ.
@@ -219,10 +229,10 @@ export class TreeRepository implements TreeAncestorChecker {
     descendantId: string,
     tx?: Prisma.TransactionClient,
   ): Promise<boolean> {
-    this.assertId(ancestorId, 'ancestorId');
-    this.assertId(descendantId, 'descendantId');
+    const normalizedAncestorId = this.assertId(ancestorId, 'ancestorId');
+    const normalizedDescendantId = this.assertId(descendantId, 'descendantId');
     // Một hồ sơ không phải tổ tiên của chính nó; tránh 1 round-trip DB không cần thiết.
-    if (ancestorId === descendantId) return false;
+    if (normalizedAncestorId === normalizedDescendantId) return false;
 
     const db = tx ?? this.prisma;
     const rows = await db.$queryRaw<Array<{ isAncestor: boolean }>>(Prisma.sql`
@@ -233,8 +243,7 @@ export class TreeRepository implements TreeAncestorChecker {
           0::int                AS depth,
           ARRAY[m."id"]::text[] AS path
         FROM "MemberProfile" m
-        WHERE m."id" = ${descendantId}
-          AND m."status" <> 'REMOVED'::"MemberStatus"
+        WHERE m."id" = ${normalizedDescendantId}
 
         UNION ALL
 
@@ -251,14 +260,14 @@ export class TreeRepository implements TreeAncestorChecker {
         INNER JOIN "MemberProfile" p
           ON p."id" = r."fromId"
          AND p."clanId" = a.clan_id
-         AND p."status" <> 'REMOVED'::"MemberStatus"
         WHERE a.depth < ${ANCESTOR_SAFETY_DEPTH}
+          AND NOT (a.id = ${normalizedAncestorId})
           AND NOT (p."id" = ANY(a.path))
       )
       SELECT EXISTS (
         SELECT 1
         FROM ancestors
-        WHERE id = ${ancestorId}
+        WHERE id = ${normalizedAncestorId}
           AND depth >= 1
       ) AS "isAncestor"
     `);
@@ -266,18 +275,22 @@ export class TreeRepository implements TreeAncestorChecker {
     return rows[0]?.isAncestor === true;
   }
 
-  /** Chuẩn hoá dữ liệu thô từ Prisma thành `TreeMemberNode`, chống trùng phòng thủ. */
+  /**
+   * Chuẩn hoá dữ liệu thô từ Prisma thành `TreeMemberNode`, chống trùng phòng thủ
+   * và che `fullName` thành `'Khuyết danh'` cho hồ sơ đã xoá mềm (`REMOVED`, BR-13).
+   */
   private toNodes(rows: TreeRow[]): TreeMemberNode[] {
     const seen = new Set<string>();
     const nodes: TreeMemberNode[] = [];
     for (const row of rows) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);
+      const status = row.status as MemberStatus;
       nodes.push({
         id: row.id,
-        fullName: row.fullName,
+        fullName: status === MemberStatus.REMOVED ? ANONYMOUS_MEMBER_NAME : row.fullName,
         gender: row.gender as Gender,
-        status: row.status as MemberStatus,
+        status,
         generation: row.generation,
         clanId: row.clanId,
         branchId: row.branchId,
@@ -289,15 +302,20 @@ export class TreeRepository implements TreeAncestorChecker {
 
   private normalizeDepth(value: number | undefined): number {
     if (value === undefined) return DEFAULT_TREE_DEPTH;
-    if (!Number.isInteger(value)) {
-      throw new BadRequestException('maxDepth phải là số nguyên');
+    if (!Number.isInteger(value) || value < 1) {
+      throw new BadRequestException('maxDepth phải là số nguyên dương (>= 1)');
     }
-    return Math.min(Math.max(value, 1), MAX_TREE_DEPTH);
+    return Math.min(value, MAX_TREE_DEPTH);
   }
 
-  private assertId(value: string, field: string): void {
-    if (typeof value !== 'string' || value.trim().length === 0) {
+  private assertId(value: string, field: string): string {
+    if (typeof value !== 'string') {
       throw new BadRequestException(`${field} không được để trống`);
     }
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      throw new BadRequestException(`${field} không được để trống`);
+    }
+    return trimmed;
   }
 }

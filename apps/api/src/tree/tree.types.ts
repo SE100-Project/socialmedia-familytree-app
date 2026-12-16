@@ -7,6 +7,9 @@ import type { Gender, MemberStatus } from '@prisma/client';
  *   1 = cha/mẹ (khi duyệt tổ tiên) hoặc con (khi duyệt hậu duệ)
  *   2 = ông/bà hoặc cháu
  *   3 = cụ hoặc chắt, ...
+ *
+ * Theo BR-13, hồ sơ đã xoá mềm (`status === MemberStatus.REMOVED`) vẫn được giữ lại làm
+ * nút cầu nối trên cây nhưng `fullName` được che thành `'Khuyết danh'`.
  */
 export interface TreeMemberNode {
   id: string;

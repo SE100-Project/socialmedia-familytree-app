@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
+import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 import { Gender, MemberStatus, Prisma, PrismaClient, RelationType } from '@prisma/client';
@@ -9,7 +10,12 @@ import type { TreeAncestorChecker } from '../genealogy/tree-ancestor.port';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { TreeModule } from './tree.module';
-import { DEFAULT_TREE_DEPTH, MAX_TREE_DEPTH, TreeRepository } from './tree.repository';
+import {
+  ANONYMOUS_MEMBER_NAME,
+  DEFAULT_TREE_DEPTH,
+  MAX_TREE_DEPTH,
+  TreeRepository,
+} from './tree.repository';
 
 // ───────────────────────── UNIT TESTS (luôn chạy không cần DB) ─────────────────────────
 
@@ -34,16 +40,46 @@ describe('TreeRepository (unit)', () => {
     expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it('từ chối maxDepth không phải số nguyên', async () => {
+  it('từ chối maxDepth không phải số nguyên dương (< 1 hoặc không nguyên)', async () => {
     const mockPrisma = createMockPrisma();
     const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
 
-    await expect(repo.getDescendants('p1', 1.5)).rejects.toThrow('maxDepth phải là số nguyên');
-    await expect(repo.getAncestors('p1', Number.NaN)).rejects.toThrow('maxDepth phải là số nguyên');
+    await expect(repo.getDescendants('p1', 1.5)).rejects.toThrow(BadRequestException);
+    await expect(repo.getAncestors('p1', Number.NaN)).rejects.toThrow(
+      'maxDepth phải là số nguyên dương (>= 1)',
+    );
     await expect(repo.getDescendants('p1', Number.POSITIVE_INFINITY)).rejects.toThrow(
-      'maxDepth phải là số nguyên',
+      'maxDepth phải là số nguyên dương (>= 1)',
+    );
+    await expect(repo.getDescendants('p1', 0)).rejects.toThrow(
+      'maxDepth phải là số nguyên dương (>= 1)',
+    );
+    await expect(repo.getAncestors('p1', -5)).rejects.toThrow(
+      'maxDepth phải là số nguyên dương (>= 1)',
     );
     expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('trim khoảng trắng thừa của ID trước khi so sánh và truyền vào SQL', async () => {
+    const mockPrisma = createMockPrisma();
+    mockPrisma.$queryRaw.mockResolvedValue([]);
+    const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
+
+    // Sau khi trim, hai ID trùng nhau -> trả false ngay không gọi DB
+    await expect(repo.isAncestor('  same-id ', 'same-id')).resolves.toBe(false);
+    expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+
+    await repo.getDescendants('  root-1  ', 4, '  clan-1  ');
+    const descSql = mockPrisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(descSql.values).toEqual(['root-1', 'clan-1', 4]);
+
+    await repo.getAncestors('\troot-2\n', 2, ' clan-2 ');
+    const ancSql = mockPrisma.$queryRaw.mock.calls[1][0] as Prisma.Sql;
+    expect(ancSql.values).toEqual(['root-2', 'clan-2', 2]);
+
+    await repo.isAncestor(' anc-1 ', ' desc-1 ');
+    const isAncSql = mockPrisma.$queryRaw.mock.calls[2][0] as Prisma.Sql;
+    expect(isAncSql.values).toEqual(['desc-1', 1000, 'anc-1', 'anc-1']);
   });
 
   it('isAncestor tự thân (ancestorId === descendantId) trả false mà không gọi DB', async () => {
@@ -54,7 +90,7 @@ describe('TreeRepository (unit)', () => {
     expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it('chuẩn hoá maxDepth: mặc định DEFAULT_TREE_DEPTH và kẹp trong [1, MAX_TREE_DEPTH]', async () => {
+  it('chuẩn hoá maxDepth: mặc định DEFAULT_TREE_DEPTH và kẹp trần tại MAX_TREE_DEPTH', async () => {
     const mockPrisma = createMockPrisma();
     mockPrisma.$queryRaw.mockResolvedValue([]);
     const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
@@ -63,7 +99,7 @@ describe('TreeRepository (unit)', () => {
     const defaultSql = mockPrisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
     expect(defaultSql.values).toContain(DEFAULT_TREE_DEPTH);
 
-    await repo.getDescendants('p1', 0);
+    await repo.getDescendants('p1', 1);
     const minSql = mockPrisma.$queryRaw.mock.calls[1][0] as Prisma.Sql;
     expect(minSql.values).toContain(1);
 
@@ -72,20 +108,54 @@ describe('TreeRepository (unit)', () => {
     expect(maxSql.values).toContain(MAX_TREE_DEPTH);
   });
 
-  it('sinh câu SQL CTE chứa WITH RECURSIVE, lọc active/REMOVED/clanId và chống vòng lặp bằng path', async () => {
+  it('sinh câu SQL CTE đối xứng giữa getAncestors và getDescendants, giữ nút REMOVED (BR-13)', async () => {
     const mockPrisma = createMockPrisma();
     mockPrisma.$queryRaw.mockResolvedValue([]);
     const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
 
     await repo.getDescendants('root-1', 5, 'clan-1');
+    await repo.getAncestors('root-1', 5, 'clan-1');
+    const descQuery = mockPrisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    const ancQuery = mockPrisma.$queryRaw.mock.calls[1][0] as Prisma.Sql;
+
+    for (const query of [descQuery, ancQuery]) {
+      expect(query.sql).toContain('WITH RECURSIVE');
+      expect(query.sql).toContain(`'PARENT_CHILD'::"RelationType"`);
+      expect(query.sql).toContain('r."active" = true');
+      expect(query.sql).toContain('m."clanId" =');
+      expect(query.sql).toContain('DISTINCT ON (id)');
+      // BR-13: tuyệt đối không loại trừ nút REMOVED ở tầng CTE
+      expect(query.sql).not.toContain('REMOVED');
+      expect(query.values).toEqual(['root-1', 'clan-1', 5]);
+    }
+
+    // Kiểm tra hướng duyệt đối xứng
+    expect(descQuery.sql).toContain('r."fromId" = d.id');
+    expect(descQuery.sql).toContain('c."id" = r."toId"');
+    expect(descQuery.sql).toContain('c."clanId" = d.clan_id');
+    expect(descQuery.sql).toContain('ANY(d.path)');
+
+    expect(ancQuery.sql).toContain('r."toId" = a.id');
+    expect(ancQuery.sql).toContain('p."id" = r."fromId"');
+    expect(ancQuery.sql).toContain('p."clanId" = a.clan_id');
+    expect(ancQuery.sql).toContain('ANY(a.path)');
+  });
+
+  it('isAncestor dừng mở rộng nhánh khi chạm ancestorId và không loại trừ nút REMOVED', async () => {
+    const mockPrisma = createMockPrisma();
+    mockPrisma.$queryRaw.mockResolvedValue([{ isAncestor: false }]);
+    const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
+
+    await repo.isAncestor('anc-1', 'desc-1');
     const query = mockPrisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+
     expect(query.sql).toContain('WITH RECURSIVE');
-    expect(query.sql).toContain(`'PARENT_CHILD'::"RelationType"`);
     expect(query.sql).toContain('r."active" = true');
-    expect(query.sql).toContain(`'REMOVED'::"MemberStatus"`);
-    expect(query.sql).toContain('ANY(d.path)');
-    expect(query.sql).toContain('DISTINCT ON (id)');
-    expect(query.values).toEqual(['root-1', 'clan-1', 5]);
+    expect(query.sql).toContain('p."clanId" = a.clan_id');
+    expect(query.sql).toContain('NOT (a.id =');
+    expect(query.sql).toContain('ANY(a.path)');
+    expect(query.sql).not.toContain('REMOVED');
+    expect(query.values).toEqual(['desc-1', 1000, 'anc-1', 'anc-1']);
   });
 
   it('isAncestor ưu tiên dùng transaction client (tx) khi được truyền từ BE-2', async () => {
@@ -104,7 +174,7 @@ describe('TreeRepository (unit)', () => {
     expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
   });
 
-  it('khử trùng lặp phòng thủ và ánh xạ đúng kiểu TreeMemberNode', async () => {
+  it('khử trùng lặp phòng thủ, ánh xạ đúng TreeMemberNode và che tên nút REMOVED thành Khuyết danh', async () => {
     const mockPrisma = createMockPrisma();
     mockPrisma.$queryRaw.mockResolvedValue([
       {
@@ -127,6 +197,16 @@ describe('TreeRepository (unit)', () => {
         branchId: 'b1',
         depth: 2,
       },
+      {
+        id: 'n-removed',
+        fullName: 'Tên Thật Đã Xoá Mềm',
+        gender: 'MALE',
+        status: 'REMOVED',
+        generation: 1,
+        clanId: 'c1',
+        branchId: 'b1',
+        depth: 2,
+      },
     ]);
     const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
 
@@ -141,6 +221,16 @@ describe('TreeRepository (unit)', () => {
         clanId: 'c1',
         branchId: 'b1',
         depth: 1,
+      },
+      {
+        id: 'n-removed',
+        fullName: ANONYMOUS_MEMBER_NAME,
+        gender: Gender.MALE,
+        status: MemberStatus.REMOVED,
+        generation: 1,
+        clanId: 'c1',
+        branchId: 'b1',
+        depth: 2,
       },
     ]);
   });
@@ -494,12 +584,12 @@ describePg('TreeRepository (PostgreSQL integration — B3-01, UC-16)', () => {
       expect(depth2.map((n) => n.id)).not.toContain(ids.p4Huy);
     });
 
-    it('kẹp maxDepth quá lớn về MAX_TREE_DEPTH và maxDepth <= 0 về 1', async () => {
+    it('kẹp trần maxDepth quá lớn về MAX_TREE_DEPTH và ném BadRequestException khi maxDepth <= 0', async () => {
       const full = await repo.getDescendants(ids.p1Khang, 10_000);
       expect(full).toHaveLength(11);
 
-      const minClamped = await repo.getDescendants(ids.p1Khang, 0);
-      expect(minClamped).toHaveLength(3);
+      await expect(repo.getDescendants(ids.p1Khang, 0)).rejects.toThrow(BadRequestException);
+      await expect(repo.getDescendants(ids.p1Khang, -3)).rejects.toThrow(BadRequestException);
     });
 
     it('lọc đúng clanId khi truyền tường minh và không rò rỉ dữ liệu khác dòng họ', async () => {
@@ -537,19 +627,35 @@ describePg('TreeRepository (PostgreSQL integration — B3-01, UC-16)', () => {
       }
     });
 
-    it('loại trừ hồ sơ đã xoá mềm (status = REMOVED) ở cả nút trung gian và nút gốc', async () => {
+    it('giữ nút xoá mềm (status = REMOVED) làm cầu nối Khuyết danh theo BR-13 để không làm mất con cháu còn sống', async () => {
       await isolatedPrisma.memberProfile.update({
         where: { id: ids.p3Bao },
         data: { status: MemberStatus.REMOVED },
       });
       try {
         const fromRoot = await repo.getDescendants(ids.p1Khang);
-        expect(fromRoot.map((n) => n.id)).not.toContain(ids.p3Bao);
-        expect(fromRoot.map((n) => n.id)).not.toContain(ids.p4Huy);
-        expect(fromRoot).toHaveLength(9);
+        expect(fromRoot).toHaveLength(11);
+        expect(fromRoot.find((n) => n.id === ids.p3Bao)).toMatchObject({
+          id: ids.p3Bao,
+          fullName: ANONYMOUS_MEMBER_NAME,
+          status: MemberStatus.REMOVED,
+          depth: 2,
+        });
+        expect(fromRoot.find((n) => n.id === ids.p4Huy)).toMatchObject({
+          id: ids.p4Huy,
+          fullName: 'Nguyễn Gia Huy',
+          status: MemberStatus.ALIVE,
+          depth: 3,
+        });
 
         const fromRemoved = await repo.getDescendants(ids.p3Bao);
-        expect(fromRemoved).toEqual([]);
+        expect(fromRemoved).toHaveLength(1);
+        expect(fromRemoved[0]).toMatchObject({
+          id: ids.p4Huy,
+          fullName: 'Nguyễn Gia Huy',
+          status: MemberStatus.ALIVE,
+          depth: 1,
+        });
       } finally {
         await isolatedPrisma.memberProfile.update({
           where: { id: ids.p3Bao },
@@ -615,6 +721,44 @@ describePg('TreeRepository (PostgreSQL integration — B3-01, UC-16)', () => {
       }
     });
 
+    it('giữ nút xoá mềm (status = REMOVED) làm cầu nối Khuyết danh theo BR-13 khi duyệt ngược tổ tiên', async () => {
+      await isolatedPrisma.memberProfile.update({
+        where: { id: ids.p3Bao },
+        data: { status: MemberStatus.REMOVED },
+      });
+      try {
+        const ancestorsOfHuy = await repo.getAncestors(ids.p4Huy);
+        expect(ancestorsOfHuy).toHaveLength(6);
+        expect(ancestorsOfHuy.find((n) => n.id === ids.p3Bao)).toMatchObject({
+          id: ids.p3Bao,
+          fullName: ANONYMOUS_MEMBER_NAME,
+          status: MemberStatus.REMOVED,
+          depth: 1,
+        });
+        expect(ancestorsOfHuy.map((n) => n.id)).toEqual(
+          expect.arrayContaining([
+            ids.p3Bao,
+            ids.p3Ha,
+            ids.p2Khai,
+            ids.p2NgocHoa,
+            ids.p1Khang,
+            ids.p1Mo,
+          ]),
+        );
+
+        const ancestorsOfRemoved = await repo.getAncestors(ids.p3Bao);
+        expect(ancestorsOfRemoved).toHaveLength(4);
+        expect(ancestorsOfRemoved.map((n) => n.id)).toEqual(
+          expect.arrayContaining([ids.p2Khai, ids.p2NgocHoa, ids.p1Khang, ids.p1Mo]),
+        );
+      } finally {
+        await isolatedPrisma.memberProfile.update({
+          where: { id: ids.p3Bao },
+          data: { status: MemberStatus.ALIVE },
+        });
+      }
+    });
+
     it('hồ sơ thủy tổ không có tổ tiên trả mảng rỗng', async () => {
       await expect(repo.getAncestors(ids.p1Khang)).resolves.toEqual([]);
     });
@@ -640,7 +784,7 @@ describePg('TreeRepository (PostgreSQL integration — B3-01, UC-16)', () => {
       await expect(repo.isAncestor(ids.p2Loc, ids.p4Dung)).resolves.toBe(false);
     });
 
-    it('không vượt qua ranh giới dòng họ, quan hệ active = false hoặc hồ sơ REMOVED', async () => {
+    it('không vượt qua ranh giới dòng họ hoặc quan hệ active = false, nhưng vẫn xuyên qua nút REMOVED (BR-13 & trigger parity)', async () => {
       await expect(repo.isAncestor(ids.other, ids.p4Dung)).resolves.toBe(false);
       await expect(repo.isAncestor(ids.p1Khang, ids.other)).resolves.toBe(false);
       await expect(repo.isAncestor(randomUUID(), ids.p4Dung)).resolves.toBe(false);
@@ -666,13 +810,16 @@ describePg('TreeRepository (PostgreSQL integration — B3-01, UC-16)', () => {
         });
       }
 
+      // BR-13: nút trung gian REMOVED vẫn giữ cầu nối huyết thống để khớp trigger fn_check_ancestor_cycle
+      // và chặn hôn nhân trực hệ giữa p1Khang và p4Huy trong RelationshipService.
       await isolatedPrisma.memberProfile.update({
         where: { id: ids.p3Bao },
         data: { status: MemberStatus.REMOVED },
       });
       try {
-        await expect(repo.isAncestor(ids.p3Bao, ids.p4Huy)).resolves.toBe(false);
-        await expect(repo.isAncestor(ids.p1Khang, ids.p4Huy)).resolves.toBe(false);
+        await expect(repo.isAncestor(ids.p3Bao, ids.p4Huy)).resolves.toBe(true);
+        await expect(repo.isAncestor(ids.p1Khang, ids.p4Huy)).resolves.toBe(true);
+        await expect(repo.isAncestor(ids.p1Khang, ids.p3Bao)).resolves.toBe(true);
       } finally {
         await isolatedPrisma.memberProfile.update({
           where: { id: ids.p3Bao },
