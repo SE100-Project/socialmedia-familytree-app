@@ -14,6 +14,7 @@ import { TokenRevocationService } from './token-revocation.service';
     ConfigModule,
     JwtModule.registerAsync({
       global: true,
+      imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (cfg: ConfigService) => ({
         secret: cfg.getOrThrow<string>('JWT_ACCESS_SECRET'), // thiếu biến môi trường => app không khởi động
