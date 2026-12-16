@@ -280,8 +280,8 @@ export function ProfileDetailDrawer({
                 <h3 className="profile-drawer-section-title">Thông tin nhân thân</h3>
                 {detail.isAnonymous ? (
                   <div className="profile-drawer-anonymous-box">
-                    Hồ sơ này đã được xóa mềm (BR-13). Tên và thông tin cá nhân được ẩn thành{' '}
-                    <strong>Khuyết danh</strong> để giữ nguyên liên kết phả hệ.
+                    Hồ sơ này đã được ẩn thông tin cá nhân thành <strong>Khuyết danh</strong> để
+                    giữ nguyên mạch liên kết trên cây gia phả.
                   </div>
                 ) : (
                   <dl className="profile-drawer-dl">

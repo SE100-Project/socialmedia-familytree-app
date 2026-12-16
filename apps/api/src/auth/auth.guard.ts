@@ -6,7 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { RoleType } from '@prisma/client';
+import { Gender, RoleType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TokenRevocationService } from './token-revocation.service';
 
@@ -16,6 +16,9 @@ export interface AuthUser {
   phone?: string;
   email?: string | null;
   status?: string;
+  fullName?: string | null;
+  gender?: Gender | null;
+  birthDate?: Date | null;
   profileId: string | null;
   clanId?: string | null;
   profileLinks: { clanId: string; profileId: string }[];
@@ -69,6 +72,9 @@ export class JwtAuthGuard implements CanActivate {
       phone: acc.phone,
       email: acc.email,
       status: acc.status,
+      fullName: acc.fullName,
+      gender: acc.gender,
+      birthDate: acc.birthDate,
       profileId: primaryProfileId,
       clanId: primaryClanId,
       profileLinks: acc.accountProfileLinks.map((l) => ({ clanId: l.clanId, profileId: l.profileId })),

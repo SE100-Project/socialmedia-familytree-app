@@ -36,6 +36,16 @@ function findButtonByText(container: HTMLElement, text: string): HTMLButtonEleme
   );
 }
 
+/** Nút Đăng xuất nằm trong menu tài khoản (avatar) — mở menu trước khi tìm. */
+async function openAccountMenu(container: HTMLElement) {
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+  if (trigger && trigger.getAttribute('aria-expanded') !== 'true') {
+    await act(async () => {
+      trigger.click();
+    });
+  }
+}
+
 describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -139,6 +149,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
     await renderApp(['/']);
     await flushUi();
 
+    await openAccountMenu(container);
     const logoutBtn = findButtonByText(container, 'Đăng xuất');
     expect(logoutBtn).toBeDefined();
 
@@ -195,6 +206,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
     await renderApp(['/']);
     await flushUi();
 
+    await openAccountMenu(container);
     const logoutBtn = findButtonByText(container, 'Đăng xuất');
     expect(logoutBtn).toBeDefined();
 
@@ -233,6 +245,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
     await renderApp(['/onboarding']);
     await flushUi();
 
+    await openAccountMenu(container);
     const logoutBtn = findButtonByText(container, 'Đăng xuất');
     expect(logoutBtn).toBeDefined();
 

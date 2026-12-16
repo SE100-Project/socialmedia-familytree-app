@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
+import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
 import { Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import {
@@ -31,7 +32,20 @@ export function ProfilesPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focusProfileId = searchParams.get('focus');
+
+  function closeFocusDrawer() {
+    const next = new URLSearchParams(searchParams);
+    next.delete('focus');
+    setSearchParams(next, { replace: true });
+  }
+
+  function openFocusDrawer(id: string) {
+    const next = new URLSearchParams(searchParams);
+    next.set('focus', id);
+    setSearchParams(next, { replace: true });
+  }
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
 
   useEffect(() => {
@@ -158,7 +172,7 @@ export function ProfilesPage() {
         await queryClient.invalidateQueries({ queryKey: ['profiles'] });
         setConflictDetected(true);
         setFormError(
-          'Xung đột phiên bản (409): Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại và bỏ thay đổi chưa lưu" bên dưới để cập nhật dữ liệu mới trước khi lưu.',
+          'Hồ sơ vừa được người khác cập nhật. Nhấn "Tải lại và bỏ thay đổi chưa lưu" bên dưới để xem dữ liệu mới nhất trước khi lưu.',
         );
         return;
       }
@@ -175,7 +189,10 @@ export function ProfilesPage() {
         queryClient.invalidateQueries({ queryKey: ['profiles'] }),
         queryClient.invalidateQueries({ queryKey: ['branches'] }),
       ]);
-      toast.show('info', 'Đã xóa mềm hồ sơ (trạng thái Khuyết danh, giữ nguyên nút trên cây).');
+      toast.show(
+        'info',
+        'Đã ẩn thông tin hồ sơ sang trạng thái Khuyết danh và giữ nguyên liên kết trên cây.',
+      );
       setDeletingProfile(null);
     },
     onError: (err: Error) => toast.show('error', err.message),
@@ -222,7 +239,7 @@ export function ProfilesPage() {
       const fresh = await genealogyApi.getProfile(editingProfile.id);
       if (fresh.status === 'REMOVED') {
         setModalMode(null);
-        toast.show('info', 'Hồ sơ này đã bị xóa mềm trước đó.');
+        toast.show('info', 'Hồ sơ này đã được ẩn thông tin trước đó.');
         return;
       }
       openEdit(fresh);
@@ -276,10 +293,10 @@ export function ProfilesPage() {
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hồ sơ Thành viên (UC-10)</h1>
+          <h1 className="page-title">Hồ sơ Thành viên</h1>
           <p className="page-subtitle">
-            Quản lý hồ sơ trong phạm vi chi, hỗ trợ khóa lạc quan chống ghi đè đồng thời và xóa mềm
-            giữ nguyên nút phả hệ (BR-13).
+            Tra cứu và quản lý thông tin thành viên theo chi phái, đảm bảo đồng bộ dữ liệu và giữ
+            nguyên mạch kết nối trên cây gia phả.
           </p>
         </div>
 
@@ -352,7 +369,7 @@ export function ProfilesPage() {
             <option value="">Tất cả trạng thái</option>
             <option value="ALIVE">Còn sống</option>
             <option value="DECEASED">Đã mất</option>
-            <option value="REMOVED">Khuyết danh (đã xóa mềm)</option>
+            <option value="REMOVED">Khuyết danh (đã ẩn thông tin)</option>
           </select>
         </FormField>
       </section>
@@ -424,7 +441,7 @@ export function ProfilesPage() {
                     </Button>
                     {canSoftDelete && (
                       <Button size="sm" variant="danger" onClick={() => setDeletingProfile(p)}>
-                        Xóa mềm
+                        Ẩn hồ sơ
                       </Button>
                     )}
                   </div>
@@ -440,7 +457,7 @@ export function ProfilesPage() {
         onClose={() => setModalMode(null)}
         title={modalMode === 'create' ? 'Thêm hồ sơ thành viên' : 'Chỉnh sửa hồ sơ thành viên'}
         footer={
-          <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+          <div className="form-actions">
             <Button variant="secondary" onClick={() => setModalMode(null)}>
               Hủy
             </Button>
@@ -596,9 +613,9 @@ export function ProfilesPage() {
       <Modal
         isOpen={Boolean(deletingProfile)}
         onClose={() => setDeletingProfile(null)}
-        title="Xác nhận xóa mềm hồ sơ"
+        title="Xác nhận ẩn hồ sơ thành viên"
         footer={
-          <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+          <div className="form-actions">
             <Button variant="secondary" onClick={() => setDeletingProfile(null)}>
               Hủy
             </Button>
@@ -607,17 +624,23 @@ export function ProfilesPage() {
               isLoading={deleteMutation.isPending}
               onClick={() => deletingProfile && deleteMutation.mutate(deletingProfile)}
             >
-              Xác nhận xóa mềm
+              Xác nhận ẩn hồ sơ
             </Button>
           </div>
         }
       >
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
           Hồ sơ <strong>{deletingProfile?.fullName}</strong> sẽ chuyển sang trạng thái{' '}
-          <strong>Khuyết danh (REMOVED)</strong>. Nút và các liên kết phả hệ vẫn được giữ nguyên để
-          không làm đứt cây gia phả (BR-13).
+          <strong>Khuyết danh</strong>. Vị trí và các mối liên kết gia đình vẫn được giữ nguyên để
+          không làm gián đoạn cây gia phả.
         </p>
       </Modal>
+
+      <ProfileDetailDrawer
+        profileId={focusProfileId}
+        onClose={closeFocusDrawer}
+        onNavigateProfile={openFocusDrawer}
+      />
     </div>
   );
 }

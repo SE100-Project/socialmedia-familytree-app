@@ -97,16 +97,53 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
 
     // FR-01: email rỗng/khoảng trắng được chuyển thành undefined và hợp lệ
     const regOk = await pipe.transform(
-      { phone: ' 0901234567 ', email: '   ', password: 'Password123!' },
+      {
+        phone: ' 0901234567 ',
+        email: '   ',
+        password: 'Password123!',
+        fullName: '  Nguyễn Thảo Vy ',
+        gender: 'FEMALE',
+        birthDate: '',
+      },
       { type: 'body', metatype: RegisterDto },
     );
     expect(regOk.phone).toBe('0901234567');
     expect(regOk.email).toBeUndefined();
+    expect(regOk.fullName).toBe('Nguyễn Thảo Vy');
+    expect(regOk.birthDate).toBeUndefined();
+
+    // UC-01: thiếu họ tên / giới tính bị từ chối
+    await expect(
+      pipe.transform(
+        { phone: '0901234567', password: 'Password123!' },
+        { type: 'body', metatype: RegisterDto },
+      ),
+    ).rejects.toThrow();
+
+    // Ngày sinh sai định dạng bị từ chối
+    await expect(
+      pipe.transform(
+        {
+          phone: '0901234567',
+          password: 'Password123!',
+          fullName: 'Nguyễn Thảo Vy',
+          gender: 'FEMALE',
+          birthDate: '20/05/1998',
+        },
+        { type: 'body', metatype: RegisterDto },
+      ),
+    ).rejects.toThrow();
 
     // Email sai định dạng bị từ chối
     await expect(
       pipe.transform(
-        { phone: '0901234567', email: 'sai-dinh-dang', password: 'Password123!' },
+        {
+          phone: '0901234567',
+          email: 'sai-dinh-dang',
+          password: 'Password123!',
+          fullName: 'Nguyễn Thảo Vy',
+          gender: 'FEMALE',
+        },
         { type: 'body', metatype: RegisterDto },
       ),
     ).rejects.toThrow();

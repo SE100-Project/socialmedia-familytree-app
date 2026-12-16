@@ -52,6 +52,10 @@ export interface JoinRequestInboxItem extends JoinRequestRecord {
     email: string | null;
     status: string;
     createdAt: string;
+    /** Thông tin người xin tự khai khi đăng ký (có thể null với tài khoản cũ). */
+    fullName?: string | null;
+    gender?: Gender | null;
+    birthDate?: string | null;
   };
   targetScope: {
     clanId: string;

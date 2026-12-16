@@ -1,7 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
+import { Gender } from '@prisma/client';
 import {
+  IsDateString,
   IsEmail,
+  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -20,7 +23,28 @@ const emptyToUndefined = () =>
     return trimmed === '' ? undefined : trimmed;
   });
 
-export class RegisterDto {
+/** Thông tin cá nhân người dùng tự khai (UC-01) — dùng chung cho đăng ký và cập nhật. */
+export class PersonalInfoDto {
+  @ApiProperty({ description: 'Họ và tên đầy đủ', example: 'Nguyễn Thảo Vy' })
+  @trimString()
+  @IsString({ message: 'Họ và tên phải là chuỗi ký tự' })
+  @IsNotEmpty({ message: 'Vui lòng nhập họ và tên' })
+  @MinLength(2, { message: 'Họ và tên phải có ít nhất 2 ký tự' })
+  @MaxLength(120, { message: 'Họ và tên không vượt quá 120 ký tự' })
+  fullName: string;
+
+  @ApiProperty({ enum: Gender, description: 'Giới tính', example: Gender.FEMALE })
+  @IsEnum(Gender, { message: 'Giới tính không hợp lệ (MALE, FEMALE, OTHER)' })
+  gender: Gender;
+
+  @ApiPropertyOptional({ description: 'Ngày sinh (YYYY-MM-DD)', example: '1998-05-20' })
+  @emptyToUndefined()
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'Ngày sinh phải có định dạng YYYY-MM-DD' })
+  birthDate?: string;
+}
+
+export class RegisterDto extends PersonalInfoDto {
   @ApiProperty({
     description: 'Số điện thoại Việt Nam (bắt buộc theo FR-01, hỗ trợ 0xxx hoặc +84xxx)',
     example: '0901234567',

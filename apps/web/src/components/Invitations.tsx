@@ -1,16 +1,18 @@
+import { Check, Mail, RefreshCw, Send, UserPlus, X } from 'lucide-react';
 import { useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { invitations, type Invitation } from '../lib/invitations';
 import { genealogyApi } from '../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../lib/me';
-import { Button, FormField, Input, useToast } from './ui';
+import { Button, Combobox, FormField, Input, StatusBadge, useToast } from './ui';
 
-const labels = {
+const INVITE_LABELS: Record<string, string> = {
   PENDING: 'Chờ phản hồi',
   APPROVED: 'Đã chấp nhận',
   REJECTED: 'Đã từ chối',
   CANCELLED: 'Đã hủy',
 };
+
 export function SendInvitation({ userId }: { userId: string }) {
   const { user } = useMe();
   const toast = useToast();
@@ -33,7 +35,7 @@ export function SendInvitation({ userId }: { userId: string }) {
   });
   const choices =
     profiles.data?.pages
-      .flatMap((page) => page.items)
+      .flatMap((page) => page.items ?? [])
       .filter(
         (p) =>
           p.status === 'ALIVE' &&
@@ -77,9 +79,24 @@ export function SendInvitation({ userId }: { userId: string }) {
     return !!targetBranchId && branches.includes(targetBranchId);
   };
   const ready = !!code.trim() && choices.some((p) => p.id === profile);
+  const sentItems = sent.data?.pages.flatMap((page) => page.items ?? []) ?? [];
+
   return (
-    <section className="card stack-md">
-      <h2 className="card-title">Mời gia nhập dòng họ</h2>
+    <section className="card stack-md" aria-labelledby="invite-title">
+      <div className="section-head">
+        <span className="section-head-icon" aria-hidden="true">
+          <UserPlus size={18} />
+        </span>
+        <div>
+          <h2 id="invite-title" className="card-title">
+            Mời thành viên vào hồ sơ có sẵn
+          </h2>
+          <p className="section-head-desc">
+            Dùng khi người thân đã có tài khoản và đã có hồ sơ trên cây. Người được mời phải bấm xác
+            nhận thì tài khoản mới được liên kết.
+          </p>
+        </div>
+      </div>
       <form
         className="stack-md"
         onSubmit={(e) => {
@@ -88,112 +105,150 @@ export function SendInvitation({ userId }: { userId: string }) {
             send.mutate({ targetAccountCode: code, targetProfileId: profile });
         }}
       >
-        <FormField
-          label="Mã tài khoản người nhận"
-          htmlFor="invite-code"
-          hint="Nhập mã do người nhận chia sẻ, ví dụ ACC00099."
-          required
-        >
-          <Input
-            id="invite-code"
+        <div className="grid-2">
+          <FormField
+            label="Mã tài khoản người nhận"
+            htmlFor="invite-code"
+            hint="Người nhận xem mã trong menu tài khoản, ví dụ ACC00099."
             required
-            maxLength={64}
-            autoComplete="off"
-            value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase())}
-            onBlur={() => setCode(code.trim())}
-          />
-        </FormField>
-        <FormField label="Hồ sơ người còn sống chưa liên kết" htmlFor="invite-profile" required>
-          <select
-            className="select-input"
-            id="invite-profile"
-            value={profile}
-            required
-            onChange={(e) => setProfile(e.target.value)}
           >
-            <option value="">
-              {profiles.isPending
-                ? 'Đang tải…'
-                : choices.length
-                  ? 'Chọn hồ sơ'
-                  : 'Chưa có hồ sơ phù hợp'}
-            </option>
-            {choices.map((p) => (
-              <option key={p.id} value={p.id}>
-                {[
-                  p.fullName,
-                  p.birthDate?.slice(0, 4),
+            <Input
+              id="invite-code"
+              required
+              maxLength={64}
+              autoComplete="off"
+              placeholder="Ví dụ: ACC00099"
+              value={code}
+              onChange={(e) => setCode(e.target.value.toUpperCase())}
+              onBlur={() => setCode(code.trim())}
+            />
+          </FormField>
+          <FormField
+            label="Hồ sơ sẽ liên kết"
+            htmlFor="invite-profile"
+            required
+            hint={
+              profiles.hasNextPage ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  disabled={profiles.isFetchingNextPage}
+                  onClick={() => void profiles.fetchNextPage()}
+                >
+                  {profiles.isFetchingNextPage ? 'Đang tải thêm…' : 'Tải thêm hồ sơ'}
+                </button>
+              ) : (
+                'Chỉ gồm hồ sơ người còn sống, chưa có tài khoản.'
+              )
+            }
+          >
+            <Combobox
+              id="invite-profile"
+              items={choices}
+              value={profile}
+              onChange={setProfile}
+              getKey={(p) => p.id}
+              getLabel={(p) => p.fullName}
+              getDescription={(p) =>
+                [
                   p.generation != null ? 'Đời ' + p.generation : null,
+                  p.birthDate ? 'Sinh ' + p.birthDate.slice(0, 4) : null,
                 ]
                   .filter(Boolean)
-                  .join(' · ')}
-              </option>
-            ))}
-          </select>
-        </FormField>
-        {profiles.error && <p role="alert">{profiles.error.message}</p>}
-        {send.error && <p role="alert">{send.error.message}</p>}
-        <div className="row-wrap">
+                  .join(' · ') || 'Chưa rõ đời'
+              }
+              placeholder={
+                profiles.isPending
+                  ? 'Đang tải…'
+                  : choices.length
+                    ? 'Gõ tên để tìm hồ sơ...'
+                    : 'Chưa có hồ sơ phù hợp'
+              }
+              emptyText="Không có hồ sơ khớp"
+              disabled={profiles.isPending}
+            />
+          </FormField>
+        </div>
+        {profiles.error && (
+          <p className="alert alert-error" role="alert">
+            {profiles.error.message}
+          </p>
+        )}
+        {send.error && (
+          <p className="alert alert-error" role="alert">
+            {send.error.message}
+          </p>
+        )}
+        <div className="form-actions">
           <Button type="submit" disabled={!ready} isLoading={send.isPending}>
+            <Send size={16} aria-hidden="true" />
             Gửi lời mời
           </Button>
-          <Button type="button" variant="ghost" onClick={() => void profiles.refetch()}>
-            Tải lại hồ sơ
-          </Button>
-          {profiles.hasNextPage && (
-            <Button
-              type="button"
-              variant="secondary"
-              isLoading={profiles.isFetchingNextPage}
-              onClick={() => void profiles.fetchNextPage()}
-            >
-              Thêm hồ sơ
-            </Button>
-          )}
         </div>
       </form>
-      <div className="row-wrap">
-        <h3>Lời mời đã gửi</h3>
-        <Button
-          variant="ghost"
-          isLoading={sent.isFetching && !sent.isFetchingNextPage}
+
+      <div className="subsection-head">
+        <h3 className="subsection-title">Lời mời đã gửi</h3>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Làm mới danh sách lời mời"
+          title="Làm mới"
+          disabled={sent.isFetching}
           onClick={() => void sent.refetch()}
         >
-          Làm mới
-        </Button>
+          <RefreshCw size={16} aria-hidden="true" className={sent.isFetching ? 'spin' : undefined} />
+        </button>
       </div>
-      {sent.error && <p role="alert">{sent.error.message}</p>}
-      {cancel.error && <p role="alert">{cancel.error.message}</p>}
-      {sent.data?.pages[0].items.length === 0 && <p>Chưa có lời mời nào.</p>}
-      {sent.data?.pages
-        .flatMap((page) => page.items)
-        .map((i) => (
-          <div key={i.id} className="row-wrap">
-            <span>
-              {i.target?.accountCode} · {i.targetProfile?.fullName ?? 'Hồ sơ không còn tồn tại'} ·{' '}
-              {labels[i.status]}
-            </span>
-            {canCancel(i) && (
-              <Button
-                variant="secondary"
-                disabled={cancel.isPending}
-                isLoading={cancel.isPending && cancel.variables === i.id}
-                onClick={() => cancel.mutate(i.id)}
-              >
-                Hủy lời mời
-              </Button>
-            )}
-          </div>
-        ))}
+      {sent.error && (
+        <p className="alert alert-error" role="alert">
+          {sent.error.message}
+        </p>
+      )}
+      {cancel.error && (
+        <p className="alert alert-error" role="alert">
+          {cancel.error.message}
+        </p>
+      )}
+      {sent.data && sentItems.length === 0 && <p className="muted-text">Chưa có lời mời nào.</p>}
+      {sentItems.length > 0 && (
+        <ul className="list-rows">
+          {sentItems.map((i) => (
+            <li key={i.id} className="list-row">
+              <div className="list-row-main">
+                <strong>{i.targetProfile?.fullName ?? 'Hồ sơ không còn tồn tại'}</strong>
+                <span className="list-row-meta">
+                  Mã TK <code>{i.target?.accountCode ?? '—'}</code> ·{' '}
+                  {new Date(i.createdAt).toLocaleDateString('vi-VN')}
+                </span>
+              </div>
+              <StatusBadge status={i.status} label={INVITE_LABELS[i.status]} />
+              {canCancel(i) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={cancel.isPending}
+                  isLoading={cancel.isPending && cancel.variables === i.id}
+                  onClick={() => cancel.mutate(i.id)}
+                >
+                  Hủy lời mời
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {sent.hasNextPage && (
-        <Button
-          variant="secondary"
-          isLoading={sent.isFetchingNextPage}
-          onClick={() => void sent.fetchNextPage()}
-        >
-          Xem thêm lời mời
-        </Button>
+        <div className="form-actions form-actions--plain form-actions--start">
+          <Button
+            variant="secondary"
+            size="sm"
+            isLoading={sent.isFetchingNextPage}
+            onClick={() => void sent.fetchNextPage()}
+          >
+            Xem thêm lời mời
+          </Button>
+        </div>
       )}
     </section>
   );
@@ -211,7 +266,7 @@ export function ReceivedInvitations({
   const inbox = useQuery({
     queryKey: ['invitations', userId],
     queryFn: invitations.received,
-    select: (res) => res.items.filter((i) => i.status === 'PENDING'),
+    select: (res) => (res?.items ?? []).filter((i) => i.status === 'PENDING'),
     retry: false,
     gcTime: 0,
   });
@@ -230,40 +285,84 @@ export function ReceivedInvitations({
     },
     onError: () => inbox.refetch(),
   });
+
+  const pendingCount = inbox.data?.length ?? 0;
+
   return (
-    <section className="stack-sm" aria-label="Lời mời gia nhập">
-      <div className="row-wrap">
-        <h2 className="card-title">Lời mời gia nhập</h2>
+    <section className="card stack-md" aria-label="Lời mời gia nhập">
+      <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+        <div className="row-wrap" style={{ gap: 8 }}>
+          <span className="feed-nav-icon" aria-hidden="true">
+            <Mail size={17} />
+          </span>
+          <div>
+            <h2 className="card-title" style={{ marginBottom: 0 }}>
+              Lời mời gia nhập
+            </h2>
+            {pendingCount > 0 && (
+              <span style={{ fontSize: '0.8rem', color: 'var(--brand-primary)', fontWeight: 600 }}>
+                {pendingCount} lời mời đang chờ xác nhận
+              </span>
+            )}
+          </div>
+        </div>
         <Button
           size="sm"
           variant="ghost"
           isLoading={inbox.isFetching}
           onClick={() => void inbox.refetch()}
         >
-          Làm mới lời mời
+          <RefreshCw size={14} aria-hidden="true" />
+          Làm mới
         </Button>
       </div>
-      {inbox.error && <p role="alert">{inbox.error.message}</p>}
+
+      {inbox.error && (
+        <p className="alert alert-error" role="alert">
+          {inbox.error.message}
+        </p>
+      )}
       {respond.error && (
         <p className="alert alert-error" role="alert">
           {respond.error.message}
         </p>
       )}
-      {inbox.isPending && <p role="status">Đang tải lời mời…</p>}
-      {inbox.data?.length === 0 && <p>Bạn chưa có lời mời nào đang chờ.</p>}
-      {inbox.data?.map((i) => (
-        <article key={i.id} className="card stack-sm">
+      {inbox.isPending && (
+        <p role="status" style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+          Đang kiểm tra lời mời…
+        </p>
+      )}
+      {!inbox.isPending && !inbox.error && pendingCount === 0 && (
+        <div className="invite-empty-box">
+          <strong>Chưa có lời mời nào đang chờ</strong>
           <p>
-            Tài khoản {i.sender.accountCode} mời bạn gia nhập{' '}
-            <strong>{i.targetProfile?.clan.name ?? 'dòng họ'}</strong> với hồ sơ
+            Khi Trưởng họ hoặc Trưởng chi gửi lời mời theo mã tài khoản của bạn, thông báo xác nhận
+            sẽ hiển thị ngay tại đây.
           </p>
-          <strong>
-            {i.targetProfile?.fullName ?? 'không còn tồn tại'}
-            {i.targetProfile?.branch?.name ? ` · ${i.targetProfile.branch.name}` : ''}
-          </strong>
-          <p>Chỉ chấp nhận nếu đây là hồ sơ của bạn. Yêu cầu gia nhập đang chờ sẽ được hủy.</p>
+        </div>
+      )}
+      {inbox.data?.map((i) => (
+        <article key={i.id} className="invite-card stack-sm">
+          <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+            Tài khoản <code>{i.sender.accountCode}</code> mời bạn tham gia{' '}
+            <strong style={{ color: 'var(--text-primary)' }}>
+              {i.targetProfile?.clan.name ?? 'dòng họ'}
+            </strong>
+          </div>
+          <div className="invite-card-profile">
+            <span>Hồ sơ dự kiến liên kết</span>
+            <strong>
+              {i.targetProfile?.fullName ?? 'Hồ sơ không còn tồn tại'}
+              {i.targetProfile?.branch?.name ? ` · ${i.targetProfile.branch.name}` : ''}
+            </strong>
+          </div>
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            Vui lòng kiểm tra đúng tên hồ sơ của bạn trước khi đồng ý. Yêu cầu gia nhập đang chờ
+            (nếu có) sẽ tự động hủy sau khi bạn chấp nhận.
+          </p>
           <div className="row-wrap">
             <Button
+              size="sm"
               disabled={respond.isPending || !i.targetProfile}
               isLoading={
                 respond.isPending &&
@@ -272,9 +371,11 @@ export function ReceivedInvitations({
               }
               onClick={() => respond.mutate({ id: i.id, decision: 'accept' })}
             >
+              <Check size={15} aria-hidden="true" />
               Chấp nhận
             </Button>
             <Button
+              size="sm"
               variant="secondary"
               disabled={respond.isPending}
               isLoading={
@@ -284,6 +385,7 @@ export function ReceivedInvitations({
               }
               onClick={() => respond.mutate({ id: i.id, decision: 'decline' })}
             >
+              <X size={15} aria-hidden="true" />
               Từ chối
             </Button>
           </div>

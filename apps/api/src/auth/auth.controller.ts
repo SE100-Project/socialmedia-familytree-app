@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
@@ -7,6 +7,7 @@ import {
   ForgotPasswordVerifyTotpDto,
   GoogleLoginDto,
   LoginDto,
+  PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
   VerifyTotpSetupDto,
@@ -77,11 +78,23 @@ export class AuthController {
       phone: user.phone,
       email: user.email,
       status: user.status,
+      fullName: user.fullName ?? null,
+      gender: user.gender ?? null,
+      birthDate: user.birthDate ? user.birthDate.toISOString().slice(0, 10) : null,
       profileId: user.profileId,
       clanId: user.clanId,
       profileLinks: user.profileLinks,
       roles: user.roles,
     };
+  }
+
+  @Patch('me/personal-info')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'UC-01: Cập nhật họ tên, giới tính, ngày sinh tự khai của tài khoản' })
+  updatePersonalInfo(@CurrentUser() user: AuthUser, @Body() dto: PersonalInfoDto) {
+    return this.auth.updatePersonalInfo(user.id, dto);
   }
 
   @Post('change-password')

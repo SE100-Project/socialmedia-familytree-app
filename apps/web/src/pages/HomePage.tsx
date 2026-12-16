@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bookmark,
+  ClipboardList,
   FileEdit,
   FolderTree,
   Heart,
@@ -29,7 +30,13 @@ import {
   type FeedReactionKind,
 } from '../lib/feed-api';
 import { genealogyApi } from '../lib/genealogy-api';
-import { formatRoleLabel, getManagedBranchIds, isClanHead, useMe } from '../lib/me';
+import {
+  canViewAuditLogs,
+  formatRoleLabel,
+  getManagedBranchIds,
+  isClanHead,
+  useMe,
+} from '../lib/me';
 import {
   activeStories,
   createInitialStories,
@@ -154,6 +161,7 @@ export function HomePage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const canReviewJoinRequests = isClanHead(user) || getManagedBranchIds(user).length > 0;
+  const showAuditLink = canViewAuditLogs(user);
 
   const [stories] = useState<FamilyStory[]>(() => createInitialStories());
   const [composerText, setComposerText] = useState('');
@@ -237,8 +245,24 @@ export function HomePage() {
   const removedCount = allProfiles.filter((p) => p.status === 'REMOVED').length;
   const maxGeneration = allProfiles.reduce((max, p) => Math.max(max, p.generation ?? 0), 0);
 
-  const authorDisplay = user?.phone ?? user?.email ?? user?.accountCode ?? 'Thành viên gia tộc';
-  const authorInitials = authorDisplay.slice(0, 2).toUpperCase();
+  const myProfile = useMemo(
+    () => (user?.profileId ? allProfiles.find((p) => p.id === user.profileId) ?? null : null),
+    [allProfiles, user?.profileId],
+  );
+  const myBranchName = useMemo(() => {
+    if (!myProfile?.branchId) return null;
+    return branches.data?.items.find((b) => b.id === myProfile.branchId)?.name ?? null;
+  }, [branches.data?.items, myProfile?.branchId]);
+
+  const authorDisplay =
+    myProfile?.fullName ?? user?.phone ?? user?.email ?? user?.accountCode ?? 'Thành viên gia tộc';
+  const authorInitials = (() => {
+    const parts = authorDisplay.trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    }
+    return authorDisplay.slice(0, 2).toUpperCase();
+  })();
   const visibleStories = useMemo(() => activeStories(stories, Date.now()), [stories]);
 
   const loadedPosts: FeedPostView[] = useMemo(
@@ -283,9 +307,17 @@ export function HomePage() {
               <div className="feed-post-name" style={{ overflowWrap: 'anywhere' }}>
                 {authorDisplay}
               </div>
-              <span className="badge badge-brand" style={{ marginTop: 4 }}>
-                {formatRoleLabel(user)}
-              </span>
+              <div className="row-wrap" style={{ gap: 6, marginTop: 4 }}>
+                <span className="badge badge-brand">{formatRoleLabel(user)}</span>
+                {myProfile?.generation != null && (
+                  <span className="badge badge-muted">Đời {myProfile.generation}</span>
+                )}
+              </div>
+              {myBranchName && (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                  {myBranchName}
+                </div>
+              )}
             </div>
           </div>
           {clan.data?.clanCode && (
@@ -332,7 +364,15 @@ export function HomePage() {
               <span className="feed-nav-icon" aria-hidden="true">
                 <UserCheck size={18} />
               </span>
-              <span>Hộp duyệt &amp; Lời mời</span>
+              <span>Quản lý gia nhập</span>
+            </Link>
+          )}
+          {showAuditLink && (
+            <Link to="/audit-logs" className="feed-nav-item">
+              <span className="feed-nav-icon" aria-hidden="true">
+                <ClipboardList size={18} />
+              </span>
+              <span>Nhật ký hoạt động</span>
             </Link>
           )}
           <Link to="/account" className="feed-nav-item">
@@ -454,7 +494,7 @@ export function HomePage() {
           {isMockMode() && (
             <span className="badge badge-muted">
               <Sparkles size={13} aria-hidden="true" />
-              Chế độ Mock Demo
+              Dữ liệu trải nghiệm
             </span>
           )}
         </div>
@@ -711,9 +751,14 @@ export function HomePage() {
             <Link to="/profiles" className="ui-btn ui-btn--secondary ui-btn--sm ui-btn--full">
               Tra cứu hồ sơ thành viên
             </Link>
-            <Link to="/relationships" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--full">
-              Quản lý quan hệ phả hệ
+            <Link to="/update-requests" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--full">
+              Đề nghị cập nhật gia phả
             </Link>
+            {showAuditLink && (
+              <Link to="/audit-logs" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--full">
+                Xem nhật ký hoạt động
+              </Link>
+            )}
           </div>
         </div>
 

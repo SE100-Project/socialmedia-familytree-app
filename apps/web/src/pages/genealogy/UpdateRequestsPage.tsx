@@ -23,7 +23,7 @@ import {
 const REQUEST_TYPE_LABELS: Record<ProfileRequestType, string> = {
   EDIT_PROFILE: 'Sửa thông tin hồ sơ',
   MARK_DECEASED: 'Ghi nhận qua đời',
-  REMOVE_PROFILE: 'Đề nghị xóa mềm hồ sơ',
+  REMOVE_PROFILE: 'Đề nghị ẩn hồ sơ thành viên',
   ADD_CHILD: 'Thêm con vào cây',
   ADD_SPOUSE: 'Thêm vợ/chồng',
   ADD_RELATIVE: 'Thêm người thân',
@@ -52,7 +52,7 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
 function formatApiError(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 409) {
-      return `Xung đột dữ liệu (409): ${err.message}. Vui lòng tải lại danh sách mới nhất.`;
+      return `Dữ liệu vừa có thay đổi mới: ${err.message}. Vui lòng tải lại danh sách mới nhất.`;
     }
     return err.message;
   }
@@ -313,8 +313,8 @@ export function UpdateRequestsPage() {
         <div>
           <h1 className="page-title">Đề nghị cập nhật phả hệ &amp; Ghi nhận qua đời</h1>
           <p className="page-subtitle">
-            Mọi thay đổi phả hệ đi qua quy trình phê duyệt (BR-01). Cây gia phả không thay đổi khi
-            yêu cầu đang chờ duyệt.
+            Mọi thay đổi thông tin gia phả đều đi qua quy trình phê duyệt. Cây gia phả giữ nguyên
+            trong khi đề nghị đang chờ xử lý.
           </p>
         </div>
 
@@ -532,7 +532,8 @@ export function UpdateRequestsPage() {
                       <div role="status" className="alert alert-info row-wrap">
                         <AlertTriangle size={16} aria-hidden="true" />
                         <span>
-                          Bạn là người tạo đề nghị này nên không thể tự phê duyệt hoặc từ chối (BR-12).
+                          Bạn là người gửi đề nghị này nên cần một quản lý khác kiểm tra và phê
+                          duyệt.
                         </span>
                       </div>
                     ) : (
@@ -653,7 +654,7 @@ export function UpdateRequestsPage() {
       <Modal
         isOpen={editModalOpen}
         onClose={() => setEditModalOpen(false)}
-        title="Gửi đề nghị cập nhật hồ sơ (UC-12)"
+        title="Gửi đề nghị cập nhật hồ sơ"
       >
         <form onSubmit={onSubmitEdit} className="stack-md" noValidate>
           <FormField label="Chọn hồ sơ thành viên" htmlFor="edit-req-profile" required>
@@ -720,7 +721,7 @@ export function UpdateRequestsPage() {
             </div>
           )}
 
-          <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+          <div className="form-actions">
             <Button type="button" variant="ghost" onClick={() => setEditModalOpen(false)}>
               Hủy
             </Button>
@@ -735,7 +736,7 @@ export function UpdateRequestsPage() {
       <Modal
         isOpen={deathModalOpen}
         onClose={() => setDeathModalOpen(false)}
-        title="Gửi đề nghị ghi nhận qua đời (UC-14)"
+        title="Gửi đề nghị ghi nhận qua đời"
       >
         <form onSubmit={onSubmitDeath} className="stack-md" noValidate>
           <div className="alert alert-info">
@@ -808,7 +809,7 @@ export function UpdateRequestsPage() {
             </div>
           )}
 
-          <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+          <div className="form-actions">
             <Button type="button" variant="ghost" onClick={() => setDeathModalOpen(false)}>
               Hủy
             </Button>

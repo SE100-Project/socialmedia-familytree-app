@@ -408,6 +408,10 @@ export class JoinService {
             email: true,
             status: true,
             createdAt: true,
+            // Thông tin tự khai để người duyệt đối chiếu / điền sẵn hồ sơ mới (UI-08)
+            fullName: true,
+            gender: true,
+            birthDate: true,
           },
         },
         decision: true,

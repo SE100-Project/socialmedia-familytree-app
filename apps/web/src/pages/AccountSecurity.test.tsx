@@ -54,11 +54,11 @@ it('Kỹ thuật viên có thể xác nhận tạo khóa, hiện, ẩn và đón
     .spyOn(authApi, 'setupTotp')
     .mockResolvedValue({ secret: 'DEMO', uri: 'otpauth://totp/demo', message: '' });
   openPage('/account', true);
-  click('Khởi tạo mã TOTP');
+  click('Thiết lập ứng dụng xác thực');
   expect(screen.getByRole('dialog')).toBeTruthy();
   click('Hủy');
   expect(setup).not.toHaveBeenCalled();
-  click('Khởi tạo mã TOTP');
+  click('Thiết lập ứng dụng xác thực');
   click('Tạo khóa mới');
   await screen.findByText('Hiện khóa');
   expect(screen.queryByText('DEMO')).toBeNull();
@@ -84,7 +84,7 @@ it('xác thực lại sau khi hết hạn và hoàn tất đặt lại mật kh�
   async function submit() {
     fill('forgot-identifier', '0901000003');
     fill('forgot-totp-code', '123456');
-    click('Xác thực mã TOTP');
+    click('Tiếp tục xác thực');
     await screen.findByText('Đặt lại mật khẩu', { selector: 'button, button *' });
     fill('reset-new-password', 'Example@123');
     fill('reset-confirm-password', 'Example@123');
@@ -92,7 +92,7 @@ it('xác thực lại sau khi hết hạn và hoàn tất đặt lại mật kh�
   }
   await submit();
   await screen.findByText('Mã đã hết hạn');
-  click('Xác thực lại mã TOTP');
+  click('Nhập lại mã xác thực');
   await submit();
   await screen.findByText('Đăng nhập với mật khẩu mới');
   expect(screen.queryByText('Quay lại đăng nhập')).toBeNull();

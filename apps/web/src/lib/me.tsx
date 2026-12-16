@@ -31,6 +31,10 @@ export interface Me {
   clanId: string | null;
   profileLinks?: Array<{ clanId: string; profileId: string }>;
   roles: UserRole[];
+  /** Thông tin cá nhân người dùng tự khai khi đăng ký (độc lập với hồ sơ phả hệ). */
+  fullName?: string | null;
+  gender?: 'MALE' | 'FEMALE' | 'OTHER' | null;
+  birthDate?: string | null;
 }
 
 export function isClanHead(user: Me | null): boolean {
@@ -38,11 +42,26 @@ export function isClanHead(user: Me | null): boolean {
   return user.roles.some((r) => r.type === 'CLAN_HEAD');
 }
 
+export function isTechSupport(user: Me | null): boolean {
+  if (!user) return false;
+  return user.roles.some((r) => r.type === 'TECH_SUPPORT');
+}
+
+export function isPureTechSupport(user: Me | null): boolean {
+  if (!user) return false;
+  return isTechSupport(user) && !user.profileId;
+}
+
 export function getManagedBranchIds(user: Me | null): string[] {
   if (!user) return [];
   return user.roles
     .filter((r) => r.type === 'BRANCH_HEAD' && Boolean(r.branchId))
     .map((r) => r.branchId as string);
+}
+
+export function canViewAuditLogs(user: Me | null): boolean {
+  if (!user) return false;
+  return isClanHead(user) || getManagedBranchIds(user).length > 0 || isTechSupport(user);
 }
 
 export function canManageBranch(user: Me | null, branchId: string | null): boolean {
@@ -57,7 +76,7 @@ export function formatRoleLabel(user: Me | null): string {
   if (user.roles.some((r) => r.type === 'CLAN_HEAD')) return 'Trưởng họ';
   if (user.roles.some((r) => r.type === 'BRANCH_HEAD')) return 'Trưởng chi';
   if (user.roles.some((r) => r.type === 'TECH_SUPPORT')) return 'Kỹ thuật viên';
-  return user.profileId ? 'Thành viên' : 'Chưa liên kết hồ sơ';
+  return user.profileId ? 'Thành viên' : 'Tài khoản mới';
 }
 
 type MeContextValue = {

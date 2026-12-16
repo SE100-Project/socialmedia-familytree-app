@@ -75,6 +75,29 @@ function nextUuid(): string {
   return `99999999-9999-4999-8999-${String(idCounter).padStart(12, '0')}`;
 }
 
+/** Kiểm tra thông tin cá nhân tự khai giống PersonalInfoDto phía API. */
+function validateMockPersonalInfo(body: {
+  fullName?: string;
+  gender?: string;
+  birthDate?: string | null;
+}): { fullName: string; gender: 'MALE' | 'FEMALE' | 'OTHER'; birthDate: string | null } {
+  const fullName = (body.fullName ?? '').trim().replace(/\s+/g, ' ');
+  if (fullName.length < 2) throw new ApiError('Họ và tên phải có ít nhất 2 ký tự', 400);
+  if (body.gender !== 'MALE' && body.gender !== 'FEMALE' && body.gender !== 'OTHER') {
+    throw new ApiError('Giới tính không hợp lệ (MALE, FEMALE, OTHER)', 400);
+  }
+  const birthDate = body.birthDate?.trim() || null;
+  if (birthDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+      throw new ApiError('Ngày sinh phải có định dạng YYYY-MM-DD', 400);
+    }
+    if (new Date(`${birthDate}T00:00:00Z`).getTime() > Date.now()) {
+      throw new ApiError('Ngày sinh không được ở tương lai', 400);
+    }
+  }
+  return { fullName, gender: body.gender, birthDate };
+}
+
 function parseBody<T>(init?: RequestInit): T {
   if (!init?.body || typeof init.body !== 'string') return {} as T;
   return JSON.parse(init.body) as T;
@@ -209,7 +232,15 @@ async function executeMockApi<T>(
   }
 
   if (pathname === '/auth/register' && method === 'POST') {
-    const body = parseBody<{ phone?: string; email?: string; password?: string }>(init);
+    const body = parseBody<{
+      phone?: string;
+      email?: string;
+      password?: string;
+      fullName?: string;
+      gender?: 'MALE' | 'FEMALE' | 'OTHER';
+      birthDate?: string;
+    }>(init);
+    const personal = validateMockPersonalInfo(body);
     const phone = (body.phone ?? '').trim();
     if (!phone) throw new ApiError('Vui lòng nhập số điện thoại', 400);
     if (!body.password || body.password.length < 8) {
@@ -225,6 +256,7 @@ async function executeMockApi<T>(
       email: body.email?.trim() || null,
       password: body.password,
       label: 'Tài khoản mới đăng ký',
+      ...personal,
       status: 'ACTIVE',
       profileId: null,
       clanId: null,
@@ -232,7 +264,12 @@ async function executeMockApi<T>(
       roles: [],
     };
     db.accounts.push(newAcc);
-    return { id: newAcc.id, accountCode: newAcc.accountCode, phone: newAcc.phone } as T;
+    return {
+      id: newAcc.id,
+      accountCode: newAcc.accountCode,
+      phone: newAcc.phone,
+      fullName: newAcc.fullName,
+    } as T;
   }
 
   if (pathname === '/auth/forgot-password/verify-totp' && method === 'POST') {
@@ -295,6 +332,17 @@ async function executeMockApi<T>(
     const account = getCurrentAccount(token);
     const { password: _password, label: _label, ...publicMe } = account;
     return publicMe as T;
+  }
+
+  if (pathname === '/auth/me/personal-info' && method === 'PATCH') {
+    const account = getCurrentAccount(token);
+    const personal = validateMockPersonalInfo(parseBody(init));
+    Object.assign(account, personal);
+    return {
+      success: true,
+      message: 'Đã cập nhật thông tin cá nhân',
+      data: personal,
+    } as T;
   }
 
   if (pathname === '/auth/logout' && method === 'POST') {
@@ -697,6 +745,9 @@ async function executeMockApi<T>(
               email: requester.email ?? null,
               status: requester.status ?? 'ACTIVE',
               createdAt: request.createdAt,
+              fullName: requester.fullName ?? null,
+              gender: requester.gender ?? null,
+              birthDate: requester.birthDate ?? null,
             },
             targetScope: {
               ...scope,
@@ -721,7 +772,7 @@ async function executeMockApi<T>(
     const request = db.joinRequests.find((item) => item.id === approveMatch[1]);
     if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
     if (request.requesterId === user.id) {
-      throw new ApiError('Người duyệt không được là người tạo yêu cầu (BR-12)', 400);
+      throw new ApiError('Người duyệt không được là người tạo yêu cầu', 400);
     }
     const scope = getJoinRequestScope(request);
     if (!scope) throw new ApiError('Không thể xác định dòng họ cho yêu cầu này', 400);
@@ -835,7 +886,7 @@ async function executeMockApi<T>(
     const request = db.joinRequests.find((item) => item.id === rejectMatch[1]);
     if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
     if (request.requesterId === user.id) {
-      throw new ApiError('Người duyệt không được là người tạo yêu cầu (BR-12)', 400);
+      throw new ApiError('Người duyệt không được là người tạo yêu cầu', 400);
     }
     const scope = getJoinRequestScope(request);
     if (!scope) throw new ApiError('Không thể xác định dòng họ cho yêu cầu này', 400);
@@ -846,8 +897,7 @@ async function executeMockApi<T>(
       throw new ApiError('Yêu cầu không còn ở trạng thái chờ duyệt', 409);
     }
     const reason = parseBody<{ reason?: string }>(init).reason?.trim();
-    if (!reason)
-      throw new ApiError('Vui lòng nhập lý do từ chối (bắt buộc theo BR-12 / UC-05)', 400);
+    if (!reason) throw new ApiError('Vui lòng nhập lý do từ chối', 400);
     request.status = 'REJECTED';
     joinDecisions.set(request.id, {
       approved: false,
@@ -870,6 +920,78 @@ async function executeMockApi<T>(
     }
     req.status = 'CANCELLED';
     return { success: true, message: 'Đã hủy yêu cầu xin gia nhập thành công' } as T;
+  }
+
+  if (pathname === '/audit-logs' && method === 'GET') {
+    const isHead = user.roles.some((r) => r.type === 'CLAN_HEAD' || r.type === 'BRANCH_HEAD');
+    const isTech = user.roles.some((r) => r.type === 'TECH_SUPPORT');
+    if (!isHead && !isTech) {
+      throw new ApiError('Bạn không có quyền tra cứu nhật ký hoạt động', 403);
+    }
+    const techAllowed = new Set(['ACCOUNT', 'ROLE_ASSIGNMENT', 'SUPPORT_TICKET', 'CLAN', 'SYSTEM']);
+    const sampleLogs = [
+      {
+        id: '77777777-7777-4777-8777-777777777701',
+        entityType: 'CLAN',
+        entityId: db.clan?.id ?? 'clan-1',
+        action: 'INIT_CLAN',
+        before: null,
+        after: { name: db.clan?.name ?? 'Dòng họ Nguyễn Tộc Đặng Giang', clanCode: 'CLAN-NGUYEN-DG' },
+        actorId: 'acc-truong-ho',
+        actor: { id: 'acc-truong-ho', accountCode: 'ACC00001' },
+        reason: 'Khởi tạo không gian gia phả dòng họ',
+        at: '2026-12-10T08:30:00.000Z',
+      },
+      {
+        id: '77777777-7777-4777-8777-777777777702',
+        entityType: 'ROLE_ASSIGNMENT',
+        entityId: 'role-branch-truong',
+        action: 'ASSIGN_ROLE',
+        before: null,
+        after: { roleType: 'BRANCH_HEAD', branchName: 'Chi Trưởng' },
+        actorId: 'acc-truong-ho',
+        actor: { id: 'acc-truong-ho', accountCode: 'ACC00001' },
+        reason: 'Bổ nhiệm Trưởng Chi Trưởng',
+        at: '2026-12-12T09:15:00.000Z',
+      },
+      {
+        id: '77777777-7777-4777-8777-777777777703',
+        entityType: 'MEMBER_PROFILE',
+        entityId: '33333333-3333-4333-8333-333333333308',
+        action: 'UPDATE_PROFILE',
+        before: { fullName: 'Nguyễn Gia Bảo', bio: 'Thế hệ trẻ' },
+        after: { fullName: 'Nguyễn Gia Bảo', bio: 'Thế hệ trẻ đời 4.' },
+        actorId: 'acc-truong-chi',
+        actor: { id: 'acc-truong-chi', accountCode: 'ACC00002' },
+        reason: 'Cập nhật tiểu sử thành viên',
+        at: '2026-12-15T14:20:00.000Z',
+      },
+    ];
+    const entityType = url.searchParams.get('entityType')?.trim().toUpperCase();
+    const action = url.searchParams.get('action')?.trim().toUpperCase();
+    if (!isHead && isTech) {
+      if (url.searchParams.get('branchId')) {
+        throw new ApiError('Kỹ thuật viên không có quyền lọc theo chi phái nội bộ', 403);
+      }
+      if (entityType && !techAllowed.has(entityType)) {
+        throw new ApiError('Kỹ thuật viên chỉ được xem nhật ký hệ thống, tài khoản và phân quyền', 403);
+      }
+    }
+    const filtered = sampleLogs.filter((log) => {
+      if (!isHead && isTech && !techAllowed.has(log.entityType)) return false;
+      if (entityType && log.entityType !== entityType) return false;
+      if (action && log.action !== action) return false;
+      return true;
+    });
+    return paginate(filtered, url) as T;
+  }
+
+  const auditDetailMatch = pathname.match(/^\/audit-logs\/([^/]+)$/);
+  if (auditDetailMatch && method === 'GET') {
+    const res = await mockApi<{ items: Array<{ id: string }> }>('/audit-logs?limit=50', {}, token);
+    const found = res.items.find((item) => item.id === auditDetailMatch[1]);
+    if (!found) throw new ApiError('Bản ghi nhật ký không tồn tại', 404);
+    return found as T;
   }
 
   if (!user.clanId || !user.profileId || !db.clan) {

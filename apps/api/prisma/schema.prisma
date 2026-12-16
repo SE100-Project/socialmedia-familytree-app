@@ -191,6 +191,11 @@ model Account {
   googleSub    String?       @unique
   status       AccountStatus @default(ACTIVE)
   createdAt    DateTime      @default(now())
+  /// Thông tin cá nhân người dùng tự khai khi đăng ký (độc lập với hồ sơ phả hệ MemberProfile).
+  /// Dùng để hiển thị tên trước khi liên kết và để người duyệt đối chiếu/điền sẵn hồ sơ khi duyệt gia nhập.
+  fullName     String?
+  gender       Gender?
+  birthDate    DateTime?     @db.Date
 
   totpCredential TotpCredential?
 

@@ -119,7 +119,7 @@ export function ForgotPasswordPage() {
       <main className="auth-card">
         <AuthBrandHeader
           title="Khôi phục mật khẩu"
-          subtitle="Xác thực bằng Google Authenticator (TOTP)"
+          subtitle="Xác thực bằng mã 6 chữ số từ ứng dụng bảo mật"
         />
         <div className="auth-privacy-banner">
           <ShieldCheck size={16} aria-hidden="true" />
@@ -157,7 +157,7 @@ export function ForgotPasswordPage() {
             </FormField>
 
             <FormField
-              label="Mã Google Authenticator (6 số)"
+              label="Mã xác thực 6 chữ số"
               htmlFor="forgot-totp-code"
               errorId="forgot-totp-code-error"
               required
@@ -190,7 +190,7 @@ export function ForgotPasswordPage() {
             )}
 
             <Button type="submit" isLoading={submitting} fullWidth size="lg">
-              Xác thực mã TOTP
+              Tiếp tục xác thực
             </Button>
           </form>
         )}
@@ -272,7 +272,7 @@ export function ForgotPasswordPage() {
                       setStep('verify');
                     }}
                   >
-                    Xác thực lại mã TOTP
+                    Nhập lại mã xác thực
                   </Button>
                 </div>
               </div>

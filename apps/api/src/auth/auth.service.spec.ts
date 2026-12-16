@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   HttpStatus,
@@ -18,6 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { generateTotpCode } from '../common/totp';
 
 describe('AuthService Integration Test', () => {
+  const personal = { fullName: 'Người Kiểm Thử', gender: 'FEMALE' as const, birthDate: '1995-08-20' };
   const originalMethods = {
     reserveAttempt: LoginRateLimitService.prototype.reserveAttempt,
     recordFailure: LoginRateLimitService.prototype.recordFailure,
@@ -119,6 +121,7 @@ describe('AuthService Integration Test', () => {
 
   it('UC-01: Đăng ký tài khoản mới thành công', async () => {
     const res = await service.register({
+      ...personal,
       phone: testPhone,
       email: testEmail,
       password: testPass,
@@ -129,9 +132,32 @@ describe('AuthService Integration Test', () => {
     expect(res.accountCode).toHaveLength(8);
   });
 
+  it('UC-01: Lưu họ tên, giới tính, ngày sinh tự khai và trả về qua cập nhật thông tin cá nhân', async () => {
+    const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
+    expect(acc.fullName).toBe('Người Kiểm Thử');
+    expect(acc.gender).toBe('FEMALE');
+    expect(acc.birthDate?.toISOString().slice(0, 10)).toBe('1995-08-20');
+
+    const res = await service.updatePersonalInfo(acc.id, {
+      fullName: '  Nguyễn   Thảo Vy ',
+      gender: 'FEMALE',
+      birthDate: '1996-01-02',
+    });
+    expect(res.data).toEqual({ fullName: 'Nguyễn Thảo Vy', gender: 'FEMALE', birthDate: '1996-01-02' });
+  });
+
+  it('UC-01: Từ chối ngày sinh ở tương lai', async () => {
+    const future = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
+    await expect(
+      service.updatePersonalInfo(acc.id, { fullName: 'Nguyễn Thảo Vy', gender: 'FEMALE', birthDate: future }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
   it('UC-01 / B1-05: Chặn đăng ký trùng số điện thoại hoặc email (409 Conflict)', async () => {
     await expect(
       service.register({
+        ...personal,
         phone: testPhone,
         email: 'another-email@giapha.vn',
         password: testPass,
@@ -140,6 +166,7 @@ describe('AuthService Integration Test', () => {
 
     await expect(
       service.register({
+        ...personal,
         phone: '0988776600',
         email: testEmail.toUpperCase(),
         password: testPass,
@@ -149,6 +176,7 @@ describe('AuthService Integration Test', () => {
 
   it('UC-01 / FR-01: Đăng ký với email trống/chỉ khoảng trắng lưu email = null', async () => {
     const res = await service.register({
+      ...personal,
       phone: emptyEmailPhone,
       email: '   ',
       password: testPass,
@@ -282,6 +310,7 @@ describe('AuthService Integration Test', () => {
   it('B1-05: Chặn đăng nhập khi tài khoản bị khóa (status = LOCKED)', async () => {
     // Đăng ký tài khoản thử nghiệm
     await service.register({
+      ...personal,
       phone: lockedPhone,
       password: testPass,
     });

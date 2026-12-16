@@ -17,7 +17,40 @@ export interface ForgotPasswordVerifyTotpResponse {
   message: string;
 }
 
+export type PersonalGender = 'MALE' | 'FEMALE' | 'OTHER';
+
+export interface PersonalInfo {
+  fullName: string;
+  gender: PersonalGender;
+  birthDate?: string | null;
+}
+
+export interface RegisterPayload extends PersonalInfo {
+  phone: string;
+  email?: string;
+  password: string;
+}
+
+export interface RegisterResponse {
+  id: string;
+  accountCode: string;
+  phone: string;
+  fullName?: string | null;
+}
+
 export const authApi = {
+  register: (payload: RegisterPayload) =>
+    api<RegisterResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updatePersonalInfo: (payload: PersonalInfo) =>
+    api<AuthActionResponse & { data: PersonalInfo }>('/auth/me/personal-info', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
   changePassword: (payload: { oldPassword: string; newPassword: string }) =>
     api<AuthActionResponse>('/auth/change-password', {
       method: 'POST',

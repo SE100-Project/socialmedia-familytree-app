@@ -15,7 +15,8 @@ const DEMO_ACCOUNTS = [
   { phone: '0901000001', label: 'Trưởng họ · 0901000001' },
   { phone: '0901000002', label: 'Trưởng Chi Trưởng · 0901000002' },
   { phone: '0901000003', label: 'Thành viên · 0901000003' },
-  { phone: '0901000099', label: 'Tài khoản mới (Onboarding) · 0901000099' },
+  { phone: '0901000004', label: 'Kỹ thuật viên · 0901000004' },
+  { phone: '0901000099', label: 'Tài khoản mới chưa vào dòng họ · 0901000099' },
 ];
 
 type LoginFieldErrors = {
@@ -108,7 +109,7 @@ export function LoginPage() {
           </div>
           {isMockMode() && (
             <div className="alert alert-info">
-              Chế độ <strong>Mock Demo</strong> · Mật khẩu mẫu: <code>Dev@123456</code>.
+              Chế độ <strong>trải nghiệm</strong> · Mật khẩu dùng thử: <code>Dev@123456</code>.
             </div>
           )}
         </div>

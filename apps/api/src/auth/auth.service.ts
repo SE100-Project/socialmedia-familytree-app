@@ -29,6 +29,7 @@ import {
   ForgotPasswordVerifyTotpDto,
   GoogleLoginDto,
   LoginDto,
+  PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
   VerifyTotpSetupDto,
@@ -54,10 +55,33 @@ export class AuthService {
     this.loginRateLimit = loginRateLimit ?? new LoginRateLimitService(prisma);
   }
 
+  /** Chuẩn hóa + kiểm tra thông tin cá nhân tự khai (họ tên, giới tính, ngày sinh). */
+  private normalizePersonalInfo(dto: PersonalInfoDto) {
+    const fullName = dto.fullName.trim().replace(/\s+/g, ' ');
+    if (fullName.length < 2) throw new BadRequestException('Họ và tên phải có ít nhất 2 ký tự');
+
+    let birthDate: Date | null = null;
+    if (dto.birthDate) {
+      birthDate = new Date(`${dto.birthDate.slice(0, 10)}T00:00:00.000Z`);
+      if (Number.isNaN(birthDate.getTime())) {
+        throw new BadRequestException('Ngày sinh không hợp lệ');
+      }
+      const today = new Date();
+      if (birthDate.getTime() > today.getTime()) {
+        throw new BadRequestException('Ngày sinh không được ở tương lai');
+      }
+      if (birthDate.getUTCFullYear() < 1900) {
+        throw new BadRequestException('Năm sinh phải từ 1900 trở về sau');
+      }
+    }
+    return { fullName, gender: dto.gender, birthDate };
+  }
+
   /** UC-01. Tạo tài khoản; chưa liên kết gia phả => trạng thái "Người đăng ký". */
   async register(dto: RegisterDto) {
     const phone = normalizeVnPhone(dto.phone);
     if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ');
+    const personal = this.normalizePersonalInfo(dto);
     const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
 
     const normalizedEmail = dto.email?.trim().toLowerCase() || null;
@@ -70,9 +94,17 @@ export class AuthService {
             email: normalizedEmail,
             passwordHash,
             accountCode: generateAccountCode(),
+            fullName: personal.fullName,
+            gender: personal.gender,
+            birthDate: personal.birthDate,
           },
         });
-        return { id: acc.id, accountCode: acc.accountCode, phone: acc.phone };
+        return {
+          id: acc.id,
+          accountCode: acc.accountCode,
+          phone: acc.phone,
+          fullName: acc.fullName,
+        };
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
           const target = String(e.meta?.target ?? '');
@@ -364,6 +396,32 @@ export class AuthService {
     });
 
     return { success: true, message: 'Đổi mật khẩu thành công' };
+  }
+
+  /**
+   * Cập nhật thông tin cá nhân tự khai của chính tài khoản đang đăng nhập.
+   * Không đụng tới hồ sơ phả hệ: thay đổi trên cây vẫn phải qua đề nghị cập nhật (BR-01).
+   */
+  async updatePersonalInfo(userId: string, dto: PersonalInfoDto) {
+    const personal = this.normalizePersonalInfo(dto);
+    const acc = await this.prisma.account.findUnique({ where: { id: userId } });
+    if (!acc || acc.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Tài khoản không hợp lệ hoặc đã bị khóa');
+    }
+    const updated = await this.prisma.account.update({
+      where: { id: userId },
+      data: personal,
+      select: { fullName: true, gender: true, birthDate: true },
+    });
+    return {
+      success: true,
+      message: 'Đã cập nhật thông tin cá nhân',
+      data: {
+        fullName: updated.fullName,
+        gender: updated.gender,
+        birthDate: updated.birthDate ? updated.birthDate.toISOString().slice(0, 10) : null,
+      },
+    };
   }
 
   /**

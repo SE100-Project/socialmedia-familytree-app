@@ -86,6 +86,9 @@ async function main() {
   const accTruongHo = await prisma.account.create({
     data: {
       accountCode: 'ACC00001',
+      fullName: 'Nguyễn Văn An',
+      gender: Gender.MALE,
+      birthDate: new Date('1965-06-20'),
       phone: '0901000001',
       email: 'truongho@giapha.vn',
       passwordHash: defaultPasswordHash,
@@ -97,6 +100,9 @@ async function main() {
   const accTruongChi = await prisma.account.create({
     data: {
       accountCode: 'ACC00002',
+      fullName: 'Nguyễn Văn Bình',
+      gender: Gender.MALE,
+      birthDate: new Date('1970-02-18'),
       phone: '0901000002',
       email: 'truongchi@giapha.vn',
       passwordHash: defaultPasswordHash,
@@ -108,6 +114,9 @@ async function main() {
   const accThanhVien = await prisma.account.create({
     data: {
       accountCode: 'ACC00003',
+      fullName: 'Nguyễn Văn Dũng',
+      gender: Gender.MALE,
+      birthDate: new Date('1995-11-05'),
       phone: '0901000003',
       email: 'thanhvien@giapha.vn',
       passwordHash: defaultPasswordHash,
@@ -119,6 +128,8 @@ async function main() {
   const accKyThuatVien = await prisma.account.create({
     data: {
       accountCode: 'ACC00004',
+      fullName: 'Kỹ thuật viên Hệ thống',
+      gender: Gender.OTHER,
       phone: '0901000004',
       email: 'kythuatvien@giapha.vn',
       passwordHash: defaultPasswordHash,

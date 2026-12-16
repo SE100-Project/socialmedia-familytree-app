@@ -1,19 +1,33 @@
+import { Check, Inbox, RefreshCw, UserPlus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { SendInvitation } from '../components/Invitations';
-import { invitationsEnabled } from '../lib/invitations';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { SendInvitation } from '../components/Invitations';
 import { ProfilePicker } from '../components/genealogy/ProfilePicker';
-import { Button, FormField, Input, Modal, Table, useToast } from '../components/ui';
+import {
+  Button,
+  FormField,
+  Input,
+  Modal,
+  StatusBadge,
+  Table,
+  Tabs,
+  tabPanelProps,
+  useToast,
+} from '../components/ui';
 import {
   genealogyApi,
   type Gender,
   type JoinRequestInboxItem,
+  type MemberProfile,
   type RequestStatus,
 } from '../lib/genealogy-api';
+import { invitationsEnabled } from '../lib/invitations';
 import { getManagedBranchIds, isClanHead, useMe } from '../lib/me';
+import { normalizeSearchText } from '../lib/text';
 
 type DecisionMode = 'approve' | 'reject' | null;
 type ApprovalMode = 'existing' | 'new';
+type PageTab = 'requests' | 'invite';
 
 const STATUS_OPTIONS: Array<{ value: RequestStatus | ''; label: string }> = [
   { value: 'PENDING', label: 'Chờ duyệt' },
@@ -23,22 +37,42 @@ const STATUS_OPTIONS: Array<{ value: RequestStatus | ''; label: string }> = [
   { value: '', label: 'Tất cả trạng thái' },
 ];
 
-function statusLabel(status: RequestStatus): string {
-  if (status === 'PENDING') return 'Chờ duyệt';
-  if (status === 'APPROVED') return 'Đã duyệt';
-  if (status === 'REJECTED') return 'Đã từ chối';
-  return 'Đã hủy';
+const GENDER_LABEL: Record<Gender, string> = { MALE: 'Nam', FEMALE: 'Nữ', OTHER: 'Khác' };
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) return '—';
+  const iso = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '—';
+  return iso.split('-').reverse().join('/');
 }
 
-function statusBadgeClass(status: RequestStatus): string {
-  if (status === 'PENDING') return 'badge badge-accent';
-  if (status === 'APPROVED') return 'badge badge-success';
-  if (status === 'REJECTED') return 'badge badge-danger';
-  return 'badge badge-muted';
+function requesterName(request: JoinRequestInboxItem): string {
+  return (
+    request.requester.fullName?.trim() ||
+    request.requester.accountCode ||
+    request.requester.phone ||
+    request.requester.email ||
+    '—'
+  );
 }
 
-function requesterLabel(request: JoinRequestInboxItem): string {
-  return request.requester.accountCode ?? request.requester.phone ?? request.requester.email ?? '—';
+/** Mức độ trùng khớp giữa thông tin người xin và hồ sơ trên cây (để gợi ý). */
+function matchScore(request: JoinRequestInboxItem, profile: MemberProfile): number {
+  const name = normalizeSearchText(request.requester.fullName ?? '');
+  if (!name) return 0;
+  const profileName = normalizeSearchText(profile.fullName);
+  let score = 0;
+  if (profileName === name) score += 3;
+  else {
+    const lastWord = name.split(/\s+/).pop() ?? '';
+    if (lastWord && profileName.split(/\s+/).pop() === lastWord) score += 1;
+  }
+  if (request.requester.birthDate && profile.birthDate) {
+    if (request.requester.birthDate.slice(0, 10) === profile.birthDate.slice(0, 10)) score += 2;
+    else if (request.requester.birthDate.slice(0, 4) === profile.birthDate.slice(0, 4)) score += 1;
+  }
+  if (request.requester.gender && request.requester.gender === profile.gender) score += 0.5;
+  return score;
 }
 
 export function JoinRequestsPage() {
@@ -46,6 +80,7 @@ export function JoinRequestsPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const canReview = isClanHead(user) || getManagedBranchIds(user).length > 0;
+  const [tab, setTab] = useState<PageTab>('requests');
   const [statusFilter, setStatusFilter] = useState<RequestStatus | ''>('PENDING');
   const [selectedRequestId, setSelectedRequestId] = useState('');
   const [decisionTargetId, setDecisionTargetId] = useState('');
@@ -54,6 +89,7 @@ export function JoinRequestsPage() {
   const [profileId, setProfileId] = useState('');
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileGender, setNewProfileGender] = useState<Gender>('MALE');
+  const [newProfileBirthDate, setNewProfileBirthDate] = useState('');
   const [newProfileGeneration, setNewProfileGeneration] = useState('');
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState('');
@@ -82,9 +118,7 @@ export function JoinRequestsPage() {
   );
 
   const selectedRequest =
-    requestItems.find((request) => request.id === selectedRequestId) ??
-    requestItems[0] ??
-    null;
+    requestItems.find((request) => request.id === selectedRequestId) ?? requestItems[0] ?? null;
 
   const decisionRequest =
     requestItems.find((request) => request.id === decisionTargetId) ?? selectedRequest;
@@ -107,23 +141,39 @@ export function JoinRequestsPage() {
     enabled: Boolean(canReview && decisionRequest && decisionMode === 'approve'),
   });
 
-  const eligibleProfiles =
-    profilesQuery.data?.items.filter(
-      (profile) =>
-        profile.clanId === decisionRequest?.targetScope.clanId &&
-        (!requestBranchId || profile.branchId === requestBranchId) &&
-        profile.accountId === null &&
-        profile.status === 'ALIVE',
-    ) ?? [];
+  const eligibleProfiles = useMemo(() => {
+    const list =
+      profilesQuery.data?.items.filter(
+        (profile) =>
+          profile.clanId === decisionRequest?.targetScope.clanId &&
+          (!requestBranchId || profile.branchId === requestBranchId) &&
+          profile.accountId === null &&
+          profile.status === 'ALIVE',
+      ) ?? [];
+    if (!decisionRequest) return list;
+    // Hồ sơ trùng tên / ngày sinh với người xin được đưa lên đầu để gợi ý.
+    return [...list].sort((a, b) => matchScore(decisionRequest, b) - matchScore(decisionRequest, a));
+  }, [profilesQuery.data, decisionRequest, requestBranchId]);
+
+  const suggestedProfiles = useMemo(
+    () =>
+      decisionRequest
+        ? eligibleProfiles.filter((p) => matchScore(decisionRequest, p) >= 3).slice(0, 3)
+        : [],
+    [eligibleProfiles, decisionRequest],
+  );
 
   const branchNameById = useMemo(
     () => new Map((branchesQuery.data?.items ?? []).map((b) => [b.id, b.name])),
     [branchesQuery.data],
   );
 
-  const branchName =
-    branchesQuery.data?.items.find((branch) => branch.id === selectedRequest?.targetScope.branchId)
-      ?.name ?? null;
+  const branchNameOf = (request: JoinRequestInboxItem | null) =>
+    request?.targetScope.branchId
+      ? (branchNameById.get(request.targetScope.branchId) ?? 'Chi')
+      : 'Toàn họ';
+
+  const chosenProfile = eligibleProfiles.find((p) => p.id === profileId) ?? null;
 
   useEffect(() => {
     if (decisionMode === 'approve' && profilesQuery.isSuccess && eligibleProfiles.length === 0) {
@@ -173,10 +223,13 @@ export function JoinRequestsPage() {
     setReason('');
     setDecisionMode(mode);
     if (mode === 'approve') {
+      const r = selectedRequest.requester;
       setApprovalMode('existing');
       setProfileId('');
-      setNewProfileName('');
-      setNewProfileGender('MALE');
+      // Điền sẵn hồ sơ mới từ thông tin người xin tự khai khi đăng ký.
+      setNewProfileName(r.fullName ?? '');
+      setNewProfileGender(r.gender ?? 'MALE');
+      setNewProfileBirthDate(r.birthDate ? r.birthDate.slice(0, 10) : '');
       setNewProfileGeneration('');
     }
   }
@@ -220,9 +273,10 @@ export function JoinRequestsPage() {
       newProfileData: {
         fullName,
         gender: newProfileGender,
+        ...(newProfileBirthDate ? { birthDate: newProfileBirthDate } : {}),
         ...(generation !== undefined ? { generation } : {}),
-        ...(selectedRequest?.targetScope.branchId
-          ? { branchId: selectedRequest.targetScope.branchId }
+        ...(decisionRequest?.targetScope.branchId
+          ? { branchId: decisionRequest.targetScope.branchId }
           : {}),
       },
       ...(reason.trim() ? { reason: reason.trim() } : {}),
@@ -245,7 +299,7 @@ export function JoinRequestsPage() {
       <div className="stack-md">
         <div className="page-header">
           <div>
-            <h1 className="page-title">Hộp duyệt gia nhập (UC-05)</h1>
+            <h1 className="page-title">Quản lý gia nhập</h1>
           </div>
         </div>
         <div role="alert" className="alert alert-error">
@@ -255,199 +309,264 @@ export function JoinRequestsPage() {
     );
   }
 
+  const pendingBadge =
+    statusFilter === 'PENDING' && requestsQuery.isSuccess ? requestItems.length : null;
+
   return (
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hộp duyệt gia nhập (UC-05)</h1>
+          <h1 className="page-title">Quản lý gia nhập</h1>
           <p className="page-subtitle">
-            Xem chi tiết yêu cầu, liên kết hồ sơ phả hệ hoặc từ chối với lý do.
+            Duyệt yêu cầu người mới gửi đến, hoặc chủ động mời người thân vào hồ sơ có sẵn.
           </p>
         </div>
-        <Button
-          variant="secondary"
-          onClick={() => void requestsQuery.refetch()}
-          isLoading={requestsQuery.isFetching && !requestsQuery.isFetchingNextPage}
-        >
-          Làm mới
-        </Button>
       </div>
 
-      {invitationsEnabled && user && <SendInvitation key={user.id} userId={user.id} />}
+      <Tabs<PageTab>
+        idPrefix="join-admin"
+        label="Quản lý gia nhập"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          {
+            id: 'requests',
+            label: 'Yêu cầu gia nhập',
+            icon: <Inbox size={16} aria-hidden="true" />,
+            badge: pendingBadge,
+          },
+          ...(invitationsEnabled
+            ? [
+                {
+                  id: 'invite' as const,
+                  label: 'Mời thành viên',
+                  icon: <UserPlus size={16} aria-hidden="true" />,
+                },
+              ]
+            : []),
+        ]}
+      />
 
-      {requestsQuery.isError && (
-        <div role="alert" className="alert alert-error">
-          Không tải được hộp duyệt: {(requestsQuery.error as Error).message}
+      {tab === 'invite' && invitationsEnabled && user ? (
+        <div {...tabPanelProps('join-admin', 'invite')}>
+          <SendInvitation key={user.id} userId={user.id} />
         </div>
-      )}
-
-      <section className="card filter-bar">
-        <FormField label="Lọc trạng thái" htmlFor="join-request-status-filter">
-          <select
-            id="join-request-status-filter"
-            className="select-input"
-            value={statusFilter}
-            onChange={(event) => {
-              setStatusFilter(event.target.value as RequestStatus | '');
-              setSelectedRequestId('');
-            }}
-          >
-            {STATUS_OPTIONS.map((option) => (
-              <option key={option.value || 'ALL'} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </FormField>
-      </section>
-
-      <div className="card">
-        <Table
-          isLoading={requestsQuery.isLoading}
-          data={requestItems}
-          rowKey={(request) => request.id}
-          emptyText="Chưa có yêu cầu gia nhập phù hợp."
-          columns={[
-            {
-              key: 'requester',
-              header: 'Người gửi',
-              render: (request) => (
-                <div>
-                  <strong>{requesterLabel(request)}</strong>
-                  <div className="tree-node-meta">
-                    {request.requester.phone ?? request.requester.email ?? 'Tài khoản'}
-                  </div>
-                </div>
-              ),
-            },
-            {
-              key: 'reference',
-              header: 'Mã tham chiếu',
-              render: (request) => (
-                <div>
-                  <code>{request.referenceCode}</code>
-                  <div className="tree-node-meta">
-                    {request.kind === 'BY_CLAN_CODE' ? 'Mã gia phả' : 'Mã người thân'}
-                  </div>
-                </div>
-              ),
-            },
-            {
-              key: 'createdAt',
-              header: 'Ngày gửi',
-              render: (request) => new Date(request.createdAt).toLocaleDateString('vi-VN'),
-            },
-            {
-              key: 'status',
-              header: 'Trạng thái',
-              render: (request) => (
-                <span className={statusBadgeClass(request.status)}>
-                  {statusLabel(request.status)}
-                </span>
-              ),
-            },
-            {
-              key: 'details',
-              header: 'Chi tiết',
-              render: (request) => (
-                <Button
-                  size="sm"
-                  variant={selectedRequest?.id === request.id ? 'secondary' : 'ghost'}
-                  aria-pressed={selectedRequest?.id === request.id}
-                  onClick={() => setSelectedRequestId(request.id)}
-                >
-                  Xem
-                </Button>
-              ),
-            },
-          ]}
-        />
-        {requestsQuery.hasNextPage && (
-          <div style={{ display: 'flex', justifyContent: 'center', marginTop: '0.75rem' }}>
-            <Button
-              type="button"
-              variant="secondary"
-              isLoading={requestsQuery.isFetchingNextPage}
-              onClick={() => void requestsQuery.fetchNextPage()}
-            >
-              Xem thêm
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {selectedRequest && (
-        <section className="card stack-md" aria-labelledby="join-request-details-title">
-          <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-            <h2 id="join-request-details-title" className="card-title" style={{ marginBottom: 0 }}>
-              Chi tiết yêu cầu
-            </h2>
-            <span className={statusBadgeClass(selectedRequest.status)}>
-              {statusLabel(selectedRequest.status)}
-            </span>
-          </div>
-          <dl className="join-request-details">
-            <div>
-              <dt>Tài khoản</dt>
-              <dd>{requesterLabel(selectedRequest)}</dd>
-            </div>
-            <div>
-              <dt>Liên hệ</dt>
-              <dd>{selectedRequest.requester.phone ?? selectedRequest.requester.email ?? '—'}</dd>
-            </div>
-            <div>
-              <dt>Hình thức</dt>
-              <dd>
-                {selectedRequest.kind === 'BY_CLAN_CODE'
-                  ? 'Theo mã gia phả'
-                  : 'Theo mã tài khoản người thân'}
-              </dd>
-            </div>
-            <div>
-              <dt>Mã tham chiếu</dt>
-              <dd>
-                <code>{selectedRequest.referenceCode}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>Quan hệ khai báo</dt>
-              <dd>{selectedRequest.declaredRelation || 'Không cung cấp'}</dd>
-            </div>
-            <div>
-              <dt>Phạm vi</dt>
-              <dd>{branchName ?? 'Toàn họ'}</dd>
-            </div>
-            <div>
-              <dt>Thời gian gửi</dt>
-              <dd>{new Date(selectedRequest.createdAt).toLocaleString('vi-VN')}</dd>
-            </div>
-            {selectedRequest.decision?.reason && (
-              <div>
-                <dt>
-                  {selectedRequest.decision.approved ? 'Ghi chú phê duyệt' : 'Lý do từ chối'}
-                </dt>
-                <dd>{selectedRequest.decision.reason}</dd>
-              </div>
-            )}
-          </dl>
-
-          {selectedRequest.status === 'PENDING' && (
-            <div className="row-wrap">
-              <Button onClick={() => openDecision('approve')}>Chấp thuận</Button>
-              <Button variant="danger" onClick={() => openDecision('reject')}>
-                Từ chối
-              </Button>
+      ) : (
+        <div {...tabPanelProps('join-admin', 'requests')} className="stack-md">
+          {requestsQuery.isError && (
+            <div role="alert" className="alert alert-error">
+              Không tải được danh sách yêu cầu: {(requestsQuery.error as Error).message}
             </div>
           )}
-        </section>
+
+          <div className={`review-layout${selectedRequest ? '' : ' review-layout--single'}`}>
+            <section className="card stack-md review-list" aria-label="Danh sách yêu cầu">
+              <div className="toolbar">
+                <FormField label="Trạng thái" htmlFor="join-request-status-filter">
+                  <select
+                    id="join-request-status-filter"
+                    className="select-input"
+                    value={statusFilter}
+                    onChange={(event) => {
+                      setStatusFilter(event.target.value as RequestStatus | '');
+                      setSelectedRequestId('');
+                    }}
+                  >
+                    {STATUS_OPTIONS.map((option) => (
+                      <option key={option.value || 'ALL'} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+                <button
+                  type="button"
+                  className="icon-btn toolbar-refresh"
+                  aria-label="Làm mới danh sách"
+                  title="Làm mới"
+                  disabled={requestsQuery.isFetching}
+                  onClick={() => void requestsQuery.refetch()}
+                >
+                  <RefreshCw
+                    size={16}
+                    aria-hidden="true"
+                    className={
+                      requestsQuery.isFetching && !requestsQuery.isFetchingNextPage
+                        ? 'spin'
+                        : undefined
+                    }
+                  />
+                </button>
+              </div>
+
+              <Table
+                isLoading={requestsQuery.isLoading}
+                data={requestItems}
+                rowKey={(request) => request.id}
+                emptyText={
+                  statusFilter === 'PENDING'
+                    ? 'Không có yêu cầu nào đang chờ duyệt.'
+                    : 'Chưa có yêu cầu gia nhập phù hợp.'
+                }
+                columns={[
+                  {
+                    key: 'requester',
+                    header: 'Người xin gia nhập',
+                    render: (request) => (
+                      <button
+                        type="button"
+                        className={`row-select${selectedRequest?.id === request.id ? ' is-selected' : ''}`}
+                        aria-pressed={selectedRequest?.id === request.id}
+                        onClick={() => setSelectedRequestId(request.id)}
+                      >
+                        <strong>{requesterName(request)}</strong>
+                        <span className="list-row-meta">
+                          {request.declaredRelation || 'Không khai quan hệ'}
+                        </span>
+                      </button>
+                    ),
+                  },
+                  {
+                    key: 'reference',
+                    header: 'Mã tham chiếu',
+                    render: (request) => (
+                      <div>
+                        <code>{request.referenceCode}</code>
+                        <div className="list-row-meta">
+                          {request.kind === 'BY_CLAN_CODE' ? 'Mã gia phả' : 'Mã người thân'}
+                        </div>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: 'createdAt',
+                    header: 'Ngày gửi',
+                    render: (request) => new Date(request.createdAt).toLocaleDateString('vi-VN'),
+                  },
+                  {
+                    key: 'status',
+                    header: 'Trạng thái',
+                    render: (request) => <StatusBadge status={request.status} />,
+                  },
+                ]}
+              />
+              {requestsQuery.hasNextPage && (
+                <div className="form-actions form-actions--plain" style={{ justifyContent: 'center' }}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    isLoading={requestsQuery.isFetchingNextPage}
+                    onClick={() => void requestsQuery.fetchNextPage()}
+                  >
+                    Xem thêm
+                  </Button>
+                </div>
+              )}
+            </section>
+
+            {selectedRequest && (
+              <section
+                className="card stack-md review-detail"
+                aria-labelledby="join-request-details-title"
+              >
+                <div className="section-head">
+                  <span className="section-head-icon" aria-hidden="true">
+                    <UserPlus size={18} />
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <h2 id="join-request-details-title" className="card-title">
+                      {requesterName(selectedRequest)}
+                    </h2>
+                    <p className="section-head-desc">
+                      Mã TK <code>{selectedRequest.requester.accountCode ?? '—'}</code> · gửi lúc{' '}
+                      {new Date(selectedRequest.createdAt).toLocaleString('vi-VN')}
+                    </p>
+                  </div>
+                  <StatusBadge status={selectedRequest.status} />
+                </div>
+
+                <h3 className="detail-group-title">Người xin tự khai</h3>
+                <dl className="detail-grid">
+                  <div>
+                    <dt>Họ và tên</dt>
+                    <dd>{selectedRequest.requester.fullName || 'Chưa khai'}</dd>
+                  </div>
+                  <div>
+                    <dt>Giới tính</dt>
+                    <dd>
+                      {selectedRequest.requester.gender
+                        ? GENDER_LABEL[selectedRequest.requester.gender]
+                        : '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Ngày sinh</dt>
+                    <dd>{formatDate(selectedRequest.requester.birthDate)}</dd>
+                  </div>
+                  <div>
+                    <dt>Liên hệ</dt>
+                    <dd>
+                      {selectedRequest.requester.phone ?? selectedRequest.requester.email ?? '—'}
+                    </dd>
+                  </div>
+                </dl>
+
+                <h3 className="detail-group-title">Yêu cầu</h3>
+                <dl className="detail-grid">
+                  <div>
+                    <dt>Quan hệ / vai vế</dt>
+                    <dd>{selectedRequest.declaredRelation || 'Không cung cấp'}</dd>
+                  </div>
+                  <div>
+                    <dt>Cách gửi</dt>
+                    <dd>
+                      {selectedRequest.kind === 'BY_CLAN_CODE' ? 'Mã gia phả' : 'Mã người thân'}{' '}
+                      <code>{selectedRequest.referenceCode}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Phạm vi</dt>
+                    <dd>{branchNameOf(selectedRequest)}</dd>
+                  </div>
+                  {selectedRequest.decision?.reason && (
+                    <div>
+                      <dt>
+                        {selectedRequest.decision.approved ? 'Ghi chú phê duyệt' : 'Lý do từ chối'}
+                      </dt>
+                      <dd>{selectedRequest.decision.reason}</dd>
+                    </div>
+                  )}
+                </dl>
+
+                {selectedRequest.status === 'PENDING' && (
+                  <div className="form-actions">
+                    <Button variant="secondary" onClick={() => openDecision('reject')}>
+                      <X size={16} aria-hidden="true" />
+                      Từ chối
+                    </Button>
+                    <Button onClick={() => openDecision('approve')}>
+                      <Check size={16} aria-hidden="true" />
+                      Chấp thuận
+                    </Button>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        </div>
       )}
 
       <Modal
         isOpen={decisionMode !== null}
         onClose={() => setDecisionMode(null)}
-        title={decisionMode === 'approve' ? 'Chấp thuận yêu cầu' : 'Từ chối yêu cầu'}
+        title={
+          decisionMode === 'approve'
+            ? `Chấp thuận: ${decisionRequest ? requesterName(decisionRequest) : ''}`
+            : 'Từ chối yêu cầu'
+        }
         footer={
-          <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+          <div className="form-actions form-actions--plain">
             <Button
               variant="secondary"
               onClick={() => setDecisionMode(null)}
@@ -473,28 +592,62 @@ export function JoinRequestsPage() {
             noValidate
             className="stack-md"
           >
-            <FormField label="Cách liên kết hồ sơ" htmlFor="join-approval-mode">
-              <select
-                id="join-approval-mode"
-                className="select-input"
-                value={approvalMode}
-                onChange={(event) => {
-                  setApprovalMode(event.target.value as ApprovalMode);
-                  setFormError('');
-                }}
-              >
-                <option
-                  value="existing"
+            <fieldset className="ui-fieldset">
+              <legend className="ui-field-label">Liên kết người này với</legend>
+              <div className="choice-card-grid">
+                <button
+                  type="button"
+                  className="choice-card"
+                  aria-pressed={approvalMode === 'existing'}
                   disabled={profilesQuery.isSuccess && eligibleProfiles.length === 0}
+                  onClick={() => {
+                    setApprovalMode('existing');
+                    setFormError('');
+                  }}
                 >
-                  Chọn hồ sơ có sẵn
-                </option>
-                <option value="new">Tạo hồ sơ mới</option>
-              </select>
-            </FormField>
+                  <strong>Hồ sơ có sẵn trên cây</strong>
+                  <span>
+                    {profilesQuery.isSuccess && eligibleProfiles.length === 0
+                      ? 'Chưa có hồ sơ trống trong phạm vi này'
+                      : 'Người này đã được ghi trên cây nhưng chưa có tài khoản'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="choice-card"
+                  aria-pressed={approvalMode === 'new'}
+                  onClick={() => {
+                    setApprovalMode('new');
+                    setFormError('');
+                  }}
+                >
+                  <strong>Tạo hồ sơ mới</strong>
+                  <span>Điền sẵn từ thông tin người xin tự khai</span>
+                </button>
+              </div>
+            </fieldset>
 
             {approvalMode === 'existing' ? (
               <div className="stack-sm">
+                {suggestedProfiles.length > 0 && (
+                  <div className="suggest-row" aria-label="Gợi ý hồ sơ trùng khớp">
+                    <span>Gợi ý trùng khớp:</span>
+                    {suggestedProfiles.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`suggest-chip${profileId === p.id ? ' is-active' : ''}`}
+                        onClick={() => {
+                          setProfileId(p.id);
+                          setFormError('');
+                        }}
+                      >
+                        {p.fullName}
+                        {p.generation ? ` · Đời ${p.generation}` : ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <ProfilePicker
                   id="join-request-profile"
                   label="Hồ sơ thành viên"
@@ -508,25 +661,78 @@ export function JoinRequestsPage() {
                   }}
                 />
                 {profilesQuery.isLoading && (
-                  <small style={{ color: 'var(--text-secondary)' }}>
-                    Đang tải danh sách hồ sơ phù hợp...
-                  </small>
+                  <small className="muted-text">Đang tải danh sách hồ sơ phù hợp...</small>
                 )}
                 {profilesQuery.isError && (
-                  <small role="alert" style={{ color: 'var(--danger)' }}>
+                  <small role="alert" className="ui-field-error">
                     Không tải được hồ sơ: {(profilesQuery.error as Error).message}
+                  </small>
+                )}
+
+                {chosenProfile && decisionRequest && (
+                  <table className="compare-table" aria-label="So sánh thông tin">
+                    <thead>
+                      <tr>
+                        <th scope="col" />
+                        <th scope="col">Người xin khai</th>
+                        <th scope="col">Hồ sơ trên cây</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        {
+                          label: 'Họ tên',
+                          a: decisionRequest.requester.fullName || '—',
+                          b: chosenProfile.fullName,
+                          same:
+                            normalizeSearchText(decisionRequest.requester.fullName ?? '') ===
+                            normalizeSearchText(chosenProfile.fullName),
+                        },
+                        {
+                          label: 'Giới tính',
+                          a: decisionRequest.requester.gender
+                            ? GENDER_LABEL[decisionRequest.requester.gender]
+                            : '—',
+                          b: GENDER_LABEL[chosenProfile.gender],
+                          same: decisionRequest.requester.gender === chosenProfile.gender,
+                        },
+                        {
+                          label: 'Ngày sinh',
+                          a: formatDate(decisionRequest.requester.birthDate),
+                          b: formatDate(chosenProfile.birthDate),
+                          same:
+                            formatDate(decisionRequest.requester.birthDate) ===
+                            formatDate(chosenProfile.birthDate),
+                        },
+                      ].map((row) => (
+                        <tr key={row.label} className={row.same ? undefined : 'is-diff'}>
+                          <th scope="row">{row.label}</th>
+                          <td>{row.a}</td>
+                          <td>{row.b}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {chosenProfile && (
+                  <small className="muted-text">
+                    Thông tin trên cây giữ nguyên. Nếu cần sửa, hãy tạo đề nghị cập nhật sau khi
+                    liên kết.
                   </small>
                 )}
               </div>
             ) : (
-              <div className="stack-sm">
-                {profilesQuery.isSuccess && eligibleProfiles.length === 0 && (
-                  <div className="alert alert-info">
-                    Chưa có hồ sơ trống nào trong phạm vi này — bạn có thể tạo hồ sơ mới cho thành
-                    viên.
-                  </div>
-                )}
-                <FormField label="Họ và tên" htmlFor="join-new-profile-name" required>
+              <div className="stack-md">
+                <FormField
+                  label="Họ và tên"
+                  htmlFor="join-new-profile-name"
+                  required
+                  hint={
+                    decisionRequest?.requester.fullName
+                      ? 'Đã điền sẵn từ thông tin người xin'
+                      : 'Người xin chưa khai họ tên — hãy hỏi lại trước khi tạo hồ sơ'
+                  }
+                >
                   <Input
                     id="join-new-profile-name"
                     maxLength={120}
@@ -538,7 +744,7 @@ export function JoinRequestsPage() {
                     }}
                   />
                 </FormField>
-                <div className="grid-2">
+                <div className="grid-3">
                   <FormField label="Giới tính" htmlFor="join-new-profile-gender">
                     <select
                       id="join-new-profile-gender"
@@ -551,20 +757,30 @@ export function JoinRequestsPage() {
                       <option value="OTHER">Khác</option>
                     </select>
                   </FormField>
-                  <FormField label="Đời / thế hệ (tùy chọn)" htmlFor="join-new-profile-generation">
+                  <FormField label="Ngày sinh" htmlFor="join-new-profile-birthdate">
+                    <Input
+                      id="join-new-profile-birthdate"
+                      type="date"
+                      value={newProfileBirthDate}
+                      max={new Date().toISOString().slice(0, 10)}
+                      onChange={(event) => setNewProfileBirthDate(event.target.value)}
+                    />
+                  </FormField>
+                  <FormField label="Đời / thế hệ" htmlFor="join-new-profile-generation">
                     <Input
                       id="join-new-profile-generation"
                       type="number"
                       min={1}
                       max={50}
+                      placeholder="Tùy chọn"
                       value={newProfileGeneration}
                       onChange={(event) => setNewProfileGeneration(event.target.value)}
                     />
                   </FormField>
                 </div>
-                <p className="page-subtitle">
-                  Hồ sơ mới sẽ được gán vào {branchName ?? 'phạm vi toàn họ'}.
-                </p>
+                <small className="muted-text">
+                  Hồ sơ mới sẽ thuộc {branchNameOf(decisionRequest)}.
+                </small>
               </div>
             )}
 
@@ -572,7 +788,7 @@ export function JoinRequestsPage() {
               <textarea
                 id="join-approval-reason"
                 className="textarea-input"
-                rows={3}
+                rows={2}
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
               />
@@ -594,7 +810,7 @@ export function JoinRequestsPage() {
               label="Lý do từ chối"
               htmlFor="join-request-rejection-reason"
               required
-              hint="Người gửi cần biết lý do yêu cầu không được chấp thuận."
+              hint="Người gửi sẽ thấy lý do này để sửa và gửi lại."
             >
               <textarea
                 id="join-request-rejection-reason"
