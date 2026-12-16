@@ -112,7 +112,11 @@ export function SendInvitation({ userId }: { userId: string }) {
             </option>
             {choices.map((p) => (
               <option key={p.id} value={p.id}>
-                {[p.fullName, p.birthDate?.slice(0, 4), 'Đời ' + p.generation]
+                {[
+                  p.fullName,
+                  p.birthDate?.slice(0, 4),
+                  p.generation != null ? 'Đời ' + p.generation : null,
+                ]
                   .filter(Boolean)
                   .join(' · ')}
               </option>
@@ -142,7 +146,11 @@ export function SendInvitation({ userId }: { userId: string }) {
       </form>
       <div className="row-wrap">
         <h3>Lời mời đã gửi</h3>
-        <Button variant="ghost" isLoading={sent.isFetching} onClick={() => void sent.refetch()}>
+        <Button
+          variant="ghost"
+          isLoading={sent.isFetching && !sent.isFetchingNextPage}
+          onClick={() => void sent.refetch()}
+        >
           Làm mới
         </Button>
       </div>
@@ -241,7 +249,8 @@ export function ReceivedInvitations({
             <strong>{i.targetProfile?.clan.name ?? 'dòng họ'}</strong> với hồ sơ
           </p>
           <strong>
-            {i.targetProfile?.fullName ?? 'không còn tồn tại'} {i.targetProfile?.branch?.name}
+            {i.targetProfile?.fullName ?? 'không còn tồn tại'}
+            {i.targetProfile?.branch?.name ? ` · ${i.targetProfile.branch.name}` : ''}
           </strong>
           <p>Chỉ chấp nhận nếu đây là hồ sơ của bạn. Yêu cầu gia nhập đang chờ sẽ được hủy.</p>
           <div className="row-wrap">

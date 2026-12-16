@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module';
 import { AuditModule } from './audit/audit.module';
 import { JoinModule } from './join/join.module';
 import { GenealogyModule } from './genealogy/genealogy.module';
+import { InvitationsModule } from './invitations/invitations.module';
 
 // Modular monolith: mỗi nhóm use case là một module (xem docs/architecture.md).
 // Thêm module mới (genealogy, feed, events, funds, reports, audit...) vào imports ở đây.
@@ -17,6 +18,7 @@ import { GenealogyModule } from './genealogy/genealogy.module';
     AuditModule,
     JoinModule,
     GenealogyModule,
+    InvitationsModule,
   ],
   controllers: [HealthController],
 })

@@ -1,0 +1,356 @@
+.family-tree-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.family-tree-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.family-tree-counter {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.family-tree-counter strong {
+  color: var(--brand-primary);
+  font-size: 1.08rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.family-tree-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.family-tree-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.family-tree-branch-select {
+  min-width: 170px;
+  max-width: 100%;
+  min-height: 38px;
+}
+
+.family-tree-legend-toggle {
+  display: none;
+}
+
+.family-tree-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.family-tree-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.family-tree-legend-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.family-tree-legend-swatch.is-alive {
+  background: var(--brand-primary-soft);
+  border-left: 3px solid var(--brand-primary);
+}
+
+.family-tree-legend-swatch.is-spouse {
+  background: var(--brand-accent-soft);
+  border-left: 3px solid var(--brand-accent);
+}
+
+.family-tree-legend-swatch.is-deceased {
+  background: #f3f1ee;
+  border-left: 3px solid #78716c;
+}
+
+.family-tree-legend-swatch.is-removed {
+  background: #f4f4f5;
+  border-style: dashed;
+  border-color: #9ca3af;
+}
+
+.family-tree-budget-banner {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #f59e0b;
+  background: var(--brand-accent-soft);
+  color: #78350f;
+  font-size: 0.85rem;
+}
+
+.family-tree-canvas {
+  position: relative;
+  height: max(420px, calc(100dvh - 17.5rem));
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  touch-action: none;
+}
+
+.family-tree-empty {
+  display: grid;
+  height: 100%;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--text-secondary);
+}
+
+/* Node Cards */
+.family-tree-node {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--brand-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    box-shadow 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.family-tree-node:hover {
+  box-shadow: var(--shadow-md);
+}
+
+.family-tree-node.is-selected {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.family-tree-node.is-dimmed {
+  opacity: 0.36;
+}
+
+.family-tree-node.is-spouse {
+  border-left-color: var(--brand-accent);
+  background: var(--brand-accent-soft);
+}
+
+.family-tree-node.is-deceased {
+  border-color: #a8a29e;
+  border-left: 4px solid #78716c;
+  background: #f3f1ee;
+}
+
+.family-tree-node.is-removed {
+  border-style: dashed;
+  border-width: 1.5px;
+  border-color: #9ca3af;
+  background: #f4f4f5;
+  color: #52525b;
+}
+
+.family-tree-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.family-tree-gen-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.family-tree-node.is-deceased .family-tree-gen-pill {
+  color: #57534e;
+  background: #e7e5e4;
+}
+
+.family-tree-node.is-removed .family-tree-gen-pill {
+  color: #52525b;
+  background: #e4e4e7;
+}
+
+.family-tree-status-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.family-tree-status-tag.is-deceased {
+  background: #e7e5e4;
+  color: #44403c;
+}
+
+.family-tree-status-tag.is-spouse {
+  background: rgba(180, 105, 14, 0.14);
+  color: #854d0e;
+}
+
+.family-tree-node-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.family-tree-node-meta {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.family-tree-node-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.family-tree-toggle {
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--brand-primary);
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.family-tree-toggle:hover {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.family-tree-branch-state {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+}
+
+.family-tree-canvas .react-flow__handle {
+  width: 6px;
+  height: 6px;
+  border: none;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+
+.family-tree-canvas .react-flow__edge-path {
+  stroke: #9c8f7d;
+  stroke-width: 1.75;
+}
+
+.family-tree-canvas .family-tree-edge-spouse .react-flow__edge-path {
+  stroke: var(--brand-accent);
+  stroke-width: 2;
+}
+
+@media (max-width: 640px) {
+  .family-tree-toolbar {
+    padding: 10px;
+  }
+
+  .family-tree-toolbar-group {
+    width: 100%;
+  }
+
+  .family-tree-branch-select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .family-tree-legend-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 38px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .family-tree-legend {
+    display: none;
+    width: 100%;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
+  .family-tree-legend.is-open {
+    display: flex;
+  }
+
+  .family-tree-canvas {
+    height: max(420px, calc(100dvh - 15rem));
+    border-radius: var(--radius-md);
+  }
+
+  .family-tree-toggle {
+    min-height: 40px;
+    padding: 4px 10px;
+    font-size: 0.78rem;
+  }
+}

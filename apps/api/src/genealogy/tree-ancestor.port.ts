@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 export const TREE_ANCESTOR_CHECKER = Symbol('TREE_ANCESTOR_CHECKER');
 
@@ -9,8 +10,13 @@ export const TREE_ANCESTOR_CHECKER = Symbol('TREE_ANCESTOR_CHECKER');
 export interface TreeAncestorChecker {
   /**
    * Trả về `true` nếu `ancestorId` đã là tổ tiên (trực tiếp hoặc gián tiếp) của `descendantId`.
+   * Truyền `tx` khi gọi bên trong Prisma transaction để đọc nhất quán các cạnh chưa commit.
    */
-  isAncestor(ancestorId: string, descendantId: string): Promise<boolean>;
+  isAncestor(
+    ancestorId: string,
+    descendantId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<boolean>;
 }
 
 /**
@@ -19,7 +25,11 @@ export interface TreeAncestorChecker {
  */
 @Injectable()
 export class StubTreeAncestorChecker implements TreeAncestorChecker {
-  async isAncestor(_ancestorId: string, _descendantId: string): Promise<boolean> {
+  async isAncestor(
+    _ancestorId: string,
+    _descendantId: string,
+    _tx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
     return false;
   }
 }

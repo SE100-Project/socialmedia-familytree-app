@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   BranchView,
   CreateJoinRequestResponse,
@@ -143,6 +143,23 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  it('POST /auth/logout trong chế độ mock thu hồi token hiện tại và từ chối dùng lại (401)', async () => {
+    const { accessToken } = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+    });
+
+    await expect(mockApi<Me>('/auth/me', {}, accessToken)).resolves.toMatchObject({
+      phone: '0901000001',
+    });
+
+    await expect(
+      mockApi<{ success: boolean }>('/auth/logout', { method: 'POST' }, accessToken),
+    ).resolves.toMatchObject({ success: true });
+
+    await expect(mockApi('/auth/me', {}, accessToken)).rejects.toMatchObject({ status: 401 });
+  });
+
   it('cho phép gửi yêu cầu xin gia nhập (UC-04), chặn trùng 409 và tự hủy khi còn PENDING', async () => {
     const { accessToken } = await mockApi<{ accessToken: string }>('/auth/login', {
       method: 'POST',
@@ -159,6 +176,16 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
         accessToken,
       ),
     ).rejects.toMatchObject({ status: 400 });
+
+    // Thiếu quan hệ/vai vế khai báo (FR-04, FR-05) -> 400 cho cả hai phương thức, kể cả toàn khoảng trắng
+    for (const payload of [
+      { kind: 'BY_CLAN_CODE', referenceCode: 'CLAN-NGUYEN-DG' },
+      { kind: 'BY_ACCOUNT_CODE', referenceCode: 'ACC00001', declaredRelation: '   ' },
+    ]) {
+      await expect(
+        mockApi('/join-requests', { method: 'POST', body: JSON.stringify(payload) }, accessToken),
+      ).rejects.toMatchObject({ status: 400 });
+    }
 
     const created = await mockApi<CreateJoinRequestResponse>(
       '/join-requests',
@@ -185,6 +212,7 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
           body: JSON.stringify({
             kind: 'BY_ACCOUNT_CODE',
             referenceCode: 'ACC00001',
+            declaredRelation: 'Con trai',
           }),
         },
         accessToken,
@@ -230,7 +258,14 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
       );
 
     const rejectedRequest = await createRequest();
-    const pending = await mockApi<{ items: JoinRequestInboxItem[] }>(
+    const myRequests = await mockApi<Array<{ id: string; status: string }>>(
+      '/join-requests/me',
+      {},
+      newMemberLogin.accessToken,
+    );
+    expect(myRequests.some((request) => request.id === rejectedRequest.data.id)).toBe(true);
+
+    const pending = await mockApi<{ items: JoinRequestInboxItem[]; nextCursor: string | null }>(
       '/join-requests?status=PENDING',
       {},
       headLogin.accessToken,
@@ -253,6 +288,25 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     ).resolves.toMatchObject({ success: true });
 
     const approvedRequest = await createRequest();
+    // Không chọn hồ sơ và không có dữ liệu hồ sơ mới -> 400 (không tự đoán tên/giới tính)
+    await expect(
+      mockApi(
+        `/join-requests/${approvedRequest.data.id}/approve`,
+        { method: 'POST', body: JSON.stringify({}) },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    // Hồ sơ mới thiếu giới tính -> 400
+    await expect(
+      mockApi(
+        `/join-requests/${approvedRequest.data.id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ newProfileData: { fullName: 'Nguyễn Văn Mới' } }),
+        },
+        headLogin.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
     // Không cho liên kết với hồ sơ DECEASED (Thủy tổ) -> 400
     await expect(
       mockApi(
@@ -290,5 +344,129 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     expect(await mockApi<Me>('/auth/me', {}, newMemberLogin.accessToken)).toMatchObject({
       profileId: approval.profileId,
     });
+  });
+
+  it.each(['/auth/change-password', '/auth/totp/setup', '/auth/totp/verify-setup'])(
+    'chặn tài khoản bị khóa tại %s',
+    async (path) => {
+      resetMockDb({ lockedAccountId: 'acc-thanh-vien' });
+      await expect(
+        mockApi(path, { method: 'POST' }, 'mock-token:acc-thanh-vien'),
+      ).rejects.toMatchObject({ status: 401 });
+    },
+  );
+
+  it('chỉ chấp nhận mã khôi phục mới nhất của tài khoản demo', async () => {
+    const issue = () =>
+      mockApi<{ resetToken: string }>('/auth/forgot-password/verify-totp', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000003', code: '123456' }),
+      });
+    const first = await issue();
+    const second = await issue();
+    const reset = (resetToken: string) =>
+      mockApi('/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({ resetToken, newPassword: 'Example@123' }),
+      });
+    await expect(reset(first.resetToken)).rejects.toMatchObject({ status: 400 });
+    await expect(reset(second.resetToken)).resolves.toMatchObject({ success: true });
+  });
+
+  it('hỗ trợ đổi mật khẩu, thiết lập/xác minh TOTP và khôi phục mật khẩu (UC-03)', async () => {
+    const login = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000003', password: 'Dev@123456' }),
+    });
+
+    await expect(
+      mockApi(
+        '/auth/change-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({ oldPassword: 'SaiMatKhau', newPassword: 'NewPass@123' }),
+        },
+        login.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const changed = await mockApi<{ success: boolean }>(
+      '/auth/change-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({ oldPassword: 'Dev@123456', newPassword: 'NewPass@123' }),
+      },
+      login.accessToken,
+    );
+    expect(changed.success).toBe(true);
+
+    const setup = await mockApi<{ secret: string; uri: string }>(
+      '/auth/totp/setup',
+      { method: 'POST' },
+      login.accessToken,
+    );
+    expect(setup.secret).toBeTruthy();
+    expect(setup.uri.startsWith('otpauth://totp/')).toBe(true);
+    await expect(
+      mockApi(
+        '/auth/totp/verify-setup',
+        {
+          method: 'POST',
+          body: JSON.stringify({ code: '000000' }),
+        },
+        login.accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const verified = await mockApi<{ success: boolean }>(
+      '/auth/totp/verify-setup',
+      { method: 'POST', body: JSON.stringify({ code: '123456' }) },
+      login.accessToken,
+    );
+    expect(verified.success).toBe(true);
+
+    const forgot = await mockApi<{ resetToken: string }>('/auth/forgot-password/verify-totp', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000003', code: '654321' }),
+    });
+    expect(forgot.resetToken).toBeTruthy();
+
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60_000);
+    try {
+      await expect(
+        mockApi('/auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({ resetToken: forgot.resetToken, newPassword: 'Other@12345' }),
+        }),
+      ).rejects.toMatchObject({ status: 400, message: expect.stringContaining('hết hạn') });
+    } finally {
+      clock.mockRestore();
+    }
+
+    // Token không hợp lệ -> 400
+    await expect(
+      mockApi('/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({ resetToken: 'expired-token', newPassword: 'Reset@12345' }),
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const reset = await mockApi<{ success: boolean }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ resetToken: forgot.resetToken, newPassword: 'Reset@12345' }),
+    });
+    expect(reset.success).toBe(true);
+    await expect(
+      mockApi('/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({ resetToken: forgot.resetToken, newPassword: 'Other@12345' }),
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      mockApi('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000003', password: 'Reset@12345' }),
+      }),
+    ).resolves.toHaveProperty('accessToken');
   });
 });

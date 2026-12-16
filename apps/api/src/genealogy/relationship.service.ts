@@ -107,6 +107,9 @@ export class RelationshipService {
     },
   ): Promise<Relationship> {
     const { clanId, actorId, dto } = params;
+    if (dto.fromId === dto.toId) {
+      throw new BadRequestException('Không thể tạo quan hệ với chính mình');
+    }
     const hasExplicitStartDate = params.startDate !== undefined || dto.startDate !== undefined;
     const parsedStartDate =
       params.startDate !== undefined
@@ -132,6 +135,7 @@ export class RelationshipService {
 
     const canonicalPair = [dto.fromId, dto.toId].sort().join(':');
     await acquireTxAdvisoryLock(tx, 'relationship_pair', `${clanId}:${canonicalPair}`);
+    await acquireTxAdvisoryLock(tx, 'relationship_cycle', clanId);
 
     await this.assertNoDuplicateOrCycleInTx(tx, dto);
 
@@ -332,6 +336,94 @@ export class RelationshipService {
   }
 
   /**
+   * Executes relationship metadata update (startDate) inside an existing Prisma transaction
+   * (used by UC-13 relationship-update approvals).
+   */
+  async applyUpdateRelationshipInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      clanId: string;
+      relationshipId: string;
+      actorId: string;
+      startDate: Date | null;
+    },
+  ): Promise<Relationship> {
+    const { clanId, relationshipId, actorId, startDate } = params;
+    const target = await tx.relationship.findUnique({
+      where: { id: relationshipId },
+      select: { fromId: true, toId: true },
+    });
+    if (!target) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
+
+    await acquireProfileLifecycleLocks(tx, [target.fromId, target.toId]);
+
+    const existing = await tx.relationship.findUnique({
+      where: { id: relationshipId },
+      include: {
+        from: { select: { id: true, clanId: true, branchId: true, status: true } },
+        to: { select: { id: true, clanId: true, branchId: true, status: true } },
+      },
+    });
+
+    if (!existing || existing.from.clanId !== clanId || existing.to.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
+
+    if (
+      existing.from.status === MemberStatus.REMOVED ||
+      existing.to.status === MemberStatus.REMOVED
+    ) {
+      throw new BadRequestException(
+        'Không thể chỉnh sửa quan hệ của hồ sơ đã xóa mềm để bảo toàn cấu trúc cây',
+      );
+    }
+
+    if (!existing.active) {
+      throw new BadRequestException('Không thể chỉnh sửa quan hệ phả hệ đã kết thúc');
+    }
+
+    const updated = await tx.relationship.update({
+      where: { id: relationshipId },
+      data: { startDate },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'UPDATE_RELATIONSHIP',
+      entityType: AUDIT_ENTITY_TYPES.RELATIONSHIP,
+      entityId: updated.id,
+      before: {
+        id: existing.id,
+        type: existing.type,
+        fromId: existing.fromId,
+        toId: existing.toId,
+        startDate: existing.startDate,
+        active: existing.active,
+      },
+      after: updated,
+      tx,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Validates that a proposed relationship edge does not violate self-reference,
+   * duplicate, contradictory, or ancestor-cycle invariants (reusable by UC-12 pre-checks).
+   */
+  async validateCreateRelationshipCandidate(
+    db: Prisma.TransactionClient | PrismaService,
+    dto: Pick<CreateRelationshipDto, 'type' | 'fromId' | 'toId'>,
+  ): Promise<void> {
+    if (dto.fromId === dto.toId) {
+      throw new BadRequestException('Không thể tạo quan hệ với chính mình');
+    }
+    await this.assertNoDuplicateOrCycleInTx(db as Prisma.TransactionClient, dto as CreateRelationshipDto);
+  }
+
+  /**
    * Lists active genealogy relationships in the caller's clan (optionally filtered by profileId).
    */
   async listRelationships(
@@ -401,7 +493,7 @@ export class RelationshipService {
       }
 
       // Check B3-01 port (TreeRepository.isAncestor): if child (toId) is already an ancestor of parent (fromId), reject cycle.
-      const createsCycle = await this.treeAncestorChecker.isAncestor(dto.toId, dto.fromId);
+      const createsCycle = await this.treeAncestorChecker.isAncestor(dto.toId, dto.fromId, tx);
       if (createsCycle) {
         throw new BadRequestException('Quan hệ tạo vòng lặp tổ tiên');
       }
@@ -436,10 +528,10 @@ export class RelationshipService {
       throw new BadRequestException('Không thể tạo quan hệ vợ/chồng giữa cha/mẹ và con');
     }
 
-    const [fromIsAncestor, toIsAncestor] = await Promise.all([
-      this.treeAncestorChecker.isAncestor(dto.fromId, dto.toId),
-      this.treeAncestorChecker.isAncestor(dto.toId, dto.fromId),
-    ]);
+    const fromIsAncestor = await this.treeAncestorChecker.isAncestor(dto.fromId, dto.toId, tx);
+    const toIsAncestor = fromIsAncestor
+      ? false
+      : await this.treeAncestorChecker.isAncestor(dto.toId, dto.fromId, tx);
     if (fromIsAncestor || toIsAncestor) {
       throw new BadRequestException(
         'Không thể tạo quan hệ vợ/chồng giữa hai người có quan hệ huyết thống trực hệ',

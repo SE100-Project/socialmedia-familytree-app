@@ -10,7 +10,8 @@ export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 export interface CreateJoinRequestPayload {
   kind: JoinRequestKind;
   referenceCode: string;
-  declaredRelation?: string;
+  /** Bắt buộc: quan hệ với người thân (FR-04) hoặc vai vế/vị trí đề nghị (FR-05). */
+  declaredRelation: string;
   branchId?: string;
   targetProfileId?: string;
 }
@@ -26,7 +27,24 @@ export interface JoinRequestRecord {
   createdAt: string;
 }
 
+export interface MyJoinRequestItem extends JoinRequestRecord {
+  targetClanId?: string | null;
+  targetBranchId?: string | null;
+  routing: {
+    clanId: string;
+    branchId: string | null;
+    routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD';
+  } | null;
+  decision?: {
+    approved: boolean;
+    reason: string | null;
+    decidedAt?: string;
+  } | null;
+}
+
 export interface JoinRequestInboxItem extends JoinRequestRecord {
+  targetClanId?: string | null;
+  targetBranchId?: string | null;
   requester: {
     id: string;
     accountCode: string | null;
@@ -38,6 +56,7 @@ export interface JoinRequestInboxItem extends JoinRequestRecord {
   targetScope: {
     clanId: string;
     branchId: string | null;
+    routedToRole?: 'CLAN_HEAD' | 'BRANCH_HEAD';
   };
   decision?: {
     approved: boolean;
@@ -268,19 +287,38 @@ export const genealogyApi = {
       body: JSON.stringify(payload),
     }),
 
+  listMyJoinRequests: () => api<MyJoinRequestItem[]>('/join-requests/me'),
+
   cancelJoinRequest: (id: string) =>
     api<{ success: boolean; message: string }>(`/join-requests/${id}/cancel`, {
       method: 'POST',
     }),
 
-  async listJoinRequests(status?: RequestStatus, cursor?: string) {
-    const params = new URLSearchParams();
-    if (status) params.set('status', status);
-    if (cursor) params.set('cursor', cursor);
-    const result = await api<JoinRequestInboxItem[] | PaginatedResult<JoinRequestInboxItem>>(
-      '/join-requests' + (params.size ? '?' + params : ''),
+  listJoinRequests: (
+    params?:
+      | RequestStatus
+      | {
+          status?: RequestStatus;
+          clanId?: string;
+          branchId?: string;
+          limit?: number;
+          cursor?: string;
+        },
+  ) => {
+    const qs = new URLSearchParams();
+    if (typeof params === 'string') {
+      qs.set('status', params);
+    } else if (params) {
+      if (params.status) qs.set('status', params.status);
+      if (params.clanId) qs.set('clanId', params.clanId);
+      if (params.branchId) qs.set('branchId', params.branchId);
+      if (params.limit) qs.set('limit', String(params.limit));
+      if (params.cursor) qs.set('cursor', params.cursor);
+    }
+    const query = qs.toString();
+    return api<PaginatedResult<JoinRequestInboxItem>>(
+      `/join-requests${query ? `?${query}` : ''}`,
     );
-    return Array.isArray(result) ? { items: result, nextCursor: null } : result;
   },
 
   approveJoinRequest: (id: string, payload: ApproveJoinRequestPayload) =>
