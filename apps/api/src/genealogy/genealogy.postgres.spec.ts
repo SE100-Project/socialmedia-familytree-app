@@ -6,6 +6,7 @@ import { ConfigModule } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   AccountStatus,
+  CalendarType,
   Gender,
   MemberStatus,
   PrismaClient,
@@ -21,6 +22,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TreeRepository } from '../tree/tree.repository';
 import { BranchService } from './branch.service';
 import { ClanService } from './clan.service';
+import {
+  GENEALOGY_MEMBER_DECEASED_EVENT,
+  GenealogyDomainEventBus,
+  MemberDeceasedEvent,
+} from './death-record.events';
 import { GenealogyModule } from './genealogy.module';
 import { ProfileUpdateRequestService } from './profile-update-request.service';
 import { ProfileService } from './profile.service';
@@ -47,6 +53,7 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
   let relationshipService: RelationshipService;
   let updateRequestService: ProfileUpdateRequestService;
   let ancestorChecker: TreeAncestorChecker;
+  let domainEvents: GenealogyDomainEventBus;
 
   beforeAll(async () => {
     const baseUrl = process.env.DATABASE_URL!;
@@ -85,6 +92,7 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
     relationshipService = moduleRef.get(RelationshipService);
     updateRequestService = moduleRef.get(ProfileUpdateRequestService);
     ancestorChecker = moduleRef.get<TreeAncestorChecker>(TREE_ANCESTOR_CHECKER);
+    domainEvents = moduleRef.get(GenealogyDomainEventBus);
   }, 60_000);
 
   afterAll(async () => {
@@ -226,11 +234,36 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
       fullName: 'Trưởng Chi Tư Link Only',
     });
 
-    await profileService.updateProfile(clanHead, linkOnlyBhProfile.id, {
-      expectedUpdatedAt: linkOnlyBhProfile.updatedAt.toISOString(),
-      status: MemberStatus.DECEASED,
-      deathDate: '2026-10-12',
-    });
+    // Chặn đi vòng UC-14 qua updateProfile trực tiếp
+    await expect(
+      profileService.updateProfile(clanHead, linkOnlyBhProfile.id, {
+        expectedUpdatedAt: linkOnlyBhProfile.updatedAt.toISOString(),
+        status: MemberStatus.DECEASED,
+        deathDate: '2026-10-12',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Thực thi ghi nhận qua đời chuẩn UC-14 (applyDeathRecordInTx)
+    const deathRes = await isolatedPrisma.$transaction((tx) =>
+      profileService.applyDeathRecordInTx(tx, {
+        clanId: clan.id,
+        profileId: linkOnlyBhProfile.id,
+        actorId: clanHead.id,
+        deathDate: '2026-10-12',
+        deathCalendar: CalendarType.SOLAR,
+        reason: 'Xác nhận qua đời (UC-14)',
+        expectedUpdatedAt: linkOnlyBhProfile.updatedAt,
+      }),
+    );
+    expect(deathRes.profile.status).toBe(MemberStatus.DECEASED);
+
+    // Chặn chuyển ngược DECEASED -> ALIVE sau khi đã khóa tài khoản
+    await expect(
+      profileService.updateProfile(clanHead, linkOnlyBhProfile.id, {
+        expectedUpdatedAt: deathRes.profile.updatedAt.toISOString(),
+        status: MemberStatus.ALIVE,
+      }),
+    ).rejects.toThrow(BadRequestException);
 
     const lockedAcc = await isolatedPrisma.account.findUniqueOrThrow({
       where: { id: bhAccount.id },
@@ -251,6 +284,7 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
       where: { action: 'LOCK_ACCOUNT', entityType: 'ACCOUNT', entityId: bhAccount.id },
     });
     expect(lockAudit).not.toBeNull();
+    expect(lockAudit?.reason).toBe('Xác nhận qua đời (UC-14)');
 
     // 2. findPotentialDuplicates with >10 same-name rows in PostgreSQL
     for (let i = 1; i <= 11; i++) {
@@ -768,5 +802,230 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
     });
     expect(afterConflictReq.status).toBe(RequestStatus.PENDING);
     expect(afterConflictReq.decision).toBeNull();
+  });
+
+  it('B2-08 (UC-14): enforces no-lock-while-PENDING, full role revocation, account lock, tree preservation, audit, single event emission, and concurrent/repeat guards on PostgreSQL', async () => {
+    const clan = await isolatedPrisma.clan.findFirstOrThrow();
+    const headRole = await isolatedPrisma.roleAssignment.findFirstOrThrow({
+      where: { clanId: clan.id, type: RoleType.CLAN_HEAD, validTo: null },
+    });
+    const headLink = await isolatedPrisma.accountProfileLink.findFirstOrThrow({
+      where: { clanId: clan.id, accountId: headRole.accountId },
+    });
+    const clanHead: AuthUser = {
+      id: headRole.accountId,
+      profileId: headLink.profileId,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: headLink.profileId }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId: clan.id, branchId: null }],
+    };
+
+    const branch = await branchService.createBranch(clanHead, { name: 'Chi Ghi Nhận Qua Đời B2-08' });
+
+    const bhAcc = await createTestAccount('b208bh');
+    const bhProfile = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Trưởng Chi B2-08',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+    await isolatedPrisma.memberProfile.update({
+      where: { id: bhProfile.id },
+      data: { accountId: bhAcc.id },
+    });
+    await isolatedPrisma.accountProfileLink.create({
+      data: { accountId: bhAcc.id, clanId: clan.id, profileId: bhProfile.id },
+    });
+    await branchService.updateBranch(clanHead, branch.id, { branchHeadProfileId: bhProfile.id });
+    const branchHead: AuthUser = {
+      id: bhAcc.id,
+      profileId: bhProfile.id,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: bhProfile.id }],
+      roles: [{ type: RoleType.BRANCH_HEAD, clanId: clan.id, branchId: branch.id }],
+    };
+
+    const targetAcc = await createTestAccount('b208tg');
+    const targetProfile = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Thành Viên Qua Đời B2-08',
+      gender: Gender.MALE,
+      birthDate: '1965-03-10',
+      generation: 3,
+    });
+    // Link-only account + active role with future validTo to verify full revocation & locking
+    await isolatedPrisma.accountProfileLink.create({
+      data: { accountId: targetAcc.id, clanId: clan.id, profileId: targetProfile.id },
+    });
+    const futureRole = await isolatedPrisma.roleAssignment.create({
+      data: {
+        accountId: targetAcc.id,
+        clanId: clan.id,
+        branchId: null,
+        type: RoleType.TECH_SUPPORT,
+        validTo: new Date(Date.now() + 86_400_000),
+      },
+    });
+
+    const childProfile = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Con Của Thành Viên B2-08',
+      gender: Gender.FEMALE,
+      generation: 4,
+    });
+    const treeEdge = await relationshipService.createRelationship(clanHead, {
+      type: RelationType.PARENT_CHILD,
+      fromId: targetProfile.id,
+      toId: childProfile.id,
+    });
+
+    const submitterAcc = await createTestAccount('b208sb');
+    const submitterProfile = await profileService.createProfile(clanHead, {
+      branchId: branch.id,
+      fullName: 'Người Gửi B2-08',
+      gender: Gender.FEMALE,
+      generation: 4,
+    });
+    await isolatedPrisma.accountProfileLink.create({
+      data: { accountId: submitterAcc.id, clanId: clan.id, profileId: submitterProfile.id },
+    });
+    const submitter: AuthUser = {
+      id: submitterAcc.id,
+      profileId: submitterProfile.id,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: submitterProfile.id }],
+      roles: [],
+    };
+
+    const receivedEvents: MemberDeceasedEvent[] = [];
+    const unsubscribe = domainEvents.onMemberDeceased((ev) => {
+      receivedEvents.push(ev);
+    });
+
+    try {
+      // 1. Gửi yêu cầu qua đời -> PENDING: KHÔNG khóa tài khoản, KHÔNG thu hồi vai trò, 0 sự kiện
+      const deathReq = await updateRequestService.createDeathRecordRequest(submitter, {
+        profileId: targetProfile.id,
+        deathDate: '2026-05-20',
+        deathCalendar: CalendarType.LUNAR,
+        burialPlace: 'Nghĩa trang gia tộc',
+        reason: 'Báo tin buồn theo giấy chứng tử',
+      });
+      expect(deathReq.status).toBe(RequestStatus.PENDING);
+
+      const pendingAcc = await isolatedPrisma.account.findUniqueOrThrow({ where: { id: targetAcc.id } });
+      const pendingRole = await isolatedPrisma.roleAssignment.findUniqueOrThrow({ where: { id: futureRole.id } });
+      expect(pendingAcc.status).toBe(AccountStatus.ACTIVE);
+      expect(pendingRole.validTo!.getTime()).toBeGreaterThan(Date.now());
+      expect(receivedEvents).toHaveLength(0);
+
+      // Chặn gửi trùng yêu cầu khi đang PENDING
+      await expect(
+        updateRequestService.createDeathRecordRequest(submitter, {
+          profileId: targetProfile.id,
+          deathDate: '2026-05-20',
+          reason: 'Gửi lặp khi đang chờ duyệt',
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      // 2. Hai lượt duyệt đồng thời trên PostgreSQL -> chỉ 1 lượt thành công, 1 sự kiện lịch giỗ
+      const doubleApprove = await Promise.allSettled([
+        updateRequestService.approveRequest(branchHead, deathReq.id, { reason: 'Trưởng chi duyệt' }),
+        updateRequestService.approveRequest(clanHead, deathReq.id, { reason: 'Trưởng họ duyệt' }),
+      ]);
+      expect(doubleApprove.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(
+        (doubleApprove.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason,
+      ).toBeInstanceOf(ConflictException);
+
+      const finalProfile = await isolatedPrisma.memberProfile.findUniqueOrThrow({
+        where: { id: targetProfile.id },
+      });
+      const finalAccount = await isolatedPrisma.account.findUniqueOrThrow({
+        where: { id: targetAcc.id },
+      });
+      const finalRole = await isolatedPrisma.roleAssignment.findUniqueOrThrow({
+        where: { id: futureRole.id },
+      });
+      const finalEdge = await isolatedPrisma.relationship.findUniqueOrThrow({
+        where: { id: treeEdge.id },
+      });
+
+      expect(finalProfile.status).toBe(MemberStatus.DECEASED);
+      expect(finalProfile.deathCalendar).toBe(CalendarType.LUNAR);
+      expect(finalAccount.status).toBe(AccountStatus.LOCKED);
+      expect(finalRole.validTo!.getTime()).toBeLessThanOrEqual(Date.now());
+      expect(finalEdge.active).toBe(true); // Giữ nguyên cấu trúc cây
+
+      const deathAudits = await isolatedPrisma.auditLog.findMany({
+        where: {
+          OR: [
+            { entityType: 'ACCOUNT', entityId: targetAcc.id, action: 'LOCK_ACCOUNT' },
+            { entityType: 'ROLE_ASSIGNMENT', entityId: futureRole.id, action: 'REVOKE_ROLE_ON_DEATH' },
+            { entityType: 'MEMBER_PROFILE', entityId: targetProfile.id, action: 'MARK_DECEASED' },
+          ],
+        },
+      });
+      expect(deathAudits).toHaveLength(3);
+
+      expect(receivedEvents).toHaveLength(1);
+      expect(receivedEvents[0]).toMatchObject({
+        eventType: GENEALOGY_MEMBER_DECEASED_EVENT,
+        eventId: deathReq.id,
+        profileId: targetProfile.id,
+        deathDate: '2026-05-20',
+        deathCalendar: CalendarType.LUNAR,
+        burialPlace: 'Nghĩa trang gia tộc',
+        lockedAccountId: targetAcc.id,
+        revokedRoleIds: [futureRole.id],
+      });
+
+      // 3. Chặn gửi lại ghi nhận qua đời sau khi đã duyệt
+      await expect(
+        updateRequestService.createDeathRecordRequest(submitter, {
+          profileId: targetProfile.id,
+          deathDate: '2026-05-20',
+          reason: 'Gửi lặp sau duyệt',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 4. Kiểm chứng rollback trên PostgreSQL khi xung đột phiên bản -> không khóa TK, không phát sự kiện
+      const rollbackAcc = await createTestAccount('b208rb');
+      const rollbackProfile = await profileService.createProfile(clanHead, {
+        branchId: branch.id,
+        fullName: 'Hồ Sơ Rollback B2-08',
+        gender: Gender.MALE,
+        generation: 4,
+      });
+      await isolatedPrisma.accountProfileLink.create({
+        data: { accountId: rollbackAcc.id, clanId: clan.id, profileId: rollbackProfile.id },
+      });
+
+      const rbReq = await updateRequestService.createDeathRecordRequest(submitter, {
+        profileId: rollbackProfile.id,
+        deathDate: '2026-05-21',
+        expectedUpdatedAt: rollbackProfile.updatedAt.toISOString(),
+        reason: 'Kiểm thử rollback trên PG',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      await profileService.updateProfile(clanHead, rollbackProfile.id, {
+        expectedUpdatedAt: rollbackProfile.updatedAt.toISOString(),
+        bio: 'Sửa xen ngang trước khi duyệt qua đời',
+      });
+
+      await expect(updateRequestService.approveRequest(clanHead, rbReq.id, {})).rejects.toThrow(
+        ConflictException,
+      );
+
+      const rbAccAfter = await isolatedPrisma.account.findUniqueOrThrow({ where: { id: rollbackAcc.id } });
+      const rbProfAfter = await isolatedPrisma.memberProfile.findUniqueOrThrow({
+        where: { id: rollbackProfile.id },
+      });
+      expect(rbAccAfter.status).toBe(AccountStatus.ACTIVE);
+      expect(rbProfAfter.status).toBe(MemberStatus.ALIVE);
+      expect(receivedEvents).toHaveLength(1); // Không phát thêm sự kiện nào
+    } finally {
+      unsubscribe();
+    }
   });
 });

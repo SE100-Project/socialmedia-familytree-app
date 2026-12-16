@@ -1,16 +1,18 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ProfileRequestType, RequestStatus } from '@prisma/client';
+import { CalendarType, ProfileRequestType, RequestStatus } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
   IsIn,
+  IsISO8601,
   IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 import { CursorPaginationDto } from '../common/pagination.dto';
 
@@ -148,4 +150,86 @@ export class CreateRequestMessageDto {
   @IsOptional()
   @IsBoolean({ message: 'requestAdditionalInfo phải là giá trị boolean' })
   requestAdditionalInfo?: boolean;
+}
+
+export class CreateDeathRecordRequestDto {
+  @ApiProperty({
+    example: '550e8400-e29b-41d4-a716-446655440001',
+    description: 'ID hồ sơ thành viên cần ghi nhận qua đời (UC-14)',
+  })
+  @IsUUID('all', { message: 'profileId phải là UUID hợp lệ' })
+  profileId: string;
+
+  @ApiProperty({
+    example: '2026-06-01',
+    description: 'Ngày mất (ISO 8601 YYYY-MM-DD, không vượt quá ngày hiện tại)',
+  })
+  @trimString()
+  @IsISO8601({}, { message: 'Ngày mất phải đúng định dạng ISO 8601' })
+  deathDate: string;
+
+  @ApiPropertyOptional({
+    enum: CalendarType,
+    default: CalendarType.SOLAR,
+    example: CalendarType.LUNAR,
+    description: 'Loại lịch ngày mất (SOLAR hoặc LUNAR)',
+  })
+  @IsOptional()
+  @IsEnum(CalendarType, { message: 'Loại lịch ngày mất phải là SOLAR hoặc LUNAR' })
+  deathCalendar?: CalendarType;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: 'Nghĩa trang gia tộc Đặng Giang, Thái Bình',
+    description: 'Nơi an táng (tùy chọn, phục vụ UI-15 & lưu vết lịch giỗ)',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @trimString()
+  @IsString({ message: 'Nơi an táng phải là chuỗi văn bản' })
+  @MaxLength(300, { message: 'Nơi an táng không được vượt quá 300 ký tự' })
+  burialPlace?: string | null;
+
+  @ApiPropertyOptional({
+    example: '2026-10-25T08:00:00.000Z',
+    description: 'Phiên bản updatedAt cơ sở của hồ sơ để khóa lạc quan (tùy chọn)',
+  })
+  @IsOptional()
+  @IsISO8601({}, { message: 'expectedUpdatedAt phải đúng định dạng ISO 8601' })
+  expectedUpdatedAt?: string;
+
+  @ApiProperty({
+    example: 'Gia đình báo tin buồn và cung cấp giấy chứng tử để cập nhật phả hệ',
+    description: 'Lý do / căn cứ gửi đề nghị ghi nhận qua đời (bắt buộc)',
+  })
+  @trimString()
+  @IsString({ message: 'Lý do phải là chuỗi văn bản' })
+  @IsNotEmpty({ message: 'Vui lòng nhập lý do đề nghị ghi nhận qua đời' })
+  @MaxLength(1000, { message: 'Lý do không được vượt quá 1000 ký tự' })
+  reason: string;
+}
+
+export class ListDeathRecordRequestsQueryDto extends CursorPaginationDto {
+  @ApiPropertyOptional({
+    enum: ['mine', 'inbox', 'all'],
+    description: 'Phạm vi xem: mine (yêu cầu tôi tạo), inbox (hàng đợi duyệt), all (cả hai theo quyền)',
+  })
+  @IsOptional()
+  @IsIn(['mine', 'inbox', 'all'], { message: 'scope phải là mine, inbox hoặc all' })
+  scope?: ProfileUpdateRequestScope;
+
+  @ApiPropertyOptional({ enum: RequestStatus, description: 'Lọc theo trạng thái yêu cầu' })
+  @IsOptional()
+  @IsEnum(RequestStatus, { message: 'Trạng thái yêu cầu không hợp lệ' })
+  status?: RequestStatus;
+
+  @ApiPropertyOptional({ description: 'Lọc theo chi đích' })
+  @IsOptional()
+  @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
+  branchId?: string;
+
+  @ApiPropertyOptional({ description: 'Lọc theo hồ sơ thành viên' })
+  @IsOptional()
+  @IsUUID('all', { message: 'subjectId phải là UUID hợp lệ' })
+  subjectId?: string;
 }

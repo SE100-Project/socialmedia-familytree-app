@@ -26,6 +26,12 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  GENEALOGY_DEATH_DATE_UPDATED_EVENT,
+  GENEALOGY_MEMBER_DECEASED_EVENT,
+  GenealogyDomainEventBus,
+  MemberDeceasedEvent,
+} from './death-record.events';
 import { ProfileUpdateRequestService } from './profile-update-request.service';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
@@ -127,10 +133,16 @@ function createInMemoryHarness() {
           const p = store.profiles[i];
           const updatedMatches =
             !where.updatedAt || p.updatedAt.getTime() === new Date(where.updatedAt).getTime();
+          const statusMatches =
+            where.status === undefined
+              ? true
+              : typeof where.status === 'object' && where.status !== null && 'not' in where.status
+                ? p.status !== where.status.not
+                : p.status === where.status;
           if (
             p.id === where.id &&
             (!where.clanId || p.clanId === where.clanId) &&
-            (!where.status?.not || p.status !== where.status.not) &&
+            statusMatches &&
             updatedMatches
           ) {
             store.profiles[i] = { ...p, ...data, updatedAt: nextDate() };
@@ -177,8 +189,15 @@ function createInMemoryHarness() {
       findMany: jest.fn(async ({ where }: any) =>
         store.roles.filter((r) => {
           if (where.clanId && r.clanId !== where.clanId) return false;
+          if (where.accountId && r.accountId !== where.accountId) return false;
           if (where.branchId !== undefined && r.branchId !== where.branchId) return false;
-          if (where.type && r.type !== where.type) return false;
+          if (where.type) {
+            if (typeof where.type === 'object' && 'not' in where.type) {
+              if (r.type === where.type.not) return false;
+            } else if (r.type !== where.type) {
+              return false;
+            }
+          }
           if (where.OR) {
             const active = r.validTo === null || r.validTo > new Date();
             if (!active) return false;
@@ -190,12 +209,22 @@ function createInMemoryHarness() {
         let count = 0;
         for (let i = 0; i < store.roles.length; i++) {
           const r = store.roles[i];
+          const idMatches = !where.id?.in || where.id.in.includes(r.id);
+          const typeMatches =
+            !where.type ||
+            (typeof where.type === 'object' && 'not' in where.type
+              ? r.type !== where.type.not
+              : r.type === where.type);
+          const activeMatches =
+            (where.validTo === null ? r.validTo === null : true) &&
+            (!where.OR || r.validTo === null || r.validTo > new Date());
           if (
+            idMatches &&
             (!where.clanId || r.clanId === where.clanId) &&
             (!where.accountId || r.accountId === where.accountId) &&
-            (!where.type || r.type === where.type) &&
+            typeMatches &&
             (where.branchId === undefined || r.branchId === where.branchId) &&
-            (where.validTo === null ? r.validTo === null : true)
+            activeMatches
           ) {
             store.roles[i] = { ...r, ...data };
             count++;
@@ -473,15 +502,17 @@ function createInMemoryHarness() {
     audit,
     ancestorChecker,
   );
+  const domainEvents = new GenealogyDomainEventBus();
   const service = new ProfileUpdateRequestService(
     prisma as PrismaService,
     policy,
     audit,
     profileService,
     relationshipService,
+    domainEvents,
   );
 
-  return { store, prisma, service, profileService, relationshipService };
+  return { store, prisma, service, profileService, relationshipService, domainEvents };
 }
 
 describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
@@ -1261,5 +1292,342 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
         reason: 'Đặt lịch ngày mất cho người còn sống',
       }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('B2-08 (UC-14): ghi nhận qua đời qua luồng duyệt — không khóa khi PENDING, thu hồi mọi vai trò + khóa tài khoản + giữ cây + audit + phát sự kiện lịch giỗ sau commit', async () => {
+    const { service, store, relationshipService, domainEvents } = harness;
+    const emittedEvents: MemberDeceasedEvent[] = [];
+    const unsubscribe = domainEvents.onMemberDeceased((ev) => {
+      emittedEvents.push(ev);
+    });
+
+    try {
+      // Dựng quan hệ cây xung quanh Trưởng chi A (cha-con + vợ-chồng) để chứng minh cây được giữ nguyên
+      const relParent = await relationshipService.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: ancestorProfile.id,
+        toId: branchHeadA.profileId!,
+      });
+      const relChild = await relationshipService.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: branchHeadA.profileId!,
+        toId: profileA.id,
+      });
+
+      // Gán thêm 1 vai trò có hạn ở tương lai (validTo > now) cho Trưởng chi A để kiểm tra thu hồi toàn bộ vai trò
+      const extraRoleId = randomUUID();
+      store.roles.push({
+        id: extraRoleId,
+        accountId: branchHeadA.id,
+        type: RoleType.TECH_SUPPORT,
+        clanId,
+        branchId: null,
+        validFrom: new Date(),
+        validTo: new Date(Date.now() + 86_400_000),
+      });
+      store.accountStatuses.set(branchHeadA.id, AccountStatus.ACTIVE);
+
+      // 1. Validate ngày mất không hợp lệ (2026-02-30), ở tương lai, hoặc trường lạ
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: branchHeadA.profileId!,
+          deathDate: '2026-02-30',
+          deathCalendar: CalendarType.SOLAR,
+          reason: 'Ngày không tồn tại trong lịch',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: branchHeadA.profileId!,
+          deathDate: '2099-01-01',
+          deathCalendar: CalendarType.SOLAR,
+          reason: 'Ngày mất ở tương lai',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.MARK_DECEASED,
+          subjectId: profileA.id,
+          proposed: { deathDate: '2026-05-01', unknownField: 'bad' },
+          reason: 'Chứa trường lạ',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 2. Gửi yêu cầu ghi nhận qua đời hợp lệ -> PENDING: KHÔNG khóa TK, KHÔNG thu hồi vai trò, KHÔNG phát sự kiện
+      const deathReq = await service.createDeathRecordRequest(memberA, {
+        profileId: branchHeadA.profileId!,
+        deathDate: '2026-06-15',
+        deathCalendar: CalendarType.LUNAR,
+        burialPlace: '  Nghĩa trang gia tộc Chi Trưởng  ',
+        reason: 'Gia đình báo tin buồn kèm giấy chứng tử',
+      });
+
+      expect(deathReq.type).toBe(ProfileRequestType.MARK_DECEASED);
+      expect(deathReq.status).toBe(RequestStatus.PENDING);
+      expect(deathReq.branchId).toBeNull();
+      expect(deathReq.routing.escalationReason).toBe('TARGET_IS_BRANCH_HEAD');
+      expect((deathReq.proposed as Record<string, unknown>).burialPlace).toBe(
+        'Nghĩa trang gia tộc Chi Trưởng',
+      );
+
+      // Xác minh 100% bất biến khi còn PENDING
+      expect(store.profiles.find((p) => p.id === branchHeadA.profileId)?.status).toBe(
+        MemberStatus.ALIVE,
+      );
+      expect(store.accountStatuses.get(branchHeadA.id)).toBe(AccountStatus.ACTIVE);
+      expect(
+        store.roles.filter(
+          (r) => r.accountId === branchHeadA.id && (r.validTo === null || r.validTo > new Date()),
+        ),
+      ).toHaveLength(2);
+      expect(emittedEvents).toHaveLength(0);
+
+      // Liệt kê danh sách yêu cầu ghi nhận qua đời qua listDeathRecordRequests
+      const listed = await service.listDeathRecordRequests(clanHead, { scope: 'inbox' });
+      expect(listed.items.map((r) => r.id)).toContain(deathReq.id);
+
+      // 3. Chặn gửi lặp đồng thời khi đang PENDING (409)
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: branchHeadA.profileId!,
+          deathDate: '2026-06-15',
+          deathCalendar: CalendarType.LUNAR,
+          reason: 'Gửi lặp khi còn chờ duyệt',
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      // 4. Đăng ký thêm 1 listener bị lỗi (sync throw) để kiểm chứng lỗi subscriber không làm sập phê duyệt
+      const unsubBroken = domainEvents.onMemberDeceased(() => {
+        throw new Error('Downstream memorial listener failed');
+      });
+
+      // 5. Trưởng họ phê duyệt -> khóa TK, thu hồi cả 2 vai trò, giữ nguyên quan hệ cây, ghi đủ audit, phát 1 sự kiện
+      const approved = await service.approveRequest(clanHead, deathReq.id, {
+        reason: 'Đã xác minh giấy chứng tử hợp lệ',
+      });
+      unsubBroken();
+
+      expect(approved.request.status).toBe(RequestStatus.APPROVED);
+      expect(approved.applied.profile?.status).toBe(MemberStatus.DECEASED);
+      expect(approved.applied.profile?.deathCalendar).toBe(CalendarType.LUNAR);
+      expect(approved.applied.lockedAccountId).toBe(branchHeadA.id);
+      expect(approved.applied.revokedRoleIds).toHaveLength(2);
+      expect(store.accountStatuses.get(branchHeadA.id)).toBe(AccountStatus.LOCKED);
+      expect(
+        store.roles.every(
+          (r) => r.accountId !== branchHeadA.id || (r.validTo !== null && r.validTo <= new Date()),
+        ),
+      ).toBe(true);
+
+      // Cấu trúc cây gia phả (nút + cạnh) được giữ nguyên
+      expect(store.relationships.find((r) => r.id === relParent.id)?.active).toBe(true);
+      expect(store.relationships.find((r) => r.id === relChild.id)?.active).toBe(true);
+
+      // AuditLog ghi đầy đủ LOCK_ACCOUNT, REVOKE_ROLE_ON_DEATH (2 vai trò), MARK_DECEASED, APPROVE_PROFILE_UPDATE_REQUEST
+      expect(
+        store.auditLogs.some(
+          (a) => a.action === 'LOCK_ACCOUNT' && a.entityType === 'ACCOUNT' && a.entityId === branchHeadA.id,
+        ),
+      ).toBe(true);
+      expect(
+        store.auditLogs.filter(
+          (a) => a.action === 'REVOKE_ROLE_ON_DEATH' && a.entityType === 'ROLE_ASSIGNMENT',
+        ),
+      ).toHaveLength(2);
+      expect(
+        store.auditLogs.some(
+          (a) =>
+            a.action === 'MARK_DECEASED' &&
+            a.entityType === 'MEMBER_PROFILE' &&
+            a.entityId === branchHeadA.profileId,
+        ),
+      ).toBe(true);
+
+      // Phát đúng 1 sự kiện nghiệp vụ cho lịch giỗ (UC-15 / B2-09)
+      expect(emittedEvents).toHaveLength(1);
+      expect(emittedEvents[0]).toMatchObject({
+        eventType: GENEALOGY_MEMBER_DECEASED_EVENT,
+        eventId: deathReq.id,
+        clanId,
+        branchId: branchA,
+        profileId: branchHeadA.profileId,
+        deathDate: '2026-06-15',
+        deathCalendar: CalendarType.LUNAR,
+        burialPlace: 'Nghĩa trang gia tộc Chi Trưởng',
+        lockedAccountId: branchHeadA.id,
+        requestId: deathReq.id,
+        approverId: clanHead.id,
+      });
+
+      // 6. Không cho phép gửi lại ghi nhận qua đời cho hồ sơ đã mất
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: branchHeadA.profileId!,
+          deathDate: '2026-06-15',
+          reason: 'Gửi lặp sau khi đã mất',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 7. Chặn chuyển ngược DECEASED -> ALIVE qua EDIT_PROFILE (PR #25 review #4)
+      const updatedBhProfile = store.profiles.find((p) => p.id === branchHeadA.profileId)!;
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.EDIT_PROFILE,
+          subjectId: branchHeadA.profileId!,
+          proposed: {
+            status: MemberStatus.ALIVE,
+            expectedUpdatedAt: updatedBhProfile.updatedAt.toISOString(),
+          },
+          reason: 'Thử chuyển ngược Đã mất sang Còn sống',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 8. Sửa ngày mất của hồ sơ đã mất qua EDIT_PROFILE -> phát GENEALOGY_DEATH_DATE_UPDATED_EVENT KHÔNG truyền burialPlace
+      const fixDateReq = await service.createRequest(memberA, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: branchHeadA.profileId!,
+        proposed: {
+          deathDate: '2026-06-16',
+          deathCalendar: CalendarType.SOLAR,
+          expectedUpdatedAt: updatedBhProfile.updatedAt.toISOString(),
+        },
+        reason: 'Đính chính ngày mất dương lịch',
+      });
+      await service.approveRequest(clanHead, fixDateReq.id, { reason: 'Xác nhận đính chính' });
+
+      expect(emittedEvents).toHaveLength(2);
+      expect(emittedEvents[1]).toMatchObject({
+        eventType: GENEALOGY_DEATH_DATE_UPDATED_EVENT,
+        eventId: fixDateReq.id,
+        profileId: branchHeadA.profileId,
+        deathDate: '2026-06-16',
+        deathCalendar: CalendarType.SOLAR,
+        previousDeathDate: '2026-06-15',
+        previousDeathCalendar: CalendarType.LUNAR,
+        requestId: fixDateReq.id,
+      });
+      expect(emittedEvents[1].burialPlace).toBeUndefined();
+      expect('burialPlace' in emittedEvents[1]).toBe(false);
+
+      // 9. TARGET_IS_BRANCH_HEAD kiểm tra trên toàn clanId (hồ sơ ở Chi A nhưng giữ vai trò Trưởng Chi B -> chuyển thẳng Trưởng họ)
+      store.roles.push({
+        id: 'role-cross-branch-head',
+        accountId: memberA.id,
+        clanId,
+        branchId: branchB,
+        type: RoleType.BRANCH_HEAD,
+        validFrom: new Date('2026-01-01T00:00:00.000Z'),
+        validTo: null,
+      });
+      // Đảm bảo Chi A có một Trưởng chi đang hoạt động khác để kiểm chứng định tuyến không rơi vào Trưởng chi A
+      store.roles.push({
+        id: 'role-branch-a-acting-head',
+        accountId: 'acc-branch-a-acting-head',
+        clanId,
+        branchId: branchA,
+        type: RoleType.BRANCH_HEAD,
+        validFrom: new Date('2026-01-01T00:00:00.000Z'),
+        validTo: null,
+      });
+      const crossBranchDeathReq = await service.createDeathRecordRequest(memberB, {
+        profileId: profileA.id,
+        deathDate: '2026-06-20',
+        reason: 'Ghi nhận qua đời Trưởng chi giữ vai trò ở chi khác',
+      });
+      expect(crossBranchDeathReq.branchId).toBeNull();
+      expect(crossBranchDeathReq.routing.routedToRole).toBe(RoleType.CLAN_HEAD);
+      expect(crossBranchDeathReq.routing.escalationReason).toBe('TARGET_IS_BRANCH_HEAD');
+      await service.cancelRequest(memberB, crossBranchDeathReq.id);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('B2-08 (UC-14): kiểm thử từ chối/hủy/xung đột rollback và duyệt đồng thời — không khóa nhầm tài khoản và không phát sự kiện trùng', async () => {
+    const { service, store, profileService, domainEvents } = harness;
+    const emittedEvents: MemberDeceasedEvent[] = [];
+    const unsubscribe = domainEvents.onMemberDeceased((ev) => {
+      emittedEvents.push(ev);
+    });
+
+    try {
+      store.accountStatuses.set(memberA.id, AccountStatus.ACTIVE);
+      store.accountStatuses.set(memberB.id, AccountStatus.ACTIVE);
+
+      // 1. Từ chối yêu cầu ghi nhận qua đời -> tài khoản vẫn ACTIVE, hồ sơ vẫn ALIVE, 0 sự kiện
+      const reqReject = await service.createDeathRecordRequest(branchHeadA, {
+        profileId: profileA.id,
+        deathDate: '2026-04-01',
+        reason: 'Tin chưa kiểm chứng',
+      });
+      await service.rejectRequest(clanHead, reqReject.id, { reason: 'Thông tin không chính xác' });
+      expect(store.accountStatuses.get(memberA.id)).toBe(AccountStatus.ACTIVE);
+      expect(store.profiles.find((p) => p.id === profileA.id)?.status).toBe(MemberStatus.ALIVE);
+      expect(emittedEvents).toHaveLength(0);
+
+      // 2. Xung đột phiên bản (409) khi duyệt MARK_DECEASED -> rollback sạch, KHÔNG khóa TK, 0 sự kiện
+      const freshA = store.profiles.find((p) => p.id === profileA.id)!;
+      const reqConflict = await service.createDeathRecordRequest(memberB, {
+        profileId: profileA.id,
+        deathDate: '2026-04-05',
+        expectedUpdatedAt: freshA.updatedAt.toISOString(),
+        reason: 'Kiểm thử rollback khi xung đột',
+      });
+      await profileService.updateProfile(clanHead, profileA.id, {
+        expectedUpdatedAt: freshA.updatedAt.toISOString(),
+        bio: 'Cập nhật xen ngang',
+      });
+      await expect(service.approveRequest(clanHead, reqConflict.id, {})).rejects.toThrow(
+        ConflictException,
+      );
+      expect(store.accountStatuses.get(memberA.id)).toBe(AccountStatus.ACTIVE);
+      expect(store.profiles.find((p) => p.id === profileA.id)?.status).toBe(MemberStatus.ALIVE);
+      expect(emittedEvents).toHaveLength(0);
+
+      // Hủy yêu cầu xung đột -> tạo yêu cầu mới và chạy 2 lượt duyệt đồng thời
+      await service.cancelRequest(memberB, reqConflict.id);
+      const reqConcurrent = await service.createDeathRecordRequest(memberB, {
+        profileId: profileA.id,
+        deathDate: '2026-04-06',
+        deathCalendar: CalendarType.SOLAR,
+        reason: 'Kiểm thử 2 lượt duyệt đồng thời UC-14',
+      });
+
+      const settled = await Promise.allSettled([
+        service.approveRequest(branchHeadA, reqConcurrent.id, { reason: 'Trưởng chi duyệt' }),
+        service.approveRequest(clanHead, reqConcurrent.id, { reason: 'Trưởng họ duyệt' }),
+      ]);
+      expect(settled.filter((s) => s.status === 'fulfilled')).toHaveLength(1);
+      expect(settled.filter((s) => s.status === 'rejected')).toHaveLength(1);
+      expect((settled.find((s) => s.status === 'rejected') as PromiseRejectedResult).reason).toBeInstanceOf(
+        ConflictException,
+      );
+      expect(store.accountStatuses.get(memberA.id)).toBe(AccountStatus.LOCKED);
+      expect(emittedEvents).toHaveLength(1);
+
+      // 3. Đua approve và cancel trên profileB: chỉ 1 bên thành công; kiểm tính nhất quán sự kiện & trạng thái
+      const reqRaceCancel = await service.createDeathRecordRequest(memberA, {
+        profileId: profileB.id,
+        deathDate: '2026-04-07',
+        reason: 'Đua duyệt và hủy UC-14',
+      });
+      const raceRes = await Promise.allSettled([
+        service.cancelRequest(memberA, reqRaceCancel.id),
+        service.approveRequest(clanHead, reqRaceCancel.id, {}),
+      ]);
+      expect(raceRes.filter((s) => s.status === 'fulfilled')).toHaveLength(1);
+      const cancelWon = raceRes[0].status === 'fulfilled';
+      if (cancelWon) {
+        expect(store.accountStatuses.get(memberB.id)).toBe(AccountStatus.ACTIVE);
+        expect(emittedEvents).toHaveLength(1);
+      } else {
+        expect(store.accountStatuses.get(memberB.id)).toBe(AccountStatus.LOCKED);
+        expect(emittedEvents).toHaveLength(2);
+      }
+    } finally {
+      unsubscribe();
+    }
   });
 });

@@ -2,8 +2,10 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ApprovalDecision,
@@ -26,18 +28,29 @@ import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  GENEALOGY_DEATH_DATE_UPDATED_EVENT,
+  GENEALOGY_DOMAIN_EVENT_BUS,
+  GENEALOGY_MEMBER_DECEASED_EVENT,
+  GenealogyDomainEventPublisher,
+  MemberDeceasedEvent,
+} from './death-record.events';
+import {
   acquireTxAdvisoryLock,
+  assertDateNotFutureVietnam,
   AUDIT_ENTITY_TYPES,
   isPrismaUniqueError,
   parseOptionalDate,
+  parseStrictIsoDate,
   resolveMemberClanId,
   toUtcDateKey,
 } from './genealogy.helpers';
 import {
   ApproveProfileUpdateRequestDto,
+  CreateDeathRecordRequestDto,
   CreateProfileUpdateRequestDto,
   CreateRequestMessageDto,
   EscalateProfileUpdateRequestDto,
+  ListDeathRecordRequestsQueryDto,
   ListProfileUpdateRequestsQueryDto,
   RejectProfileUpdateRequestDto,
 } from './profile-update-request.dto';
@@ -97,6 +110,9 @@ export interface ApproveProfileUpdateResult {
   applied: {
     profile?: MemberProfile;
     relationship?: Relationship;
+    lockedAccountId?: string | null;
+    revokedRoleIds?: string[];
+    deathEvent?: MemberDeceasedEvent;
   };
 }
 
@@ -174,7 +190,45 @@ export class ProfileUpdateRequestService {
     private readonly audit: AuditService,
     private readonly profileService: ProfileService,
     private readonly relationshipService: RelationshipService,
+    @Optional()
+    @Inject(GENEALOGY_DOMAIN_EVENT_BUS)
+    private readonly domainEvents?: GenealogyDomainEventPublisher,
   ) {}
+
+  /**
+   * UC-14 (B2-08): Gửi yêu cầu ghi nhận thành viên qua đời đi qua luồng phê duyệt (BR-01).
+   * Khi còn PENDING: hồ sơ giữ nguyên ALIVE, KHÔNG khóa tài khoản, KHÔNG thu hồi vai trò,
+   * KHÔNG phát sự kiện sinh lịch giỗ.
+   */
+  async createDeathRecordRequest(
+    requester: AuthUser,
+    dto: CreateDeathRecordRequestDto,
+  ): Promise<ProfileUpdateRequestDetail> {
+    return this.createRequest(requester, {
+      type: ProfileRequestType.MARK_DECEASED,
+      subjectId: dto.profileId,
+      proposed: {
+        deathDate: dto.deathDate,
+        deathCalendar: dto.deathCalendar ?? CalendarType.SOLAR,
+        ...(dto.burialPlace !== undefined ? { burialPlace: dto.burialPlace } : {}),
+        ...(dto.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: dto.expectedUpdatedAt } : {}),
+      },
+      reason: dto.reason,
+    });
+  }
+
+  /**
+   * UC-14 (B2-08): Lấy danh sách yêu cầu ghi nhận qua đời (type = MARK_DECEASED) theo phạm vi.
+   */
+  async listDeathRecordRequests(
+    user: AuthUser,
+    query: ListDeathRecordRequestsQueryDto,
+  ): Promise<PaginatedResult<ProfileUpdateRequestDetail>> {
+    return this.listRequests(user, {
+      ...query,
+      type: ProfileRequestType.MARK_DECEASED,
+    });
+  }
 
   /**
    * UC-12 (B2-07): Creates a pending genealogy update request.
@@ -576,8 +630,9 @@ export class ProfileUpdateRequestService {
   ): Promise<ApproveProfileUpdateResult> {
     const clanId = resolveMemberClanId(this.policy, approver);
     const decisionReason = dto.reason?.trim() || 'Chấp thuận yêu cầu cập nhật phả hệ';
+    let postCommitDeathEvent: MemberDeceasedEvent | null = null;
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
 
       const req = await tx.profileUpdateRequest.findUnique({ where: { id: requestId } });
@@ -611,7 +666,12 @@ export class ProfileUpdateRequestService {
       }
 
       // Apply the domain mutation inside the same transaction; any conflict/cycle rolls back everything.
-      const applied = await this.applyApprovedChangeInTx(tx, approver, req);
+      const { applied, deathEventDraft } = await this.applyApprovedChangeInTx(
+        tx,
+        approver,
+        req,
+        decisionReason,
+      );
 
       let decision: ApprovalDecision;
       try {
@@ -637,6 +697,14 @@ export class ProfileUpdateRequestService {
         where: { id: requestId },
       });
 
+      if (deathEventDraft) {
+        postCommitDeathEvent = {
+          ...deathEventDraft,
+          approvedAt: decision.decidedAt.toISOString(),
+        };
+        applied.deathEvent = postCommitDeathEvent;
+      }
+
       await this.audit.log({
         actorId: approver.id,
         action: 'APPROVE_PROFILE_UPDATE_REQUEST',
@@ -649,19 +717,33 @@ export class ProfileUpdateRequestService {
           reason: decisionReason,
           appliedProfileId: applied.profile?.id ?? null,
           appliedRelationshipId: applied.relationship?.id ?? null,
+          ...(applied.lockedAccountId !== undefined
+            ? { lockedAccountId: applied.lockedAccountId }
+            : {}),
+          ...(applied.revokedRoleIds !== undefined
+            ? { revokedRoleCount: applied.revokedRoleIds.length }
+            : {}),
+          ...(postCommitDeathEvent ? { emittedEventType: postCommitDeathEvent.eventType } : {}),
         },
         reason: decisionReason,
         tx,
       });
 
       return {
-        success: true,
+        success: true as const,
         message: 'Đã phê duyệt và áp dụng thay đổi phả hệ thành công',
         request: approvedRequest,
         decision,
         applied,
       };
     });
+
+    // B2-08: Chỉ phát sự kiện nghiệp vụ cho lịch giỗ (UC-15 / B2-09) SAU KHI giao dịch DB commit thành công.
+    if (postCommitDeathEvent) {
+      this.domainEvents?.publishMemberDeceased(postCommitDeathEvent);
+    }
+
+    return result;
   }
 
   /**
@@ -801,6 +883,11 @@ export class ProfileUpdateRequestService {
         'Vui lòng sử dụng loại yêu cầu MARK_DECEASED để đề nghị ghi nhận qua đời (UC-14)',
       );
     }
+    if (normalized.status === MemberStatus.ALIVE && subject.status === MemberStatus.DECEASED) {
+      throw new BadRequestException(
+        'Không thể chuyển ngược hồ sơ Đã mất sang trạng thái Còn sống (tài khoản liên kết đã bị khóa theo BR-06)',
+      );
+    }
 
     const expectedUpdatedAt = this.resolveBaseUpdatedAt(subject, normalized.expectedUpdatedAt);
 
@@ -810,7 +897,15 @@ export class ProfileUpdateRequestService {
 
     const nextStatus = normalized.status ?? subject.status;
     const parsedBirth = parseOptionalDate(normalized.birthDate, 'Ngày sinh');
-    const parsedDeath = parseOptionalDate(normalized.deathDate, 'Ngày mất');
+    let parsedDeath: Date | null | undefined;
+    if (normalized.deathDate === undefined) {
+      parsedDeath = undefined;
+    } else if (normalized.deathDate === null) {
+      parsedDeath = null;
+    } else {
+      parsedDeath = parseStrictIsoDate(normalized.deathDate, 'Ngày mất');
+      assertDateNotFutureVietnam(parsedDeath, 'Ngày mất');
+    }
     const effectiveBirth = parsedBirth !== undefined ? parsedBirth : subject.birthDate;
     const effectiveDeath =
       nextStatus === MemberStatus.ALIVE && normalized.deathDate === undefined
@@ -889,6 +984,22 @@ export class ProfileUpdateRequestService {
     subjectId: string | undefined,
     raw: Record<string, unknown>,
   ): Promise<PreparedRequestData> {
+    const allowedKeys = new Set([
+      'status',
+      'deathDate',
+      'deathCalendar',
+      'burialPlace',
+      'expectedUpdatedAt',
+    ]);
+    for (const key of Object.keys(raw)) {
+      if (!allowedKeys.has(key)) {
+        throw new BadRequestException(`Trường đề nghị ghi nhận qua đời không hợp lệ: ${key}`);
+      }
+    }
+    if (raw.status !== undefined && raw.status !== MemberStatus.DECEASED) {
+      throw new BadRequestException('Trạng thái của yêu cầu MARK_DECEASED phải là DECEASED');
+    }
+
     const subject = await this.requireActiveProfileInTx(tx, clanId, subjectId, 'subjectId');
     if (subject.status === MemberStatus.DECEASED) {
       throw new BadRequestException('Hồ sơ đã ở trạng thái Đã mất trước đó');
@@ -902,19 +1013,35 @@ export class ProfileUpdateRequestService {
       'Không thể ghi nhận qua đời cho Trưởng họ đang đương nhiệm trước khi chuyển giao vai trò',
     );
 
-    const deathDateStr = this.readOptionalIsoString(raw.deathDate, 'Ngày mất');
-    if (!deathDateStr) {
+    if (typeof raw.deathDate !== 'string' || raw.deathDate.trim().length === 0) {
       throw new BadRequestException('Vui lòng cung cấp ngày mất hợp lệ (ISO 8601)');
     }
-    const deathDate = parseOptionalDate(deathDateStr, 'Ngày mất') ?? null;
+    const deathDate = parseStrictIsoDate(raw.deathDate, 'Ngày mất');
+    assertDateNotFutureVietnam(deathDate, 'Ngày mất');
+    const normalizedDeathDate = toUtcDateKey(deathDate);
     this.validateProfileDatesAndStatus(MemberStatus.DECEASED, subject.birthDate, deathDate);
 
-    let deathCalendar: CalendarType | null = CalendarType.SOLAR;
+    let deathCalendar: CalendarType = CalendarType.SOLAR;
     if (raw.deathCalendar !== undefined && raw.deathCalendar !== null) {
       if (typeof raw.deathCalendar !== 'string' || !VALID_CALENDARS.has(raw.deathCalendar)) {
         throw new BadRequestException('Loại lịch ngày mất phải là SOLAR hoặc LUNAR');
       }
       deathCalendar = raw.deathCalendar as CalendarType;
+    }
+
+    let burialPlace: string | null | undefined;
+    if (raw.burialPlace !== undefined) {
+      if (raw.burialPlace === null) {
+        burialPlace = null;
+      } else if (typeof raw.burialPlace === 'string') {
+        const trimmed = raw.burialPlace.trim();
+        if (trimmed.length > 300) {
+          throw new BadRequestException('Nơi an táng không được vượt quá 300 ký tự');
+        }
+        burialPlace = trimmed || null;
+      } else {
+        throw new BadRequestException('Nơi an táng phải là chuỗi văn bản');
+      }
     }
 
     const expectedUpdatedAt = this.resolveBaseUpdatedAt(
@@ -927,8 +1054,9 @@ export class ProfileUpdateRequestService {
       before: this.snapshotProfile(subject),
       proposed: {
         status: MemberStatus.DECEASED,
-        deathDate: deathDateStr,
+        deathDate: normalizedDeathDate,
         deathCalendar,
+        ...(burialPlace !== undefined ? { burialPlace } : {}),
         expectedUpdatedAt,
       },
       affectedBranchIds: [subject.branchId],
@@ -1237,7 +1365,11 @@ export class ProfileUpdateRequestService {
     tx: Prisma.TransactionClient,
     approver: AuthUser,
     req: ProfileUpdateRequest,
-  ): Promise<{ profile?: MemberProfile; relationship?: Relationship }> {
+    decisionReason: string,
+  ): Promise<{
+    applied: ApproveProfileUpdateResult['applied'];
+    deathEventDraft?: Omit<MemberDeceasedEvent, 'approvedAt'>;
+  }> {
     const proposed = (req.proposed ?? {}) as Record<string, unknown>;
     const before = (req.before ?? null) as Record<string, unknown> | null;
 
@@ -1279,7 +1411,38 @@ export class ProfileUpdateRequestService {
           expectedUpdatedAt: baseUpdatedAt,
           existing: subject,
         });
-        return { profile: updated };
+
+        let deathEventDraft: Omit<MemberDeceasedEvent, 'approvedAt'> | undefined;
+        if (
+          subject.status === MemberStatus.DECEASED &&
+          updated.status === MemberStatus.DECEASED &&
+          updated.deathDate
+        ) {
+          const prevDateKey = subject.deathDate ? toUtcDateKey(subject.deathDate) : null;
+          const nextDateKey = toUtcDateKey(updated.deathDate);
+          const prevCal = subject.deathCalendar ?? null;
+          const nextCal = updated.deathCalendar ?? CalendarType.SOLAR;
+          if (prevDateKey !== nextDateKey || prevCal !== nextCal) {
+            deathEventDraft = {
+              eventType: GENEALOGY_DEATH_DATE_UPDATED_EVENT,
+              eventId: req.id,
+              clanId: req.clanId,
+              branchId: updated.branchId,
+              profileId: updated.id,
+              fullName: updated.fullName,
+              deathDate: nextDateKey,
+              deathCalendar: nextCal,
+              previousDeathDate: prevDateKey,
+              previousDeathCalendar: prevCal,
+              requestId: req.id,
+              approverId: approver.id,
+              lockedAccountId: null,
+              revokedRoleIds: [],
+            };
+          }
+        }
+
+        return { applied: { profile: updated }, deathEventDraft };
       }
 
       case ProfileRequestType.REMOVE_PROFILE: {
@@ -1294,28 +1457,78 @@ export class ProfileUpdateRequestService {
           expectedUpdatedAt: baseUpdatedAt,
           existing: subject,
         });
-        return { profile: removed };
+        return { applied: { profile: removed } };
       }
 
       case ProfileRequestType.MARK_DECEASED: {
         const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
         this.assertApproverCanManageBranches(approver, req.clanId, [subject.branchId]);
 
+        const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, req.clanId, subject);
+        if (targetAccountId && targetAccountId === approver.id) {
+          throw new BadRequestException(
+            'Người duyệt không được tự phê duyệt ghi nhận qua đời cho hồ sơ của chính mình (BR-12)',
+          );
+        }
+        if (targetAccountId && !this.policy.isClanHead(approver, req.clanId)) {
+          const targetBranchHeadRole = await tx.roleAssignment.findFirst({
+            where: {
+              clanId: req.clanId,
+              accountId: targetAccountId,
+              type: RoleType.BRANCH_HEAD,
+              OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+            },
+          });
+          if (targetBranchHeadRole) {
+            throw new ForbiddenException(
+              'Yêu cầu ghi nhận qua đời của Trưởng chi thuộc thẩm quyền phê duyệt của Trưởng họ',
+            );
+          }
+        }
+
         const baseUpdatedAt = this.extractExpectedUpdatedAt(before, proposed);
-        const updated = await this.profileService.applyProfileUpdateInTx(tx, {
+        const deathCalendar =
+          (proposed.deathCalendar as CalendarType | null) ?? CalendarType.SOLAR;
+        const burialPlace =
+          typeof proposed.burialPlace === 'string' ? proposed.burialPlace : null;
+
+        const deathResult = await this.profileService.applyDeathRecordInTx(tx, {
           clanId: req.clanId,
           profileId: subject.id,
           actorId: approver.id,
-          dto: {
-            expectedUpdatedAt: baseUpdatedAt.toISOString(),
-            status: MemberStatus.DECEASED,
-            deathDate: proposed.deathDate as string,
-            deathCalendar: (proposed.deathCalendar as CalendarType | null) ?? CalendarType.SOLAR,
-          },
+          deathDate: proposed.deathDate as string,
+          deathCalendar,
+          burialPlace,
+          reason: decisionReason,
           expectedUpdatedAt: baseUpdatedAt,
-          existing: subject,
         });
-        return { profile: updated };
+
+        const deathEventDraft: Omit<MemberDeceasedEvent, 'approvedAt'> = {
+          eventType: GENEALOGY_MEMBER_DECEASED_EVENT,
+          eventId: req.id,
+          clanId: req.clanId,
+          branchId: deathResult.profile.branchId,
+          profileId: deathResult.profile.id,
+          fullName: deathResult.profile.fullName,
+          deathDate: toUtcDateKey(deathResult.profile.deathDate!),
+          deathCalendar: deathResult.profile.deathCalendar ?? deathCalendar,
+          burialPlace,
+          previousDeathDate: null,
+          previousDeathCalendar: null,
+          requestId: req.id,
+          approverId: approver.id,
+          lockedAccountId: deathResult.lockedAccountId,
+          revokedRoleIds: deathResult.revokedRoleIds,
+        };
+
+        return {
+          applied: {
+            profile: deathResult.profile,
+            lockedAccountId: deathResult.lockedAccountId,
+            revokedRoleIds: deathResult.revokedRoleIds,
+          },
+          deathEventDraft,
+        };
       }
 
       case ProfileRequestType.ADD_CHILD:
@@ -1363,7 +1576,7 @@ export class ProfileUpdateRequestService {
             startDate,
           });
 
-          return { profile: createdProfile, relationship: createdRel };
+          return { applied: { profile: createdProfile, relationship: createdRel } };
         }
 
         const targetId = proposed.targetProfileId as string;
@@ -1385,7 +1598,7 @@ export class ProfileUpdateRequestService {
           startDate,
         });
 
-        return { relationship: createdRel };
+        return { applied: { relationship: createdRel } };
       }
 
       case ProfileRequestType.ADD_RELATIVE: {
@@ -1436,10 +1649,10 @@ export class ProfileUpdateRequestService {
               createdProfile.generation === null
                 ? await tx.memberProfile.findUniqueOrThrow({ where: { id: createdProfile.id } })
                 : createdProfile;
-            return { profile: refreshedProfile, relationship: createdRel };
+            return { applied: { profile: refreshedProfile, relationship: createdRel } };
           }
 
-          return { profile: createdProfile };
+          return { applied: { profile: createdProfile } };
         }
 
         if (operation === 'CREATE_RELATIONSHIP') {
@@ -1466,7 +1679,7 @@ export class ProfileUpdateRequestService {
               ...(rel.startDate ? { startDate: rel.startDate } : {}),
             },
           });
-          return { relationship: createdRel };
+          return { applied: { relationship: createdRel } };
         }
 
         const relationshipId = proposed.relationshipId as string;
@@ -1496,7 +1709,7 @@ export class ProfileUpdateRequestService {
             actorId: approver.id,
             startDate: parsedStartDate,
           });
-          return { relationship: updatedRel };
+          return { applied: { relationship: updatedRel } };
         }
 
         const deactivatedRel = await this.relationshipService.applyDeactivateRelationshipInTx(tx, {
@@ -1504,7 +1717,7 @@ export class ProfileUpdateRequestService {
           relationshipId,
           actorId: approver.id,
         });
-        return { relationship: deactivatedRel };
+        return { applied: { relationship: deactivatedRel } };
       }
     }
   }
@@ -1590,14 +1803,27 @@ export class ProfileUpdateRequestService {
       };
     }
 
-    if (targetAccountId && activeBranchHeads.some((r) => r.accountId === targetAccountId)) {
-      return {
-        clanId,
-        branchId: null,
-        routedToRole: RoleType.CLAN_HEAD,
-        escalated: true,
-        escalationReason: 'TARGET_IS_BRANCH_HEAD',
-      };
+    if (targetAccountId) {
+      // Kiểm tra vai trò BRANCH_HEAD trên toàn clanId (khớp với bước kiểm tra ở approveRequest)
+      // để tránh định tuyến nhầm vào chi khác rồi bị 403 lúc phê duyệt.
+      const targetBranchHeadRole = await tx.roleAssignment.findFirst({
+        where: {
+          clanId,
+          accountId: targetAccountId,
+          type: RoleType.BRANCH_HEAD,
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
+        },
+        select: { id: true },
+      });
+      if (targetBranchHeadRole) {
+        return {
+          clanId,
+          branchId: null,
+          routedToRole: RoleType.CLAN_HEAD,
+          escalated: true,
+          escalationReason: 'TARGET_IS_BRANCH_HEAD',
+        };
+      }
     }
 
     return {
