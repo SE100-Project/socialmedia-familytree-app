@@ -1,4 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { ReceivedInvitations } from '../components/Invitations';
+import { invitationsEnabled } from '../lib/invitations';
 import { useNavigate } from 'react-router-dom';
 import { Button, FormField, Input, useToast } from '../components/ui';
 import { ApiError, isMockMode } from '../lib/api';
@@ -357,6 +359,18 @@ export function OnboardingPage() {
             Đăng xuất
           </Button>
         </div>
+
+        {invitationsEnabled && user && (
+          <ReceivedInvitations
+            key={user.id}
+            userId={user.id}
+            onAccepted={async () => {
+              saveStoredJoin(user.id, null);
+              setPendingJoin(null);
+              await refreshMe();
+            }}
+          />
+        )}
 
         <div className="onboarding-tabs" role="tablist" aria-label="Lựa chọn bắt đầu">
           <button

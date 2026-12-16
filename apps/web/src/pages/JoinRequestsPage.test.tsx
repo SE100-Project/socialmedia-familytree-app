@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
-import { setToken } from '../lib/api';
+import * as apiModule from '../lib/api';
 import type { JoinRequestInboxItem, RequestStatus } from '../lib/genealogy-api';
 import { MeProvider, type Me } from '../lib/me';
 import { JoinRequestsPage } from './JoinRequestsPage';
@@ -83,7 +83,8 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     root = createRoot(container);
     localStorage.clear();
     sessionStorage.clear();
-    setToken('test-token-head');
+    vi.stubEnv('VITE_USE_MOCK', 'false');
+    apiModule.setToken('test-token-head');
   });
 
   afterEach(async () => {
@@ -91,6 +92,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
       root.unmount();
     });
     container.remove();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     localStorage.clear();
     sessionStorage.clear();
@@ -107,7 +109,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
       if (rawUrl.endsWith('/api/auth/me')) {
         return jsonResponse(clanHeadMe);
       }
-      if (rawUrl.includes('/api/branches')) {
+      if (rawUrl.includes('/api/branches') || rawUrl.includes('/api/invitations') || rawUrl.includes('/api/profiles')) {
         return jsonResponse({ items: [], nextCursor: null });
       }
       if (rawUrl.includes('/api/join-requests')) {
