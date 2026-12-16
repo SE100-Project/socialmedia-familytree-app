@@ -36,6 +36,7 @@ import {
 } from './death-record.events';
 import {
   acquireTxAdvisoryLock,
+  assertDateNotFutureVietnam,
   AUDIT_ENTITY_TYPES,
   isPrismaUniqueError,
   parseOptionalDate,
@@ -882,6 +883,11 @@ export class ProfileUpdateRequestService {
         'Vui lòng sử dụng loại yêu cầu MARK_DECEASED để đề nghị ghi nhận qua đời (UC-14)',
       );
     }
+    if (normalized.status === MemberStatus.ALIVE && subject.status === MemberStatus.DECEASED) {
+      throw new BadRequestException(
+        'Không thể chuyển ngược hồ sơ Đã mất sang trạng thái Còn sống (tài khoản liên kết đã bị khóa theo BR-06)',
+      );
+    }
 
     const expectedUpdatedAt = this.resolveBaseUpdatedAt(subject, normalized.expectedUpdatedAt);
 
@@ -898,9 +904,7 @@ export class ProfileUpdateRequestService {
       parsedDeath = null;
     } else {
       parsedDeath = parseStrictIsoDate(normalized.deathDate, 'Ngày mất');
-      if (toUtcDateKey(parsedDeath) > toUtcDateKey(new Date())) {
-        throw new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại');
-      }
+      assertDateNotFutureVietnam(parsedDeath, 'Ngày mất');
     }
     const effectiveBirth = parsedBirth !== undefined ? parsedBirth : subject.birthDate;
     const effectiveDeath =
@@ -1013,10 +1017,8 @@ export class ProfileUpdateRequestService {
       throw new BadRequestException('Vui lòng cung cấp ngày mất hợp lệ (ISO 8601)');
     }
     const deathDate = parseStrictIsoDate(raw.deathDate, 'Ngày mất');
+    assertDateNotFutureVietnam(deathDate, 'Ngày mất');
     const normalizedDeathDate = toUtcDateKey(deathDate);
-    if (normalizedDeathDate > toUtcDateKey(new Date())) {
-      throw new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại');
-    }
     this.validateProfileDatesAndStatus(MemberStatus.DECEASED, subject.birthDate, deathDate);
 
     let deathCalendar: CalendarType = CalendarType.SOLAR;
@@ -1430,7 +1432,6 @@ export class ProfileUpdateRequestService {
               fullName: updated.fullName,
               deathDate: nextDateKey,
               deathCalendar: nextCal,
-              burialPlace: null,
               previousDeathDate: prevDateKey,
               previousDeathCalendar: prevCal,
               requestId: req.id,
@@ -1802,14 +1803,27 @@ export class ProfileUpdateRequestService {
       };
     }
 
-    if (targetAccountId && activeBranchHeads.some((r) => r.accountId === targetAccountId)) {
-      return {
-        clanId,
-        branchId: null,
-        routedToRole: RoleType.CLAN_HEAD,
-        escalated: true,
-        escalationReason: 'TARGET_IS_BRANCH_HEAD',
-      };
+    if (targetAccountId) {
+      // Kiểm tra vai trò BRANCH_HEAD trên toàn clanId (khớp với bước kiểm tra ở approveRequest)
+      // để tránh định tuyến nhầm vào chi khác rồi bị 403 lúc phê duyệt.
+      const targetBranchHeadRole = await tx.roleAssignment.findFirst({
+        where: {
+          clanId,
+          accountId: targetAccountId,
+          type: RoleType.BRANCH_HEAD,
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
+        },
+        select: { id: true },
+      });
+      if (targetBranchHeadRole) {
+        return {
+          clanId,
+          branchId: null,
+          routedToRole: RoleType.CLAN_HEAD,
+          escalated: true,
+          escalationReason: 'TARGET_IS_BRANCH_HEAD',
+        };
+      }
     }
 
     return {

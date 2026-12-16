@@ -1470,8 +1470,21 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
         }),
       ).rejects.toThrow(BadRequestException);
 
-      // 7. Sửa ngày mất của hồ sơ đã mất qua EDIT_PROFILE -> phát sự kiện GENEALOGY_DEATH_DATE_UPDATED_EVENT cho B2-09
+      // 7. Chặn chuyển ngược DECEASED -> ALIVE qua EDIT_PROFILE (PR #25 review #4)
       const updatedBhProfile = store.profiles.find((p) => p.id === branchHeadA.profileId)!;
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.EDIT_PROFILE,
+          subjectId: branchHeadA.profileId!,
+          proposed: {
+            status: MemberStatus.ALIVE,
+            expectedUpdatedAt: updatedBhProfile.updatedAt.toISOString(),
+          },
+          reason: 'Thử chuyển ngược Đã mất sang Còn sống',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // 8. Sửa ngày mất của hồ sơ đã mất qua EDIT_PROFILE -> phát GENEALOGY_DEATH_DATE_UPDATED_EVENT KHÔNG truyền burialPlace
       const fixDateReq = await service.createRequest(memberA, {
         type: ProfileRequestType.EDIT_PROFILE,
         subjectId: branchHeadA.profileId!,
@@ -1493,7 +1506,40 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
         deathCalendar: CalendarType.SOLAR,
         previousDeathDate: '2026-06-15',
         previousDeathCalendar: CalendarType.LUNAR,
+        requestId: fixDateReq.id,
       });
+      expect(emittedEvents[1].burialPlace).toBeUndefined();
+      expect('burialPlace' in emittedEvents[1]).toBe(false);
+
+      // 9. TARGET_IS_BRANCH_HEAD kiểm tra trên toàn clanId (hồ sơ ở Chi A nhưng giữ vai trò Trưởng Chi B -> chuyển thẳng Trưởng họ)
+      store.roles.push({
+        id: 'role-cross-branch-head',
+        accountId: memberA.id,
+        clanId,
+        branchId: branchB,
+        type: RoleType.BRANCH_HEAD,
+        validFrom: new Date('2026-01-01T00:00:00.000Z'),
+        validTo: null,
+      });
+      // Đảm bảo Chi A có một Trưởng chi đang hoạt động khác để kiểm chứng định tuyến không rơi vào Trưởng chi A
+      store.roles.push({
+        id: 'role-branch-a-acting-head',
+        accountId: 'acc-branch-a-acting-head',
+        clanId,
+        branchId: branchA,
+        type: RoleType.BRANCH_HEAD,
+        validFrom: new Date('2026-01-01T00:00:00.000Z'),
+        validTo: null,
+      });
+      const crossBranchDeathReq = await service.createDeathRecordRequest(memberB, {
+        profileId: profileA.id,
+        deathDate: '2026-06-20',
+        reason: 'Ghi nhận qua đời Trưởng chi giữ vai trò ở chi khác',
+      });
+      expect(crossBranchDeathReq.branchId).toBeNull();
+      expect(crossBranchDeathReq.routing.routedToRole).toBe(RoleType.CLAN_HEAD);
+      expect(crossBranchDeathReq.routing.escalationReason).toBe('TARGET_IS_BRANCH_HEAD');
+      await service.cancelRequest(memberB, crossBranchDeathReq.id);
     } finally {
       unsubscribe();
     }

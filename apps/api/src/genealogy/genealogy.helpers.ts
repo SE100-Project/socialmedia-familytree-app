@@ -86,6 +86,43 @@ export function toUtcDateKey(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
 
+export const VIETNAM_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+
+const VIETNAM_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: VIETNAM_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * Trả về khóa ngày `YYYY-MM-DD` theo múi giờ Việt Nam (`Asia/Ho_Chi_Minh`, UTC+7)
+ * để tránh lệch ngày trong khung 00:00–06:59 sáng giờ Việt Nam so với ngày UTC.
+ */
+export function getTodayVietnamDateKey(now: Date = new Date()): string {
+  const parts = VIETNAM_DATE_FORMATTER.formatToParts(now);
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  if (year && month && day) {
+    return `${year}-${month}-${day}`;
+  }
+  return toUtcDateKey(now);
+}
+
+/**
+ * Bảo đảm một giá trị ngày (`@db.Date`) không lớn hơn ngày hiện tại theo múi giờ Việt Nam (`Asia/Ho_Chi_Minh`).
+ */
+export function assertDateNotFutureVietnam(
+  value: Date,
+  fieldLabel = 'Ngày mất',
+  now: Date = new Date(),
+): void {
+  if (toUtcDateKey(value) > getTodayVietnamDateKey(now)) {
+    throw new BadRequestException(`${fieldLabel} không được lớn hơn ngày hiện tại`);
+  }
+}
+
 /**
  * Kiểm tra lỗi ràng buộc duy nhất (P2002) của Prisma.
  */

@@ -4,11 +4,28 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { AccountStatus, Gender, MemberProfile, MemberStatus, RoleType } from '@prisma/client';
+import {
+  AccountStatus,
+  CalendarType,
+  Gender,
+  MemberProfile,
+  MemberStatus,
+  RoleType,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  GENEALOGY_DEATH_DATE_UPDATED_EVENT,
+  GenealogyDomainEventBus,
+  MemberDeceasedEvent,
+} from './death-record.events';
+import {
+  assertDateNotFutureVietnam,
+  getTodayVietnamDateKey,
+  parseStrictIsoDate,
+} from './genealogy.helpers';
 import { ProfileService } from './profile.service';
 
 const CLAN_ID = '11111111-1111-4111-8111-111111111111';
@@ -286,6 +303,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
   let accountStatuses: Map<string, AccountStatus>;
   let links: ReturnType<typeof makeStatefulPrismaMock>['links'];
   let auditMock: { log: jest.Mock };
+  let domainEvents: GenealogyDomainEventBus;
 
   beforeEach(() => {
     const state = makeStatefulPrismaMock();
@@ -295,11 +313,13 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     accountStatuses = state.accountStatuses;
     links = state.links;
     auditMock = { log: jest.fn().mockResolvedValue(undefined) };
+    domainEvents = new GenealogyDomainEventBus();
 
     service = new ProfileService(
       prisma as unknown as PrismaService,
       new PolicyService(),
       auditMock as unknown as AuditService,
+      domainEvents,
     );
   });
 
@@ -599,7 +619,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     expect(revokedRole.validTo).toBeInstanceOf(Date);
   });
 
-  it('chặn đánh dấu Đã mất cho Trưởng họ đương nhiệm và tự thu hồi BRANCH_HEAD khi chuyển chi hoặc qua đời', async () => {
+  it('chặn bypass UC-14 (ALIVE <-> DECEASED) qua updateProfile, tự thu hồi BRANCH_HEAD khi chuyển chi và thực thi đầy đủ qua applyDeathRecordInTx', async () => {
     const clanHead = makeUser();
     const headProfile = await service.createProfile(clanHead, {
       branchId: BRANCH_1_ID,
@@ -620,12 +640,27 @@ describe('ProfileService (B2-03 & B2-05)', () => {
       validTo: null,
     });
 
+    // Chặn đánh dấu Đã mất trực tiếp qua updateProfile (bắt buộc qua UC-14)
     await expect(
       service.updateProfile(clanHead, headProfile.id, {
         expectedUpdatedAt: headProfile.updatedAt.toISOString(),
         status: MemberStatus.DECEASED,
         deathDate: '2026-10-01',
       }),
+    ).rejects.toThrow(BadRequestException);
+
+    // applyDeathRecordInTx cũng chặn đánh dấu Đã mất cho Trưởng họ đương nhiệm
+    await expect(
+      prisma.$transaction((tx: any) =>
+        service.applyDeathRecordInTx(tx, {
+          clanId: CLAN_ID,
+          profileId: headProfile.id,
+          actorId: clanHead.id,
+          deathDate: '2026-10-01',
+          deathCalendar: CalendarType.SOLAR,
+          expectedUpdatedAt: headProfile.updatedAt,
+        }),
+      ),
     ).rejects.toThrow(BadRequestException);
 
     // Trưởng chi chuyển sang chi khác -> tự thu hồi quyền BRANCH_HEAD chi cũ
@@ -655,7 +690,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     expect(moved.branchId).toBe(BRANCH_1_ID);
     expect(roleAssignments.find((r) => r.id === 'role-bh-move')!.validTo).toBeInstanceOf(Date);
 
-    // Trưởng chi chuyển sang Đã mất -> tự thu hồi quyền BRANCH_HEAD
+    // Trưởng chi không thể bị đánh dấu Đã mất trực tiếp qua updateProfile
     const bhDeceasedProfile = await service.createProfile(clanHead, {
       branchId: BRANCH_1_ID,
       fullName: 'Trưởng Chi 1 Qua Đời',
@@ -676,14 +711,38 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     });
 
     accountStatuses.set('acc-bh-dec', AccountStatus.ACTIVE);
-    const markedDeceased = await service.updateProfile(clanHead, bhDeceasedProfile.id, {
-      expectedUpdatedAt: bhDeceasedProfile.updatedAt.toISOString(),
-      status: MemberStatus.DECEASED,
-      deathDate: '2026-10-01',
-    });
-    expect(markedDeceased.status).toBe(MemberStatus.DECEASED);
+    await expect(
+      service.updateProfile(clanHead, bhDeceasedProfile.id, {
+        expectedUpdatedAt: bhDeceasedProfile.updatedAt.toISOString(),
+        status: MemberStatus.DECEASED,
+        deathDate: '2026-10-01',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(accountStatuses.get('acc-bh-dec')).toBe(AccountStatus.ACTIVE);
+
+    // Ghi nhận qua đời qua applyDeathRecordInTx (UC-14) -> khóa TK + thu hồi vai trò
+    const deathResult = await prisma.$transaction((tx: any) =>
+      service.applyDeathRecordInTx(tx, {
+        clanId: CLAN_ID,
+        profileId: bhDeceasedProfile.id,
+        actorId: clanHead.id,
+        deathDate: '2026-10-01',
+        deathCalendar: CalendarType.SOLAR,
+        reason: 'Xác nhận gia đình',
+        expectedUpdatedAt: bhDeceasedProfile.updatedAt,
+      }),
+    );
+    expect(deathResult.profile.status).toBe(MemberStatus.DECEASED);
     expect(roleAssignments.find((r) => r.id === 'role-bh-dec')!.validTo).toBeInstanceOf(Date);
     expect(accountStatuses.get('acc-bh-dec')).toBe(AccountStatus.LOCKED);
+
+    // Chặn chuyển ngược DECEASED -> ALIVE qua updateProfile
+    await expect(
+      service.updateProfile(clanHead, bhDeceasedProfile.id, {
+        expectedUpdatedAt: deathResult.profile.updatedAt.toISOString(),
+        status: MemberStatus.ALIVE,
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('detects suspected duplicate profiles by fullName and prioritizes exact birthDate matches (UC-10 Fig. 15)', async () => {
@@ -754,7 +813,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     expect(res.items.map((p) => p.id)).toEqual([unlinkedAlive.id]);
   });
 
-  it('locks AccountProfileLink-only accounts, revokes BRANCH_HEAD, blocks CLAN_HEAD, and writes LOCK_ACCOUNT audit log on DECEASED/REMOVED (Zelrious #1, #7)', async () => {
+  it('locks AccountProfileLink-only accounts, revokes BRANCH_HEAD, blocks CLAN_HEAD, writes UC-14 audit logs, and emits post-commit death_date_updated on direct deathDate edit', async () => {
     const clanHead = makeUser();
 
     // 1. Link-only CLAN_HEAD (accountId = null on MemberProfile, linked via AccountProfileLink)
@@ -781,17 +840,23 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     });
 
     await expect(
-      service.updateProfile(clanHead, linkOnlyClanHeadProfile.id, {
-        expectedUpdatedAt: linkOnlyClanHeadProfile.updatedAt.toISOString(),
-        status: MemberStatus.DECEASED,
-      }),
+      prisma.$transaction((tx: any) =>
+        service.applyDeathRecordInTx(tx, {
+          clanId: CLAN_ID,
+          profileId: linkOnlyClanHeadProfile.id,
+          actorId: clanHead.id,
+          deathDate: '2026-10-05',
+          deathCalendar: CalendarType.SOLAR,
+          expectedUpdatedAt: linkOnlyClanHeadProfile.updatedAt,
+        }),
+      ),
     ).rejects.toThrow(BadRequestException);
 
     await expect(service.softDeleteProfile(clanHead, linkOnlyClanHeadProfile.id)).rejects.toThrow(
       BadRequestException,
     );
 
-    // 2. Link-only BRANCH_HEAD marked DECEASED -> revokes role, locks account, emits LOCK_ACCOUNT then UPDATE_PROFILE
+    // 2. Link-only BRANCH_HEAD marked DECEASED via applyDeathRecordInTx -> locks account, revokes role, emits 3 audit logs
     const linkOnlyBhProfile = await service.createProfile(clanHead, {
       branchId: BRANCH_1_ID,
       fullName: 'Trưởng Chi Link Only',
@@ -816,13 +881,19 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     });
 
     auditMock.log.mockClear();
-    const deceasedBh = await service.updateProfile(clanHead, linkOnlyBhProfile.id, {
-      expectedUpdatedAt: linkOnlyBhProfile.updatedAt.toISOString(),
-      status: MemberStatus.DECEASED,
-      deathDate: '2026-10-05',
-    });
+    const deathRes = await prisma.$transaction((tx: any) =>
+      service.applyDeathRecordInTx(tx, {
+        clanId: CLAN_ID,
+        profileId: linkOnlyBhProfile.id,
+        actorId: clanHead.id,
+        deathDate: '2026-10-05',
+        deathCalendar: CalendarType.LUNAR,
+        reason: 'Xác nhận gia tộc',
+        expectedUpdatedAt: linkOnlyBhProfile.updatedAt,
+      }),
+    );
 
-    expect(deceasedBh.status).toBe(MemberStatus.DECEASED);
+    expect(deathRes.profile.status).toBe(MemberStatus.DECEASED);
     expect(accountStatuses.get('acc-bh-link-only')).toBe(AccountStatus.LOCKED);
     expect(roleAssignments.find((r) => r.id === 'role-bh-link-only')!.validTo).toBeInstanceOf(Date);
     expect(auditMock.log).toHaveBeenNthCalledWith(
@@ -831,18 +902,103 @@ describe('ProfileService (B2-03 & B2-05)', () => {
         action: 'LOCK_ACCOUNT',
         entityType: 'ACCOUNT',
         entityId: 'acc-bh-link-only',
+        reason: 'Xác nhận gia tộc',
         before: { status: AccountStatus.ACTIVE },
-        after: { status: AccountStatus.LOCKED, triggerProfileId: linkOnlyBhProfile.id },
+        after: {
+          status: AccountStatus.LOCKED,
+          clanId: CLAN_ID,
+          branchId: BRANCH_1_ID,
+          triggerProfileId: linkOnlyBhProfile.id,
+        },
       }),
     );
     expect(auditMock.log).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
-        action: 'UPDATE_PROFILE',
-        entityType: 'MEMBER_PROFILE',
-        entityId: linkOnlyBhProfile.id,
+        action: 'REVOKE_ROLE_ON_DEATH',
+        entityType: 'ROLE_ASSIGNMENT',
+        entityId: 'role-bh-link-only',
+        reason: 'Xác nhận gia tộc',
       }),
     );
+    expect(auditMock.log).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        action: 'MARK_DECEASED',
+        entityType: 'MEMBER_PROFILE',
+        entityId: linkOnlyBhProfile.id,
+        reason: 'Xác nhận gia tộc',
+      }),
+    );
+
+    // 3. Sửa ngày mất trên hồ sơ đã DECEASED qua updateProfile -> kiểm tra ngày chặt & phát death_date_updated không có burialPlace
+    const emitted: MemberDeceasedEvent[] = [];
+    const unsubscribe = domainEvents.onMemberDeceased((ev) => {
+      emitted.push(ev);
+    });
+    try {
+      await expect(
+        service.updateProfile(clanHead, linkOnlyBhProfile.id, {
+          expectedUpdatedAt: deathRes.profile.updatedAt.toISOString(),
+          deathDate: '2026-02-30',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.updateProfile(clanHead, linkOnlyBhProfile.id, {
+          expectedUpdatedAt: deathRes.profile.updatedAt.toISOString(),
+          deathDate: '2099-01-01',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(emitted).toHaveLength(0);
+
+      const edited = await service.updateProfile(clanHead, linkOnlyBhProfile.id, {
+        expectedUpdatedAt: deathRes.profile.updatedAt.toISOString(),
+        deathDate: '2026-10-06',
+        deathCalendar: CalendarType.SOLAR,
+      });
+      expect(edited.deathCalendar).toBe(CalendarType.SOLAR);
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0]).toMatchObject({
+        eventType: GENEALOGY_DEATH_DATE_UPDATED_EVENT,
+        clanId: CLAN_ID,
+        branchId: BRANCH_1_ID,
+        profileId: linkOnlyBhProfile.id,
+        deathDate: '2026-10-06',
+        deathCalendar: CalendarType.SOLAR,
+        previousDeathDate: '2026-10-05',
+        previousDeathCalendar: CalendarType.LUNAR,
+        requestId: null,
+        approverId: clanHead.id,
+      });
+      expect(emitted[0].burialPlace).toBeUndefined();
+      expect('burialPlace' in emitted[0]).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('so sánh ngày mất theo múi giờ Việt Nam Asia/Ho_Chi_Minh (00:00–06:59 sáng giờ VN không bị báo nhầm ngày tương lai)', () => {
+    // 2026-12-15T18:30:00.000Z = 2026-12-16 01:30:00 giờ Việt Nam (UTC+7), trong khi UTC vẫn là 2026-12-15
+    const earlyMorningVietnam = new Date('2026-12-15T18:30:00.000Z');
+    expect(getTodayVietnamDateKey(earlyMorningVietnam)).toBe('2026-12-16');
+
+    expect(() =>
+      assertDateNotFutureVietnam(
+        parseStrictIsoDate('2026-12-16', 'Ngày mất'),
+        'Ngày mất',
+        earlyMorningVietnam,
+      ),
+    ).not.toThrow();
+
+    expect(() =>
+      assertDateNotFutureVietnam(
+        parseStrictIsoDate('2026-12-17', 'Ngày mất'),
+        'Ngày mất',
+        earlyMorningVietnam,
+      ),
+    ).toThrow(BadRequestException);
   });
 
   it('returns exact birthDate duplicate match even when more than 10 profiles share the same fullName (Zelrious #3)', async () => {

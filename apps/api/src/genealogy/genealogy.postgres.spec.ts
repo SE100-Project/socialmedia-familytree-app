@@ -234,11 +234,36 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
       fullName: 'Trưởng Chi Tư Link Only',
     });
 
-    await profileService.updateProfile(clanHead, linkOnlyBhProfile.id, {
-      expectedUpdatedAt: linkOnlyBhProfile.updatedAt.toISOString(),
-      status: MemberStatus.DECEASED,
-      deathDate: '2026-10-12',
-    });
+    // Chặn đi vòng UC-14 qua updateProfile trực tiếp
+    await expect(
+      profileService.updateProfile(clanHead, linkOnlyBhProfile.id, {
+        expectedUpdatedAt: linkOnlyBhProfile.updatedAt.toISOString(),
+        status: MemberStatus.DECEASED,
+        deathDate: '2026-10-12',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Thực thi ghi nhận qua đời chuẩn UC-14 (applyDeathRecordInTx)
+    const deathRes = await isolatedPrisma.$transaction((tx) =>
+      profileService.applyDeathRecordInTx(tx, {
+        clanId: clan.id,
+        profileId: linkOnlyBhProfile.id,
+        actorId: clanHead.id,
+        deathDate: '2026-10-12',
+        deathCalendar: CalendarType.SOLAR,
+        reason: 'Xác nhận qua đời (UC-14)',
+        expectedUpdatedAt: linkOnlyBhProfile.updatedAt,
+      }),
+    );
+    expect(deathRes.profile.status).toBe(MemberStatus.DECEASED);
+
+    // Chặn chuyển ngược DECEASED -> ALIVE sau khi đã khóa tài khoản
+    await expect(
+      profileService.updateProfile(clanHead, linkOnlyBhProfile.id, {
+        expectedUpdatedAt: deathRes.profile.updatedAt.toISOString(),
+        status: MemberStatus.ALIVE,
+      }),
+    ).rejects.toThrow(BadRequestException);
 
     const lockedAcc = await isolatedPrisma.account.findUniqueOrThrow({
       where: { id: bhAccount.id },
@@ -259,6 +284,7 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
       where: { action: 'LOCK_ACCOUNT', entityType: 'ACCOUNT', entityId: bhAccount.id },
     });
     expect(lockAudit).not.toBeNull();
+    expect(lockAudit?.reason).toBe('Xác nhận qua đời (UC-14)');
 
     // 2. findPotentialDuplicates with >10 same-name rows in PostgreSQL
     for (let i = 1; i <= 11; i++) {

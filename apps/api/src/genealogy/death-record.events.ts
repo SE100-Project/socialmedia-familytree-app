@@ -12,10 +12,16 @@ export type GenealogyDeathEventType =
 
 /**
  * Sự kiện nghiệp vụ phát sau khi giao dịch duyệt ghi nhận qua đời (UC-14 / B2-08)
- * hoặc cập nhật ngày mất đã duyệt commit thành công.
+ * hoặc cập nhật ngày mất commit thành công.
  *
  * Module lịch giỗ (UC-15 / B2-09) đăng ký lắng nghe qua `GenealogyDomainEventBus`
- * và dùng `eventId` (trùng `requestId`) để đảm bảo idempotent chống tạo lịch giỗ trùng.
+ * và dùng `eventId` (trùng `requestId` trong luồng duyệt, hoặc UUID riêng với cập nhật trực tiếp)
+ * để đảm bảo idempotent chống tạo lịch giỗ trùng.
+ *
+ * Quy ước trường `burialPlace`:
+ * - Với `genealogy.member.deceased`: chuỗi nơi an táng hoặc `null` nếu không nhập khi tạo đề xuất UC-14.
+ * - Với `genealogy.member.death_date_updated`: không truyền (`undefined`) vì `MemberProfile` không lưu cột
+ *   `burialPlace`; consumer `B2-09` phải giữ nguyên địa điểm tổ chức giỗ hiện có, không ghi đè thành rỗng.
  */
 export interface MemberDeceasedEvent {
   eventType: GenealogyDeathEventType;
@@ -26,10 +32,10 @@ export interface MemberDeceasedEvent {
   fullName: string;
   deathDate: string;
   deathCalendar: CalendarType;
-  burialPlace: string | null;
+  burialPlace?: string | null;
   previousDeathDate: string | null;
   previousDeathCalendar: CalendarType | null;
-  requestId: string;
+  requestId: string | null;
   approverId: string;
   approvedAt: string;
   lockedAccountId: string | null;
