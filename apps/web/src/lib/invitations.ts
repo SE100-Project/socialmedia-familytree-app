@@ -18,13 +18,15 @@ export type Invitation = {
   sender: { accountCode: string };
   target?: { accountCode: string };
   targetProfile: {
+    clanId?: string;
+    branchId?: string | null;
     fullName: string;
-    clan: { name: string };
-    branch: { name: string } | null;
+    clan: { id?: string; name: string };
+    branch: { id?: string; name: string } | null;
   } | null;
 };
 export const invitations = {
-  received: () => api<PaginatedResult<Invitation>>('/invitations/me?limit=50'),
+  received: () => api<PaginatedResult<Invitation>>('/invitations/me?status=PENDING&limit=50'),
   sent: (cursor?: string) =>
     api<PaginatedResult<Invitation>>(
       '/invitations?limit=10' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),

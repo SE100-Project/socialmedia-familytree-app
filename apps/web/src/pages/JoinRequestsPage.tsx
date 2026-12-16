@@ -70,7 +70,6 @@ export function JoinRequestsPage() {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: canReview,
   });
-  const requests = requestsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const branchesQuery = useQuery({
     queryKey: ['branches'],
     queryFn: () => genealogyApi.listBranches(50),

@@ -359,9 +359,10 @@ async function executeMockApi<T>(
       user.clanId === p.clanId && canManageBranchAccount(user, p.branchId);
     const linked = (a: MockAccount) => a.profileId || a.clanId || a.profileLinks?.length;
     if (pathname === '/invitations/me' && method === 'GET') {
+      const status = url.searchParams.get('status');
       return {
         items: invites
-          .filter((i) => i.targetId === user.id)
+          .filter((i) => i.targetId === user.id && (!status || i.status === status))
           .slice(0, 50)
           .map(({ target, ...item }) => item),
         nextCursor: null,
@@ -416,9 +417,11 @@ async function executeMockApi<T>(
           sender: { accountCode: user.accountCode! },
           target: { accountCode: code },
           targetProfile: {
+            clanId: p.clanId,
+            branchId: p.branchId,
             fullName: p.fullName,
-            clan: { name: db.clan.name },
-            branch: branch ? { name: branch.name } : null,
+            clan: { id: db.clan.id, name: db.clan.name },
+            branch: branch ? { id: branch.id, name: branch.name } : null,
           },
         };
         invites.unshift(data);
@@ -433,8 +436,7 @@ async function executeMockApi<T>(
     const cancel = match[2] === 'cancel';
     if (
       cancel
-        ? tech(user) ||
-          (invite.senderId !== user.id && !(p && isClanHeadAccount(user) && managed(p)))
+        ? tech(user) || !(p ? managed(p) : isClanHeadAccount(user))
         : invite.targetId !== user.id
     )
       throw new ApiError('Bạn không có quyền xử lý lời mời.', 403);

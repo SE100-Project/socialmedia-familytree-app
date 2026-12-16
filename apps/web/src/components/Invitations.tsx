@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { invitations } from '../lib/invitations';
+import { invitations, type Invitation } from '../lib/invitations';
 import { genealogyApi } from '../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../lib/me';
 import { Button, FormField, Input, useToast } from './ui';
@@ -67,6 +67,15 @@ export function SendInvitation({ userId }: { userId: string }) {
     onSuccess: ({ message }) => toast.show('success', message),
     onSettled: () => sent.refetch(),
   });
+  const canCancel = (i: Invitation) => {
+    if (i.status !== 'PENDING') return false;
+    if (!i.targetProfile) return clanHead;
+    const targetClanId = i.targetProfile.clanId ?? i.targetProfile.clan?.id;
+    if (targetClanId && user?.clanId && targetClanId !== user.clanId) return false;
+    if (clanHead) return true;
+    const targetBranchId = i.targetProfile.branchId ?? i.targetProfile.branch?.id ?? null;
+    return !!targetBranchId && branches.includes(targetBranchId);
+  };
   const ready = !!code.trim() && choices.some((p) => p.id === profile);
   return (
     <section className="card stack-md">
@@ -165,7 +174,7 @@ export function SendInvitation({ userId }: { userId: string }) {
               {i.target?.accountCode} · {i.targetProfile?.fullName ?? 'Hồ sơ không còn tồn tại'} ·{' '}
               {labels[i.status]}
             </span>
-            {i.status === 'PENDING' && (clanHead || i.senderId === userId) && (
+            {canCancel(i) && (
               <Button
                 variant="secondary"
                 disabled={cancel.isPending}
