@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
-import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 import { Gender, PrismaClient } from '@prisma/client';
@@ -68,14 +67,7 @@ describePg('TreeRepository (UC-16, recursive CTE)', () => {
     await isolatedPrisma.$connect();
 
     moduleRef = await Test.createTestingModule({
-      imports: [
-        ConfigModule.forRoot({
-          isGlobal: true,
-          load: [() => ({ JWT_ACCESS_SECRET: 'tree-test-secret-key-1234567890' })],
-        }),
-        PrismaModule,
-        TreeModule,
-      ],
+      imports: [PrismaModule, TreeModule],
     })
       .overrideProvider(PrismaService)
       .useValue(isolatedPrisma)
