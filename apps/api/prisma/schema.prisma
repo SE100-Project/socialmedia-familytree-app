@@ -184,6 +184,7 @@ model MemberProfile {
 model Account {
   id           String        @id @default(uuid())
   accountCode  String        @unique
+  displayName  String?
   phone        String        @unique
   email        String?       @unique
   passwordHash String?
@@ -191,6 +192,10 @@ model Account {
   googleSub    String?       @unique
   status       AccountStatus @default(ACTIVE)
   createdAt    DateTime      @default(now())
+  /// Thông tin cá nhân người dùng tự khai khi đăng ký (cùng displayName), độc lập với hồ sơ phả hệ
+  /// MemberProfile. Người duyệt dùng để đối chiếu/điền sẵn hồ sơ khi duyệt gia nhập.
+  gender       Gender?
+  birthDate    DateTime?     @db.Date
 
   totpCredential TotpCredential?
 

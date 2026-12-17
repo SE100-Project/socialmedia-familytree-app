@@ -36,6 +36,23 @@ const joinDecisions = new Map<
 >();
 const mockTotpSecrets = new Map<string, { secret: string; verified: boolean }>();
 const mockResetTokens = new Map<string, { accountId: string; expiresAt: number }>();
+const mockRegisterChallenges = new Map<
+  string,
+  {
+    displayName: string | null;
+    phone: string;
+    email: string | null;
+    password: string;
+    personalInfo: {
+      displayName: string | null;
+      gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+      birthDate: string | null;
+    };
+    otp: string;
+    attempts: number;
+    expiresAt: number;
+  }
+>();
 
 function seedDemoTotp() {
   mockTotpSecrets.set('acc-thanh-vien', { secret: 'JBSWY3DPEHPK3PXP', verified: true });
@@ -53,6 +70,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
   const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
   if (locked) locked.status = 'LOCKED';
   mockResetTokens.clear();
+  mockRegisterChallenges.clear();
   if (options?.emptyClan) {
     db.clan = null;
     db.branches = [];
@@ -73,6 +91,40 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
 function nextUuid(): string {
   idCounter += 1;
   return `99999999-9999-4999-8999-${String(idCounter).padStart(12, '0')}`;
+}
+
+/** Kiểm tra thông tin cá nhân tự khai giống PersonalInfoDto phía API. */
+function validateMockPersonalInfo(
+  body: { displayName?: string; gender?: string; birthDate?: string | null },
+  { required }: { required: boolean },
+): {
+  displayName: string | null;
+  gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+  birthDate: string | null;
+} {
+  const displayName = (body.displayName ?? '').trim().replace(/\s+/g, ' ') || null;
+  if (required && !displayName) throw new ApiError('Vui lòng nhập họ và tên', 400);
+  if (displayName && displayName.length < 2) {
+    throw new ApiError('Họ và tên phải có ít nhất 2 ký tự', 400);
+  }
+  if (displayName && displayName.length > 120) {
+    throw new ApiError('Họ và tên không được vượt quá 120 ký tự', 400);
+  }
+  const gender = body.gender || null;
+  if (required && !gender) throw new ApiError('Vui lòng chọn giới tính', 400);
+  if (gender !== null && gender !== 'MALE' && gender !== 'FEMALE' && gender !== 'OTHER') {
+    throw new ApiError('Giới tính không hợp lệ', 400);
+  }
+  const birthDate = body.birthDate?.trim() || null;
+  if (birthDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+      throw new ApiError('Ngày sinh phải có định dạng YYYY-MM-DD', 400);
+    }
+    if (new Date(`${birthDate}T00:00:00Z`).getTime() > Date.now()) {
+      throw new ApiError('Ngày sinh không được ở tương lai', 400);
+    }
+  }
+  return { displayName, gender, birthDate };
 }
 
 function parseBody<T>(init?: RequestInit): T {
@@ -208,23 +260,67 @@ async function executeMockApi<T>(
     return { accessToken: `mock-token:${account.id}:${++idCounter}`, user: account } as T;
   }
 
-  if (pathname === '/auth/register' && method === 'POST') {
-    const body = parseBody<{ phone?: string; email?: string; password?: string }>(init);
+  function validateMockRegisterBody(body: {
+    displayName?: string;
+    phone?: string;
+    email?: string;
+    password?: string;
+    gender?: 'MALE' | 'FEMALE' | 'OTHER';
+    birthDate?: string;
+  }) {
+    const personal = validateMockPersonalInfo(body, { required: false });
     const phone = (body.phone ?? '').trim();
     if (!phone) throw new ApiError('Vui lòng nhập số điện thoại', 400);
     if (!body.password || body.password.length < 8) {
       throw new ApiError('Mật khẩu phải từ 8 ký tự trở lên', 400);
     }
-    if (db.accounts.some((a) => a.phone === phone)) {
-      throw new ApiError('Số điện thoại đã được đăng ký', 409);
+    if (!body.password.trim()) {
+      throw new ApiError('Mật khẩu không được chỉ chứa khoảng trắng', 400);
+    }
+    const email = body.email?.trim().toLowerCase() || null;
+    if (
+      db.accounts.some(
+        (a) => a.phone === phone || (email && a.email?.toLowerCase() === email),
+      )
+    ) {
+      throw new ApiError('Số điện thoại hoặc email đã được đăng ký', 409);
+    }
+    return {
+      phone,
+      email,
+      displayName: personal.displayName,
+      password: body.password,
+      personalInfo: personal,
+    };
+  }
+
+  function createMockAccount(input: {
+    displayName: string | null;
+    phone: string;
+    email: string | null;
+    password: string;
+    personalInfo: {
+      displayName: string | null;
+      gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+      birthDate: string | null;
+    };
+  }) {
+    if (
+      db.accounts.some(
+        (a) => a.phone === input.phone || (input.email && a.email?.toLowerCase() === input.email),
+      )
+    ) {
+      throw new ApiError('Số điện thoại hoặc email đã được đăng ký', 409);
     }
     const newAcc: MockAccount = {
       id: `acc-${++idCounter}`,
       accountCode: `ACC${String(idCounter).padStart(5, '0')}`,
-      phone,
-      email: body.email?.trim() || null,
-      password: body.password,
-      label: 'Tài khoản mới đăng ký',
+      displayName: input.displayName,
+      phone: input.phone,
+      email: input.email,
+      password: input.password,
+      label: input.displayName ?? 'Tài khoản mới đăng ký',
+      personalInfo: input.personalInfo,
       status: 'ACTIVE',
       profileId: null,
       clanId: null,
@@ -232,7 +328,76 @@ async function executeMockApi<T>(
       roles: [],
     };
     db.accounts.push(newAcc);
-    return { id: newAcc.id, accountCode: newAcc.accountCode, phone: newAcc.phone } as T;
+    return {
+      id: newAcc.id,
+      accountCode: newAcc.accountCode,
+      displayName: newAcc.displayName ?? null,
+      phone: newAcc.phone,
+    };
+  }
+
+  if (pathname === '/auth/register/request-otp' && method === 'POST') {
+    const body = parseBody<{
+      displayName?: string;
+      phone?: string;
+      email?: string;
+      password?: string;
+    }>(init);
+    const validated = validateMockRegisterBody(body);
+    const otp = String(100000 + ((++idCounter * 7919) % 900000));
+    const challengeToken = `mock-reg-otp:${idCounter}`;
+    mockRegisterChallenges.set(challengeToken, {
+      ...validated,
+      otp,
+      attempts: 0,
+      expiresAt: Date.now() + 5 * 60_000,
+    });
+    const maskedTarget = validated.email
+      ? `${validated.email.slice(0, 2)}***@${validated.email.split('@')[1] ?? ''}`
+      : `${validated.phone.slice(0, 3)}****${validated.phone.slice(-3)}`;
+    return {
+      challengeToken,
+      channel: validated.email ? 'EMAIL' : 'PHONE',
+      maskedTarget,
+      expiresInSeconds: 300,
+      resendAfterSeconds: 60,
+      devOtp: otp,
+    } as T;
+  }
+
+  if (pathname === '/auth/register/verify-otp' && method === 'POST') {
+    const body = parseBody<{ challengeToken?: string; code?: string }>(init);
+    const entry = body.challengeToken ? mockRegisterChallenges.get(body.challengeToken) : undefined;
+    if (!entry || entry.expiresAt < Date.now()) {
+      throw new ApiError(
+        'Mã xác minh đã hết hạn hoặc không hợp lệ. Vui lòng yêu cầu gửi lại mã mới.',
+        400,
+      );
+    }
+    entry.attempts += 1;
+    if (entry.attempts > 5) {
+      mockRegisterChallenges.delete(body.challengeToken!);
+      throw new ApiError(
+        'Bạn đã nhập sai mã xác minh quá 5 lần. Vui lòng yêu cầu gửi lại mã mới.',
+        429,
+      );
+    }
+    if ((body.code ?? '').trim() !== entry.otp) {
+      throw new ApiError('Mã xác minh 6 số không đúng. Vui lòng kiểm tra lại.', 400);
+    }
+    mockRegisterChallenges.delete(body.challengeToken!);
+    return createMockAccount(entry) as T;
+  }
+
+  if (pathname === '/auth/register' && method === 'POST') {
+    const body = parseBody<{
+      displayName?: string;
+      phone?: string;
+      email?: string;
+      password?: string;
+    }>(init);
+    const validated = validateMockRegisterBody(body);
+    return createMockAccount(validated) as T;
   }
 
   if (pathname === '/auth/forgot-password/verify-totp' && method === 'POST') {
@@ -293,8 +458,26 @@ async function executeMockApi<T>(
 
   if (pathname === '/auth/me' && method === 'GET') {
     const account = getCurrentAccount(token);
+    const linkedProfile = account.profileId
+      ? db.profiles.find((p) => p.id === account.profileId)
+      : null;
     const { password: _password, label: _label, ...publicMe } = account;
-    return publicMe as T;
+    return {
+      ...publicMe,
+      displayName: linkedProfile?.fullName ?? account.displayName ?? null,
+    } as T;
+  }
+
+  if (pathname === '/auth/me/personal-info' && method === 'PATCH') {
+    const account = getCurrentAccount(token);
+    const personal = validateMockPersonalInfo(parseBody(init), { required: true });
+    account.personalInfo = personal;
+    if (!account.profileId) account.displayName = personal.displayName;
+    return {
+      success: true,
+      message: 'Đã cập nhật thông tin cá nhân',
+      data: personal,
+    } as T;
   }
 
   if (pathname === '/auth/logout' && method === 'POST') {
@@ -533,8 +716,8 @@ async function executeMockApi<T>(
     if (!declaredRelation) {
       throw new ApiError(
         body.kind === 'BY_ACCOUNT_CODE'
-          ? 'Vui lòng khai báo mối quan hệ với người thân (FR-04)'
-          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)',
+          ? 'Vui lòng khai báo mối quan hệ với người thân.'
+          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ.',
         400,
       );
     }
@@ -693,10 +876,13 @@ async function executeMockApi<T>(
             requester: {
               id: requester.id,
               accountCode: requester.accountCode ?? null,
+              displayName: requester.displayName ?? null,
               phone: requester.phone ?? null,
               email: requester.email ?? null,
               status: requester.status ?? 'ACTIVE',
               createdAt: request.createdAt,
+              gender: requester.personalInfo?.gender ?? null,
+              birthDate: requester.personalInfo?.birthDate ?? null,
             },
             targetScope: {
               ...scope,
@@ -721,7 +907,7 @@ async function executeMockApi<T>(
     const request = db.joinRequests.find((item) => item.id === approveMatch[1]);
     if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
     if (request.requesterId === user.id) {
-      throw new ApiError('Người duyệt không được là người tạo yêu cầu (BR-12)', 400);
+      throw new ApiError('Người duyệt không được là người tạo yêu cầu', 400);
     }
     const scope = getJoinRequestScope(request);
     if (!scope) throw new ApiError('Không thể xác định dòng họ cho yêu cầu này', 400);
@@ -778,7 +964,7 @@ async function executeMockApi<T>(
         throw new ApiError('Không thể liên kết hồ sơ đã xóa mềm', 400);
       }
       if (profile.status !== 'ALIVE') {
-        throw new ApiError('Chỉ có thể liên kết với hồ sơ còn sống (ALIVE)', 400);
+        throw new ApiError('Chỉ có thể liên kết với hồ sơ đang còn sống', 400);
       }
       if (profile.accountId) {
         throw new ApiError('Hồ sơ phả hệ này đã được liên kết với một tài khoản khác', 409);
@@ -835,7 +1021,7 @@ async function executeMockApi<T>(
     const request = db.joinRequests.find((item) => item.id === rejectMatch[1]);
     if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
     if (request.requesterId === user.id) {
-      throw new ApiError('Người duyệt không được là người tạo yêu cầu (BR-12)', 400);
+      throw new ApiError('Người duyệt không được là người tạo yêu cầu', 400);
     }
     const scope = getJoinRequestScope(request);
     if (!scope) throw new ApiError('Không thể xác định dòng họ cho yêu cầu này', 400);
@@ -846,8 +1032,7 @@ async function executeMockApi<T>(
       throw new ApiError('Yêu cầu không còn ở trạng thái chờ duyệt', 409);
     }
     const reason = parseBody<{ reason?: string }>(init).reason?.trim();
-    if (!reason)
-      throw new ApiError('Vui lòng nhập lý do từ chối (bắt buộc theo BR-12 / UC-05)', 400);
+    if (!reason) throw new ApiError('Vui lòng nhập lý do từ chối', 400);
     request.status = 'REJECTED';
     joinDecisions.set(request.id, {
       approved: false,
@@ -870,6 +1055,78 @@ async function executeMockApi<T>(
     }
     req.status = 'CANCELLED';
     return { success: true, message: 'Đã hủy yêu cầu xin gia nhập thành công' } as T;
+  }
+
+  if (pathname === '/audit-logs' && method === 'GET') {
+    const isHead = user.roles.some((r) => r.type === 'CLAN_HEAD' || r.type === 'BRANCH_HEAD');
+    const isTech = user.roles.some((r) => r.type === 'TECH_SUPPORT');
+    if (!isHead && !isTech) {
+      throw new ApiError('Bạn không có quyền tra cứu nhật ký hoạt động', 403);
+    }
+    const techAllowed = new Set(['ACCOUNT', 'ROLE_ASSIGNMENT', 'SUPPORT_TICKET', 'CLAN', 'SYSTEM']);
+    const sampleLogs = [
+      {
+        id: '77777777-7777-4777-8777-777777777701',
+        entityType: 'CLAN',
+        entityId: db.clan?.id ?? 'clan-1',
+        action: 'INIT_CLAN',
+        before: null,
+        after: { name: db.clan?.name ?? 'Dòng họ Nguyễn Tộc Đặng Giang', clanCode: 'CLAN-NGUYEN-DG' },
+        actorId: 'acc-truong-ho',
+        actor: { id: 'acc-truong-ho', accountCode: 'ACC00001' },
+        reason: 'Khởi tạo không gian gia phả dòng họ',
+        at: '2026-12-10T08:30:00.000Z',
+      },
+      {
+        id: '77777777-7777-4777-8777-777777777702',
+        entityType: 'ROLE_ASSIGNMENT',
+        entityId: 'role-branch-truong',
+        action: 'ASSIGN_ROLE',
+        before: null,
+        after: { roleType: 'BRANCH_HEAD', branchName: 'Chi Trưởng' },
+        actorId: 'acc-truong-ho',
+        actor: { id: 'acc-truong-ho', accountCode: 'ACC00001' },
+        reason: 'Bổ nhiệm Trưởng Chi Trưởng',
+        at: '2026-12-12T09:15:00.000Z',
+      },
+      {
+        id: '77777777-7777-4777-8777-777777777703',
+        entityType: 'MEMBER_PROFILE',
+        entityId: '33333333-3333-4333-8333-333333333308',
+        action: 'UPDATE_PROFILE',
+        before: { fullName: 'Nguyễn Gia Bảo', bio: 'Thế hệ trẻ' },
+        after: { fullName: 'Nguyễn Gia Bảo', bio: 'Thế hệ trẻ đời 4.' },
+        actorId: 'acc-truong-chi',
+        actor: { id: 'acc-truong-chi', accountCode: 'ACC00002' },
+        reason: 'Cập nhật tiểu sử thành viên',
+        at: '2026-12-15T14:20:00.000Z',
+      },
+    ];
+    const entityType = url.searchParams.get('entityType')?.trim().toUpperCase();
+    const action = url.searchParams.get('action')?.trim().toUpperCase();
+    if (!isHead && isTech) {
+      if (url.searchParams.get('branchId')) {
+        throw new ApiError('Kỹ thuật viên không có quyền lọc theo chi phái nội bộ', 403);
+      }
+      if (entityType && !techAllowed.has(entityType)) {
+        throw new ApiError('Kỹ thuật viên chỉ được xem nhật ký hệ thống, tài khoản và phân quyền', 403);
+      }
+    }
+    const filtered = sampleLogs.filter((log) => {
+      if (!isHead && isTech && !techAllowed.has(log.entityType)) return false;
+      if (entityType && log.entityType !== entityType) return false;
+      if (action && log.action !== action) return false;
+      return true;
+    });
+    return paginate(filtered, url) as T;
+  }
+
+  const auditDetailMatch = pathname.match(/^\/audit-logs\/([^/]+)$/);
+  if (auditDetailMatch && method === 'GET') {
+    const res = await mockApi<{ items: Array<{ id: string }> }>('/audit-logs?limit=50', {}, token);
+    const found = res.items.find((item) => item.id === auditDetailMatch[1]);
+    if (!found) throw new ApiError('Bản ghi nhật ký không tồn tại', 404);
+    return found as T;
   }
 
   if (!user.clanId || !user.profileId || !db.clan) {
@@ -998,7 +1255,7 @@ async function executeMockApi<T>(
     if (!fullName) throw new ApiError('Họ tên không được để trống', 400);
     const status = body.status ?? 'ALIVE';
     if (status === 'ALIVE' && body.deathDate) {
-      throw new ApiError('Hồ sơ còn sống (ALIVE) không thể có ngày mất', 400);
+      throw new ApiError('Hồ sơ còn sống không thể có ngày mất', 400);
     }
     const now = new Date().toISOString();
     const created: MemberProfile = {
@@ -1085,7 +1342,7 @@ async function executeMockApi<T>(
       found.deathDate = null;
     }
     if (nextStatus === 'ALIVE' && found.deathDate) {
-      throw new ApiError('Hồ sơ còn sống (ALIVE) không thể có ngày mất', 400);
+      throw new ApiError('Hồ sơ còn sống không thể có ngày mất', 400);
     }
     if (
       found.birthDate &&
@@ -1325,6 +1582,553 @@ async function executeMockApi<T>(
       familyId,
       children: index.childrenByFamilyId[familyId] ?? [],
     } as T;
+  }
+
+  // ───────── FEED / POSTS / COMMENTS / REACTIONS (B3-04, B3-05, F2-04) ─────────
+  type MockFeedComment = {
+    id: string;
+    postId: string;
+    authorId: string;
+    authorName: string;
+    content: string;
+    createdAt: string;
+  };
+  type MockFeedPost = {
+    id: string;
+    clanId: string;
+    branchId: string | null;
+    branchName: string | null;
+    scope: 'TOAN_HO' | 'TRONG_CHI';
+    category: string;
+    authorId: string;
+    authorName: string;
+    content: string;
+    pinned: boolean;
+    official: boolean;
+    status: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+    createdAt: string;
+    reactions: Record<string, 'LOVE' | 'LIKE' | 'CARE' | 'JOY'>;
+    comments: MockFeedComment[];
+    images?: string[];
+  };
+
+  const feedStoreKey = '__mockFeedPosts__';
+  const holder = db as unknown as Record<string, MockFeedPost[]>;
+  if (!holder[feedStoreKey]) {
+    const firstBranch = db.branches[0];
+    const clanId = db.clan?.id ?? 'clan-demo';
+    holder[feedStoreKey] = [
+      {
+        id: 'mock-post-1',
+        clanId,
+        branchId: null,
+        branchName: null,
+        scope: 'TOAN_HO',
+        category: 'KY_NIEM',
+        authorId: db.accounts[0]?.id ?? 'acc-1',
+        authorName: 'Ban Quản trị Dòng họ',
+        content:
+          'Cả nhà còn nhớ chuyến đi Hạ Long mùa hè vừa rồi không? Bố tìm lại được tấm ảnh chụp từ trên cao, gửi lên bảng tin gia đình để mọi người cùng lưu giữ kỷ niệm nhé!',
+        pinned: true,
+        official: false,
+        status: 'PUBLISHED',
+        createdAt: new Date(Date.now() - 35 * 60_000).toISOString(),
+        reactions: { 'acc-2': 'LOVE', 'acc-3': 'JOY' },
+        comments: [
+          {
+            id: 'mock-comment-1',
+            postId: 'mock-post-1',
+            authorId: db.accounts[2]?.id ?? 'acc-3',
+            authorName: 'Nguyễn Minh Quân',
+            content: 'Nhớ hôm cả nhà dậy từ 5 giờ sáng để lên thuyền, ảnh đẹp quá bác ơi!',
+            createdAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+          },
+        ],
+        images: ['/family/bay.webp'],
+      },
+      {
+        id: 'mock-post-2',
+        clanId,
+        branchId: firstBranch?.id ?? null,
+        branchName: firstBranch?.name ?? 'Chi Trưởng',
+        scope: firstBranch ? 'TRONG_CHI' : 'TOAN_HO',
+        category: 'SU_KIEN',
+        authorId: db.accounts[1]?.id ?? 'acc-2',
+        authorName: 'Đại diện Chi Trưởng',
+        content:
+          'Lần đầu mấy anh em Chi Trưởng tự dựng lều dã ngoại. Nhắc lịch họp mặt cuối năm tại nhà thờ họ để các gia đình chuẩn bị chụp ảnh lưu niệm theo từng thế hệ.',
+        pinned: false,
+        official: false,
+        status: 'PUBLISHED',
+        createdAt: new Date(Date.now() - 190 * 60_000).toISOString(),
+        reactions: { 'acc-1': 'LIKE', 'acc-3': 'LOVE' },
+        comments: [],
+        images: ['/family/camp.webp'],
+      },
+    ];
+  }
+  const feedPosts = holder[feedStoreKey];
+
+  const summarizeFeedPost = (p: MockFeedPost) => {
+    const reactionCounts: Record<string, number> = {};
+    for (const kind of Object.values(p.reactions)) {
+      reactionCounts[kind] = (reactionCounts[kind] ?? 0) + 1;
+    }
+    return {
+      id: p.id,
+      clanId: p.clanId,
+      branchId: p.branchId,
+      branchName: p.branchName,
+      scope: p.scope,
+      category: p.category,
+      authorId: p.authorId,
+      authorName: p.authorName,
+      content: p.content,
+      pinned: p.pinned,
+      official: p.official,
+      createdAt: p.createdAt,
+      reactionCount: Object.keys(p.reactions).length,
+      reactionCounts,
+      myReaction: p.reactions[user.id] ?? null,
+      commentCount: p.comments.length,
+      images: p.images ?? [],
+    };
+  };
+
+  const getAllowedFeedBranchIds = () => {
+    const myProfile = db.profiles.find((p) => p.id === user.profileId);
+    const managed = user.roles
+      .filter((r) => r.type === 'BRANCH_HEAD' && r.branchId)
+      .map((r) => r.branchId!);
+    return new Set([...(myProfile?.branchId ? [myProfile.branchId] : []), ...managed]);
+  };
+  const isFeedClanHead = user.roles.some((r) => r.type === 'CLAN_HEAD');
+
+  if (pathname === '/posts' && method === 'GET') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên để xem bảng tin', 403);
+    }
+    const scope = url.searchParams.get('scope');
+    const cursor = url.searchParams.get('cursor');
+    const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') ?? '20') || 20));
+    const allowedBranches = getAllowedFeedBranchIds();
+
+    const visible = feedPosts
+      .filter((p) => p.clanId === user.clanId && p.status === 'PUBLISHED')
+      .filter((p) => {
+        if (!isFeedClanHead && p.branchId && !allowedBranches.has(p.branchId)) return false;
+        if (scope === 'TOAN_HO') return p.branchId === null;
+        if (scope === 'TRONG_CHI') return p.branchId !== null;
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+
+    let startIndex = 0;
+    if (cursor) {
+      const idx = visible.findIndex((p) => p.id === cursor);
+      startIndex = idx >= 0 ? idx + 1 : visible.length;
+    }
+    const page = visible.slice(startIndex, startIndex + limit);
+    const nextCursor =
+      startIndex + limit < visible.length ? (page[page.length - 1]?.id ?? null) : null;
+    return { items: page.map(summarizeFeedPost), nextCursor } as T;
+  }
+
+  if (pathname === '/posts' && method === 'POST') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên để đăng bài', 403);
+    }
+    const body = parseBody<{
+      content?: string;
+      scope?: 'TOAN_HO' | 'TRONG_CHI';
+      branchId?: string;
+      category?: string;
+    }>(init);
+    const content = body.content?.trim() ?? '';
+    if (!content) throw new ApiError('Nội dung bài viết không được để trống', 400);
+
+    const scope = body.scope ?? 'TOAN_HO';
+    const myProfile = db.profiles.find((p) => p.id === user.profileId);
+    const allowedBranches = getAllowedFeedBranchIds();
+    let targetBranchId: string | null = null;
+    let targetBranchName: string | null = null;
+
+    if (scope === 'TRONG_CHI') {
+      targetBranchId = body.branchId ?? myProfile?.branchId ?? Array.from(allowedBranches)[0] ?? null;
+      if (!targetBranchId) {
+        throw new ApiError('Bạn chưa thuộc chi phái nào để đăng bài phạm vi Trong chi', 400);
+      }
+      if (!isFeedClanHead && !allowedBranches.has(targetBranchId)) {
+        throw new ApiError('Bạn không có quyền đăng bài vào chi phái khác', 403);
+      }
+      targetBranchName = db.branches.find((b) => b.id === targetBranchId)?.name ?? null;
+    }
+
+    const created: MockFeedPost = {
+      id: nextUuid(),
+      clanId: user.clanId,
+      branchId: targetBranchId,
+      branchName: targetBranchName,
+      scope,
+      category: body.category?.trim() || 'CHUNG',
+      authorId: user.id,
+      authorName: myProfile?.fullName ?? user.phone ?? user.accountCode ?? 'Thành viên',
+      content,
+      pinned: false,
+      official: false,
+      status: 'PUBLISHED',
+      createdAt: new Date().toISOString(),
+      reactions: {},
+      comments: [],
+      images: [],
+    };
+    feedPosts.unshift(created);
+    return summarizeFeedPost(created) as T;
+  }
+
+  const postCommentsMatch = pathname.match(/^\/posts\/([^/]+)\/comments$/);
+  if (postCommentsMatch) {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const postId = decodeURIComponent(postCommentsMatch[1]);
+    const target = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
+    if (target.status !== 'PUBLISHED') {
+      throw new ApiError('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác', 400);
+    }
+    const allowedBranches = getAllowedFeedBranchIds();
+    if (!isFeedClanHead && target.branchId && !allowedBranches.has(target.branchId)) {
+      throw new ApiError('Bạn không có quyền xem hoặc tương tác với bài viết của chi khác', 403);
+    }
+    if (method === 'GET') {
+      return target.comments as T;
+    }
+    if (method === 'POST') {
+      const body = parseBody<{ content?: string }>(init);
+      const content = body.content?.trim() ?? '';
+      if (!content) throw new ApiError('Nội dung bình luận không được để trống', 400);
+      const myProfile = db.profiles.find((p) => p.id === user.profileId);
+      const created: MockFeedComment = {
+        id: nextUuid(),
+        postId,
+        authorId: user.id,
+        authorName: myProfile?.fullName ?? user.phone ?? user.accountCode ?? 'Thành viên',
+        content,
+        createdAt: new Date().toISOString(),
+      };
+      target.comments.push(created);
+      return created as T;
+    }
+  }
+
+  const postReactionMatch = pathname.match(/^\/posts\/([^/]+)\/reaction$/);
+  if (postReactionMatch && method === 'PUT') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const postId = decodeURIComponent(postReactionMatch[1]);
+    const target = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
+    if (target.status !== 'PUBLISHED') {
+      throw new ApiError('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác', 400);
+    }
+    const allowedBranches = getAllowedFeedBranchIds();
+    if (!isFeedClanHead && target.branchId && !allowedBranches.has(target.branchId)) {
+      throw new ApiError('Bạn không có quyền tương tác với bài viết của chi khác', 403);
+    }
+    const body = parseBody<{ kind?: 'LOVE' | 'LIKE' | 'CARE' | 'JOY' | null }>(init);
+    const kind = body.kind ?? null;
+    if (!kind || target.reactions[user.id] === kind) {
+      delete target.reactions[user.id];
+    } else {
+      target.reactions[user.id] = kind;
+    }
+    const summary = summarizeFeedPost(target);
+    return {
+      postId,
+      myReaction: summary.myReaction,
+      reactionCount: summary.reactionCount,
+      reactionCounts: summary.reactionCounts,
+    } as T;
+  }
+
+  // ───────── PROFILE UPDATE & DEATH RECORD REQUESTS (B2-07, B2-08, F1-11) ─────────
+  type MockUpdateRequest = {
+    id: string;
+    clanId: string;
+    branchId: string | null;
+    requesterId: string;
+    type:
+      | 'ADD_CHILD'
+      | 'ADD_SPOUSE'
+      | 'ADD_RELATIVE'
+      | 'EDIT_PROFILE'
+      | 'REMOVE_PROFILE'
+      | 'MARK_DECEASED';
+    subjectId: string | null;
+    before: Record<string, unknown> | null;
+    proposed: Record<string, unknown>;
+    reason: string | null;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+    createdAt: string;
+    decision: {
+      id: string;
+      approverId: string;
+      approved: boolean;
+      reason: string | null;
+      decidedAt: string;
+    } | null;
+    messages: {
+      id: string;
+      requestId: string;
+      accountId: string;
+      content: string;
+      createdAt: string;
+    }[];
+  };
+
+  const updateReqStoreKey = '__mockProfileUpdateRequests__';
+  const reqHolder = db as unknown as Record<string, MockUpdateRequest[]>;
+  if (!reqHolder[updateReqStoreKey]) {
+    reqHolder[updateReqStoreKey] = [];
+  }
+  const updateRequests = reqHolder[updateReqStoreKey];
+
+  if (pathname === '/profile-update-requests' && method === 'GET') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const scope = url.searchParams.get('scope') ?? 'mine';
+    const status = url.searchParams.get('status');
+    const managedBranches = new Set(
+      user.roles.filter((r) => r.type === 'BRANCH_HEAD' && r.branchId).map((r) => r.branchId!),
+    );
+    const items = updateRequests
+      .filter((r) => r.clanId === user.clanId)
+      .filter((r) => (status ? r.status === status : true))
+      .filter((r) => {
+        if (scope === 'mine') return r.requesterId === user.id;
+        if (scope === 'inbox') {
+          if (isFeedClanHead) return true;
+          return r.branchId !== null && managedBranches.has(r.branchId);
+        }
+        return true;
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { items, nextCursor: null } as T;
+  }
+
+  if (pathname === '/profile-update-requests' && method === 'POST') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const body = parseBody<{
+      type: MockUpdateRequest['type'];
+      subjectId?: string;
+      proposed: Record<string, unknown>;
+      reason: string;
+    }>(init);
+    if (!body.reason?.trim()) throw new ApiError('Vui lòng nhập lý do đề nghị', 400);
+    const target = body.subjectId
+      ? db.profiles.find((p) => p.id === body.subjectId && p.clanId === user.clanId)
+      : null;
+    if (body.subjectId && !target) throw new ApiError('Không tìm thấy hồ sơ đích', 404);
+    const created: MockUpdateRequest = {
+      id: nextUuid(),
+      clanId: user.clanId,
+      branchId: target?.branchId ?? null,
+      requesterId: user.id,
+      type: body.type,
+      subjectId: body.subjectId ?? null,
+      before: target
+        ? {
+            fullName: target.fullName,
+            birthDate: target.birthDate ? target.birthDate.slice(0, 10) : null,
+            bio: target.bio,
+            status: target.status,
+          }
+        : null,
+      proposed: body.proposed ?? {},
+      reason: body.reason.trim(),
+      status: 'PENDING',
+      createdAt: new Date().toISOString(),
+      decision: null,
+      messages: [],
+    };
+    updateRequests.unshift(created);
+    return { data: created, message: 'Đã gửi đề nghị cập nhật phả hệ' } as T;
+  }
+
+  if (pathname === '/profile-update-requests/death-records' && method === 'POST') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const body = parseBody<{
+      profileId: string;
+      deathDate: string;
+      deathCalendar?: 'SOLAR' | 'LUNAR';
+      burialPlace?: string | null;
+      expectedUpdatedAt?: string;
+      reason: string;
+    }>(init);
+    const target = db.profiles.find((p) => p.id === body.profileId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy hồ sơ thành viên', 404);
+    if (target.status !== 'ALIVE') {
+      throw new ApiError('Chỉ có thể ghi nhận qua đời cho hồ sơ đang còn sống', 400);
+    }
+    if (!body.deathDate || new Date(body.deathDate).getTime() > Date.now()) {
+      throw new ApiError('Ngày mất không hợp lệ hoặc đang ở tương lai', 400);
+    }
+    if (!body.reason?.trim()) throw new ApiError('Vui lòng nhập lý do ghi nhận qua đời', 400);
+
+    const created: MockUpdateRequest = {
+      id: nextUuid(),
+      clanId: user.clanId,
+      branchId: target.branchId,
+      requesterId: user.id,
+      type: 'MARK_DECEASED',
+      subjectId: target.id,
+      before: {
+        status: target.status,
+        deathDate: target.deathDate,
+        deathCalendar: target.deathCalendar,
+      },
+      proposed: {
+        status: 'DECEASED',
+        deathDate: body.deathDate,
+        deathCalendar: body.deathCalendar ?? 'SOLAR',
+        ...(body.burialPlace ? { burialPlace: body.burialPlace } : {}),
+        ...(body.expectedUpdatedAt ? { expectedUpdatedAt: body.expectedUpdatedAt } : {}),
+      },
+      reason: body.reason.trim(),
+      status: 'PENDING',
+      createdAt: new Date().toISOString(),
+      decision: null,
+      messages: [],
+    };
+    updateRequests.unshift(created);
+    return { data: created, message: 'Đã gửi đề nghị ghi nhận qua đời' } as T;
+  }
+
+  const updateReqDetailMatch = pathname.match(/^\/profile-update-requests\/([^/]+)$/);
+  if (updateReqDetailMatch && method === 'GET') {
+    const id = decodeURIComponent(updateReqDetailMatch[1]);
+    const found = updateRequests.find((r) => r.id === id && r.clanId === user.clanId);
+    if (!found) throw new ApiError('Không tìm thấy yêu cầu cập nhật', 404);
+    return found as T;
+  }
+
+  const updateReqActionMatch = pathname.match(
+    /^\/profile-update-requests\/([^/]+)\/(approve|reject|cancel|messages)$/,
+  );
+  if (updateReqActionMatch && method === 'POST') {
+    const id = decodeURIComponent(updateReqActionMatch[1]);
+    const action = updateReqActionMatch[2];
+    const found = updateRequests.find((r) => r.id === id && r.clanId === user.clanId);
+    if (!found) throw new ApiError('Không tìm thấy yêu cầu cập nhật', 404);
+
+    if (action === 'messages') {
+      if (found.status !== 'PENDING') {
+        throw new ApiError('Yêu cầu không còn ở trạng thái chờ duyệt', 400);
+      }
+      const body = parseBody<{ content?: string }>(init);
+      if (!body.content?.trim()) throw new ApiError('Nội dung trao đổi không được trống', 400);
+      const msg = {
+        id: nextUuid(),
+        requestId: found.id,
+        accountId: user.id,
+        content: body.content.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      found.messages.push(msg);
+      return msg as T;
+    }
+
+    if (found.status !== 'PENDING') {
+      throw new ApiError('Yêu cầu đã được xử lý hoặc đã hủy trước đó', 409);
+    }
+
+    if (action === 'cancel') {
+      if (found.requesterId !== user.id) {
+        throw new ApiError('Chỉ người tạo yêu cầu mới được hủy', 403);
+      }
+      found.status = 'CANCELLED';
+      return { data: found, message: 'Đã hủy yêu cầu' } as T;
+    }
+
+    // BR-12: Người tạo không thể tự duyệt/từ chối
+    if (found.requesterId === user.id) {
+      throw new ApiError('Người tạo đề nghị không thể tự phê duyệt hoặc từ chối', 400);
+    }
+
+    const managedBranches = new Set(
+      user.roles.filter((r) => r.type === 'BRANCH_HEAD' && r.branchId).map((r) => r.branchId!),
+    );
+    if (!isFeedClanHead && (!found.branchId || !managedBranches.has(found.branchId))) {
+      throw new ApiError('Bạn không có quyền phê duyệt đề nghị ngoài phạm vi quản lý', 403);
+    }
+
+    if (action === 'reject') {
+      const body = parseBody<{ reason?: string }>(init);
+      if (!body.reason?.trim()) throw new ApiError('Vui lòng nhập lý do từ chối', 400);
+      found.status = 'REJECTED';
+      found.decision = {
+        id: nextUuid(),
+        approverId: user.id,
+        approved: false,
+        reason: body.reason.trim(),
+        decidedAt: new Date().toISOString(),
+      };
+      return { data: found, message: 'Đã từ chối đề nghị' } as T;
+    }
+
+    // approve
+    const body = parseBody<{ reason?: string }>(init);
+    if (found.subjectId) {
+      const target = db.profiles.find((p) => p.id === found.subjectId);
+      if (target) {
+        if (
+          typeof found.proposed.expectedUpdatedAt === 'string' &&
+          found.proposed.expectedUpdatedAt !== target.updatedAt
+        ) {
+          throw new ApiError('Hồ sơ đã bị thay đổi bởi người khác trước khi duyệt', 409);
+        }
+        if (found.type === 'EDIT_PROFILE') {
+          if (typeof found.proposed.fullName === 'string') target.fullName = found.proposed.fullName;
+          if (typeof found.proposed.birthDate === 'string') {
+            target.birthDate = `${found.proposed.birthDate}T00:00:00.000Z`;
+          }
+          if (found.proposed.bio !== undefined) {
+            target.bio = (found.proposed.bio as string | null) ?? null;
+          }
+        } else if (found.type === 'MARK_DECEASED') {
+          target.status = 'DECEASED';
+          if (typeof found.proposed.deathDate === 'string') {
+            target.deathDate = `${found.proposed.deathDate}T00:00:00.000Z`;
+          }
+          if (
+            found.proposed.deathCalendar === 'LUNAR' ||
+            found.proposed.deathCalendar === 'SOLAR'
+          ) {
+            target.deathCalendar = found.proposed.deathCalendar;
+          }
+        }
+        target.updatedAt = new Date().toISOString();
+      }
+    }
+    found.status = 'APPROVED';
+    found.decision = {
+      id: nextUuid(),
+      approverId: user.id,
+      approved: true,
+      reason: body.reason?.trim() || null,
+      decidedAt: new Date().toISOString(),
+    };
+    return { data: found, message: 'Đã phê duyệt và cập nhật cây gia phả' } as T;
   }
 
   throw new ApiError(`Mock chưa hỗ trợ ${method} ${pathname}`, 404);

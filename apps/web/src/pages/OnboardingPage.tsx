@@ -1,8 +1,25 @@
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Hourglass,
+  KeyRound,
+  Mail,
+  RefreshCw,
+  Send,
+  Shield,
+  TreePine,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { ReceivedInvitations } from '../components/Invitations';
-import { invitationsEnabled } from '../lib/invitations';
-import { useNavigate } from 'react-router-dom';
-import { Button, FormField, Input, useToast } from '../components/ui';
+import { useQuery } from '@tanstack/react-query';
+import { Button, FormField, Input, StatusBadge, useToast } from '../components/ui';
 import { ApiError, isMockMode } from '../lib/api';
 import {
   genealogyApi,
@@ -11,6 +28,7 @@ import {
   type JoinRequestRecord,
   type MyJoinRequestItem,
 } from '../lib/genealogy-api';
+import { invitations, invitationsEnabled } from '../lib/invitations';
 import { useMe } from '../lib/me';
 
 type OnboardingMode = 'join' | 'create';
@@ -51,7 +69,7 @@ function saveStoredJoin(userId: string | undefined, value: StoredJoinState | nul
     if (value) sessionStorage.setItem(getPendingKey(userId), JSON.stringify(value));
     else sessionStorage.removeItem(getPendingKey(userId));
   } catch {
-    /* bỏ qua nếu sessionStorage bị chặn */
+    /* bỏ qua nếu bộ nhớ phiên bị chặn */
   }
 }
 
@@ -68,14 +86,38 @@ function formatOnboardingError(err: unknown): string {
     : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
 }
 
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function OnboardingPage() {
-  const { user, refreshMe, logout, loggingOut } = useMe();
+  const { user, refreshMe } = useMe();
   const navigate = useNavigate();
   const toast = useToast();
 
   const [mode, setMode] = useState<OnboardingMode>('join');
+  const [showFormDespiteInvites, setShowFormDespiteInvites] = useState(false);
 
-  // Join Clan (UC-04) state
+  // Dùng chung cache với <ReceivedInvitations> để biết có lời mời đang chờ hay không.
+  const invitesQuery = useQuery({
+    queryKey: ['invitations', user?.id],
+    queryFn: invitations.received,
+    select: (res) => (res?.items ?? []).filter((i) => i.status === 'PENDING'),
+    enabled: invitationsEnabled && Boolean(user?.id),
+    retry: false,
+    gcTime: 0,
+  });
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  // Trạng thái xin gia nhập dòng họ
   const [joinKind, setJoinKind] = useState<JoinRequestKind>('BY_CLAN_CODE');
   const [referenceCode, setReferenceCode] = useState('');
   const [declaredRelation, setDeclaredRelation] = useState('');
@@ -89,16 +131,21 @@ export function OnboardingPage() {
     loadStoredJoin(user?.id),
   );
   const [latestRejected, setLatestRejected] = useState<MyJoinRequestItem | null>(null);
+  const [requestHistory, setRequestHistory] = useState<MyJoinRequestItem[]>([]);
   const referenceCodeRef = useRef<HTMLInputElement>(null);
 
-  // Create Clan (UC-07) state
+  // Trạng thái khởi tạo dòng họ mới
   const [clanName, setClanName] = useState('');
   const [clanCode, setClanCode] = useState('');
   const [ancestorName, setAncestorName] = useState('');
   const [ancestorGender, setAncestorGender] = useState<Gender>('MALE');
   const [ancestorStatus, setAncestorStatus] = useState<'DECEASED' | 'ALIVE'>('DECEASED');
-  const [creatorName, setCreatorName] = useState('');
-  const [creatorGender, setCreatorGender] = useState<Gender>('MALE');
+  const [creatorName, setCreatorName] = useState(
+    () => user?.personalInfo?.displayName ?? user?.displayName ?? '',
+  );
+  const [creatorGender, setCreatorGender] = useState<Gender>(
+    () => user?.personalInfo?.gender ?? 'MALE',
+  );
   const [creatorGeneration, setCreatorGeneration] = useState('3');
   const [createErrors, setCreateErrors] = useState<CreateClanErrors>({});
   const [createError, setCreateError] = useState('');
@@ -109,18 +156,16 @@ export function OnboardingPage() {
   const ancestorNameRef = useRef<HTMLInputElement>(null);
   const creatorNameRef = useRef<HTMLInputElement>(null);
   const creatorGenerationRef = useRef<HTMLInputElement>(null);
-  const joinTabRef = useRef<HTMLButtonElement>(null);
-  const createTabRef = useRef<HTMLButtonElement>(null);
-
-  function onTabKeyDown(e: React.KeyboardEvent<HTMLButtonElement>) {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      setMode('create');
-      createTabRef.current?.focus();
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      setMode('join');
-      joinTabRef.current?.focus();
+  async function onCopyAccountCode() {
+    const codeToCopy = user?.accountCode ?? user?.phone ?? '';
+    if (!codeToCopy) return;
+    try {
+      await navigator.clipboard.writeText(codeToCopy);
+      setCopiedCode(true);
+      toast.show('success', 'Đã sao chép mã tài khoản để chia sẻ với người thân.');
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      toast.show('info', `Mã tài khoản của bạn: ${codeToCopy}`);
     }
   }
 
@@ -129,7 +174,10 @@ export function OnboardingPage() {
       if (!user?.id) return;
       try {
         const requests = await genealogyApi.listMyJoinRequests();
-        const activePending = requests.find((item) => item.status === 'PENDING');
+        const safeList = Array.isArray(requests) ? requests : [];
+        setRequestHistory(safeList);
+
+        const activePending = safeList.find((item) => item.status === 'PENDING');
         if (activePending) {
           const nextStored: StoredJoinState = {
             request: activePending,
@@ -147,7 +195,7 @@ export function OnboardingPage() {
         setPendingJoin(null);
         saveStoredJoin(user.id, null);
 
-        const latest = requests[0] ?? null;
+        const latest = safeList[0] ?? null;
         if (latest?.status === 'APPROVED') {
           setLatestRejected(null);
           await refreshMe();
@@ -160,6 +208,10 @@ export function OnboardingPage() {
 
         if (latest?.status === 'REJECTED') {
           setLatestRejected(latest);
+          // Điền sẵn thông tin yêu cầu cũ để người dùng sửa và gửi lại
+          setJoinKind(latest.kind);
+          setReferenceCode((prev) => prev || latest.referenceCode);
+          setDeclaredRelation((prev) => prev || (latest.declaredRelation ?? ''));
           if (options?.showFeedback) {
             toast.show(
               'info',
@@ -239,7 +291,10 @@ export function OnboardingPage() {
       setPendingJoin(stored);
       setLatestRejected(null);
       saveStoredJoin(user?.id, stored);
+      setReferenceCode('');
+      setDeclaredRelation('');
       toast.show('success', res.message);
+      void syncMyJoinRequests();
     } catch (err) {
       setJoinError(formatOnboardingError(err));
     } finally {
@@ -256,6 +311,7 @@ export function OnboardingPage() {
       setPendingJoin(null);
       saveStoredJoin(user?.id, null);
       toast.show('info', res.message);
+      void syncMyJoinRequests();
     } catch (err) {
       if (err instanceof ApiError && [400, 404, 409].includes(err.status)) {
         setPendingJoin(null);
@@ -338,196 +394,274 @@ export function OnboardingPage() {
     }
   }
 
+  const displayAccountCode = user?.accountCode ?? user?.phone ?? '—';
+  const pendingInvites = invitesQuery.data ?? [];
+  const hasInvites = pendingInvites.length > 0;
+  const view: 'pending' | 'invite' | 'join' | 'create' = pendingJoin
+    ? 'pending'
+    : hasInvites && !showFormDespiteInvites
+      ? 'invite'
+      : mode;
+  const personal = user?.personalInfo ?? null;
+  const myName = personal?.displayName ?? user?.displayName ?? null;
+  const personalMissing = !myName;
+  const genderLabel =
+    personal?.gender === 'MALE'
+      ? 'Nam'
+      : personal?.gender === 'FEMALE'
+        ? 'Nữ'
+        : personal?.gender
+          ? 'Khác'
+          : null;
+
+  const stepLabel =
+    view === 'pending'
+      ? '2. Chờ Trưởng họ / Trưởng chi duyệt'
+      : view === 'invite'
+        ? '2. Xác nhận lời mời'
+        : view === 'create'
+          ? '2. Khởi tạo dòng họ'
+          : '2. Gửi yêu cầu gia nhập';
+
   return (
-    <div className="auth-wrapper">
-      <main className="onboarding-card">
-        <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <div className="auth-brand-header">
-            <span className="app-brand-crest">GP</span>
-            <div style={{ minWidth: 0 }}>
-              <h1 className="page-title" style={{ fontSize: '1.35rem' }}>
-                Chào mừng đến với Gia Phả Dòng Họ
-              </h1>
-              <p className="page-subtitle">
-                Tài khoản <strong>{user?.phone ?? user?.email ?? user?.id}</strong>
-                {user?.accountCode ? ` (${user.accountCode})` : ''} chưa liên kết hồ sơ thành viên.
-              </p>
-            </div>
+    <div className="stack-lg onboarding-page">
+      <section className="hero-banner hero-banner--member">
+        <div className="hero-banner-content">
+          <div className="hero-eyebrow">
+            <Users size={15} aria-hidden="true" />
+            <span>Bước hoàn tất để vào không gian gia đình</span>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => navigate('/account')}>Bảo mật</Button>
-          <Button variant="ghost" size="sm" onClick={() => void logout()} isLoading={loggingOut}>
-            Đăng xuất
+          <h1 className="hero-title">Chào mừng bạn đến với Gia Phả Số</h1>
+          <p className="hero-subtitle">
+            {myName ? (
+              <>
+                Xin chào <strong>{myName}</strong>.{' '}
+              </>
+            ) : null}
+            Để xem cây gia phả và bảng tin, bạn cần được liên kết với một hồ sơ trong dòng họ.
+          </p>
+
+          <ol className="onboarding-stepper" aria-label="Các bước tham gia">
+            <li className="onboarding-step is-done">
+              <CheckCircle2 size={15} aria-hidden="true" />
+              <span>1. Tạo tài khoản</span>
+            </li>
+            <li className="onboarding-step is-current">
+              <Clock size={15} aria-hidden="true" />
+              <span>{stepLabel}</span>
+            </li>
+            <li className="onboarding-step">
+              <span>3. Vào cây gia phả &amp; bảng tin</span>
+            </li>
+          </ol>
+        </div>
+
+        <div className="hero-code-card">
+          <span className="hero-code-label">Mã tài khoản của bạn</span>
+          <strong className="hero-code-value">{displayAccountCode}</strong>
+          <p className="hero-code-hint">
+            Gửi mã này cho Trưởng họ hoặc Trưởng chi nếu bạn muốn được mời thẳng vào hồ sơ của mình.
+          </p>
+          <Button size="sm" variant="secondary" fullWidth onClick={() => void onCopyAccountCode()}>
+            {copiedCode ? (
+              <>
+                <Check size={15} aria-hidden="true" />
+                Đã sao chép mã
+              </>
+            ) : (
+              <>
+                <Copy size={15} aria-hidden="true" />
+                Sao chép mã tài khoản
+              </>
+            )}
           </Button>
         </div>
+      </section>
 
-        {invitationsEnabled && user && (
-          <ReceivedInvitations
-            key={user.id}
-            userId={user.id}
-            onAccepted={async () => {
-              saveStoredJoin(user.id, null);
-              setPendingJoin(null);
-              await refreshMe();
-            }}
-          />
-        )}
-
-        <div className="onboarding-tabs" role="tablist" aria-label="Lựa chọn bắt đầu">
-          <button
-            ref={joinTabRef}
-            type="button"
-            role="tab"
-            id="tab-join"
-            tabIndex={mode === 'join' ? 0 : -1}
-            aria-selected={mode === 'join'}
-            aria-controls="panel-join"
-            className={`onboarding-tab${mode === 'join' ? ' active' : ''}`}
-            onClick={() => setMode('join')}
-            onKeyDown={onTabKeyDown}
-          >
-            Xin gia nhập dòng họ (UC-04)
-          </button>
-          <button
-            ref={createTabRef}
-            type="button"
-            role="tab"
-            id="tab-create"
-            tabIndex={mode === 'create' ? 0 : -1}
-            aria-selected={mode === 'create'}
-            aria-controls="panel-create"
-            className={`onboarding-tab${mode === 'create' ? ' active' : ''}`}
-            onClick={() => setMode('create')}
-            onKeyDown={onTabKeyDown}
-          >
-            Khởi tạo dòng họ mới (UC-07)
-          </button>
-        </div>
-
-        {mode === 'join' ? (
-          <section id="panel-join" role="tabpanel" aria-labelledby="tab-join" className="stack-md">
-            <div className="alert alert-info">
-              Gửi yêu cầu gia nhập bằng <strong>Mã gia phả</strong> hoặc{' '}
-              <strong>Mã tài khoản người thân</strong>. Bạn cũng có thể chia sẻ mã tài khoản của
-              mình (<strong>{user?.accountCode ?? user?.phone}</strong>) để Trưởng họ / Trưởng chi
-              liên kết.
-            </div>
-
-            {pendingJoin ? (
-              <div className="card stack-md">
-                <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                  <h2 className="card-title" style={{ marginBottom: 0 }}>
+      <div className="workspace-grid">
+        <div className="stack-md" style={{ minWidth: 0 }}>
+          {/* ---------- Trạng thái: đang chờ duyệt ---------- */}
+          {view === 'pending' && pendingJoin && (
+            <section className="card stack-md" aria-labelledby="pending-title">
+              <div className="section-head">
+                <span className="section-head-icon section-head-icon--accent" aria-hidden="true">
+                  <Hourglass size={18} />
+                </span>
+                <div style={{ flex: 1 }}>
+                  <h2 id="pending-title" className="card-title">
                     Yêu cầu gia nhập đang chờ duyệt
                   </h2>
-                  <span className="badge badge-accent">Chờ duyệt</span>
+                  <p className="section-head-desc">
+                    Người đại diện dòng họ sẽ đối chiếu thông tin và liên kết bạn vào đúng vị trí
+                    trên cây gia phả. Bạn không cần gửi thêm yêu cầu.
+                  </p>
                 </div>
-                <div className="stack-sm" style={{ fontSize: '0.92rem' }}>
-                  <p>
-                    <strong>Hình thức:</strong>{' '}
+                <StatusBadge status="PENDING" />
+              </div>
+
+              <dl className="detail-grid">
+                <div>
+                  <dt>Cách gửi</dt>
+                  <dd>
                     {pendingJoin.request.kind === 'BY_CLAN_CODE'
                       ? 'Theo mã gia phả'
                       : 'Theo mã tài khoản người thân'}
-                  </p>
-                  <p>
-                    <strong>Mã tham chiếu:</strong> <code>{pendingJoin.request.referenceCode}</code>
-                  </p>
-                  {pendingJoin.request.declaredRelation && (
-                    <p>
-                      <strong>Quan hệ khai báo:</strong> {pendingJoin.request.declaredRelation}
-                    </p>
-                  )}
-                  <p>
-                    <strong>Người xét duyệt:</strong>{' '}
-                    {pendingJoin.routedToRole === 'BRANCH_HEAD' ? 'Trưởng chi' : 'Trưởng họ'}
-                  </p>
+                  </dd>
                 </div>
-
-                {joinError && (
-                  <div role="alert" className="alert alert-error">
-                    {joinError}
+                <div>
+                  <dt>Mã tham chiếu</dt>
+                  <dd>
+                    <code>{pendingJoin.request.referenceCode}</code>
+                  </dd>
+                </div>
+                {pendingJoin.request.declaredRelation && (
+                  <div>
+                    <dt>Quan hệ khai báo</dt>
+                    <dd>{pendingJoin.request.declaredRelation}</dd>
                   </div>
                 )}
+                <div>
+                  <dt>Người xét duyệt</dt>
+                  <dd>
+                    <strong>
+                      {pendingJoin.routedToRole === 'BRANCH_HEAD' ? 'Trưởng chi' : 'Trưởng họ'}
+                    </strong>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Gửi lúc</dt>
+                  <dd>{formatDateTime(pendingJoin.request.createdAt)}</dd>
+                </div>
+              </dl>
 
-                <div className="row-wrap">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    isLoading={checkingStatus}
-                    onClick={onCheckApproval}
-                  >
-                    Kiểm tra trạng thái duyệt
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="danger"
-                    isLoading={cancelling}
-                    onClick={onCancelPending}
-                  >
-                    Hủy yêu cầu
-                  </Button>
+              {joinError && (
+                <div role="alert" className="alert alert-error">
+                  {joinError}
+                </div>
+              )}
+
+              <div className="form-actions">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  isLoading={cancelling}
+                  onClick={() => {
+                    if (window.confirm('Hủy yêu cầu gia nhập này? Bạn có thể gửi lại sau.')) {
+                      void onCancelPending();
+                    }
+                  }}
+                >
+                  Hủy yêu cầu
+                </Button>
+                <Button type="button" isLoading={checkingStatus} onClick={onCheckApproval}>
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Kiểm tra trạng thái duyệt
+                </Button>
+              </div>
+            </section>
+          )}
+
+          {/* ---------- Có lời mời: ưu tiên hiển thị trên cùng ---------- */}
+          {invitationsEnabled && user && hasInvites && view !== 'pending' && (
+            <ReceivedInvitations
+              key={user.id}
+              userId={user.id}
+              onAccepted={async () => {
+                saveStoredJoin(user.id, null);
+                setPendingJoin(null);
+                await refreshMe();
+                navigate('/', { replace: true });
+              }}
+            />
+          )}
+          {view === 'invite' && (
+            <div className="or-divider">
+              <span>Không đúng hồ sơ của bạn?</span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  setShowFormDespiteInvites(true);
+                  setMode('join');
+                }}
+              >
+                Tự gửi yêu cầu gia nhập
+              </button>
+            </div>
+          )}
+
+          {/* ---------- Gửi yêu cầu gia nhập ---------- */}
+          {view === 'join' && (
+            <form
+              onSubmit={onSubmitJoin}
+              noValidate
+              className="card stack-md"
+              aria-labelledby="join-title"
+            >
+              {latestRejected && (
+                <div role="status" className="alert alert-error">
+                  <strong>Yêu cầu gia nhập trước đó đã bị từ chối</strong>
+                  {latestRejected.decision?.reason ? (
+                    <p className="alert-line">Lý do: {latestRejected.decision.reason}</p>
+                  ) : null}
+                  <p className="alert-line">
+                    Thông tin cũ đã được điền sẵn bên dưới — hãy chỉnh lại cho đúng rồi gửi lại.
+                  </p>
+                </div>
+              )}
+
+              <div className="section-head">
+                <span className="section-head-icon" aria-hidden="true">
+                  <UserPlus size={18} />
+                </span>
+                <div>
+                  <h2 id="join-title" className="card-title">
+                    Gửi yêu cầu gia nhập dòng họ
+                  </h2>
+                  <p className="section-head-desc">
+                    Yêu cầu sẽ được chuyển tới Trưởng chi (hoặc Trưởng họ nếu chi chưa có Trưởng
+                    chi) để xác minh.
+                  </p>
                 </div>
               </div>
-            ) : (
-              <form onSubmit={onSubmitJoin} noValidate className="card stack-md">
-                {latestRejected && (
-                  <div role="status" className="alert alert-error">
-                    <strong>Yêu cầu gia nhập trước đó đã bị từ chối</strong>
-                    {latestRejected.decision?.reason ? (
-                      <p style={{ margin: '0.25rem 0 0' }}>
-                        Lý do: {latestRejected.decision.reason}
-                      </p>
-                    ) : null}
-                    <p style={{ margin: '0.25rem 0 0' }}>
-                      Bạn có thể kiểm tra lại thông tin và gửi yêu cầu mới bên dưới.
-                    </p>
-                  </div>
-                )}
 
-                <h2 className="card-title" style={{ marginBottom: 0 }}>
-                  Gửi yêu cầu xin gia nhập (UC-04)
-                </h2>
-
-                <div className="stack-sm">
-                  <span id="join-kind-label" style={{ fontWeight: 600, fontSize: '0.92rem' }}>
-                    Hình thức tìm dòng họ
-                  </span>
-                  <div className="row-wrap" role="group" aria-labelledby="join-kind-label">
-                    <button
-                      type="button"
-                      className="demo-chip"
-                      aria-pressed={joinKind === 'BY_CLAN_CODE'}
-                      onClick={() => {
-                        setJoinKind('BY_CLAN_CODE');
-                        setJoinRefError(undefined);
-                      }}
-                    >
-                      Theo mã gia phả
-                    </button>
-                    <button
-                      type="button"
-                      className="demo-chip"
-                      aria-pressed={joinKind === 'BY_ACCOUNT_CODE'}
-                      onClick={() => {
-                        setJoinKind('BY_ACCOUNT_CODE');
-                        setJoinRefError(undefined);
-                      }}
-                    >
-                      Theo mã tài khoản người thân
-                    </button>
-                  </div>
+              <fieldset className="ui-fieldset">
+                <legend className="ui-field-label">Bạn tìm dòng họ bằng cách nào?</legend>
+                <div className="choice-card-grid">
+                  <button
+                    type="button"
+                    className="choice-card"
+                    aria-pressed={joinKind === 'BY_CLAN_CODE'}
+                    onClick={() => {
+                      setJoinKind('BY_CLAN_CODE');
+                      setJoinRefError(undefined);
+                    }}
+                  >
+                    <strong>Mã gia phả</strong>
+                    <span>Mã chung của dòng họ do Trưởng họ cung cấp</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="choice-card"
+                    aria-pressed={joinKind === 'BY_ACCOUNT_CODE'}
+                    onClick={() => {
+                      setJoinKind('BY_ACCOUNT_CODE');
+                      setJoinRefError(undefined);
+                    }}
+                  >
+                    <strong>Mã tài khoản người thân</strong>
+                    <span>Mã của cha, mẹ, anh chị… đã ở trong dòng họ</span>
+                  </button>
                 </div>
+              </fieldset>
 
+              <div className="grid-2">
                 <FormField
-                  label={
-                    joinKind === 'BY_CLAN_CODE' ? 'Mã gia phả' : 'Mã tài khoản người thân'
-                  }
+                  label={joinKind === 'BY_CLAN_CODE' ? 'Mã gia phả' : 'Mã tài khoản người thân'}
                   htmlFor="join-ref-code"
                   errorId="join-ref-code-error"
                   required
-                  hint={
-                    joinKind === 'BY_CLAN_CODE'
-                      ? 'Ví dụ: CLAN-NGUYEN-DG'
-                      : 'Ví dụ: ACC00001'
-                  }
+                  hint={joinKind === 'BY_CLAN_CODE' ? 'Ví dụ: CLAN-NGUYEN-DG' : 'Ví dụ: ACC00001'}
                   error={joinRefError}
                 >
                   <Input
@@ -535,6 +669,7 @@ export function OnboardingPage() {
                     id="join-ref-code"
                     placeholder={joinKind === 'BY_CLAN_CODE' ? 'CLAN-NGUYEN-DG' : 'ACC00001'}
                     value={referenceCode}
+                    autoComplete="off"
                     hasError={Boolean(joinRefError)}
                     aria-invalid={Boolean(joinRefError)}
                     aria-describedby={joinRefError ? 'join-ref-code-error' : undefined}
@@ -548,19 +683,19 @@ export function OnboardingPage() {
                 <FormField
                   label={
                     joinKind === 'BY_ACCOUNT_CODE'
-                      ? 'Quan hệ với người thân'
-                      : 'Vai vế / vị trí đề nghị'
+                      ? 'Bạn là gì của người thân này?'
+                      : 'Vai vế / vị trí của bạn trong họ'
                   }
                   htmlFor="join-declared-relation"
                   required
                   errorId="join-declared-relation-error"
                   error={joinRelationError}
-                  hint={`${declaredRelation.length}/${MAX_DECLARED_RELATION_LENGTH} ký tự · Ví dụ: Con trai trưởng chi, Cháu nội, Dâu...`}
+                  hint={`${declaredRelation.length}/${MAX_DECLARED_RELATION_LENGTH} ký tự · Ví dụ: Con trai ông Bình, Cháu nội Chi Trưởng`}
                 >
                   <Input
                     id="join-declared-relation"
                     maxLength={MAX_DECLARED_RELATION_LENGTH}
-                    placeholder="Ví dụ: Con, Cháu, Dâu, Rể..."
+                    placeholder="Ví dụ: Con, Cháu nội, Dâu, Rể..."
                     value={declaredRelation}
                     hasError={Boolean(joinRelationError)}
                     aria-invalid={Boolean(joinRelationError)}
@@ -580,233 +715,363 @@ export function OnboardingPage() {
                     }}
                   />
                 </FormField>
-
-                {isMockMode() && (
-                  <div className="alert alert-info">
-                    Mã mẫu trong Mock Demo: Mã gia phả <code>CLAN-NGUYEN-DG</code> hoặc mã người
-                    thân <code>ACC00001</code>.
-                  </div>
-                )}
-
-                {joinError && (
-                  <div role="alert" className="alert alert-error">
-                    {joinError}
-                  </div>
-                )}
-
-                <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
-                  <Button type="submit" isLoading={joinSubmitting} size="lg">
-                    Gửi yêu cầu gia nhập
-                  </Button>
-                </div>
-              </form>
-            )}
-          </section>
-        ) : (
-          <section
-            id="panel-create"
-            role="tabpanel"
-            aria-labelledby="tab-create"
-            className="stack-md"
-          >
-            <div className="alert alert-info">
-              Nếu hệ thống chưa có dòng họ nào, bạn có thể{' '}
-              <strong>Khởi tạo dòng họ đầu tiên</strong> (UC-07) ngay bên dưới và trở thành Trưởng
-              họ.
-            </div>
-
-            <form onSubmit={onInitClan} noValidate className="stack-md">
-              <div className="card stack-md">
-                <h2 className="card-title" style={{ marginBottom: 0 }}>
-                  1. Thông tin Dòng họ (UC-07)
-                </h2>
-                <div className="grid-2">
-                  <FormField
-                    label="Tên dòng họ"
-                    htmlFor="init-clan-name"
-                    errorId="init-clan-name-error"
-                    required
-                    error={createErrors.clanName}
-                  >
-                    <Input
-                      ref={clanNameRef}
-                      id="init-clan-name"
-                      placeholder="Ví dụ: Dòng họ Nguyễn Văn"
-                      value={clanName}
-                      hasError={Boolean(createErrors.clanName)}
-                      aria-invalid={Boolean(createErrors.clanName)}
-                      aria-describedby={createErrors.clanName ? 'init-clan-name-error' : undefined}
-                      onChange={(e) => {
-                        setClanName(e.target.value);
-                        if (createErrors.clanName) {
-                          setCreateErrors((prev) => ({ ...prev, clanName: undefined }));
-                        }
-                      }}
-                    />
-                  </FormField>
-                  <FormField
-                    label="Mã gia phả"
-                    htmlFor="init-clan-code"
-                    errorId="init-clan-code-error"
-                    hint="Tùy chọn (chữ in hoa, số, dấu gạch ngang)"
-                    error={createErrors.clanCode}
-                  >
-                    <Input
-                      ref={clanCodeRef}
-                      id="init-clan-code"
-                      placeholder="Ví dụ: CLAN-NGUYEN-01"
-                      value={clanCode}
-                      hasError={Boolean(createErrors.clanCode)}
-                      aria-invalid={Boolean(createErrors.clanCode)}
-                      aria-describedby={createErrors.clanCode ? 'init-clan-code-error' : undefined}
-                      onChange={(e) => {
-                        setClanCode(e.target.value);
-                        if (createErrors.clanCode) {
-                          setCreateErrors((prev) => ({ ...prev, clanCode: undefined }));
-                        }
-                      }}
-                    />
-                  </FormField>
-                </div>
               </div>
 
-              <div className="grid-2">
-                <div className="card stack-sm">
-                  <h2 className="card-title">2. Hồ sơ Cụ tổ (Đời 1)</h2>
-                  <FormField
-                    label="Họ và tên cụ tổ"
-                    htmlFor="init-ancestor-name"
-                    errorId="init-ancestor-name-error"
-                    required
-                    error={createErrors.ancestorName}
-                  >
-                    <Input
-                      ref={ancestorNameRef}
-                      id="init-ancestor-name"
-                      placeholder="Ví dụ: Nguyễn Văn Tổ"
-                      value={ancestorName}
-                      hasError={Boolean(createErrors.ancestorName)}
-                      aria-invalid={Boolean(createErrors.ancestorName)}
-                      aria-describedby={
-                        createErrors.ancestorName ? 'init-ancestor-name-error' : undefined
-                      }
-                      onChange={(e) => {
-                        setAncestorName(e.target.value);
-                        if (createErrors.ancestorName) {
-                          setCreateErrors((prev) => ({ ...prev, ancestorName: undefined }));
-                        }
-                      }}
-                    />
-                  </FormField>
-                  <FormField label="Giới tính" htmlFor="init-ancestor-gender">
-                    <select
-                      id="init-ancestor-gender"
-                      className="select-input"
-                      value={ancestorGender}
-                      onChange={(e) => setAncestorGender(e.target.value as Gender)}
-                    >
-                      <option value="MALE">Nam</option>
-                      <option value="FEMALE">Nữ</option>
-                      <option value="OTHER">Khác</option>
-                    </select>
-                  </FormField>
-                  <FormField label="Tình trạng" htmlFor="init-ancestor-status">
-                    <select
-                      id="init-ancestor-status"
-                      className="select-input"
-                      value={ancestorStatus}
-                      onChange={(e) => setAncestorStatus(e.target.value as 'DECEASED' | 'ALIVE')}
-                    >
-                      <option value="DECEASED">Đã mất</option>
-                      <option value="ALIVE">Còn sống</option>
-                    </select>
-                  </FormField>
+              <div className="applicant-summary" aria-label="Thông tin cá nhân gửi kèm">
+                <div className="applicant-summary-head">
+                  <span>Thông tin của bạn gửi kèm để người duyệt đối chiếu</span>
+                  <Link to="/account">Sửa</Link>
                 </div>
-
-                <div className="card stack-sm">
-                  <h2 className="card-title">3. Hồ sơ của bạn (Trưởng họ)</h2>
-                  <FormField
-                    label="Họ và tên của bạn"
-                    htmlFor="init-creator-name"
-                    errorId="init-creator-name-error"
-                    required
-                    error={createErrors.creatorName}
-                  >
-                    <Input
-                      ref={creatorNameRef}
-                      id="init-creator-name"
-                      placeholder="Ví dụ: Nguyễn Minh Quân"
-                      value={creatorName}
-                      hasError={Boolean(createErrors.creatorName)}
-                      aria-invalid={Boolean(createErrors.creatorName)}
-                      aria-describedby={
-                        createErrors.creatorName ? 'init-creator-name-error' : undefined
-                      }
-                      onChange={(e) => {
-                        setCreatorName(e.target.value);
-                        if (createErrors.creatorName) {
-                          setCreateErrors((prev) => ({ ...prev, creatorName: undefined }));
-                        }
-                      }}
-                    />
-                  </FormField>
-                  <FormField label="Giới tính" htmlFor="init-creator-gender">
-                    <select
-                      id="init-creator-gender"
-                      className="select-input"
-                      value={creatorGender}
-                      onChange={(e) => setCreatorGender(e.target.value as Gender)}
-                    >
-                      <option value="MALE">Nam</option>
-                      <option value="FEMALE">Nữ</option>
-                      <option value="OTHER">Khác</option>
-                    </select>
-                  </FormField>
-                  <FormField
-                    label="Đời / Thế hệ"
-                    htmlFor="init-creator-generation"
-                    errorId="init-creator-generation-error"
-                    hint="Mặc định đời 2 trở lên"
-                    error={createErrors.creatorGeneration}
-                  >
-                    <Input
-                      ref={creatorGenerationRef}
-                      id="init-creator-generation"
-                      type="number"
-                      min={2}
-                      max={50}
-                      value={creatorGeneration}
-                      hasError={Boolean(createErrors.creatorGeneration)}
-                      aria-invalid={Boolean(createErrors.creatorGeneration)}
-                      aria-describedby={
-                        createErrors.creatorGeneration ? 'init-creator-generation-error' : undefined
-                      }
-                      onChange={(e) => {
-                        setCreatorGeneration(e.target.value);
-                        if (createErrors.creatorGeneration) {
-                          setCreateErrors((prev) => ({ ...prev, creatorGeneration: undefined }));
-                        }
-                      }}
-                    />
-                  </FormField>
-                </div>
+                {personalMissing ? (
+                  <p className="applicant-summary-warn">
+                    Bạn chưa khai họ tên. Hãy bổ sung ở trang{' '}
+                    <Link to="/account">Tài khoản &amp; Bảo mật</Link> để người duyệt nhận ra bạn.
+                  </p>
+                ) : (
+                  <p className="applicant-summary-body">
+                    <strong>{myName}</strong>
+                    {genderLabel ? ` · ${genderLabel}` : ''}
+                    {personal?.birthDate
+                      ? ` · Sinh ${personal.birthDate.slice(0, 10).split('-').reverse().join('/')}`
+                      : ''}
+                    {user?.phone ? ` · ${user.phone}` : ''}
+                  </p>
+                )}
               </div>
 
-              {createError && (
-                <div role="alert" className="alert alert-error">
-                  {createError}
+              {isMockMode() && (
+                <div className="alert alert-info">
+                  Mã gợi ý trải nghiệm: Mã gia phả <code>CLAN-NGUYEN-DG</code> hoặc mã tài khoản
+                  người thân <code>ACC00001</code>.
                 </div>
               )}
 
-              <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
-                <Button type="submit" isLoading={createSubmitting} size="lg">
-                  Khởi tạo dòng họ &amp; trở thành Trưởng họ
+              {joinError && (
+                <div role="alert" className="alert alert-error">
+                  {joinError}
+                </div>
+              )}
+
+              <div className="form-actions">
+                <Button type="submit" isLoading={joinSubmitting}>
+                  <Send size={16} aria-hidden="true" />
+                  Gửi yêu cầu gia nhập
                 </Button>
               </div>
             </form>
+          )}
+
+          {/* ---------- Khởi tạo dòng họ mới (lựa chọn phụ) ---------- */}
+          {view === 'create' && (
+            <section className="stack-md" aria-labelledby="create-title">
+              <div className="card">
+                <div className="section-head">
+                  <span className="section-head-icon" aria-hidden="true">
+                    <TreePine size={18} />
+                  </span>
+                  <div style={{ flex: 1 }}>
+                    <h2 id="create-title" className="card-title">
+                      Khởi tạo dòng họ mới
+                    </h2>
+                    <p className="section-head-desc">
+                      Chỉ dành cho người lập gia phả lần đầu. Bạn sẽ trở thành Trưởng họ và mời các
+                      thành viên khác vào sau.
+                    </p>
+                  </div>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setMode('join')}>
+                    <ArrowLeft size={15} aria-hidden="true" />
+                    Quay lại
+                  </Button>
+                </div>
+              </div>
+
+              <form onSubmit={onInitClan} noValidate className="stack-md">
+                <div className="card stack-md">
+                  <h3 className="subsection-title">1. Thông tin dòng họ</h3>
+                  <div className="grid-2">
+                    <FormField
+                      label="Tên dòng họ"
+                      htmlFor="init-clan-name"
+                      errorId="init-clan-name-error"
+                      required
+                      error={createErrors.clanName}
+                    >
+                      <Input
+                        ref={clanNameRef}
+                        id="init-clan-name"
+                        placeholder="Ví dụ: Dòng họ Nguyễn Văn"
+                        value={clanName}
+                        hasError={Boolean(createErrors.clanName)}
+                        aria-invalid={Boolean(createErrors.clanName)}
+                        aria-describedby={
+                          createErrors.clanName ? 'init-clan-name-error' : undefined
+                        }
+                        onChange={(e) => {
+                          setClanName(e.target.value);
+                          if (createErrors.clanName) {
+                            setCreateErrors((prev) => ({ ...prev, clanName: undefined }));
+                          }
+                        }}
+                      />
+                    </FormField>
+                    <FormField
+                      label="Mã gia phả"
+                      htmlFor="init-clan-code"
+                      errorId="init-clan-code-error"
+                      hint="Tùy chọn — chữ in hoa, số và dấu gạch ngang"
+                      error={createErrors.clanCode}
+                    >
+                      <Input
+                        ref={clanCodeRef}
+                        id="init-clan-code"
+                        placeholder="Ví dụ: CLAN-NGUYEN-01"
+                        value={clanCode}
+                        hasError={Boolean(createErrors.clanCode)}
+                        aria-invalid={Boolean(createErrors.clanCode)}
+                        aria-describedby={
+                          createErrors.clanCode ? 'init-clan-code-error' : undefined
+                        }
+                        onChange={(e) => {
+                          setClanCode(e.target.value);
+                          if (createErrors.clanCode) {
+                            setCreateErrors((prev) => ({ ...prev, clanCode: undefined }));
+                          }
+                        }}
+                      />
+                    </FormField>
+                  </div>
+                </div>
+
+                <div className="card stack-md">
+                  <h3 className="subsection-title">2. Cụ tổ (Đời 1)</h3>
+                  <div className="grid-3">
+                    <FormField
+                      label="Họ và tên cụ tổ"
+                      htmlFor="init-ancestor-name"
+                      errorId="init-ancestor-name-error"
+                      required
+                      error={createErrors.ancestorName}
+                    >
+                      <Input
+                        ref={ancestorNameRef}
+                        id="init-ancestor-name"
+                        placeholder="Ví dụ: Nguyễn Văn Tổ"
+                        value={ancestorName}
+                        hasError={Boolean(createErrors.ancestorName)}
+                        aria-invalid={Boolean(createErrors.ancestorName)}
+                        aria-describedby={
+                          createErrors.ancestorName ? 'init-ancestor-name-error' : undefined
+                        }
+                        onChange={(e) => {
+                          setAncestorName(e.target.value);
+                          if (createErrors.ancestorName) {
+                            setCreateErrors((prev) => ({ ...prev, ancestorName: undefined }));
+                          }
+                        }}
+                      />
+                    </FormField>
+                    <FormField label="Giới tính" htmlFor="init-ancestor-gender">
+                      <select
+                        id="init-ancestor-gender"
+                        className="select-input"
+                        value={ancestorGender}
+                        onChange={(e) => setAncestorGender(e.target.value as Gender)}
+                      >
+                        <option value="MALE">Nam</option>
+                        <option value="FEMALE">Nữ</option>
+                        <option value="OTHER">Khác</option>
+                      </select>
+                    </FormField>
+                    <FormField label="Tình trạng" htmlFor="init-ancestor-status">
+                      <select
+                        id="init-ancestor-status"
+                        className="select-input"
+                        value={ancestorStatus}
+                        onChange={(e) =>
+                          setAncestorStatus(e.target.value as 'DECEASED' | 'ALIVE')
+                        }
+                      >
+                        <option value="DECEASED">Đã mất</option>
+                        <option value="ALIVE">Còn sống</option>
+                      </select>
+                    </FormField>
+                  </div>
+                </div>
+
+                <div className="card stack-md">
+                  <h3 className="subsection-title">3. Hồ sơ của bạn (Trưởng họ)</h3>
+                  <div className="grid-3">
+                    <FormField
+                      label="Họ và tên của bạn"
+                      htmlFor="init-creator-name"
+                      errorId="init-creator-name-error"
+                      required
+                      error={createErrors.creatorName}
+                    >
+                      <Input
+                        ref={creatorNameRef}
+                        id="init-creator-name"
+                        placeholder="Ví dụ: Nguyễn Minh Quân"
+                        value={creatorName}
+                        hasError={Boolean(createErrors.creatorName)}
+                        aria-invalid={Boolean(createErrors.creatorName)}
+                        aria-describedby={
+                          createErrors.creatorName ? 'init-creator-name-error' : undefined
+                        }
+                        onChange={(e) => {
+                          setCreatorName(e.target.value);
+                          if (createErrors.creatorName) {
+                            setCreateErrors((prev) => ({ ...prev, creatorName: undefined }));
+                          }
+                        }}
+                      />
+                    </FormField>
+                    <FormField label="Giới tính" htmlFor="init-creator-gender">
+                      <select
+                        id="init-creator-gender"
+                        className="select-input"
+                        value={creatorGender}
+                        onChange={(e) => setCreatorGender(e.target.value as Gender)}
+                      >
+                        <option value="MALE">Nam</option>
+                        <option value="FEMALE">Nữ</option>
+                        <option value="OTHER">Khác</option>
+                      </select>
+                    </FormField>
+                    <FormField
+                      label="Đời / Thế hệ"
+                      htmlFor="init-creator-generation"
+                      errorId="init-creator-generation-error"
+                      hint="Từ đời 2 trở lên, tính từ cụ tổ"
+                      error={createErrors.creatorGeneration}
+                    >
+                      <Input
+                        ref={creatorGenerationRef}
+                        id="init-creator-generation"
+                        type="number"
+                        min={2}
+                        max={50}
+                        value={creatorGeneration}
+                        hasError={Boolean(createErrors.creatorGeneration)}
+                        aria-invalid={Boolean(createErrors.creatorGeneration)}
+                        aria-describedby={
+                          createErrors.creatorGeneration
+                            ? 'init-creator-generation-error'
+                            : undefined
+                        }
+                        onChange={(e) => {
+                          setCreatorGeneration(e.target.value);
+                          if (createErrors.creatorGeneration) {
+                            setCreateErrors((prev) => ({ ...prev, creatorGeneration: undefined }));
+                          }
+                        }}
+                      />
+                    </FormField>
+                  </div>
+                </div>
+
+                {createError && (
+                  <div role="alert" className="alert alert-error">
+                    {createError}
+                  </div>
+                )}
+
+                <div className="form-actions form-actions--plain">
+                  <Button type="button" variant="secondary" onClick={() => setMode('join')}>
+                    Hủy
+                  </Button>
+                  <Button type="submit" isLoading={createSubmitting}>
+                    <TreePine size={16} aria-hidden="true" />
+                    Khởi tạo dòng họ
+                  </Button>
+                </div>
+              </form>
+            </section>
+          )}
+
+          {/* Lịch sử yêu cầu (thu gọn) */}
+          {requestHistory.length > 0 && view !== 'create' && (
+            <details className="card history-card">
+              <summary>
+                <span className="card-title">Lịch sử yêu cầu gia nhập</span>
+                <span className="badge badge-muted">{requestHistory.length}</span>
+              </summary>
+              <ul className="list-rows">
+                {requestHistory.map((req) => (
+                  <li key={req.id} className="list-row">
+                    <div className="list-row-main">
+                      <strong>
+                        <code>{req.referenceCode}</code> · {req.declaredRelation || '—'}
+                      </strong>
+                      <span className="list-row-meta">
+                        {formatDateTime(req.createdAt)}
+                        {req.decision?.reason ? ` · Phản hồi: ${req.decision.reason}` : ''}
+                      </span>
+                    </div>
+                    <StatusBadge status={req.status} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+
+        <aside className="stack-md" aria-label="Lựa chọn khác và hướng dẫn">
+          {view === 'join' && (
+            <section className="card stack-sm">
+              <div className="section-head">
+                <span className="section-head-icon" aria-hidden="true">
+                  <TreePine size={18} />
+                </span>
+                <div>
+                  <h2 className="card-title">Gia đình bạn chưa có gia phả?</h2>
+                  <p className="section-head-desc">
+                    Nếu bạn là người đầu tiên lập gia phả cho dòng họ, hãy khởi tạo dòng họ mới.
+                  </p>
+                </div>
+              </div>
+              <Button type="button" variant="secondary" fullWidth onClick={() => setMode('create')}>
+                Khởi tạo dòng họ mới
+                <ArrowRight size={15} aria-hidden="true" />
+              </Button>
+            </section>
+          )}
+
+          <section className="card stack-sm">
+            <div className="section-head">
+              <span className="section-head-icon" aria-hidden="true">
+                <Mail size={18} />
+              </span>
+              <div>
+                <h2 className="card-title">Nhận lời mời trực tiếp</h2>
+                <p className="section-head-desc">
+                  Gửi mã <code>{displayAccountCode}</code> cho Trưởng họ / Trưởng chi. Khi họ mời,
+                  lời mời sẽ hiện ở đầu trang này để bạn xác nhận.
+                </p>
+              </div>
+            </div>
           </section>
-        )}
-      </main>
+
+          <section className="card stack-sm">
+            <div className="section-head">
+              <span className="section-head-icon" aria-hidden="true">
+                <Shield size={18} />
+              </span>
+              <div>
+                <h2 className="card-title">Bảo vệ tài khoản</h2>
+                <p className="section-head-desc">
+                  Trong lúc chờ, bạn có thể đổi mật khẩu hoặc bật ứng dụng xác thực để lấy lại tài
+                  khoản khi quên mật khẩu.
+                </p>
+              </div>
+            </div>
+            <Link to="/account" className="ui-btn ui-btn--secondary ui-btn--sm ui-btn--full">
+              <KeyRound size={15} aria-hidden="true" />
+              Tài khoản &amp; Bảo mật
+            </Link>
+          </section>
+        </aside>
+      </div>
     </div>
   );
 }

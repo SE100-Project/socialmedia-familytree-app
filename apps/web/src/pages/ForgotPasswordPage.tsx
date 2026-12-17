@@ -1,3 +1,4 @@
+import { KeyRound, ShieldCheck } from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
@@ -118,8 +119,15 @@ export function ForgotPasswordPage() {
       <main className="auth-card">
         <AuthBrandHeader
           title="Khôi phục mật khẩu"
-          subtitle="Xác thực bằng Google Authenticator (TOTP)"
+          subtitle="Xác thực bằng mã 6 chữ số từ ứng dụng bảo mật"
         />
+        <div className="auth-privacy-banner">
+          <ShieldCheck size={16} aria-hidden="true" />
+          <span>
+            Để bảo vệ tài khoản gia đình, hệ thống yêu cầu xác minh mã 6 số từ ứng dụng Google
+            Authenticator trước khi đặt lại mật khẩu.
+          </span>
+        </div>
 
         {step === 'verify' && (
           <form onSubmit={onVerifyTotp} noValidate className="stack-md">
@@ -149,7 +157,7 @@ export function ForgotPasswordPage() {
             </FormField>
 
             <FormField
-              label="Mã Google Authenticator (6 số)"
+              label="Mã xác thực 6 chữ số"
               htmlFor="forgot-totp-code"
               errorId="forgot-totp-code-error"
               required
@@ -182,7 +190,7 @@ export function ForgotPasswordPage() {
             )}
 
             <Button type="submit" isLoading={submitting} fullWidth size="lg">
-              Xác thực mã TOTP
+              Tiếp tục xác thực
             </Button>
           </form>
         )}
@@ -264,13 +272,14 @@ export function ForgotPasswordPage() {
                       setStep('verify');
                     }}
                   >
-                    Xác thực lại mã TOTP
+                    Nhập lại mã xác thực
                   </Button>
                 </div>
               </div>
             )}
 
             <Button type="submit" isLoading={submitting} fullWidth size="lg">
+              <KeyRound size={18} aria-hidden="true" />
               Đặt lại mật khẩu
             </Button>
           </form>

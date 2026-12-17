@@ -1,7 +1,6 @@
 import { api, isMockMode } from './api';
 import type { PaginatedResult, RequestStatus } from './genealogy-api';
-export const invitationsEnabled =
-  isMockMode() || import.meta.env.VITE_ENABLE_INVITATIONS === 'true';
+export const invitationsEnabled = import.meta.env.VITE_ENABLE_INVITATIONS !== 'false';
 export type InviteTarget = {
   targetAccountCode: string;
   targetProfileId: string;

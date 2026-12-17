@@ -5,3 +5,7 @@ export * from './Modal';
 export * from './Spinner';
 export * from './Table';
 export * from './Toast';
+export * from './Combobox';
+export * from './DropdownMenu';
+export * from './StatusBadge';
+export * from './Tabs';

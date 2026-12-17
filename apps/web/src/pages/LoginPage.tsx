@@ -1,3 +1,4 @@
+import { ChevronDown, Lock, LogIn, Trees } from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
@@ -14,7 +15,8 @@ const DEMO_ACCOUNTS = [
   { phone: '0901000001', label: 'Trưởng họ · 0901000001' },
   { phone: '0901000002', label: 'Trưởng Chi Trưởng · 0901000002' },
   { phone: '0901000003', label: 'Thành viên · 0901000003' },
-  { phone: '0901000099', label: 'Tài khoản mới (Onboarding) · 0901000099' },
+  { phone: '0901000004', label: 'Kỹ thuật viên · 0901000004' },
+  { phone: '0901000099', label: 'Tài khoản mới chưa vào dòng họ · 0901000099' },
 ];
 
 type LoginFieldErrors = {
@@ -70,17 +72,44 @@ export function LoginPage() {
   }
 
   return (
-    <div className="auth-wrapper">
+    <div className="auth-wrapper login-layout">
+      <aside className="login-hero" aria-label="Giới thiệu Gia Phả Số">
+        <div className="login-hero-brand">
+          <span className="app-brand-crest" aria-hidden="true">
+            <Trees size={20} strokeWidth={2.2} />
+          </span>
+          <span>Gia Phả Số</span>
+        </div>
+        <div className="login-hero-copy">
+          <span className="login-hero-eyebrow">Chuyện nhà mình</span>
+          <h2>
+            Gần nhau hơn
+            <br />
+            qua từng thế hệ.
+          </h2>
+          <p>
+            Lưu giữ cội nguồn, kết nối con cháu và chia sẻ khoảnh khắc gia đình trong một không gian
+            riêng tư, khép kín.
+          </p>
+        </div>
+      </aside>
+
       <main className="auth-card">
         <div className="stack-sm">
           <AuthBrandHeader
-            title="Gia Phả Dòng Họ"
-            subtitle="Cổng kết nối và quản trị gia phả nội bộ"
+            title="Đăng nhập"
+            subtitle="Chào mừng bạn trở lại Gia Phả Số"
           />
+          <div className="auth-privacy-banner">
+            <Lock size={16} aria-hidden="true" />
+            <span>
+              <strong>Nền tảng nội bộ gia tộc:</strong> Chỉ thành viên được phê duyệt hoặc liên kết
+              lời mời mới có thể truy cập. Không công khai ra Internet.
+            </span>
+          </div>
           {isMockMode() && (
             <div className="alert alert-info">
-              Đang chạy chế độ <strong>Mock Demo</strong> (không cần PostgreSQL). Mật khẩu mẫu:{' '}
-              <code>Dev@123456</code>.
+              Chế độ <strong>trải nghiệm</strong> · Mật khẩu dùng thử: <code>Dev@123456</code>.
             </div>
           )}
         </div>
@@ -143,6 +172,7 @@ export function LoginPage() {
           )}
 
           <Button type="submit" isLoading={submitting} fullWidth size="lg">
+            <LogIn size={18} aria-hidden="true" />
             Đăng nhập
           </Button>
           <div style={{ textAlign: 'right', fontSize: '0.88rem' }}>
@@ -151,11 +181,12 @@ export function LoginPage() {
         </form>
 
         {isMockMode() && (
-          <div className="stack-sm">
-            <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-              Điền nhanh tài khoản mẫu:
-            </span>
-            <div className="stack-sm">
+          <details className="demo-details">
+            <summary>
+              <span>Chọn nhanh tài khoản dùng thử</span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </summary>
+            <div className="stack-sm" style={{ marginTop: 10 }}>
               {DEMO_ACCOUNTS.map((acc) => {
                 const isSelected = normalizePhone(identifier) === acc.phone;
                 return (
@@ -176,7 +207,7 @@ export function LoginPage() {
                 );
               })}
             </div>
-          </div>
+          </details>
         )}
 
         <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', textAlign: 'center' }}>

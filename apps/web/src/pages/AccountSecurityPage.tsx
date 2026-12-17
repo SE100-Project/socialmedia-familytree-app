@@ -1,5 +1,7 @@
+import { Check, Copy, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
 import { PasswordInput } from '../components/auth/AuthFormBits';
+import { PersonalInfoCard } from '../components/auth/PersonalInfoCard';
 import { Button, FormField, Input, Modal, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { QRCodeSVG } from 'qrcode.react';
@@ -53,7 +55,20 @@ export function AccountSecurityPage() {
   const [totpVerifiedMsg, setTotpVerifiedMsg] = useState('');
   const [totpLoading, setTotpLoading] = useState(false);
   const [totpVerifying, setTotpVerifying] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const totpCodeRef = useRef<HTMLInputElement>(null);
+
+  async function copyAccountCode() {
+    if (!user?.accountCode) return;
+    try {
+      await navigator.clipboard.writeText(user.accountCode);
+      setCopiedCode(true);
+      toast.show('success', 'Đã sao chép mã tài khoản.');
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      toast.show('info', `Mã tài khoản: ${user.accountCode}`);
+    }
+  }
 
   async function onChangePassword(e: FormEvent) {
     e.preventDefault();
@@ -158,33 +173,67 @@ export function AccountSecurityPage() {
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Tài khoản &amp; Bảo mật (UC-03)</h1>
+          <h1 className="page-title">Tài khoản &amp; Bảo mật</h1>
           <p className="page-subtitle">
-            Đổi mật khẩu chủ động và thiết lập Google Authenticator (TOTP) để khôi phục khi quên mật
-            khẩu.
+            Thông tin cá nhân, mật khẩu đăng nhập và ứng dụng xác thực 6 chữ số để chủ động khôi
+            phục tài khoản khi quên mật khẩu.
           </p>
         </div>
         <span className="badge badge-brand">{formatRoleLabel(user)}</span>
       </div>
 
-      <div className="card row-wrap" style={{ justifyContent: 'space-between' }}>
-        <div className="stack-sm">
-          <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-            Thông tin tài khoản
+      <section className="grid-stats grid-stats--3" aria-label="Thông tin tổng quan tài khoản">
+        <div className="stat-card">
+          <span className="stat-label">Mã tài khoản</span>
+          <div className="row-wrap" style={{ justifyContent: 'space-between', marginTop: 4 }}>
+            <strong style={{ fontSize: '1.15rem', color: 'var(--brand-primary)' }}>
+              {user?.accountCode ?? '—'}
+            </strong>
+            {user?.accountCode && (
+              <Button size="sm" variant="ghost" onClick={() => void copyAccountCode()}>
+                {copiedCode ? (
+                  <>
+                    <Check size={14} aria-hidden="true" />
+                    Đã chép
+                  </>
+                ) : (
+                  <>
+                    <Copy size={14} aria-hidden="true" />
+                    Sao chép
+                  </>
+                )}
+              </Button>
+            )}
           </div>
-          <div style={{ fontSize: '0.96rem' }}>
-            <strong>Mã tài khoản:</strong> <code>{user?.accountCode ?? '—'}</code> ·{' '}
-            <strong>Liên hệ:</strong> {user?.phone ?? user?.email ?? '—'}
-          </div>
+          <span className="stat-hint">Dùng để xác nhận danh tính trong dòng họ</span>
         </div>
-        <span className={user?.status === 'ACTIVE' ? 'badge badge-success' : 'badge'}>
-          {user?.status === 'ACTIVE'
-            ? 'Đang hoạt động'
-            : user?.status === 'LOCKED'
-              ? 'Đã khóa'
-              : 'Chưa rõ trạng thái'}
-        </span>
-      </div>
+
+        <div className="stat-card">
+          <span className="stat-label">Thông tin liên hệ</span>
+          <strong style={{ fontSize: '1.02rem', marginTop: 4, overflowWrap: 'anywhere' }}>
+            {user?.phone ?? user?.email ?? '—'}
+          </strong>
+          <span className="stat-hint">
+            {user?.phone && user?.email ? user.email : 'Dùng để đăng nhập vào hệ thống'}
+          </span>
+        </div>
+
+        <div className="stat-card">
+          <span className="stat-label">Trạng thái tài khoản</span>
+          <div style={{ marginTop: 6 }}>
+            <span className={user?.status === 'ACTIVE' ? 'badge badge-success' : 'badge'}>
+              {user?.status === 'ACTIVE'
+                ? 'Đang hoạt động'
+                : user?.status === 'LOCKED'
+                  ? 'Đã khóa'
+                  : 'Chưa rõ trạng thái'}
+            </span>
+          </div>
+          <span className="stat-hint">Vai trò hiện tại: {formatRoleLabel(user)}</span>
+        </div>
+      </section>
+
+      <PersonalInfoCard />
 
       <Modal
         isOpen={confirmSetup}
@@ -206,9 +255,12 @@ export function AccountSecurityPage() {
       </Modal>
       <div className="grid-2">
         <section className="card stack-md">
-          <h2 className="card-title" style={{ marginBottom: 0 }}>
-            Đổi mật khẩu
-          </h2>
+          <div className="row-wrap" style={{ gap: 8 }}>
+            <KeyRound size={18} color="var(--brand-primary)" aria-hidden="true" />
+            <h2 className="card-title" style={{ marginBottom: 0 }}>
+              Đổi mật khẩu
+            </h2>
+          </div>
           <form onSubmit={onChangePassword} noValidate className="stack-sm">
             <FormField
               label="Mật khẩu hiện tại"
@@ -299,7 +351,7 @@ export function AccountSecurityPage() {
               </div>
             )}
 
-            <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+            <div className="form-actions">
               <Button type="submit" isLoading={pwSubmitting}>
                 Cập nhật mật khẩu
               </Button>
@@ -308,9 +360,12 @@ export function AccountSecurityPage() {
         </section>
 
         <section className="card stack-md">
-          <h2 className="card-title" style={{ marginBottom: 0 }}>
-            Khôi phục mật khẩu bằng Google Authenticator
-          </h2>
+          <div className="row-wrap" style={{ gap: 8 }}>
+            <ShieldCheck size={18} color="var(--brand-primary)" aria-hidden="true" />
+            <h2 className="card-title" style={{ marginBottom: 0 }}>
+              Khôi phục mật khẩu bằng Google Authenticator
+            </h2>
+          </div>
           <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
             Dùng ứng dụng Google Authenticator để lấy lại mật khẩu khi quên mà không cần chờ quản
             trị viên.
@@ -420,7 +475,17 @@ export function AccountSecurityPage() {
               </div>
             </form>
           ) : (
-            <div className="stack-sm">
+            <div className="stack-md">
+              <div className="security-guide-box">
+                <div className="row-wrap" style={{ gap: 8 }}>
+                  <Lock size={15} color="var(--brand-primary)" aria-hidden="true" />
+                  <strong>Lợi ích khi bật xác thực bảo mật</strong>
+                </div>
+                <p>
+                  Chỉ cần ứng dụng Google Authenticator trên điện thoại, bạn có thể tự đặt lại mật
+                  khẩu bất cứ lúc nào mà không cần chờ hỗ trợ thủ công.
+                </p>
+              </div>
               {totpError && (
                 <div role="alert" className="alert alert-error">
                   {totpError}
@@ -428,7 +493,7 @@ export function AccountSecurityPage() {
               )}
               <div>
                 <Button type="button" isLoading={totpLoading} onClick={() => setConfirmSetup(true)}>
-                  Khởi tạo mã TOTP
+                  Thiết lập ứng dụng xác thực
                 </Button>
               </div>
             </div>

@@ -3,6 +3,7 @@ import {
   Background,
   Controls,
   Handle,
+  MiniMap,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -12,7 +13,18 @@ import {
   type NodeTypes,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { memo, useCallback, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Crosshair,
+  GitBranchPlus,
+  Info,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
 import { Button, Spinner } from '../../components/ui';
 import { useMe } from '../../lib/me';
@@ -155,7 +167,17 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
                 toggleBranch(familyId);
               }}
             >
-              {expanded ? 'Thu gọn' : `Mở nhánh (${childCount})`}
+              {expanded ? (
+                <>
+                  <ChevronDown size={13} aria-hidden="true" />
+                  <span>Thu gọn</span>
+                </>
+              ) : (
+                <>
+                  <ChevronRight size={13} aria-hidden="true" />
+                  <span>Mở nhánh ({childCount})</span>
+                </>
+              )}
             </button>
 
             {expanded && branchStatus === 'pending' && (
@@ -187,7 +209,8 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
             selectProfile(member.id);
           }}
         >
-          Chi tiết
+          <Info size={13} aria-hidden="true" />
+          <span>Chi tiết</span>
         </button>
       </div>
     </div>
@@ -210,6 +233,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [rootCollapsed, setRootCollapsed] = useState(false);
   const [branchFilter, setBranchFilter] = useState<string>('');
+  const [treeSearch, setTreeSearch] = useState<string>('');
   const [legendOpen, setLegendOpen] = useState(false);
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
 
@@ -325,40 +349,59 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     [rootUnit, childrenById, effectiveExpandedIds],
   );
 
+  const normalizedSearch = treeSearch.trim().toLowerCase();
+
   const nodes = useMemo<FamilyMemberNodeType[]>(
     () =>
-      layout?.members.map(({ member, family, position, hasNextSpouse }) => ({
-        id: member.id,
-        type: 'member',
-        position,
-        width: MEMBER_WIDTH,
-        height: MEMBER_HEIGHT,
-        data: {
-          member,
-          familyId: family.id,
-          childCount: family.childCount,
-          hasNextSpouse,
-          hasMultipleSpouses: family.members.length > 2,
-          expanded: effectiveExpandedIds.has(family.id),
-          selected: activeSelectedId === member.id,
-          dimmed: Boolean(branchFilter && member.branchId !== branchFilter),
-          branchStatus: statusById[family.id],
-          toggleBranch,
-          retryBranch,
-          selectProfile,
-        },
-      })) ?? [],
+      layout?.members.map(({ member, family, position, hasNextSpouse }) => {
+        const matchesBranch = !branchFilter || member.branchId === branchFilter;
+        const matchesSearch =
+          !normalizedSearch || member.displayName.toLowerCase().includes(normalizedSearch);
+        return {
+          id: member.id,
+          type: 'member',
+          position,
+          width: MEMBER_WIDTH,
+          height: MEMBER_HEIGHT,
+          data: {
+            member,
+            familyId: family.id,
+            childCount: family.childCount,
+            hasNextSpouse,
+            hasMultipleSpouses: family.members.length > 2,
+            expanded: effectiveExpandedIds.has(family.id),
+            selected: activeSelectedId === member.id,
+            dimmed: !matchesBranch || !matchesSearch,
+            branchStatus: statusById[family.id],
+            toggleBranch,
+            retryBranch,
+            selectProfile,
+          },
+        };
+      }) ?? [],
     [
       layout,
       effectiveExpandedIds,
       activeSelectedId,
       branchFilter,
+      normalizedSearch,
       statusById,
       toggleBranch,
       retryBranch,
       selectProfile,
     ],
   );
+
+  // Tự động đưa camera tới các nút khớp bộ lọc chi phái hoặc tìm kiếm nhanh trên cây.
+  useEffect(() => {
+    if (!branchFilter && !normalizedSearch) return;
+    const matched = nodes.filter((n) => !n.data.dimmed).map((n) => ({ id: n.id }));
+    if (matched.length === 0) return;
+    const raf = window.requestAnimationFrame(() => {
+      void fitView({ nodes: matched, duration: 280, padding: 0.28, maxZoom: 1.05 });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [branchFilter, normalizedSearch, nodes, fitView]);
 
   function handleResetToRoot() {
     setRootCollapsed(false);
@@ -424,7 +467,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     <div className="family-tree-page">
       <div className="family-tree-header">
         <div>
-          <h1 className="page-title">Cây gia phả trực quan (UC-16)</h1>
+          <h1 className="page-title">Cây gia phả dòng họ</h1>
           <p className="page-subtitle">
             Kéo nền để di chuyển, cuộn hoặc chụm hai ngón để thu phóng, bấm Mở nhánh để tải thêm thế hệ.
           </p>
@@ -440,6 +483,18 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
       <div className="family-tree-toolbar">
         <div className="family-tree-toolbar-group">
+          <div className="family-tree-search">
+            <Search size={15} className="family-tree-search-icon" aria-hidden="true" />
+            <input
+              type="search"
+              className="ui-input family-tree-search-input"
+              placeholder="Tìm nhanh trên cây..."
+              aria-label="Tìm nhanh thành viên trên cây"
+              value={treeSearch}
+              onChange={(e) => setTreeSearch(e.target.value)}
+            />
+          </div>
+
           <select
             aria-label="Lọc theo chi phái"
             className="select-input family-tree-branch-select"
@@ -460,6 +515,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             onClick={() => void fitView({ duration: 250, maxZoom: 1 })}
             disabled={!layout}
           >
+            <Crosshair size={15} aria-hidden="true" />
             Căn giữa
           </Button>
 
@@ -469,14 +525,17 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             onClick={handleExpandNextLevel}
             disabled={!layout || nodes.length >= NODE_BUDGET_LIMIT || (!rootCollapsed && !hasExpandableBranch)}
           >
+            <GitBranchPlus size={15} aria-hidden="true" />
             Mở thêm đời
           </Button>
 
           <Button size="sm" variant="secondary" onClick={handleResetToRoot} disabled={!layout}>
+            <RotateCcw size={15} aria-hidden="true" />
             Về mặc định
           </Button>
 
           <Button size="sm" variant="ghost" onClick={() => void handleRefresh()}>
+            <RefreshCw size={15} aria-hidden="true" />
             Tải lại
           </Button>
 
@@ -486,7 +545,8 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             aria-expanded={legendOpen}
             onClick={() => setLegendOpen((open) => !open)}
           >
-            {legendOpen ? 'Ẩn chú giải' : 'Chú giải'}
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>{legendOpen ? 'Ẩn chú giải' : 'Chú giải'}</span>
           </button>
         </div>
 
@@ -558,6 +618,19 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           >
             <Background gap={22} color="var(--border)" />
             <Controls showInteractive={false} />
+            <MiniMap
+              className="family-tree-minimap"
+              pannable
+              zoomable
+              nodeColor={(node) => {
+                const member = (node.data as FamilyMemberNodeData | undefined)?.member;
+                if (!member) return '#94a3b8';
+                if (member.isAnonymous) return '#a1a1aa';
+                if (member.status === 'DECEASED') return '#78716c';
+                if (member.isSpouse) return '#b4690e';
+                return '#087f6b';
+              }}
+            />
           </ReactFlow>
         )}
       </section>

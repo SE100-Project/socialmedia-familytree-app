@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
@@ -7,8 +7,10 @@ import {
   ForgotPasswordVerifyTotpDto,
   GoogleLoginDto,
   LoginDto,
+  PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
+  VerifyRegisterOtpDto,
   VerifyTotpSetupDto,
 } from './dto';
 import { AuthUser, JwtAuthGuard } from './auth.guard';
@@ -21,11 +23,29 @@ export class AuthController {
 
   @Post('register')
   @ApiOperation({ summary: 'UC-01. Đăng ký tài khoản mới bằng số điện thoại' })
-  @ApiResponse({ status: 201, description: 'Tạo tài khoản thành công, trả về id, accountCode, phone' })
+  @ApiResponse({ status: 201, description: 'Tạo tài khoản thành công, trả về id, accountCode, displayName, phone' })
   @ApiResponse({ status: 400, description: 'Số điện thoại hoặc dữ liệu đầu vào không hợp lệ' })
   @ApiResponse({ status: 409, description: 'Số điện thoại hoặc email đã được đăng ký' })
-  register(@Body() dto: RegisterDto) {
-    return this.auth.register(dto);
+  @ApiResponse({ status: 429, description: 'Vượt quá giới hạn số lần đăng ký từ cùng một IP' })
+  register(@Body() dto: RegisterDto, @Req() req?: Request) {
+    return this.auth.register(dto, this.extractClientIp(req));
+  }
+
+  @Post('register/request-otp')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Bước 1 đăng ký: gửi mã xác minh 6 số tới Email/SĐT' })
+  @ApiResponse({ status: 200, description: 'Trả về challengeToken và thông tin đích đã che' })
+  @ApiResponse({ status: 409, description: 'Số điện thoại hoặc email đã được đăng ký' })
+  requestRegisterOtp(@Body() dto: RegisterDto, @Req() req?: Request) {
+    return this.auth.requestRegisterOtp(dto, this.extractClientIp(req));
+  }
+
+  @Post('register/verify-otp')
+  @ApiOperation({ summary: 'Bước 2 đăng ký: xác minh mã OTP 6 số và tạo tài khoản' })
+  @ApiResponse({ status: 201, description: 'Xác minh thành công và tạo tài khoản mới' })
+  @ApiResponse({ status: 400, description: 'Mã xác minh sai hoặc đã hết hạn' })
+  verifyRegisterOtp(@Body() dto: VerifyRegisterOtpDto) {
+    return this.auth.verifyRegisterOtp(dto);
   }
 
   @Post('login')
@@ -74,14 +94,31 @@ export class AuthController {
     return {
       id: user.id,
       accountCode: user.accountCode,
+      displayName: user.displayName ?? null,
       phone: user.phone,
       email: user.email,
       status: user.status,
+      personalInfo: {
+        displayName: user.personalInfo?.displayName ?? null,
+        gender: user.personalInfo?.gender ?? null,
+        birthDate: user.personalInfo?.birthDate
+          ? user.personalInfo.birthDate.toISOString().slice(0, 10)
+          : null,
+      },
       profileId: user.profileId,
       clanId: user.clanId,
       profileLinks: user.profileLinks,
       roles: user.roles,
     };
+  }
+
+  @Patch('me/personal-info')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'UC-01: Cập nhật họ tên, giới tính, ngày sinh tự khai của tài khoản' })
+  updatePersonalInfo(@CurrentUser() user: AuthUser, @Body() dto: PersonalInfoDto) {
+    return this.auth.updatePersonalInfo(user.id, dto);
   }
 
   @Post('change-password')

@@ -1,7 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
+import { Gender } from '@prisma/client';
 import {
+  IsDateString,
   IsEmail,
+  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -20,7 +23,54 @@ const emptyToUndefined = () =>
     return trimmed === '' ? undefined : trimmed;
   });
 
+/** Cập nhật thông tin cá nhân tự khai của tài khoản (PATCH /auth/me/personal-info). */
+export class PersonalInfoDto {
+  @ApiProperty({ description: 'Họ và tên hiển thị', example: 'Nguyễn Thảo Vy' })
+  @trimString()
+  @IsString({ message: 'Họ và tên phải là chuỗi văn bản' })
+  @IsNotEmpty({ message: 'Vui lòng nhập họ và tên' })
+  @MinLength(2, { message: 'Họ và tên phải có ít nhất 2 ký tự' })
+  @MaxLength(120, { message: 'Họ và tên không được vượt quá 120 ký tự' })
+  displayName: string;
+
+  @ApiProperty({ enum: Gender, description: 'Giới tính', example: Gender.FEMALE })
+  @IsEnum(Gender, { message: 'Giới tính không hợp lệ' })
+  gender: Gender;
+
+  @ApiPropertyOptional({ description: 'Ngày sinh (YYYY-MM-DD)', example: '1998-05-20' })
+  @emptyToUndefined()
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'Ngày sinh phải có định dạng YYYY-MM-DD' })
+  birthDate?: string;
+}
+
 export class RegisterDto {
+  @ApiPropertyOptional({
+    description: 'Họ và tên hiển thị của người đăng ký (tùy chọn ở tầng API, bắt buộc trên giao diện)',
+    example: 'Nguyễn Văn Nam',
+  })
+  @emptyToUndefined()
+  @IsOptional()
+  @IsString({ message: 'Họ và tên phải là chuỗi văn bản' })
+  @MaxLength(120, { message: 'Họ và tên không được vượt quá 120 ký tự' })
+  displayName?: string;
+
+  @ApiPropertyOptional({
+    enum: Gender,
+    description: 'Giới tính tự khai (tùy chọn ở tầng API, bắt buộc trên giao diện)',
+    example: Gender.MALE,
+  })
+  @emptyToUndefined()
+  @IsOptional()
+  @IsEnum(Gender, { message: 'Giới tính không hợp lệ' })
+  gender?: Gender;
+
+  @ApiPropertyOptional({ description: 'Ngày sinh tự khai (YYYY-MM-DD)', example: '1998-05-20' })
+  @emptyToUndefined()
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'Ngày sinh phải có định dạng YYYY-MM-DD' })
+  birthDate?: string;
+
   @ApiProperty({
     description: 'Số điện thoại Việt Nam (bắt buộc theo FR-01, hỗ trợ 0xxx hoặc +84xxx)',
     example: '0901234567',
@@ -42,14 +92,35 @@ export class RegisterDto {
   email?: string;
 
   @ApiProperty({
-    description: 'Mật khẩu tài khoản (tối thiểu 8 ký tự)',
+    description: 'Mật khẩu tài khoản (tối thiểu 8 ký tự, không chỉ gồm khoảng trắng)',
     example: 'MatKhau@123',
     minLength: 8,
   })
   @IsString()
   @MinLength(8, { message: 'Mật khẩu phải từ 8 ký tự trở lên' })
   @MaxLength(128, { message: 'Mật khẩu không được vượt quá 128 ký tự' })
+  @Matches(/\S/, { message: 'Mật khẩu không được chỉ chứa khoảng trắng' })
   password: string;
+}
+
+export class VerifyRegisterOtpDto {
+  @ApiProperty({
+    description: 'Mã phiên thử thách OTP trả về từ bước yêu cầu mã xác minh',
+  })
+  @trimString()
+  @IsString()
+  @IsNotEmpty({ message: 'Thiếu mã phiên xác minh' })
+  @MaxLength(2048)
+  challengeToken: string;
+
+  @ApiProperty({
+    description: 'Mã xác minh 6 chữ số',
+    example: '123456',
+  })
+  @trimString()
+  @IsString()
+  @Matches(/^[0-9]{6}$/, { message: 'Mã xác minh phải gồm đúng 6 chữ số' })
+  code: string;
 }
 
 export class LoginDto {
@@ -91,13 +162,14 @@ export class ChangePasswordDto {
   oldPassword: string;
 
   @ApiProperty({
-    description: 'Mật khẩu mới (tối thiểu 8 ký tự)',
+    description: 'Mật khẩu mới (tối thiểu 8 ký tự, không chỉ gồm khoảng trắng)',
     example: 'NewPass@456',
     minLength: 8,
   })
   @IsString()
   @MinLength(8, { message: 'Mật khẩu phải từ 8 ký tự trở lên' })
   @MaxLength(128, { message: 'Mật khẩu không được vượt quá 128 ký tự' })
+  @Matches(/\S/, { message: 'Mật khẩu không được chỉ chứa khoảng trắng' })
   newPassword: string;
 }
 
@@ -145,13 +217,14 @@ export class ResetPasswordDto {
   resetToken: string;
 
   @ApiProperty({
-    description: 'Mật khẩu mới (tối thiểu 8 ký tự)',
+    description: 'Mật khẩu mới (tối thiểu 8 ký tự, không chỉ gồm khoảng trắng)',
     example: 'BrandNewPass@789',
     minLength: 8,
   })
   @IsString()
   @MinLength(8, { message: 'Mật khẩu phải từ 8 ký tự trở lên' })
   @MaxLength(128, { message: 'Mật khẩu không được vượt quá 128 ký tự' })
+  @Matches(/\S/, { message: 'Mật khẩu không được chỉ chứa khoảng trắng' })
   newPassword: string;
 }
 

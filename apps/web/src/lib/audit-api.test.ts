@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { sanitizeUiMessage } from './api';
+import {
+  buildAuditDiffRows,
+  formatActionLabel,
+  formatAuditValue,
+  formatEntityTypeLabel,
+} from './audit-api';
+
+describe('audit-api & sanitizeUiMessage', () => {
+  it('loại bỏ mã UC/BR/FR/NFR và thuật ngữ kỹ thuật khỏi thông báo lỗi', () => {
+    expect(
+      sanitizeUiMessage('Bạn không có quyền tra cứu nhật ký thay đổi (UC-40)'),
+    ).toBe('Bạn không có quyền tra cứu nhật ký thay đổi');
+    expect(
+      sanitizeUiMessage('Kỹ thuật viên (TECH_SUPPORT) không được lọc chi nhánh (NFR-01).'),
+    ).toBe('Kỹ thuật viên không được lọc chi nhánh.');
+    expect(
+      sanitizeUiMessage('Người duyệt không được tự duyệt (BR-12 / UC-05)'),
+    ).toBe('Người duyệt không được tự duyệt');
+  });
+
+  it('dịch nhãn đối tượng, thao tác và giá trị thay đổi sang tiếng Việt thân thiện', () => {
+    expect(formatEntityTypeLabel('ROLE_ASSIGNMENT')).toBe('Phân quyền quản lý');
+    expect(formatEntityTypeLabel('ACCOUNT')).toBe('Tài khoản');
+    expect(formatActionLabel('LOCK_ACCOUNT')).toBe('Khóa tài khoản');
+    expect(formatActionLabel('APPROVE_JOIN_REQUEST')).toBe('Phê duyệt yêu cầu gia nhập');
+    expect(formatAuditValue('[REDACTED]')).toBe('Đã ẩn để bảo mật');
+    expect(formatAuditValue('DECEASED')).toBe('Đã mất');
+    expect(formatAuditValue('BRANCH_HEAD')).toBe('Trưởng chi');
+  });
+
+  it('ẩn các trường ID kỹ thuật trong bảng đối chiếu trước/sau', () => {
+    const rows = buildAuditDiffRows(
+      { id: 'u1', clanId: 'c1', status: 'ACTIVE', fullName: 'Nguyễn Văn A' },
+      { id: 'u1', clanId: 'c1', status: 'LOCKED', fullName: 'Nguyễn Văn A' },
+    );
+    expect(rows.map((r) => r.key)).toEqual(['status', 'fullName']);
+    expect(rows[0]).toMatchObject({
+      label: 'Trạng thái',
+      beforeText: 'Đang hoạt động',
+      afterText: 'Đã khóa',
+      changed: true,
+    });
+  });
+});

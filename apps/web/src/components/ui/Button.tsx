@@ -1,10 +1,36 @@
 import type { ButtonHTMLAttributes } from 'react';
 import { Spinner } from './Spinner';
 
-export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'danger' | 'ghost'; size?: 'sm' | 'md' | 'lg'; isLoading?: boolean; fullWidth?: boolean };
-const colors = { primary: '#8f1d2c', secondary: '#efe7db', danger: '#b91c1c', ghost: 'transparent' };
-export function Button({ variant = 'primary', size = 'md', isLoading = false, fullWidth = false, disabled, children, style, ...props }: ButtonProps) {
-  const padding = { sm: '6px 10px', md: '9px 14px', lg: '12px 18px' }[size];
-  const foreground = variant === 'secondary' || variant === 'ghost' ? '#111827' : '#fff';
-  return <button {...props} disabled={disabled || isLoading} style={{ border: variant === 'ghost' ? '1px solid #d1d5db' : '0', borderRadius: 8, padding, background: colors[variant], color: foreground, cursor: disabled || isLoading ? 'not-allowed' : 'pointer', opacity: disabled || isLoading ? 0.6 : 1, width: fullWidth ? '100%' : undefined, ...style }}>{isLoading ? <Spinner size="sm" /> : children}</button>;
+export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  size?: 'sm' | 'md' | 'lg';
+  isLoading?: boolean;
+  fullWidth?: boolean;
+};
+
+export function Button({
+  variant = 'primary',
+  size = 'md',
+  isLoading = false,
+  fullWidth = false,
+  disabled,
+  children,
+  className,
+  ...props
+}: ButtonProps) {
+  const classes = [
+    'ui-btn',
+    `ui-btn--${variant}`,
+    `ui-btn--${size}`,
+    fullWidth ? 'ui-btn--full' : '',
+    className ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <button {...props} disabled={disabled || isLoading} className={classes}>
+      {isLoading ? <Spinner size="sm" /> : children}
+    </button>
+  );
 }

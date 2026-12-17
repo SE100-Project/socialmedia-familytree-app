@@ -20,11 +20,11 @@ export function FormField({
   children,
 }: FormFieldProps) {
   return (
-    <div style={{ display: 'grid', gap: 5 }}>
-      <label htmlFor={htmlFor} style={{ fontWeight: 600 }}>
+    <div className="ui-field">
+      <label htmlFor={htmlFor} className="ui-field-label">
         {label}
         {required && (
-          <span aria-hidden="true" style={{ color: '#dc2626' }}>
+          <span aria-hidden="true" className="ui-field-required">
             {' '}
             *
           </span>
@@ -32,11 +32,11 @@ export function FormField({
       </label>
       {children}
       {error ? (
-        <small id={errorId} role="alert" style={{ color: '#dc2626' }}>
+        <small id={errorId} role="alert" className="ui-field-error">
           {error}
         </small>
       ) : hint ? (
-        <small style={{ color: '#6b7280' }}>{hint}</small>
+        <small className="ui-field-hint">{hint}</small>
       ) : null}
     </div>
   );

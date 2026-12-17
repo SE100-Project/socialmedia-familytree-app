@@ -2,8 +2,8 @@ import dagre from '@dagrejs/dagre';
 import type { Edge, XYPosition } from '@xyflow/react';
 import type { TreeFamilyUnit, TreeMember } from '../../lib/tree-api';
 
-export const MEMBER_WIDTH = 188;
-export const MEMBER_HEIGHT = 118;
+export const MEMBER_WIDTH = 208;
+export const MEMBER_HEIGHT = 122;
 export const SPOUSE_GAP = 28;
 
 export interface PositionedTreeMember {
@@ -32,7 +32,7 @@ export function layoutFamilyTree(
   // Đặt cả hộ gia đình (người trực hệ + vợ/chồng) thành một khối trong dagre để luôn cùng hàng (ADR-0002).
   const graph = new dagre.graphlib.Graph().setGraph({
     rankdir: 'TB',
-    nodesep: 36,
+    nodesep: 40,
     ranksep: 96,
   });
   graph.setDefaultEdgeLabel(() => ({}));

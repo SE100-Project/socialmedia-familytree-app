@@ -17,7 +17,63 @@ export interface ForgotPasswordVerifyTotpResponse {
   message: string;
 }
 
+export type PersonalGender = 'MALE' | 'FEMALE' | 'OTHER';
+
+export interface PersonalInfo {
+  displayName: string;
+  gender: PersonalGender;
+  birthDate?: string | null;
+}
+
+export interface RegisterPayload extends PersonalInfo {
+  phone: string;
+  email?: string;
+  password: string;
+}
+
+export interface RegisterResponse {
+  id: string;
+  accountCode: string;
+  phone: string;
+  displayName?: string | null;
+}
+
+export interface RegisterOtpRequestResponse {
+  challengeToken: string;
+  channel: 'EMAIL' | 'PHONE';
+  maskedTarget: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  devOtp?: string;
+}
+
+export type RegisterVerifyOtpResponse = RegisterResponse;
+
 export const authApi = {
+  register: (payload: RegisterPayload) =>
+    api<RegisterResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  requestRegisterOtp: (payload: Partial<PersonalInfo> & { phone: string; email?: string; password: string }) =>
+    api<RegisterOtpRequestResponse>('/auth/register/request-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  verifyRegisterOtp: (payload: { challengeToken: string; code: string }) =>
+    api<RegisterVerifyOtpResponse>('/auth/register/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updatePersonalInfo: (payload: PersonalInfo) =>
+    api<AuthActionResponse & { data: PersonalInfo }>('/auth/me/personal-info', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
   changePassword: (payload: { oldPassword: string; newPassword: string }) =>
     api<AuthActionResponse>('/auth/change-password', {
       method: 'POST',

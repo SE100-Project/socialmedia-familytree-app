@@ -1,3 +1,4 @@
+import { Link2 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
@@ -130,7 +131,7 @@ export function RelationshipsPage() {
     <div className="stack-md">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Quan hệ &amp; Sơ đồ Cây Phả hệ (UC-10)</h1>
+          <h1 className="page-title">Quan hệ &amp; Sơ đồ Cây Phả hệ</h1>
           <p className="page-subtitle">
             Thiết lập liên kết cha/mẹ – con hoặc vợ – chồng (chặn trùng lặp và vòng lặp tổ tiên) và
             quan sát cấu trúc các đời trong dòng họ.
@@ -166,7 +167,7 @@ export function RelationshipsPage() {
           <h2 className="card-title" style={{ marginBottom: 0 }}>
             Thêm quan hệ phả hệ mới
           </h2>
-          <form onSubmit={handleSubmit} noValidate className="stack-sm">
+          <form onSubmit={handleSubmit} noValidate className="stack-md">
             <div className="grid-2">
               <FormField label="Loại quan hệ" htmlFor="rel-type" required>
                 <select
@@ -224,17 +225,18 @@ export function RelationshipsPage() {
               />
             </div>
 
-            <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
-              <Button type="submit" isLoading={createMutation.isPending}>
-                + Liên kết
-              </Button>
-            </div>
-
             {formError && (
               <div role="alert" className="alert alert-error">
                 {formError}
               </div>
             )}
+
+            <div className="form-actions">
+              <Button type="submit" isLoading={createMutation.isPending}>
+                <Link2 size={16} aria-hidden="true" />
+                Tạo liên kết
+              </Button>
+            </div>
           </form>
         </section>
       )}

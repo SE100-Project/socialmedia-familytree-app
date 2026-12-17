@@ -6,16 +6,23 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { RoleType } from '@prisma/client';
+import { Gender, RoleType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TokenRevocationService } from './token-revocation.service';
 
 export interface AuthUser {
   id: string;
   accountCode?: string;
+  displayName?: string | null;
   phone?: string;
   email?: string | null;
   status?: string;
+  /** Thông tin cá nhân tài khoản tự khai (displayName ở trên ưu tiên tên hồ sơ đã liên kết). */
+  personalInfo?: {
+    displayName: string | null;
+    gender: Gender | null;
+    birthDate: Date | null;
+  };
   profileId: string | null;
   clanId?: string | null;
   profileLinks: { clanId: string; profileId: string }[];
@@ -50,7 +57,7 @@ export class JwtAuthGuard implements CanActivate {
     const acc = await this.prisma.account.findUnique({
       where: { id: sub },
       include: {
-        profile: { select: { id: true, clanId: true } },
+        profile: { select: { id: true, clanId: true, fullName: true } },
         accountProfileLinks: { select: { clanId: true, profileId: true } },
         roles: { where: { OR: [{ validTo: null }, { validTo: { gt: new Date() } }] } },
       },
@@ -66,9 +73,15 @@ export class JwtAuthGuard implements CanActivate {
     const user: AuthUser = {
       id: acc.id,
       accountCode: acc.accountCode,
+      displayName: acc.profile?.fullName ?? acc.displayName ?? null,
       phone: acc.phone,
       email: acc.email,
       status: acc.status,
+      personalInfo: {
+        displayName: acc.displayName ?? null,
+        gender: acc.gender ?? null,
+        birthDate: acc.birthDate ?? null,
+      },
       profileId: primaryProfileId,
       clanId: primaryClanId,
       profileLinks: acc.accountProfileLinks.map((l) => ({ clanId: l.clanId, profileId: l.profileId })),

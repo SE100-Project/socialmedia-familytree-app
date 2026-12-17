@@ -235,7 +235,7 @@ export class JoinService {
         },
         include: {
           requester: {
-            select: { id: true, accountCode: true, phone: true, email: true },
+            select: { id: true, accountCode: true, displayName: true, phone: true, email: true },
           },
         },
       });
@@ -404,10 +404,14 @@ export class JoinService {
           select: {
             id: true,
             accountCode: true,
+            displayName: true,
             phone: true,
             email: true,
             status: true,
             createdAt: true,
+            // Thông tin tự khai để người duyệt đối chiếu / điền sẵn hồ sơ mới
+            gender: true,
+            birthDate: true,
           },
         },
         decision: true,
