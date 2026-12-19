@@ -217,6 +217,7 @@ model Account {
   posts                 Post[]
   comments              Comment[]
   reactions             Reaction[]
+  commentReactions      CommentReaction[]
   passwordResetRequests PasswordResetRequest[]
   requestMessages       RequestMessage[]
   confirmedElections    ElectionSession[]      @relation("ConfirmedElection")
@@ -455,15 +456,24 @@ model Attachment {
 
 /// 3.17 Bảng binh_luan
 model Comment {
-  id        String        @id @default(uuid())
-  postId    String
-  authorId  String
-  content   String
-  status    ContentStatus @default(PUBLISHED)
-  createdAt DateTime      @default(now())
+  id              String        @id @default(uuid())
+  postId          String
+  parentCommentId String?
+  depth           Int           @default(0)
+  authorId        String
+  content         String
+  status          ContentStatus @default(PUBLISHED)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
-  post   Post    @relation(fields: [postId], references: [id])
-  author Account @relation(fields: [authorId], references: [id])
+  post      Post              @relation(fields: [postId], references: [id])
+  author    Account           @relation(fields: [authorId], references: [id])
+  parent    Comment?          @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Restrict)
+  replies   Comment[]         @relation("CommentReplies")
+  reactions CommentReaction[]
+
+  @@index([postId, parentCommentId, createdAt])
+  @@index([parentCommentId, createdAt])
 }
 
 /// 3.18 Bảng cam_xuc
@@ -478,6 +488,21 @@ model Reaction {
   account Account @relation(fields: [accountId], references: [id])
 
   @@unique([postId, accountId])
+}
+
+/// B3-14: Cảm xúc trên bình luận (mỗi tài khoản tối đa 1 cảm xúc cho mỗi bình luận)
+model CommentReaction {
+  id        String   @id @default(uuid())
+  commentId String
+  accountId String
+  kind      String   @default("LIKE")
+  createdAt DateTime @default(now())
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, accountId])
+  @@index([commentId])
 }
 
 /// 3.19 Bảng su_kien

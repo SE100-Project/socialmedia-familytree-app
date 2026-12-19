@@ -15,11 +15,17 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   ALLOWED_IMAGE_MIME_TYPES,
   AlbumMediaItemDto,
+  CommentReactionResultDto,
+  CommentViewDto,
   CreateCommentDto,
   CreatePostDto,
   CreatePostMediaItemDto,
+  DeleteCommentResultDto,
   ListAlbumMediaQueryDto,
+  ListCommentRepliesQueryDto,
+  ListCommentsQueryDto,
   ListPostsQueryDto,
+  MAX_COMMENT_DEPTH,
   MAX_IMAGE_SIZE_BYTES,
   MAX_POST_MEDIA_COUNT,
   POST_EMBED_TYPES,
@@ -36,16 +42,14 @@ import {
   FeedMediaStoragePort,
 } from './feed-media-storage.port';
 
-export { PostViewDto, PostMediaItemDto, AlbumMediaItemDto } from './dto';
-
-export interface CommentViewDto {
-  id: string;
-  postId: string;
-  authorId: string;
-  authorName: string;
-  content: string;
-  createdAt: string;
-}
+export {
+  PostViewDto,
+  PostMediaItemDto,
+  AlbumMediaItemDto,
+  CommentViewDto,
+  CommentReactionResultDto,
+  DeleteCommentResultDto,
+} from './dto';
 
 export interface ReactionResultDto {
   postId: string;
@@ -114,7 +118,7 @@ export class FeedService {
       new Set([...(profile?.branchId ? [profile.branchId] : []), ...managedBranchIds]),
     );
 
-    return { clanId, isClanHead, profile, allowedBranchIds };
+    return { clanId, isClanHead, managedBranchIds, profile, allowedBranchIds };
   }
 
   private resolveAuthorName(author?: AuthorRelation): string {
@@ -813,33 +817,136 @@ export class FeedService {
     return this.mapMediaItem(attachment);
   }
 
-  /**
-   * UC-21 (B3-05): Lấy danh sách bình luận công khai của một bài viết.
-   */
-  async listComments(user: AuthUser, postId: string): Promise<CommentViewDto[]> {
-    const viewer = await this.resolveViewerContext(user);
-    await this.assertPostInteractable(postId, viewer);
+  private readonly visibleReplyTreeFilter: Prisma.CommentWhereInput = {
+    OR: [{ status: ContentStatus.PUBLISHED }, { replies: { some: {} } }],
+  };
 
-    const rows = await this.prisma.comment.findMany({
-      where: { postId, status: ContentStatus.PUBLISHED },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      include: {
-        author: { select: this.safeAuthorSelect },
-      },
-    });
+  private mapCommentView(
+    row: {
+      id: string;
+      postId: string;
+      parentCommentId?: string | null;
+      depth?: number;
+      authorId: string;
+      content: string;
+      status: ContentStatus;
+      createdAt: Date;
+      author?: AuthorRelation;
+      reactions?: { accountId: string; kind: string }[];
+      _count?: { replies: number };
+    },
+    viewerId: string,
+  ): CommentViewDto {
+    const isDeleted = row.status !== ContentStatus.PUBLISHED;
+    const summary = isDeleted
+      ? { reactionCount: 0, reactionCounts: {}, myReaction: null }
+      : this.buildReactionSummary(row.reactions ?? [], viewerId);
 
-    return rows.map((row) => ({
+    const maskedContent =
+      row.status === ContentStatus.HIDDEN ? 'Bình luận đã bị ẩn' : 'Bình luận đã bị xóa';
+
+    return {
       id: row.id,
       postId: row.postId,
-      authorId: row.authorId,
-      authorName: this.resolveAuthorName(row.author),
-      content: row.content,
+      parentCommentId: row.parentCommentId ?? null,
+      depth: row.depth ?? 0,
+      authorId: isDeleted ? null : row.authorId,
+      authorName: isDeleted ? 'Ẩn danh' : this.resolveAuthorName(row.author),
+      content: isDeleted ? maskedContent : row.content,
+      status: row.status,
+      isDeleted,
+      replyCount: row._count?.replies ?? 0,
+      reactionCount: summary.reactionCount,
+      reactionCounts: summary.reactionCounts,
+      myReaction: summary.myReaction,
       createdAt: row.createdAt.toISOString(),
-    }));
+    };
   }
 
   /**
-   * UC-21 (B3-05): Thêm bình luận vào bài viết (kiểm lại trạng thái PUBLISHED và quyền phạm vi trước khi lưu).
+   * UC-21 mở rộng (B3-14): Lấy danh sách bình luận phân trang con trỏ theo bài viết (hoặc theo nhánh cha),
+   * kèm replyCount, cảm xúc bình luận và giữ chỗ ẩn danh cho bình luận xóa mềm còn nhánh con.
+   */
+  async listComments(
+    user: AuthUser,
+    postId: string,
+    query: ListCommentsQueryDto = {},
+  ): Promise<PaginatedResult<CommentViewDto>> {
+    const viewer = await this.resolveViewerContext(user);
+    await this.assertPostInteractable(postId, viewer);
+
+    const targetParentId = query.parentCommentId ?? null;
+    if (targetParentId) {
+      const parent = await this.prisma.comment.findUnique({
+        where: { id: targetParentId },
+        select: {
+          id: true,
+          postId: true,
+          status: true,
+          _count: { select: { replies: true } },
+        },
+      });
+      if (
+        !parent ||
+        parent.postId !== postId ||
+        (parent.status !== ContentStatus.PUBLISHED && (parent._count?.replies ?? 0) === 0)
+      ) {
+        throw new NotFoundException('Không tìm thấy bình luận cha trong bài viết này');
+      }
+    }
+
+    const limit = query.limit ?? 20;
+    const rows = await this.prisma.comment.findMany({
+      where: {
+        postId,
+        parentCommentId: targetParentId,
+        ...this.visibleReplyTreeFilter,
+      },
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: {
+        author: { select: this.safeAuthorSelect },
+        reactions: { select: { accountId: true, kind: true } },
+        _count: {
+          select: {
+            replies: {
+              where: this.visibleReplyTreeFilter,
+            },
+          },
+        },
+      },
+    });
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+
+    return {
+      items: sliced.map((row) => this.mapCommentView(row, user.id)),
+      nextCursor,
+    };
+  }
+
+  /**
+   * UC-21 mở rộng (B3-14): Lấy danh sách trả lời phân trang con trỏ của một bình luận cụ thể.
+   */
+  async listCommentReplies(
+    user: AuthUser,
+    postId: string,
+    commentId: string,
+    query: ListCommentRepliesQueryDto = {},
+  ): Promise<PaginatedResult<CommentViewDto>> {
+    return this.listComments(user, postId, {
+      parentCommentId: commentId,
+      cursor: query.cursor,
+      limit: query.limit,
+    });
+  }
+
+  /**
+   * UC-21 mở rộng (B3-05, B3-14): Thêm bình luận gốc hoặc trả lời lồng nhau (giới hạn độ sâu MAX_COMMENT_DEPTH).
+   * Chặn trả lời nếu bài viết hoặc bình luận cha đã ẩn/xóa, và ghi AuditService.log.
    */
   async createComment(
     user: AuthUser,
@@ -854,30 +961,189 @@ export class FeedService {
       throw new BadRequestException('Nội dung bình luận không được để trống');
     }
 
+    let parentCommentId: string | null = null;
+    let depth = 0;
+
+    if (dto.parentCommentId) {
+      const parent = await this.prisma.comment.findUnique({
+        where: { id: dto.parentCommentId },
+        select: { id: true, postId: true, status: true, depth: true },
+      });
+      if (!parent || parent.postId !== postId) {
+        throw new NotFoundException('Không tìm thấy bình luận cha trong bài viết này');
+      }
+      if (parent.status !== ContentStatus.PUBLISHED) {
+        throw new BadRequestException('Bình luận cha đã bị ẩn hoặc đã xóa, không thể trả lời');
+      }
+      const parentDepth = parent.depth ?? 0;
+      if (parentDepth >= MAX_COMMENT_DEPTH) {
+        throw new BadRequestException(
+          `Đã đạt giới hạn độ sâu tối đa cho bình luận lồng nhau (tối đa ${MAX_COMMENT_DEPTH + 1} cấp)`,
+        );
+      }
+      parentCommentId = parent.id;
+      depth = parentDepth + 1;
+    }
+
     const created = await this.prisma.comment.create({
       data: {
         postId,
+        parentCommentId,
+        depth,
         authorId: user.id,
         content,
         status: ContentStatus.PUBLISHED,
       },
       include: {
         author: { select: this.safeAuthorSelect },
+        reactions: { select: { accountId: true, kind: true } },
+        _count: {
+          select: {
+            replies: { where: this.visibleReplyTreeFilter },
+          },
+        },
       },
     });
 
+    await this.audit.log({
+      actorId: user.id,
+      action: 'COMMENT_CREATED',
+      entityType: 'Comment',
+      entityId: created.id,
+      after: { postId, parentCommentId, depth },
+    });
+
+    return this.mapCommentView(created, user.id);
+  }
+
+  /**
+   * UC-21 mở rộng (B3-14): Thả / đổi / gỡ cảm xúc trên bình luận (mỗi tài khoản tối đa 1 cảm xúc/bình luận).
+   * Chặn thả cảm xúc nếu bài viết hoặc bình luận đã ẩn/xóa, ghi AuditService.log.
+   */
+  async putCommentReaction(
+    user: AuthUser,
+    postId: string,
+    commentId: string,
+    dto: PutReactionDto,
+  ): Promise<CommentReactionResultDto> {
+    const viewer = await this.resolveViewerContext(user);
+    await this.assertPostInteractable(postId, viewer);
+
+    const comment = await this.prisma.comment.findUnique({
+      where: { id: commentId },
+      select: { id: true, postId: true, status: true },
+    });
+    if (!comment || comment.postId !== postId) {
+      throw new NotFoundException('Không tìm thấy bình luận trong bài viết này');
+    }
+    if (comment.status !== ContentStatus.PUBLISHED) {
+      throw new BadRequestException('Bình luận đã bị ẩn hoặc đã xóa, không thể thả cảm xúc');
+    }
+
+    const existing = await this.prisma.commentReaction.findUnique({
+      where: { commentId_accountId: { commentId, accountId: user.id } },
+    });
+
+    const desiredKind = dto.kind ?? null;
+    if (!desiredKind || (existing && existing.kind === desiredKind)) {
+      if (existing) {
+        await this.prisma.commentReaction
+          .delete({ where: { commentId_accountId: { commentId, accountId: user.id } } })
+          .catch((err: { code?: string }) => {
+            if (err?.code !== 'P2025') throw err;
+          });
+      }
+    } else {
+      await this.prisma.commentReaction.upsert({
+        where: { commentId_accountId: { commentId, accountId: user.id } },
+        create: { commentId, accountId: user.id, kind: desiredKind },
+        update: { kind: desiredKind },
+      });
+    }
+
+    const allReactions = await this.prisma.commentReaction.findMany({
+      where: { commentId },
+      select: { accountId: true, kind: true },
+    });
+    const summary = this.buildReactionSummary(allReactions, user.id);
+
+    await this.audit.log({
+      actorId: user.id,
+      action: 'COMMENT_REACTION_UPDATED',
+      entityType: 'Comment',
+      entityId: commentId,
+      before: { kind: existing?.kind ?? null },
+      after: { postId, kind: summary.myReaction },
+    });
+
     return {
-      id: created.id,
-      postId: created.postId,
-      authorId: created.authorId,
-      authorName: this.resolveAuthorName(created.author),
-      content: created.content,
-      createdAt: created.createdAt.toISOString(),
+      postId,
+      commentId,
+      ...summary,
     };
   }
 
   /**
-   * UC-21 (B3-05): Thả / đổi / gỡ cảm xúc (mỗi tài khoản tối đa 1 cảm xúc cho mỗi bài).
+   * UC-21 mở rộng (B3-14): Xóa mềm bình luận (chủ bình luận, Trưởng họ hoặc Trưởng chi quản lý bài),
+   * giữ nguyên cấu trúc cây nhánh nếu còn bình luận trả lời bên dưới và ghi AuditService.log.
+   */
+  async deleteComment(
+    user: AuthUser,
+    postId: string,
+    commentId: string,
+  ): Promise<DeleteCommentResultDto> {
+    const viewer = await this.resolveViewerContext(user);
+    const post = await this.assertPostInteractable(postId, viewer);
+
+    const comment = await this.prisma.comment.findUnique({
+      where: { id: commentId },
+      select: {
+        id: true,
+        postId: true,
+        authorId: true,
+        status: true,
+        _count: { select: { replies: true } },
+      },
+    });
+    if (!comment || comment.postId !== postId) {
+      throw new NotFoundException('Không tìm thấy bình luận trong bài viết này');
+    }
+
+    const isOwner = comment.authorId === user.id;
+    const isBranchManagerOfPost =
+      post.branchId !== null && viewer.managedBranchIds.includes(post.branchId);
+    if (!isOwner && !viewer.isClanHead && !isBranchManagerOfPost) {
+      throw new ForbiddenException('Bạn không có quyền xóa bình luận này');
+    }
+
+    const preservedInTree = (comment._count?.replies ?? 0) > 0;
+
+    if (comment.status !== ContentStatus.DELETED) {
+      await this.prisma.comment.update({
+        where: { id: commentId },
+        data: { status: ContentStatus.DELETED },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'COMMENT_DELETED',
+        entityType: 'Comment',
+        entityId: commentId,
+        before: { status: comment.status },
+        after: { postId, status: ContentStatus.DELETED, preservedInTree },
+      });
+    }
+
+    return {
+      id: comment.id,
+      postId,
+      status: 'DELETED',
+      preservedInTree,
+    };
+  }
+
+  /**
+   * UC-21 (B3-05, B3-14): Thả / đổi / gỡ cảm xúc (mỗi tài khoản tối đa 1 cảm xúc cho mỗi bài) và ghi audit.
    */
   async putReaction(
     user: AuthUser,
@@ -915,6 +1181,16 @@ export class FeedService {
     });
 
     const summary = this.buildReactionSummary(allReactions, user.id);
+
+    await this.audit.log({
+      actorId: user.id,
+      action: 'POST_REACTION_UPDATED',
+      entityType: 'Post',
+      entityId: postId,
+      before: { kind: existing?.kind ?? null },
+      after: { kind: summary.myReaction },
+    });
+
     return {
       postId,
       ...summary,

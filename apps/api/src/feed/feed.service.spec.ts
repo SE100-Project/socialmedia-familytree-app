@@ -6,7 +6,7 @@ import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { FeedService } from './feed.service';
 
-describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
+describe('FeedService (B3-04, B3-05, B3-13, B3-14 / UC-19, 20, 21)', () => {
   const clanId = '11111111-1111-4111-8111-111111111111';
   const branchA = '22222222-2222-4222-8222-222222222222';
   const branchB = '33333333-3333-4333-8333-333333333333';
@@ -14,12 +14,23 @@ describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
   const mediaId1 = '55555555-5555-4555-8555-555555555551';
   const mediaId2 = '55555555-5555-4555-8555-555555555552';
   const targetUuid = '66666666-6666-4666-8666-666666666666';
+  const rootCommentId = '77777777-7777-4777-8777-777777777771';
+  const reply1CommentId = '77777777-7777-4777-8777-777777777772';
+  const reply2CommentId = '77777777-7777-4777-8777-777777777773';
 
   const memberBranchA: AuthUser = {
     id: 'acc-member-a',
     profileId: 'prof-a',
     clanId,
     profileLinks: [{ clanId, profileId: 'prof-a' }],
+    roles: [],
+  };
+
+  const otherMemberBranchA: AuthUser = {
+    id: 'acc-member-a2',
+    profileId: 'prof-a2',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-a2' }],
     roles: [],
   };
 
@@ -40,6 +51,10 @@ describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
     attachmentFindManyRows?: unknown[];
     attachmentFindFirstRow?: Record<string, unknown> | null;
     branchLookup?: Record<string, { id: string; clanId: string } | null>;
+    commentFindUniqueRecord?: Record<string, unknown> | null;
+    commentFindManyRows?: unknown[];
+    existingCommentReaction?: { kind: string } | null;
+    commentReactionsAfter?: { accountId: string; kind: string }[];
   }) {
     const prisma = {
       memberProfile: {
@@ -110,8 +125,10 @@ describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
         create: jest
           .fn()
           .mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-            id: 'comment-1',
+            id: data.parentCommentId ? reply1CommentId : rootCommentId,
             postId: data.postId,
+            parentCommentId: data.parentCommentId ?? null,
+            depth: data.depth ?? 0,
             authorId: data.authorId,
             content: data.content,
             status: ContentStatus.PUBLISHED,
@@ -121,14 +138,31 @@ describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
               accountCode: 'ACC03',
               profile: { fullName: 'Nguyễn Văn A', status: MemberStatus.ALIVE },
             },
+            reactions: [],
+            _count: { replies: 0 },
           })),
-        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue(mocks?.commentFindUniqueRecord ?? null),
+        findMany: jest.fn().mockResolvedValue(mocks?.commentFindManyRows ?? []),
+        update: jest
+          .fn()
+          .mockImplementation(
+            async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => ({
+              id: where.id,
+              ...data,
+            }),
+          ),
       },
       reaction: {
         findUnique: jest.fn().mockResolvedValue(mocks?.existingReaction ?? null),
         upsert: jest.fn().mockResolvedValue({}),
         delete: jest.fn().mockResolvedValue({}),
         findMany: jest.fn().mockResolvedValue(mocks?.reactionsAfter ?? []),
+      },
+      commentReaction: {
+        findUnique: jest.fn().mockResolvedValue(mocks?.existingCommentReaction ?? null),
+        upsert: jest.fn().mockResolvedValue({}),
+        delete: jest.fn().mockResolvedValue({}),
+        findMany: jest.fn().mockResolvedValue(mocks?.commentReactionsAfter ?? []),
       },
     } as unknown as PrismaService;
 
@@ -201,7 +235,7 @@ describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
   });
 
   it('putReaction tạo mới, đổi loại cảm xúc và gỡ cảm xúc khi bấm lặp (mỗi tài khoản 1 cảm xúc)', async () => {
-    const { service, prisma } = makeService({
+    const { service, prisma, audit } = makeService({
       postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
       existingReaction: null,
       reactionsAfter: [{ accountId: memberBranchA.id, kind: 'LOVE' }],
@@ -211,6 +245,9 @@ describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
     expect(prisma.reaction.upsert).toHaveBeenCalledTimes(1);
     expect(first.myReaction).toBe('LOVE');
     expect(first.reactionCount).toBe(1);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'POST_REACTION_UPDATED', entityType: 'Post' }),
+    );
 
     const toggleOff = makeService({
       postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
@@ -534,6 +571,359 @@ describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
 
       const res = await service.listPosts(memberBranchA, { limit: 10 });
       expect(res.items[0].authorName).toBe('Khuyết danh');
+    });
+  });
+
+  describe('B3-14: Bình luận trả lời lồng nhau, xóa mềm giữ cây và cảm xúc bình luận', () => {
+    it('tạo bình luận trả lời theo parentCommentId tăng depth chính xác và ghi audit', async () => {
+      const { service, prisma, audit } = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: {
+          id: rootCommentId,
+          postId,
+          status: ContentStatus.PUBLISHED,
+          depth: 0,
+        },
+      });
+
+      const reply = await service.createComment(memberBranchA, postId, {
+        content: 'Cảm ơn chú nhiều ạ!',
+        parentCommentId: rootCommentId,
+      });
+
+      expect(prisma.comment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            postId,
+            parentCommentId: rootCommentId,
+            depth: 1,
+          }),
+        }),
+      );
+      expect(reply.parentCommentId).toBe(rootCommentId);
+      expect(reply.depth).toBe(1);
+      expect(reply.isDeleted).toBe(false);
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'COMMENT_CREATED',
+          entityType: 'Comment',
+          after: { postId, parentCommentId: rootCommentId, depth: 1 },
+        }),
+      );
+    });
+
+    it('chặn trả lời vượt quá giới hạn độ sâu tối đa (depth >= 2 -> 400)', async () => {
+      const { service } = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: {
+          id: reply2CommentId,
+          postId,
+          status: ContentStatus.PUBLISHED,
+          depth: 2,
+        },
+      });
+
+      await expect(
+        service.createComment(memberBranchA, postId, {
+          content: 'Trả lời cấp 3 vượt giới hạn',
+          parentCommentId: reply2CommentId,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('chặn trả lời nếu bình luận cha đã ẩn (HIDDEN) hoặc đã xóa (DELETED)', async () => {
+      const hiddenParent = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: {
+          id: rootCommentId,
+          postId,
+          status: ContentStatus.HIDDEN,
+          depth: 0,
+        },
+      });
+      await expect(
+        hiddenParent.service.createComment(memberBranchA, postId, {
+          content: 'Trả lời bình luận ẩn',
+          parentCommentId: rootCommentId,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const deletedParent = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: {
+          id: rootCommentId,
+          postId,
+          status: ContentStatus.DELETED,
+          depth: 0,
+        },
+      });
+      await expect(
+        deletedParent.service.createComment(memberBranchA, postId, {
+          content: 'Trả lời bình luận đã xóa',
+          parentCommentId: rootCommentId,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('phân trang cursor cho danh sách bình luận gốc, trả lời nhánh và che bình luận xóa mềm còn nhánh con', async () => {
+      const { service, prisma } = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindManyRows: [
+          {
+            id: rootCommentId,
+            postId,
+            parentCommentId: null,
+            depth: 0,
+            authorId: 'acc-deleted-author',
+            content: 'Nội dung cũ nhạy cảm',
+            status: ContentStatus.DELETED,
+            createdAt: new Date('2026-12-16T00:05:00.000Z'),
+            author: {
+              displayName: 'Tác giả đã xóa bình luận',
+              accountCode: 'ACC05',
+              profile: { fullName: 'Tác giả đã xóa bình luận', status: MemberStatus.ALIVE },
+            },
+            reactions: [{ accountId: memberBranchA.id, kind: 'LIKE' }],
+            _count: { replies: 2 },
+          },
+          {
+            id: reply1CommentId,
+            postId,
+            parentCommentId: null,
+            depth: 0,
+            authorId: memberBranchA.id,
+            content: 'Bình luận bình thường thứ 2',
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-16T00:06:00.000Z'),
+            author: {
+              displayName: 'Nguyễn Văn A',
+              accountCode: 'ACC03',
+              profile: { fullName: 'Nguyễn Văn A', status: MemberStatus.ALIVE },
+            },
+            reactions: [{ accountId: memberBranchA.id, kind: 'LOVE' }],
+            _count: { replies: 0 },
+          },
+        ],
+      });
+
+      const page = await service.listComments(memberBranchA, postId, { limit: 1 });
+      const callArg = (prisma.comment.findMany as jest.Mock).mock.calls[0][0];
+
+      expect(callArg.where.parentCommentId).toBeNull();
+      expect(callArg.take).toBe(2);
+      expect(page.items).toHaveLength(1);
+      expect(page.nextCursor).toBe(rootCommentId);
+      expect(page.items[0]).toEqual(
+        expect.objectContaining({
+          id: rootCommentId,
+          isDeleted: true,
+          authorId: null,
+          authorName: 'Ẩn danh',
+          content: 'Bình luận đã bị xóa',
+          replyCount: 2,
+          reactionCount: 0,
+          myReaction: null,
+        }),
+      );
+
+      // Đọc nhánh trả lời của bình luận cha đã xóa mềm (vẫn cho phép vì còn replies)
+      const repliesCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: {
+          id: rootCommentId,
+          postId,
+          status: ContentStatus.DELETED,
+          _count: { replies: 2 },
+        },
+        commentFindManyRows: [
+          {
+            id: reply1CommentId,
+            postId,
+            parentCommentId: rootCommentId,
+            depth: 1,
+            authorId: memberBranchA.id,
+            content: 'Trả lời vẫn được giữ nguyên',
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-16T00:07:00.000Z'),
+            author: {
+              displayName: 'Nguyễn Văn A',
+              accountCode: 'ACC03',
+              profile: { fullName: 'Nguyễn Văn A', status: MemberStatus.ALIVE },
+            },
+            reactions: [{ accountId: memberBranchA.id, kind: 'CARE' }],
+            _count: { replies: 1 },
+          },
+        ],
+      });
+
+      const repliesPage = await repliesCtx.service.listCommentReplies(
+        memberBranchA,
+        postId,
+        rootCommentId,
+        { limit: 10 },
+      );
+      expect(repliesPage.items).toHaveLength(1);
+      expect(repliesPage.items[0]).toEqual(
+        expect.objectContaining({
+          id: reply1CommentId,
+          parentCommentId: rootCommentId,
+          depth: 1,
+          replyCount: 1,
+          reactionCount: 1,
+          reactionCounts: { CARE: 1 },
+          myReaction: 'CARE',
+        }),
+      );
+      expect(repliesPage.nextCursor).toBeNull();
+    });
+
+    it('putCommentReaction tạo mới, đổi loại cảm xúc, bấm lặp gỡ cảm xúc và ghi audit', async () => {
+      const createCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: { id: rootCommentId, postId, status: ContentStatus.PUBLISHED },
+        existingCommentReaction: null,
+        commentReactionsAfter: [{ accountId: memberBranchA.id, kind: 'LIKE' }],
+      });
+      const created = await createCtx.service.putCommentReaction(
+        memberBranchA,
+        postId,
+        rootCommentId,
+        { kind: 'LIKE' },
+      );
+      expect(createCtx.prisma.commentReaction.upsert).toHaveBeenCalledTimes(1);
+      expect(created).toEqual({
+        postId,
+        commentId: rootCommentId,
+        myReaction: 'LIKE',
+        reactionCount: 1,
+        reactionCounts: { LIKE: 1 },
+      });
+      expect(createCtx.audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'COMMENT_REACTION_UPDATED',
+          entityType: 'Comment',
+          entityId: rootCommentId,
+          before: { kind: null },
+          after: { postId, kind: 'LIKE' },
+        }),
+      );
+
+      // Đổi loại cảm xúc LIKE -> LOVE
+      const switchCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: { id: rootCommentId, postId, status: ContentStatus.PUBLISHED },
+        existingCommentReaction: { kind: 'LIKE' },
+        commentReactionsAfter: [{ accountId: memberBranchA.id, kind: 'LOVE' }],
+      });
+      const switched = await switchCtx.service.putCommentReaction(
+        memberBranchA,
+        postId,
+        rootCommentId,
+        { kind: 'LOVE' },
+      );
+      expect(switchCtx.prisma.commentReaction.upsert).toHaveBeenCalledTimes(1);
+      expect(switched.myReaction).toBe('LOVE');
+      expect(switched.reactionCounts).toEqual({ LOVE: 1 });
+
+      // Bấm lặp LOVE -> gỡ cảm xúc
+      const toggleOffCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: { id: rootCommentId, postId, status: ContentStatus.PUBLISHED },
+        existingCommentReaction: { kind: 'LOVE' },
+        commentReactionsAfter: [],
+      });
+      const removed = await toggleOffCtx.service.putCommentReaction(
+        memberBranchA,
+        postId,
+        rootCommentId,
+        { kind: 'LOVE' },
+      );
+      expect(toggleOffCtx.prisma.commentReaction.delete).toHaveBeenCalledTimes(1);
+      expect(removed.myReaction).toBeNull();
+      expect(removed.reactionCount).toBe(0);
+      expect(removed.reactionCounts).toEqual({});
+    });
+
+    it('chặn thả cảm xúc vào bình luận đã ẩn/xóa hoặc bài viết đã ẩn/xóa', async () => {
+      const deletedCommentCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: { id: rootCommentId, postId, status: ContentStatus.DELETED },
+      });
+      await expect(
+        deletedCommentCtx.service.putCommentReaction(memberBranchA, postId, rootCommentId, {
+          kind: 'LIKE',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const hiddenPostCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.HIDDEN },
+      });
+      await expect(
+        hiddenPostCtx.service.putCommentReaction(memberBranchA, postId, rootCommentId, {
+          kind: 'LIKE',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('xóa mềm bình luận giữ cấu trúc cây khi còn nhánh con, chặn người không có quyền (403) và ghi audit', async () => {
+      const ownerCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: {
+          id: rootCommentId,
+          postId,
+          authorId: memberBranchA.id,
+          status: ContentStatus.PUBLISHED,
+          _count: { replies: 3 },
+        },
+      });
+      const deleted = await ownerCtx.service.deleteComment(memberBranchA, postId, rootCommentId);
+      expect(ownerCtx.prisma.comment.update).toHaveBeenCalledWith({
+        where: { id: rootCommentId },
+        data: { status: ContentStatus.DELETED },
+      });
+      expect(deleted).toEqual({
+        id: rootCommentId,
+        postId,
+        status: 'DELETED',
+        preservedInTree: true,
+      });
+      expect(ownerCtx.audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'COMMENT_DELETED',
+          entityType: 'Comment',
+          entityId: rootCommentId,
+          after: expect.objectContaining({ status: ContentStatus.DELETED, preservedInTree: true }),
+        }),
+      );
+
+      // Thành viên khác không được phép xóa
+      const strangerCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: {
+          id: rootCommentId,
+          postId,
+          authorId: memberBranchA.id,
+          status: ContentStatus.PUBLISHED,
+          _count: { replies: 0 },
+        },
+      });
+      await expect(
+        strangerCtx.service.deleteComment(otherMemberBranchA, postId, rootCommentId),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trưởng họ xóa được bình luận của thành viên
+      const headCtx = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        commentFindUniqueRecord: {
+          id: rootCommentId,
+          postId,
+          authorId: memberBranchA.id,
+          status: ContentStatus.PUBLISHED,
+          _count: { replies: 0 },
+        },
+      });
+      const headDeleted = await headCtx.service.deleteComment(clanHead, postId, rootCommentId);
+      expect(headDeleted.preservedInTree).toBe(false);
     });
   });
 });

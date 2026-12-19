@@ -35,6 +35,10 @@ export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
 
 export const MAX_POST_MEDIA_COUNT = 20;
 export const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+/**
+ * Giới hạn độ sâu lồng nhau của bình luận (0: bình luận gốc, 1: trả lời cấp 1, 2: trả lời cấp 2).
+ */
+export const MAX_COMMENT_DEPTH = 2;
 
 export class CreatePostMediaItemDto {
   @ApiProperty({ description: 'Tên tệp ảnh gốc', example: 'hop-ho-2026-01.jpg' })
@@ -239,6 +243,54 @@ export class CreateCommentDto {
   @MinLength(1, { message: 'Vui lòng nhập nội dung bình luận' })
   @MaxLength(2000, { message: 'Nội dung bình luận tối đa 2000 ký tự' })
   content!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'UUID bình luận cha khi trả lời bình luận lồng nhau (độ sâu tối đa 3 cấp: depth 0 -> 1 -> 2)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'parentCommentId phải là UUID hợp lệ' })
+  parentCommentId?: string;
+}
+
+export class ListCommentsQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'UUID bình luận cha để lấy danh sách trả lời theo nhánh (bỏ trống để lấy bình luận gốc cấp 0)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'parentCommentId phải là UUID hợp lệ' })
+  parentCommentId?: string;
+
+  @ApiPropertyOptional({ description: 'Con trỏ phân trang (UUID bình luận cuối trang trước)' })
+  @IsOptional()
+  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  cursor?: string;
+
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit?: number;
+}
+
+export class ListCommentRepliesQueryDto {
+  @ApiPropertyOptional({
+    description: 'Con trỏ phân trang (UUID bình luận trả lời cuối trang trước)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  cursor?: string;
+
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit?: number;
 }
 
 export class PutReactionDto {
@@ -250,6 +302,94 @@ export class PutReactionDto {
   @IsOptional()
   @IsIn(REACTION_KINDS, { message: 'Loại cảm xúc không hợp lệ (LOVE, LIKE, CARE, JOY)' })
   kind?: ReactionKindDto | null;
+}
+
+export class CommentViewDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  postId!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  parentCommentId!: string | null;
+
+  @ApiProperty({ minimum: 0, maximum: MAX_COMMENT_DEPTH })
+  depth!: number;
+
+  @ApiPropertyOptional({ nullable: true, description: 'null nếu bình luận đã ẩn/xóa mềm' })
+  authorId!: string | null;
+
+  @ApiProperty()
+  authorName!: string;
+
+  @ApiProperty()
+  content!: string;
+
+  @ApiProperty({ enum: ['PUBLISHED', 'HIDDEN', 'DELETED'] })
+  status!: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+
+  @ApiProperty({
+    description: 'true nếu bình luận đã bị ẩn hoặc xóa mềm nhưng giữ chỗ cho nhánh con',
+  })
+  isDeleted!: boolean;
+
+  @ApiProperty({ description: 'Số lượng bình luận trả lời trực tiếp đang hiển thị trong nhánh' })
+  replyCount!: number;
+
+  @ApiProperty()
+  reactionCount!: number;
+
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'number' } })
+  reactionCounts!: Record<string, number>;
+
+  @ApiPropertyOptional({ enum: REACTION_KINDS, nullable: true })
+  myReaction!: ReactionKindDto | null;
+
+  @ApiProperty()
+  createdAt!: string;
+}
+
+export class PaginatedCommentsResponseDto {
+  @ApiProperty({ type: [CommentViewDto] })
+  items!: CommentViewDto[];
+
+  @ApiPropertyOptional({ nullable: true })
+  nextCursor!: string | null;
+}
+
+export class CommentReactionResultDto {
+  @ApiProperty()
+  postId!: string;
+
+  @ApiProperty()
+  commentId!: string;
+
+  @ApiPropertyOptional({ enum: REACTION_KINDS, nullable: true })
+  myReaction!: ReactionKindDto | null;
+
+  @ApiProperty()
+  reactionCount!: number;
+
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'number' } })
+  reactionCounts!: Record<string, number>;
+}
+
+export class DeleteCommentResultDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  postId!: string;
+
+  @ApiProperty({ enum: ['DELETED'] })
+  status!: 'DELETED';
+
+  @ApiProperty({
+    description:
+      'true nếu bình luận vẫn còn bình luận trả lời nên được giữ khung ẩn danh trong cây',
+  })
+  preservedInTree!: boolean;
 }
 
 export class PostMediaItemDto {

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -13,11 +14,17 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagg
 import { AuthUser, JwtAuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import {
+  CommentReactionResultDto,
+  CommentViewDto,
   CreateCommentDto,
   CreatePostDto,
+  DeleteCommentResultDto,
   ListAlbumMediaQueryDto,
+  ListCommentRepliesQueryDto,
+  ListCommentsQueryDto,
   ListPostsQueryDto,
   PaginatedAlbumMediaResponseDto,
+  PaginatedCommentsResponseDto,
   PaginatedPostsResponseDto,
   PostMediaItemDto,
   PostViewDto,
@@ -95,21 +102,80 @@ export class FeedController {
   }
 
   @Get(':id/comments')
-  @ApiOperation({ summary: 'Lấy danh sách bình luận của bài viết (UC-21)' })
-  listComments(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.feedService.listComments(user, id);
+  @ApiOperation({
+    summary:
+      'Lấy danh sách bình luận phân trang con trỏ của bài viết hoặc nhánh trả lời (UC-21 mở rộng, B3-14)',
+  })
+  @ApiResponse({ status: 200, type: PaginatedCommentsResponseDto })
+  @ApiResponse({ status: 400, description: 'Bài viết đã ẩn hoặc đã xóa' })
+  listComments(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: ListCommentsQueryDto,
+  ) {
+    return this.feedService.listComments(user, id, query);
+  }
+
+  @Get(':id/comments/:commentId/replies')
+  @ApiOperation({
+    summary: 'Lấy danh sách bình luận trả lời phân trang con trỏ theo nhánh cha (B3-14)',
+  })
+  @ApiResponse({ status: 200, type: PaginatedCommentsResponseDto })
+  @ApiResponse({ status: 404, description: 'Không tìm thấy bình luận cha' })
+  listCommentReplies(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @Query() query: ListCommentRepliesQueryDto,
+  ) {
+    return this.feedService.listCommentReplies(user, id, commentId, query);
   }
 
   @Post(':id/comments')
-  @ApiOperation({ summary: 'Thêm bình luận vào bài viết (UC-21)' })
-  @ApiResponse({ status: 201, description: 'Bình luận đã được lưu' })
-  @ApiResponse({ status: 400, description: 'Bài viết đã ẩn hoặc đã xóa' })
+  @ApiOperation({
+    summary: 'Thêm bình luận gốc hoặc trả lời bình luận lồng nhau (UC-21 mở rộng, B3-14)',
+  })
+  @ApiResponse({ status: 201, type: CommentViewDto, description: 'Bình luận đã được lưu' })
+  @ApiResponse({
+    status: 400,
+    description: 'Bài viết/bình luận cha đã ẩn hoặc đã xóa, hoặc vượt quá giới hạn độ sâu',
+  })
   createComment(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateCommentDto,
   ) {
     return this.feedService.createComment(user, id, dto);
+  }
+
+  @Put(':id/comments/:commentId/reaction')
+  @ApiOperation({
+    summary: 'Thả, đổi hoặc gỡ cảm xúc trên một bình luận (UC-21 mở rộng, B3-14)',
+  })
+  @ApiResponse({ status: 200, type: CommentReactionResultDto })
+  @ApiResponse({ status: 400, description: 'Bài viết hoặc bình luận đã bị ẩn/xóa' })
+  putCommentReaction(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @Body() dto: PutReactionDto,
+  ) {
+    return this.feedService.putCommentReaction(user, id, commentId, dto);
+  }
+
+  @Delete(':id/comments/:commentId')
+  @ApiOperation({
+    summary: 'Xóa mềm bình luận (giữ nguyên cấu trúc cây nhánh nếu còn bình luận trả lời, B3-14)',
+  })
+  @ApiResponse({ status: 200, type: DeleteCommentResultDto })
+  @ApiResponse({ status: 403, description: 'Không có quyền xóa bình luận này' })
+  @ApiResponse({ status: 404, description: 'Không tìm thấy bình luận trong bài viết' })
+  deleteComment(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+  ) {
+    return this.feedService.deleteComment(user, id, commentId);
   }
 
   @Put(':id/reaction')
