@@ -28,12 +28,7 @@ import { AuditModule } from '../audit/audit.module';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  CreateBranchDto,
-  CreateClanDto,
-  ListProfilesQueryDto,
-  UpdateBranchDto,
-} from './dto';
+import { CreateBranchDto, CreateClanDto, ListProfilesQueryDto, UpdateBranchDto } from './dto';
 import {
   BranchesController,
   ClansController,
@@ -170,12 +165,18 @@ function createVerticalSliceDb() {
           accountId: data.accountId ?? null,
           fullName: data.fullName,
           gender: data.gender,
+          phone: data.phone ?? null,
+          email: data.email ?? null,
+          address: data.address ?? null,
+          hometown: data.hometown ?? null,
+          avatarUrl: data.avatarUrl ?? null,
           bio: data.bio ?? null,
           birthDate: data.birthDate ?? null,
           deathDate: data.deathDate ?? null,
           deathCalendar: data.deathCalendar ?? null,
           status: data.status ?? MemberStatus.ALIVE,
           generation: data.generation ?? null,
+          version: data.version ?? 1,
           createdAt: now,
           updatedAt: now,
         };

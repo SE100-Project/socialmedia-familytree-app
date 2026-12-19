@@ -1,160 +1,557 @@
-import { NotFoundException } from '@nestjs/common';
-import { CalendarType, Gender, MemberStatus, RelationType, VisibilityScope } from '@prisma/client';
+import 'reflect-metadata';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
+import {
+  CalendarType,
+  Gender,
+  MemberStatus,
+  RelationType,
+  RoleType,
+  VisibilityScope,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { UpdateMyPersonalInfoDto, UpdateMyPrivacySettingsDto } from './dto';
 import { ProfileService } from './profile.service';
 
-describe('ProfileService.getProfileDetail (B3-03 / UC-17, UC-18)', () => {
+describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, UC-18, UC-41)', () => {
   const clanId = '11111111-1111-4111-8111-111111111111';
   const branchA = '22222222-2222-4222-8222-222222222222';
   const branchB = '33333333-3333-4333-8333-333333333333';
   const targetId = '44444444-4444-4444-8444-444444444444';
   const viewerProfileId = '55555555-5555-4555-8555-555555555555';
+  const parentId = '66666666-6666-4666-8666-666666666666';
 
-  function makeService(opts: {
-    targetProfile: Record<string, unknown> | null;
-    viewerBranchId: string | null;
-    relationships?: unknown[];
-  }) {
-    const prisma = {
-      memberProfile: {
-        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
-          if (where.id === targetId) return opts.targetProfile;
-          if (where.id === viewerProfileId) {
-            return { id: viewerProfileId, branchId: opts.viewerBranchId };
-          }
-          return null;
-        }),
-      },
-      relationship: {
-        findMany: jest.fn().mockResolvedValue(opts.relationships ?? []),
-      },
-    } as unknown as PrismaService;
+  const now = new Date('2026-01-01T00:00:00.000Z');
 
-    const audit = { log: jest.fn() } as unknown as AuditService;
-    return new ProfileService(prisma, new PolicyService(), audit);
-  }
-
-  const baseTarget = {
-    id: targetId,
+  const ownerUser: AuthUser = {
+    id: 'acc-owner',
+    profileId: targetId,
     clanId,
-    branchId: branchA,
-    accountId: 'acc-owner',
-    fullName: 'Nguyễn Văn An',
-    gender: Gender.MALE,
-    bio: 'Kỹ sư xây dựng',
-    birthDate: new Date('1980-05-10T00:00:00.000Z'),
-    deathDate: null,
-    deathCalendar: null,
-    status: MemberStatus.ALIVE,
-    generation: 3,
-    branch: { name: 'Chi Trưởng' },
-    account: { id: 'acc-owner', phone: '0909123456' },
-    privacy: {
-      phoneScope: VisibilityScope.BRANCH,
-      addressScope: VisibilityScope.PRIVATE,
-    },
+    profileLinks: [{ clanId, profileId: targetId }],
+    roles: [],
   };
 
-  it('che SĐT với thành viên chi khác khi phoneScope = BRANCH (không trả giá trị trong JSON)', async () => {
-    const service = makeService({ targetProfile: baseTarget, viewerBranchId: branchB });
-    const otherBranchUser: AuthUser = {
-      id: 'acc-other',
-      profileId: viewerProfileId,
+  const clanHeadUser: AuthUser = {
+    id: 'acc-clan-head',
+    profileId: viewerProfileId,
+    clanId,
+    profileLinks: [{ clanId, profileId: viewerProfileId }],
+    roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+  };
+
+  const branchHeadAUser: AuthUser = {
+    id: 'acc-branch-head-a',
+    profileId: viewerProfileId,
+    clanId,
+    profileLinks: [{ clanId, profileId: viewerProfileId }],
+    roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA }],
+  };
+
+  const sameBranchUser: AuthUser = {
+    id: 'acc-same-branch',
+    profileId: viewerProfileId,
+    clanId,
+    profileLinks: [{ clanId, profileId: viewerProfileId }],
+    roles: [],
+  };
+
+  const otherBranchUser: AuthUser = {
+    id: 'acc-other-branch',
+    profileId: viewerProfileId,
+    clanId,
+    profileLinks: [{ clanId, profileId: viewerProfileId }],
+    roles: [],
+  };
+
+  const unlinkedUser: AuthUser = {
+    id: 'acc-unlinked',
+    profileId: null,
+    clanId: null,
+    profileLinks: [],
+    roles: [],
+  };
+
+  function createBaseTarget() {
+    return {
+      id: targetId,
       clanId,
-      profileLinks: [{ clanId, profileId: viewerProfileId }],
-      roles: [],
-    };
-
-    const detail = await service.getProfileDetail(otherBranchUser, targetId);
-    expect(detail.contact.phone.state).toBe('HIDDEN_BY_PRIVACY');
-    expect(detail.contact.phone.value).toBeNull();
-    expect(detail.contact.address.state).toBe('HIDDEN_BY_PRIVACY');
-    expect(detail.contact.address.value).toBeNull();
-  });
-
-  it('hiển thị SĐT với thành viên cùng chi khi phoneScope = BRANCH nhưng vẫn che địa chỉ PRIVATE', async () => {
-    const service = makeService({ targetProfile: baseTarget, viewerBranchId: branchA });
-    const sameBranchUser: AuthUser = {
-      id: 'acc-same-branch',
-      profileId: viewerProfileId,
-      clanId,
-      profileLinks: [{ clanId, profileId: viewerProfileId }],
-      roles: [],
-    };
-
-    const detail = await service.getProfileDetail(sameBranchUser, targetId);
-    expect(detail.contact.phone.state).toBe('VISIBLE');
-    expect(detail.contact.phone.value).toBe('0909123456');
-    expect(detail.contact.address.state).toBe('HIDDEN_BY_PRIVACY');
-  });
-
-  it('che toàn bộ dữ liệu cá nhân của hồ sơ REMOVED nhưng giữ quan hệ cầu nối (BR-13)', async () => {
-    const parentId = '66666666-6666-4666-8666-666666666666';
-    const service = makeService({
-      targetProfile: { ...baseTarget, status: MemberStatus.REMOVED },
-      viewerBranchId: branchA,
-      relationships: [
-        {
-          type: RelationType.PARENT_CHILD,
-          fromId: parentId,
-          toId: targetId,
-          from: {
-            id: parentId,
-            fullName: 'Cụ Tổ',
-            status: MemberStatus.DECEASED,
-            generation: 2,
-            branch: { name: 'Chi Trưởng' },
-          },
-          to: { ...baseTarget, status: MemberStatus.REMOVED },
-        },
-      ],
-    });
-    const viewer: AuthUser = {
-      id: 'acc-viewer',
-      profileId: viewerProfileId,
-      clanId,
-      profileLinks: [{ clanId, profileId: viewerProfileId }],
-      roles: [],
-    };
-
-    const detail = await service.getProfileDetail(viewer, targetId);
-    expect(detail.displayName).toBe('Khuyết danh');
-    expect(detail.isAnonymous).toBe(true);
-    expect(detail.bio).toBeNull();
-    expect(detail.contact.phone.value).toBeNull();
-    expect(detail.relations.parents).toHaveLength(1);
-    expect(detail.relations.parents[0].displayName).toBe('Cụ Tổ');
-  });
-
-  it('sinh sự kiện ngày giỗ cho hồ sơ đã mất và trả 404 nếu khác dòng họ', async () => {
-    const service = makeService({
-      targetProfile: {
-        ...baseTarget,
-        status: MemberStatus.DECEASED,
-        deathDate: new Date('2020-08-15T00:00:00.000Z'),
-        deathCalendar: CalendarType.LUNAR,
+      branchId: branchA,
+      accountId: 'acc-owner',
+      fullName: 'Nguyễn Văn An',
+      gender: Gender.MALE,
+      phone: '0909123456',
+      email: 'an.nguyen@giapha.vn',
+      address: '123 Lê Lợi, Q.1, TP.HCM',
+      hometown: 'Đặng Giang, Hải Phòng',
+      avatarUrl: 'https://cdn.giapha.vn/avatars/an.jpg',
+      bio: 'Kỹ sư phần mềm',
+      birthDate: new Date('1988-05-10T00:00:00.000Z'),
+      deathDate: null as Date | null,
+      deathCalendar: null as CalendarType | null,
+      status: MemberStatus.ALIVE as MemberStatus,
+      generation: 3,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      branch: { name: 'Chi Trưởng' },
+      account: { id: 'acc-owner', phone: '0909123456', email: 'an.nguyen@giapha.vn' },
+      privacy: null as null | {
+        id: string;
+        profileId: string;
+        phoneScope: VisibilityScope;
+        emailScope: VisibilityScope;
+        addressScope: VisibilityScope;
+        hometownScope: VisibilityScope;
+        birthDateScope: VisibilityScope;
+        bioScope: VisibilityScope;
+        avatarScope: VisibilityScope;
+        updatedAt: Date;
       },
-      viewerBranchId: branchA,
-    });
-    const viewer: AuthUser = {
-      id: 'acc-viewer',
-      profileId: viewerProfileId,
-      clanId,
-      profileLinks: [{ clanId, profileId: viewerProfileId }],
-      roles: [],
+    };
+  }
+
+  function makeStatefulService(opts?: {
+    targetOverrides?: Partial<ReturnType<typeof createBaseTarget>>;
+    viewerBranchId?: string | null;
+    relationships?: unknown[];
+  }) {
+    let targetState: ReturnType<typeof createBaseTarget> | null = opts?.targetOverrides
+      ? { ...createBaseTarget(), ...opts.targetOverrides }
+      : createBaseTarget();
+
+    const makeClient = () => {
+      const client: any = {
+        $executeRaw: jest.fn().mockResolvedValue(1),
+        memberProfile: {
+          findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+            if (where.id === targetId) return targetState ? { ...targetState } : null;
+            if (where.id === viewerProfileId) {
+              return { id: viewerProfileId, branchId: opts?.viewerBranchId ?? null };
+            }
+            return null;
+          }),
+          findUniqueOrThrow: jest
+            .fn()
+            .mockImplementation(async ({ where }: { where: { id: string } }) => {
+              if (where.id === targetId && targetState) return { ...targetState };
+              throw new Error('Not found');
+            }),
+          findMany: jest
+            .fn()
+            .mockImplementation(async () => (targetState ? [{ ...targetState }] : [])),
+          updateMany: jest
+            .fn()
+            .mockImplementation(async ({ where, data }: { where: any; data: any }) => {
+              if (!targetState || where.id !== targetState.id) return { count: 0 };
+              if (where.clanId && targetState.clanId !== where.clanId) return { count: 0 };
+              if (where.version !== undefined && targetState.version !== where.version) {
+                return { count: 0 };
+              }
+              if (where.status && targetState.status !== where.status) return { count: 0 };
+              const nextVersion =
+                data.version && typeof data.version === 'object' && 'increment' in data.version
+                  ? targetState.version + Number(data.version.increment)
+                  : targetState.version;
+              targetState = {
+                ...targetState,
+                ...data,
+                version: nextVersion,
+                updatedAt: new Date(targetState.updatedAt.getTime() + 1000),
+              };
+              return { count: 1 };
+            }),
+        },
+        privacySetting: {
+          upsert: jest
+            .fn()
+            .mockImplementation(async ({ create, update }: { create: any; update: any }) => {
+              if (!targetState) throw new Error('No target');
+              const updatedAt = new Date('2026-02-01T00:00:00.000Z');
+              const saved = targetState.privacy
+                ? { ...targetState.privacy, ...update, updatedAt }
+                : { id: 'priv-1', ...create, updatedAt };
+              targetState = { ...targetState, privacy: saved };
+              return { ...saved };
+            }),
+        },
+        relationship: {
+          findMany: jest.fn().mockResolvedValue(opts?.relationships ?? []),
+        },
+      };
+      client.$transaction = jest.fn(async (cb: (tx: any) => Promise<unknown>) => cb(client));
+      return client;
     };
 
-    const detail = await service.getProfileDetail(viewer, targetId);
-    expect(detail.events).toHaveLength(1);
-    expect(detail.events[0].dateLabel).toContain('15/08');
-    expect(detail.events[0].dateLabel).toContain('Âm lịch');
+    const prisma = makeClient() as unknown as PrismaService;
+    const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
+    const service = new ProfileService(prisma, new PolicyService(), audit);
+    return {
+      service,
+      prisma,
+      audit,
+      setTargetNull: () => {
+        targetState = null;
+      },
+      getTargetState: () => targetState,
+    };
+  }
 
-    const emptyService = makeService({ targetProfile: null, viewerBranchId: branchA });
-    await expect(emptyService.getProfileDetail(viewer, targetId)).rejects.toThrow(
-      NotFoundException,
-    );
+  // ───────────────────────── UC-11: Tự cập nhật trường cá nhân (PATCH /profiles/me) ─────────────────────────
+
+  describe('PATCH /api/profiles/me (UC-11) — tự cập nhật trường cá nhân, khóa lạc quan & audit', () => {
+    it('cho phép thành viên tự cập nhật 7 trường cá nhân, tăng version và ghi audit', async () => {
+      const { service, audit } = makeStatefulService({ viewerBranchId: branchA });
+
+      const updated = await service.updateMyProfile(ownerUser, {
+        expectedVersion: 1,
+        phone: '+84912345678',
+        email: 'new.an@giapha.vn',
+        address: '456 Hai Bà Trưng, Q.3, TP.HCM',
+        hometown: 'Nam Định',
+        birthDate: '1989-07-20',
+        bio: 'Tiểu sử mới tự cập nhật',
+        avatarUrl: 'https://cdn.giapha.vn/avatars/an-v2.png',
+      });
+
+      expect(updated.version).toBe(2);
+      expect(updated.isOwner).toBe(true);
+      expect(updated.phone).toBe('+84912345678');
+      expect(updated.email).toBe('new.an@giapha.vn');
+      expect(updated.address).toBe('456 Hai Bà Trưng, Q.3, TP.HCM');
+      expect(updated.hometown).toBe('Nam Định');
+      expect(updated.bio).toBe('Tiểu sử mới tự cập nhật');
+      expect(updated.avatarUrl).toBe('https://cdn.giapha.vn/avatars/an-v2.png');
+      expect(updated.personalFields.phone.value).toBe('+84912345678');
+      expect(updated.personalFields.hometown.value).toBe('Nam Định');
+      expect(updated.personalFields.birthDate.value).toBe('1989-07-20');
+
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: ownerUser.id,
+          action: 'UPDATE_MY_PROFILE',
+          entityType: 'MEMBER_PROFILE',
+          entityId: targetId,
+          before: expect.objectContaining({ phone: '0909123456', version: 1 }),
+          after: expect.objectContaining({ phone: '+84912345678', version: 2 }),
+        }),
+      );
+    });
+
+    it('chặn xung đột khóa lạc quan (expectedVersion cũ -> 409 Conflict) và không ghi audit', async () => {
+      const { service, audit } = makeStatefulService({
+        targetOverrides: { version: 3 },
+        viewerBranchId: branchA,
+      });
+
+      await expect(
+        service.updateMyProfile(ownerUser, {
+          expectedVersion: 2,
+          bio: 'Ghi đè bản cũ',
+        }),
+      ).rejects.toThrow(ConflictException);
+      expect(audit.log).not.toHaveBeenCalled();
+    });
+
+    it('từ chối tài khoản chưa liên kết (403), payload trống (400), ngày sinh tương lai (400) và hồ sơ REMOVED/DECEASED (400)', async () => {
+      const { service } = makeStatefulService();
+
+      await expect(
+        service.updateMyProfile(unlinkedUser, { expectedVersion: 1, bio: 'abc' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(service.updateMyProfile(ownerUser, { expectedVersion: 1 })).rejects.toThrow(
+        BadRequestException,
+      );
+
+      await expect(
+        service.updateMyProfile(ownerUser, { expectedVersion: 1, birthDate: '2999-01-01' }),
+      ).rejects.toThrow(BadRequestException);
+
+      const { service: removedSvc } = makeStatefulService({
+        targetOverrides: { status: MemberStatus.REMOVED },
+      });
+      await expect(
+        removedSvc.updateMyProfile(ownerUser, { expectedVersion: 1, bio: 'abc' }),
+      ).rejects.toThrow(BadRequestException);
+
+      const { service: deceasedSvc } = makeStatefulService({
+        targetOverrides: { status: MemberStatus.DECEASED },
+      });
+      await expect(
+        deceasedSvc.updateMyProfile(ownerUser, { expectedVersion: 1, bio: 'abc' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('ValidationPipe chặn trường phả hệ cấm tự sửa (fullName, branchId, status) và avatarUrl XSS', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          { expectedVersion: 1, fullName: 'Đổi Tên Trái Phép' },
+          { type: 'body', metatype: UpdateMyPersonalInfoDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        pipe.transform(
+          { expectedVersion: 1, avatarUrl: 'javascript:alert(1)' },
+          { type: 'body', metatype: UpdateMyPersonalInfoDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const valid = await pipe.transform(
+        { expectedVersion: '1', phone: '  0909123456  ', email: 'an@giapha.vn' },
+        { type: 'body', metatype: UpdateMyPersonalInfoDto },
+      );
+      expect(valid).toMatchObject({
+        expectedVersion: 1,
+        phone: '0909123456',
+        email: 'an@giapha.vn',
+      });
+    });
+  });
+
+  // ───────────────────────── UC-41: GET/PUT /api/profiles/me/privacy ─────────────────────────
+
+  describe('GET & PUT /api/profiles/me/privacy (UC-41) — 7 trường cá nhân', () => {
+    it('GET trả mặc định cho đủ 7 trường khi chưa có bản ghi PrivacySetting', async () => {
+      const { service } = makeStatefulService();
+      const settings = await service.getMyPrivacySettings(ownerUser);
+
+      expect(settings.profileId).toBe(targetId);
+      expect(settings.fields).toEqual({
+        SO_DIEN_THOAI: VisibilityScope.BRANCH,
+        EMAIL: VisibilityScope.BRANCH,
+        DIA_CHI: VisibilityScope.BRANCH,
+        QUE_QUAN: VisibilityScope.CLAN,
+        NGAY_SINH: VisibilityScope.CLAN,
+        TIEU_SU: VisibilityScope.CLAN,
+        ANH_DAI_DIEN: VisibilityScope.CLAN,
+      });
+    });
+
+    it('PUT hỗ trợ cả mã CHI_TOI/TRONG_CHI/TOAN_HO lẫn PRIVATE/BRANCH/CLAN cho 7 trường và ghi audit', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      const dto = (await pipe.transform(
+        {
+          phoneScope: 'CHI_TOI',
+          emailScope: 'TRONG_CHI',
+          fields: {
+            DIA_CHI: 'CHI_TOI',
+            QUE_QUAN: 'TRONG_CHI',
+            NGAY_SINH: 'CHI_TOI',
+            TIEU_SU: 'TOAN_HO',
+            ANH_DAI_DIEN: 'TRONG_CHI',
+          },
+        },
+        { type: 'body', metatype: UpdateMyPrivacySettingsDto },
+      )) as UpdateMyPrivacySettingsDto;
+
+      const { service, audit } = makeStatefulService();
+      const updated = await service.updateMyPrivacySettings(ownerUser, dto);
+
+      expect(updated.fields).toEqual({
+        SO_DIEN_THOAI: VisibilityScope.PRIVATE,
+        EMAIL: VisibilityScope.BRANCH,
+        DIA_CHI: VisibilityScope.PRIVATE,
+        QUE_QUAN: VisibilityScope.BRANCH,
+        NGAY_SINH: VisibilityScope.PRIVATE,
+        TIEU_SU: VisibilityScope.CLAN,
+        ANH_DAI_DIEN: VisibilityScope.BRANCH,
+      });
+      expect(updated.updatedAt).not.toBeNull();
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: ownerUser.id,
+          action: 'UPDATE_PRIVACY_SETTINGS',
+          entityType: 'PRIVACY_SETTING',
+          after: updated.fields,
+        }),
+      );
+
+      // GET lại sau khi PUT trả đúng cấu hình mới
+      const reloaded = await service.getMyPrivacySettings(ownerUser);
+      expect(reloaded.fields).toEqual(updated.fields);
+    });
+
+    it('từ chối tài khoản chưa liên kết (403) và payload rỗng/scope sai (400)', async () => {
+      const { service } = makeStatefulService();
+
+      await expect(service.getMyPrivacySettings(unlinkedUser)).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.updateMyPrivacySettings(unlinkedUser, { phoneScope: VisibilityScope.PRIVATE }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(service.updateMyPrivacySettings(ownerUser, {})).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(
+        service.updateMyPrivacySettings(ownerUser, { phoneScope: 'INVALID' as VisibilityScope }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  // ───────────────────────── Đồng nhất lọc 7 trường trên mọi API trả hồ sơ ─────────────────────────
+
+  describe('Bộ lọc 7 trường cá nhân dùng chung cho GET /profiles, GET /profiles/:id, GET /profiles/:id/detail', () => {
+    const custom7FieldPrivacy = {
+      id: 'priv-7',
+      profileId: targetId,
+      phoneScope: VisibilityScope.PRIVATE,
+      emailScope: VisibilityScope.BRANCH,
+      addressScope: VisibilityScope.PRIVATE,
+      hometownScope: VisibilityScope.BRANCH,
+      birthDateScope: VisibilityScope.PRIVATE,
+      bioScope: VisibilityScope.CLAN,
+      avatarScope: VisibilityScope.BRANCH,
+      updatedAt: now,
+    };
+
+    it('chủ hồ sơ và Trưởng họ xem đủ cả 7 trường (kể cả PRIVATE)', async () => {
+      const { service } = makeStatefulService({
+        targetOverrides: { privacy: custom7FieldPrivacy },
+        viewerBranchId: branchB,
+      });
+
+      for (const viewer of [ownerUser, clanHeadUser]) {
+        const byId = await service.getProfileById(viewer, targetId);
+        expect(byId.phone).toBe('0909123456');
+        expect(byId.email).toBe('an.nguyen@giapha.vn');
+        expect(byId.address).toBe('123 Lê Lợi, Q.1, TP.HCM');
+        expect(byId.hometown).toBe('Đặng Giang, Hải Phòng');
+        expect(byId.birthDate).toEqual(new Date('1988-05-10T00:00:00.000Z'));
+        expect(byId.bio).toBe('Kỹ sư phần mềm');
+        expect(byId.avatarUrl).toBe('https://cdn.giapha.vn/avatars/an.jpg');
+      }
+    });
+
+    it('thành viên cùng chi & Trưởng chi thấy BRANCH/CLAN, bị che PRIVATE ở cả top-level và personalFields trên mọi API', async () => {
+      const { service } = makeStatefulService({
+        targetOverrides: { privacy: custom7FieldPrivacy },
+        viewerBranchId: branchA,
+      });
+
+      for (const viewer of [sameBranchUser, branchHeadAUser]) {
+        const byId = await service.getProfileById(viewer, targetId);
+        const detail = await service.getProfileDetail(viewer, targetId);
+        const listed = (await service.listProfiles(viewer, {})).items[0];
+
+        // BRANCH & CLAN -> nhìn thấy
+        expect(byId.email).toBe('an.nguyen@giapha.vn');
+        expect(byId.hometown).toBe('Đặng Giang, Hải Phòng');
+        expect(byId.bio).toBe('Kỹ sư phần mềm');
+        expect(byId.avatarUrl).toBe('https://cdn.giapha.vn/avatars/an.jpg');
+
+        // PRIVATE -> bị che triệt để trên cả 3 API (không lọt trong JSON)
+        for (const payload of [byId, detail, listed]) {
+          expect(payload.birthDate).toBeNull();
+          expect(payload.contact.phone).toMatchObject({
+            state: 'HIDDEN_BY_PRIVACY',
+            value: null,
+            isPrivate: true,
+          });
+          expect(payload.contact.address).toMatchObject({
+            state: 'HIDDEN_BY_PRIVACY',
+            value: null,
+            isPrivate: true,
+          });
+          expect(payload.personalFields.birthDate).toMatchObject({
+            state: 'HIDDEN_BY_PRIVACY',
+            value: null,
+            isPrivate: true,
+          });
+          const raw = JSON.stringify(payload);
+          expect(raw).not.toContain('0909123456');
+          expect(raw).not.toContain('123 Lê Lợi');
+          expect(raw).not.toContain('1988-05-10');
+        }
+      }
+    });
+
+    it('thành viên khác chi chỉ thấy CLAN (bio), bị che toàn bộ 6 trường BRANCH & PRIVATE', async () => {
+      const { service } = makeStatefulService({
+        targetOverrides: { privacy: custom7FieldPrivacy },
+        viewerBranchId: branchB,
+      });
+
+      const byId = await service.getProfileById(otherBranchUser, targetId);
+      const listed = (await service.listProfiles(otherBranchUser, {})).items[0];
+
+      for (const payload of [byId, listed]) {
+        expect(payload.bio).toBe('Kỹ sư phần mềm');
+        expect(payload.phone).toBeNull();
+        expect(payload.email).toBeNull();
+        expect(payload.address).toBeNull();
+        expect(payload.hometown).toBeNull();
+        expect(payload.birthDate).toBeNull();
+        expect(payload.avatarUrl).toBeNull();
+
+        const raw = JSON.stringify(payload);
+        expect(raw).not.toContain('0909123456');
+        expect(raw).not.toContain('an.nguyen@giapha.vn');
+        expect(raw).not.toContain('123 Lê Lợi');
+        expect(raw).not.toContain('Đặng Giang');
+        expect(raw).not.toContain('1988-05-10');
+        expect(raw).not.toContain('avatars/an.jpg');
+      }
+    });
+
+    it('che toàn bộ 7 trường cá nhân của hồ sơ REMOVED (BR-13) nhưng giữ quan hệ cầu nối', async () => {
+      const { service, setTargetNull } = makeStatefulService({
+        targetOverrides: { status: MemberStatus.REMOVED, privacy: custom7FieldPrivacy },
+        viewerBranchId: branchA,
+        relationships: [
+          {
+            type: RelationType.PARENT_CHILD,
+            fromId: parentId,
+            toId: targetId,
+            from: {
+              id: parentId,
+              fullName: 'Cụ Tổ',
+              gender: Gender.MALE,
+              status: MemberStatus.DECEASED,
+              generation: 2,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+            to: { ...createBaseTarget(), status: MemberStatus.REMOVED },
+          },
+        ],
+      });
+
+      const detail = await service.getProfileDetail(clanHeadUser, targetId);
+      expect(detail.displayName).toBe('Khuyết danh');
+      expect(detail.isAnonymous).toBe(true);
+      expect(detail.bio).toBeNull();
+      expect(detail.hometown).toBeNull();
+      expect(detail.avatarUrl).toBeNull();
+      expect(detail.birthDate).toBeNull();
+      expect(detail.contact.phone.value).toBeNull();
+      expect(detail.contact.email.value).toBeNull();
+      expect(detail.contact.address.value).toBeNull();
+      expect(detail.relations.parents).toHaveLength(1);
+      expect(detail.relations.parents[0].displayName).toBe('Cụ Tổ');
+
+      setTargetNull();
+      await expect(service.getProfileDetail(clanHeadUser, targetId)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
   });
 });

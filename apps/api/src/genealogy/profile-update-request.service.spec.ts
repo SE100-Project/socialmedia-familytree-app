@@ -40,7 +40,13 @@ import { TreeAncestorChecker } from './tree-ancestor.port';
 interface InMemoryStore {
   branches: Branch[];
   profiles: MemberProfile[];
-  links: Array<{ id: string; accountId: string; clanId: string; profileId: string; linkedAt: Date }>;
+  links: Array<{
+    id: string;
+    accountId: string;
+    clanId: string;
+    profileId: string;
+    linkedAt: Date;
+  }>;
   roles: RoleAssignment[];
   relationships: Relationship[];
   updateRequests: ProfileUpdateRequest[];
@@ -79,7 +85,9 @@ function createInMemoryHarness() {
 
   const prisma: any = {
     branch: {
-      findUnique: jest.fn(async ({ where }: any) => store.branches.find((b) => b.id === where.id) ?? null),
+      findUnique: jest.fn(
+        async ({ where }: any) => store.branches.find((b) => b.id === where.id) ?? null,
+      ),
     },
     memberProfile: {
       create: jest.fn(async ({ data }: any) => {
@@ -91,12 +99,18 @@ function createInMemoryHarness() {
           accountId: data.accountId ?? null,
           fullName: data.fullName,
           gender: data.gender,
+          phone: data.phone ?? null,
+          email: data.email ?? null,
+          address: data.address ?? null,
+          hometown: data.hometown ?? null,
+          avatarUrl: data.avatarUrl ?? null,
           bio: data.bio ?? null,
           birthDate: data.birthDate ?? null,
           deathDate: data.deathDate ?? null,
           deathCalendar: data.deathCalendar ?? null,
           status: data.status ?? MemberStatus.ALIVE,
           generation: data.generation ?? null,
+          version: data.version ?? 1,
           createdAt: now,
           updatedAt: now,
         };
@@ -961,10 +975,14 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
 
     // 2. escalateRequest: kiểm tra quyền (403) trước khi kiểm tra !req.branchId (400)
     await expect(
-      service.escalateRequest(memberA, clanLevelReq.id, { reason: 'Thành viên thường gọi escalate' }),
+      service.escalateRequest(memberA, clanLevelReq.id, {
+        reason: 'Thành viên thường gọi escalate',
+      }),
     ).rejects.toThrow(ForbiddenException);
     await expect(
-      service.escalateRequest(branchHeadA, clanLevelReq.id, { reason: 'Trưởng chi A gọi escalate' }),
+      service.escalateRequest(branchHeadA, clanLevelReq.id, {
+        reason: 'Trưởng chi A gọi escalate',
+      }),
     ).rejects.toThrow(ForbiddenException);
     // Trưởng họ có quyền review yêu cầu cấp họ -> nhận 400 vì đã thuộc thẩm quyền Trưởng họ
     await expect(
@@ -1428,7 +1446,10 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       // AuditLog ghi đầy đủ LOCK_ACCOUNT, REVOKE_ROLE_ON_DEATH (2 vai trò), MARK_DECEASED, APPROVE_PROFILE_UPDATE_REQUEST
       expect(
         store.auditLogs.some(
-          (a) => a.action === 'LOCK_ACCOUNT' && a.entityType === 'ACCOUNT' && a.entityId === branchHeadA.id,
+          (a) =>
+            a.action === 'LOCK_ACCOUNT' &&
+            a.entityType === 'ACCOUNT' &&
+            a.entityId === branchHeadA.id,
         ),
       ).toBe(true);
       expect(
@@ -1601,9 +1622,9 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       ]);
       expect(settled.filter((s) => s.status === 'fulfilled')).toHaveLength(1);
       expect(settled.filter((s) => s.status === 'rejected')).toHaveLength(1);
-      expect((settled.find((s) => s.status === 'rejected') as PromiseRejectedResult).reason).toBeInstanceOf(
-        ConflictException,
-      );
+      expect(
+        (settled.find((s) => s.status === 'rejected') as PromiseRejectedResult).reason,
+      ).toBeInstanceOf(ConflictException);
       expect(store.accountStatuses.get(memberA.id)).toBe(AccountStatus.LOCKED);
       expect(emittedEvents).toHaveLength(1);
 
