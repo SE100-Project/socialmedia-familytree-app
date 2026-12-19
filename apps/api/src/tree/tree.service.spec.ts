@@ -1,17 +1,51 @@
+import 'reflect-metadata';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { Gender, MemberStatus, RelationType, RoleType } from '@prisma/client';
+import { CalendarType, Gender, MemberStatus, RelationType, RoleType } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { DEFAULT_INITIAL_TREE_DEPTH, GetTreeQueryDto } from './dto';
+import { TreeController } from './tree.controller';
 import { TreeRepository } from './tree.repository';
 import { TreeService } from './tree.service';
+import type { TreeMemberNode } from './tree.types';
 
-describe('TreeService (B3-02 / UC-16)', () => {
+interface TestProfile {
+  id: string;
+  clanId: string;
+  branchId: string | null;
+  accountId: string | null;
+  fullName: string;
+  gender: Gender;
+  birthDate: Date | null;
+  deathDate: Date | null;
+  deathCalendar: CalendarType | null;
+  status: MemberStatus;
+  generation: number | null;
+  createdAt: Date;
+}
+
+interface TestRelationship {
+  type: RelationType;
+  fromId: string;
+  toId: string;
+  active?: boolean;
+}
+
+describe('TreeService & TreeController (B3-02 / UC-16)', () => {
   const clanId = '11111111-1111-4111-8111-111111111111';
+  const otherClanId = '99999999-9999-4999-8999-999999999999';
   const branchId = '22222222-2222-4222-8222-222222222222';
   const rootId = '33333333-3333-4333-8333-333333333333';
-  const spouseId = '44444444-4444-4444-8444-444444444444';
-  const childId = '55555555-5555-4555-8555-555555555555';
+  const rootSpouseId = '44444444-4444-4444-8444-444444444444';
+  const childRemovedId = '55555555-5555-4555-8555-555555555555';
+  const childSpouseId = '66666666-6666-4666-8666-666666666666';
+  const grandChildId = '77777777-7777-4777-8777-777777777777';
+  const greatGrandChildId = '88888888-8888-4888-8888-888888888888';
+
+  const now = new Date('2026-01-01T00:00:00.000Z');
 
   const memberUser: AuthUser = {
     id: 'acc-1',
@@ -29,120 +63,632 @@ describe('TreeService (B3-02 / UC-16)', () => {
     roles: [],
   };
 
-  function createService(overrides?: {
-    profiles?: unknown[];
-    relationships?: unknown[];
-    branches?: unknown[];
-    findUniqueProfile?: unknown;
+  const techSupportUser: AuthUser = {
+    id: 'acc-tech',
+    profileId: null,
+    clanId,
+    profileLinks: [],
+    roles: [{ type: RoleType.TECH_SUPPORT, clanId, branchId: null }],
+  };
+
+  const sampleBranches = [{ id: branchId, name: 'Chi Trưởng' }];
+
+  const sampleProfiles: TestProfile[] = [
+    {
+      id: rootId,
+      clanId,
+      branchId: null,
+      accountId: 'acc-1',
+      fullName: 'Nguyễn Phúc Khang',
+      gender: Gender.MALE,
+      birthDate: new Date('1910-01-01T00:00:00.000Z'),
+      deathDate: new Date('1985-08-15T00:00:00.000Z'),
+      deathCalendar: CalendarType.LUNAR,
+      status: MemberStatus.DECEASED,
+      generation: 1,
+      createdAt: new Date(now.getTime() + 1),
+    },
+    {
+      id: rootSpouseId,
+      clanId,
+      branchId: null,
+      accountId: null,
+      fullName: 'Trần Thị Mơ',
+      gender: Gender.FEMALE,
+      birthDate: new Date('1912-05-10T00:00:00.000Z'),
+      deathDate: new Date('1990-11-20T00:00:00.000Z'),
+      deathCalendar: CalendarType.LUNAR,
+      status: MemberStatus.DECEASED,
+      generation: 1,
+      createdAt: new Date(now.getTime() + 2),
+    },
+    {
+      id: childRemovedId,
+      clanId,
+      branchId,
+      accountId: 'acc-removed',
+      fullName: 'Nguyễn Văn Bị Xóa Mềm',
+      gender: Gender.MALE,
+      birthDate: new Date('1940-03-12T00:00:00.000Z'),
+      deathDate: new Date('2010-04-05T00:00:00.000Z'),
+      deathCalendar: CalendarType.SOLAR,
+      status: MemberStatus.REMOVED,
+      generation: 2,
+      createdAt: new Date(now.getTime() + 3),
+    },
+    {
+      id: childSpouseId,
+      clanId,
+      branchId,
+      accountId: null,
+      fullName: 'Lê Thị Hoa',
+      gender: Gender.FEMALE,
+      birthDate: new Date('1942-07-22T00:00:00.000Z'),
+      deathDate: null,
+      deathCalendar: null,
+      status: MemberStatus.ALIVE,
+      generation: 2,
+      createdAt: new Date(now.getTime() + 4),
+    },
+    {
+      id: grandChildId,
+      clanId,
+      branchId,
+      accountId: 'acc-3',
+      fullName: 'Nguyễn Văn An',
+      gender: Gender.MALE,
+      birthDate: new Date('1965-06-20T00:00:00.000Z'),
+      deathDate: null,
+      deathCalendar: null,
+      status: MemberStatus.ALIVE,
+      generation: 3,
+      createdAt: new Date(now.getTime() + 5),
+    },
+    {
+      id: greatGrandChildId,
+      clanId,
+      branchId,
+      accountId: null,
+      fullName: 'Nguyễn Văn Dũng',
+      gender: Gender.MALE,
+      birthDate: new Date('1995-11-05T00:00:00.000Z'),
+      deathDate: null,
+      deathCalendar: null,
+      status: MemberStatus.ALIVE,
+      generation: 4,
+      createdAt: new Date(now.getTime() + 6),
+    },
+  ];
+
+  const sampleRelationships: TestRelationship[] = [
+    { type: RelationType.SPOUSE, fromId: rootId, toId: rootSpouseId, active: true },
+    { type: RelationType.PARENT_CHILD, fromId: rootId, toId: childRemovedId, active: true },
+    { type: RelationType.PARENT_CHILD, fromId: rootSpouseId, toId: childRemovedId, active: true },
+    { type: RelationType.SPOUSE, fromId: childRemovedId, toId: childSpouseId, active: true },
+    { type: RelationType.PARENT_CHILD, fromId: childRemovedId, toId: grandChildId, active: true },
+    { type: RelationType.PARENT_CHILD, fromId: childSpouseId, toId: grandChildId, active: true },
+    {
+      type: RelationType.PARENT_CHILD,
+      fromId: grandChildId,
+      toId: greatGrandChildId,
+      active: true,
+    },
+  ];
+
+  /**
+   * Tạo in-memory mock của `PrismaService` và `TreeRepository` bám sát hợp đồng thật
+   * (lọc `clanId`, `active = true`, BFS mô phỏng `TreeRepository.getDescendants` có `maxDepth`).
+   */
+  function createHarness(opts?: {
+    profiles?: TestProfile[];
+    relationships?: TestRelationship[];
+    branches?: { id: string; name: string }[];
   }) {
+    const profiles = opts?.profiles ?? [];
+    const relationships = (opts?.relationships ?? []).map((r) => ({
+      ...r,
+      active: r.active ?? true,
+    }));
+    const branches = opts?.branches ?? [];
+    const profileById = new Map(profiles.map((p) => [p.id, p]));
+
+    const matchesProfileWhere = (p: TestProfile, where?: Record<string, unknown>): boolean => {
+      if (!where) return true;
+      if (typeof where.clanId === 'string' && p.clanId !== where.clanId) return false;
+      if (typeof where.id === 'string' && p.id !== where.id) return false;
+      if (where.id && typeof where.id === 'object') {
+        const idFilter = where.id as { in?: string[]; not?: string };
+        if (idFilter.in && !idFilter.in.includes(p.id)) return false;
+        if (idFilter.not && p.id === idFilter.not) return false;
+      }
+      if (where.relationsTo && typeof where.relationsTo === 'object') {
+        const noneFilter = (
+          where.relationsTo as { none?: { type?: RelationType; active?: boolean } }
+        ).none;
+        if (noneFilter) {
+          const hasMatching = relationships.some(
+            (r) =>
+              r.toId === p.id &&
+              (noneFilter.active === undefined || r.active === noneFilter.active) &&
+              (noneFilter.type === undefined || r.type === noneFilter.type),
+          );
+          if (hasMatching) return false;
+        }
+      }
+      if (where.relationsFrom && typeof where.relationsFrom === 'object') {
+        const noneFilter = (
+          where.relationsFrom as { none?: { type?: RelationType; active?: boolean } }
+        ).none;
+        if (noneFilter) {
+          const hasMatching = relationships.some(
+            (r) =>
+              r.fromId === p.id &&
+              (noneFilter.active === undefined || r.active === noneFilter.active) &&
+              (noneFilter.type === undefined || r.type === noneFilter.type),
+          );
+          if (hasMatching) return false;
+        }
+      }
+      return true;
+    };
+
+    const matchesRelWhere = (r: TestRelationship, where?: Record<string, unknown>): boolean => {
+      if (!where) return true;
+      if (typeof where.active === 'boolean' && r.active !== where.active) return false;
+      if (where.type && r.type !== where.type) return false;
+      if (where.from && typeof (where.from as { clanId?: string }).clanId === 'string') {
+        const fromProfile = profileById.get(r.fromId);
+        if (!fromProfile || fromProfile.clanId !== (where.from as { clanId: string }).clanId) {
+          return false;
+        }
+      }
+      if (where.to && typeof (where.to as { clanId?: string }).clanId === 'string') {
+        const toProfile = profileById.get(r.toId);
+        if (!toProfile || toProfile.clanId !== (where.to as { clanId: string }).clanId) {
+          return false;
+        }
+      }
+      if (typeof where.fromId === 'string' && r.fromId !== where.fromId) return false;
+      if (where.fromId && typeof where.fromId === 'object') {
+        const inList = (where.fromId as { in?: string[] }).in;
+        if (inList && !inList.includes(r.fromId)) return false;
+      }
+      if (typeof where.toId === 'string' && r.toId !== where.toId) return false;
+      if (where.toId && typeof where.toId === 'object') {
+        const inList = (where.toId as { in?: string[] }).in;
+        if (inList && !inList.includes(r.toId)) return false;
+      }
+      if (Array.isArray(where.OR)) {
+        const anyMatched = (where.OR as Record<string, unknown>[]).some((sub) =>
+          matchesRelWhere(r, sub),
+        );
+        if (!anyMatched) return false;
+      }
+      return true;
+    };
+
+    const sortProfiles = (list: TestProfile[]) =>
+      [...list].sort((a, b) => {
+        const ga = a.generation ?? Number.MAX_SAFE_INTEGER;
+        const gb = b.generation ?? Number.MAX_SAFE_INTEGER;
+        if (ga !== gb) return ga - gb;
+        const td = a.createdAt.getTime() - b.createdAt.getTime();
+        if (td !== 0) return td;
+        return a.id.localeCompare(b.id);
+      });
+
     const prisma = {
       memberProfile: {
-        findMany: jest.fn().mockResolvedValue(overrides?.profiles ?? []),
-        findUnique: jest.fn().mockResolvedValue(overrides?.findUniqueProfile ?? null),
+        count: jest.fn(
+          async (args?: { where?: Record<string, unknown> }) =>
+            profiles.filter((p) => matchesProfileWhere(p, args?.where)).length,
+        ),
+        findFirst: jest.fn(async (args?: { where?: Record<string, unknown> }) => {
+          const matched = sortProfiles(profiles.filter((p) => matchesProfileWhere(p, args?.where)));
+          return matched[0] ?? null;
+        }),
+        findUnique: jest.fn(async (args: { where: { id: string } }) => {
+          return profileById.get(args.where.id) ?? null;
+        }),
+        findMany: jest.fn(async (args?: { where?: Record<string, unknown> }) =>
+          sortProfiles(profiles.filter((p) => matchesProfileWhere(p, args?.where))),
+        ),
       },
       relationship: {
-        findMany: jest.fn().mockResolvedValue(overrides?.relationships ?? []),
+        findMany: jest.fn(async (args?: { where?: Record<string, unknown> }) =>
+          relationships.filter((r) => matchesRelWhere(r, args?.where)),
+        ),
       },
       branch: {
-        findMany: jest.fn().mockResolvedValue(overrides?.branches ?? []),
+        findMany: jest.fn(async () => [...branches]),
       },
     } as unknown as PrismaService;
 
+    const getDescendantsMock = jest.fn(
+      async (startId: string, maxDepth = 10, filterClanId?: string): Promise<TreeMemberNode[]> => {
+        const start = profileById.get(startId);
+        if (!start) return [];
+        if (filterClanId && start.clanId !== filterClanId) return [];
+
+        const visited = new Set<string>([start.id]);
+        const queue: Array<{ id: string; depth: number }> = [{ id: start.id, depth: 0 }];
+        const result: TreeMemberNode[] = [];
+
+        while (queue.length > 0) {
+          const curr = queue.shift()!;
+          if (curr.depth >= maxDepth) continue;
+
+          for (const rel of relationships) {
+            if (!rel.active || rel.type !== RelationType.PARENT_CHILD || rel.fromId !== curr.id) {
+              continue;
+            }
+            const child = profileById.get(rel.toId);
+            if (!child || child.clanId !== start.clanId || visited.has(child.id)) continue;
+            visited.add(child.id);
+            const nextDepth = curr.depth + 1;
+            result.push({
+              id: child.id,
+              fullName: child.status === MemberStatus.REMOVED ? 'Khuyết danh' : child.fullName,
+              gender: child.gender,
+              status: child.status,
+              generation: child.generation,
+              clanId: child.clanId,
+              branchId: child.branchId,
+              depth: nextDepth,
+            });
+            queue.push({ id: child.id, depth: nextDepth });
+          }
+        }
+
+        return result;
+      },
+    );
+
     const treeRepo = {
-      getDescendants: jest.fn().mockResolvedValue([]),
+      getDescendants: getDescendantsMock,
     } as unknown as TreeRepository;
 
-    const service = new TreeService(prisma, new PolicyService(), treeRepo);
-    return { service, prisma, treeRepo };
+    const policy = new PolicyService();
+    const service = new TreeService(prisma, policy, treeRepo);
+    const controller = new TreeController(service);
+    return { service, controller, prisma, policy, treeRepo, getDescendantsMock };
   }
 
-  it('trả về 200 với root = null khi dòng họ chưa có hồ sơ', async () => {
-    const { service } = createService({ profiles: [], relationships: [], branches: [] });
-    const res = await service.getTreeRoot(memberUser, { depth: 2 });
+  // ───────────────────────── Phân quyền (403) ─────────────────────────
 
-    expect(res.clanId).toBe(clanId);
-    expect(res.totalProfiles).toBe(0);
-    expect(res.root).toBeNull();
-    expect(res.childrenByFamilyId).toEqual({});
+  describe('Kiểm tra quyền bằng PolicyService.assertMember (403)', () => {
+    it('chặn tài khoản chưa liên kết hồ sơ ở cả GET /api/tree và GET /api/tree/:id/children (403)', async () => {
+      const { service } = createHarness({
+        profiles: sampleProfiles,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      await expect(service.getTreeRoot(unlinkedUser, {})).rejects.toThrow(ForbiddenException);
+      await expect(service.getTreeChildren(unlinkedUser, rootId)).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('chặn TECH_SUPPORT chưa liên kết hồ sơ dù có clanId trên vai trò (403)', async () => {
+      const { service } = createHarness({ profiles: sampleProfiles });
+
+      await expect(service.getTreeRoot(techSupportUser, {})).rejects.toThrow(ForbiddenException);
+    });
   });
 
-  it('chặn tài khoản chưa liên kết hồ sơ (403)', async () => {
-    const { service } = createService();
-    await expect(service.getTreeRoot(unlinkedUser, { depth: 2 })).rejects.toThrow(
-      ForbiddenException,
-    );
+  // ───────────────────────── Cây rỗng (HTTP 200) ─────────────────────────
+
+  describe('Cây rỗng trả HTTP 200', () => {
+    it('trả về { root: null, nodes: [], edges: [] } khi dòng họ chưa có hồ sơ nào', async () => {
+      const { service, getDescendantsMock } = createHarness({
+        profiles: [],
+        relationships: [],
+        branches: [],
+      });
+
+      const res = await service.getTreeRoot(memberUser, {});
+
+      expect(res).toEqual({
+        clanId,
+        rootId: null,
+        depth: DEFAULT_INITIAL_TREE_DEPTH,
+        totalProfiles: 0,
+        connectedProfiles: 0,
+        unconnectedCount: 0,
+        root: null,
+        childrenByFamilyId: {},
+        branches: [],
+        nodes: [],
+        edges: [],
+      });
+      expect(getDescendantsMock).not.toHaveBeenCalled();
+    });
+
+    it('trả 404 nếu truyền rootId không tồn tại hoặc thuộc dòng họ khác', async () => {
+      const foreignProfile: TestProfile = {
+        ...sampleProfiles[0],
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        clanId: otherClanId,
+      };
+      const { service } = createHarness({
+        profiles: [...sampleProfiles, foreignProfile],
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      await expect(service.getTreeRoot(memberUser, { rootId: foreignProfile.id })).rejects.toThrow(
+        NotFoundException,
+      );
+    });
   });
 
-  it('gộp vợ/chồng cùng hàng và che hồ sơ REMOVED thành Khuyết danh (BR-13)', async () => {
-    const now = new Date('2026-01-01T00:00:00.000Z');
-    const profiles = [
-      {
+  // ───────────────────────── GET /api/tree (nodes, edges, vợ/chồng, trạng thái) ─────────────────────────
+
+  describe('GET /api/tree — chuẩn hóa nodes/edges, vợ/chồng cùng hàng, trạng thái REMOVED & DECEASED', () => {
+    it('gọi TreeRepository.getDescendants theo depth mặc định (3), xếp vợ/chồng cùng hàng, đánh dấu DECEASED và che REMOVED thành Khuyết danh mà không đứt cây', async () => {
+      const { service, getDescendantsMock } = createHarness({
+        profiles: sampleProfiles,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      const res = await service.getTreeRoot(memberUser, {});
+
+      // Mặc định depth = 3 => gọi CTE lấy 2 đời hậu duệ cho cả 2 vợ/chồng ở hộ gốc
+      expect(res.depth).toBe(3);
+      expect(res.rootId).toBe(rootId);
+      expect(getDescendantsMock).toHaveBeenCalledWith(rootId, 2, clanId);
+      expect(getDescendantsMock).toHaveBeenCalledWith(rootSpouseId, 2, clanId);
+
+      // Hộ gốc: vợ/chồng xếp cùng hàng và gắn cờ DECEASED (DA_MAT)
+      expect(res.root).not.toBeNull();
+      expect(res.root!.members).toHaveLength(2);
+      expect(res.root!.members[0]).toMatchObject({
         id: rootId,
-        clanId,
-        branchId: null,
-        accountId: 'acc-1',
-        fullName: 'Cụ Tổ Nguyễn',
-        gender: Gender.MALE,
-        birthDate: new Date('1910-01-01T00:00:00.000Z'),
-        deathDate: new Date('1985-01-01T00:00:00.000Z'),
-        deathCalendar: 'LUNAR',
+        displayName: 'Nguyễn Phúc Khang',
         status: MemberStatus.DECEASED,
-        generation: 1,
-        createdAt: now,
-      },
-      {
-        id: spouseId,
-        clanId,
-        branchId: null,
-        accountId: null,
-        fullName: 'Cụ Bà Trần',
-        gender: Gender.FEMALE,
-        birthDate: null,
-        deathDate: null,
-        deathCalendar: null,
+        isDeceased: true,
+        isAnonymous: false,
+        isSpouse: false,
+        birthYear: 1910,
+        deathYear: 1985,
+        deathCalendar: CalendarType.LUNAR,
+      });
+      expect(res.root!.members[1]).toMatchObject({
+        id: rootSpouseId,
+        displayName: 'Trần Thị Mơ',
         status: MemberStatus.DECEASED,
-        generation: 1,
-        createdAt: now,
-      },
-      {
-        id: childId,
-        clanId,
-        branchId,
-        accountId: 'acc-removed',
-        fullName: 'Người Bị Xóa Mềm',
-        gender: Gender.MALE,
-        birthDate: new Date('1940-01-01T00:00:00.000Z'),
-        deathDate: null,
-        deathCalendar: null,
+        isDeceased: true,
+        isSpouse: true,
+      });
+
+      // Nút Đời 2 bị xóa mềm (REMOVED / KHUYET_DANH): che toàn bộ thông tin cá nhân, giữ tên "Khuyết danh"
+      const gen2Units = res.childrenByFamilyId[rootId];
+      expect(gen2Units).toHaveLength(1);
+      expect(gen2Units[0].members).toHaveLength(2);
+      expect(gen2Units[0].members[0]).toMatchObject({
+        id: childRemovedId,
+        displayName: 'Khuyết danh',
         status: MemberStatus.REMOVED,
-        generation: 2,
-        createdAt: now,
-      },
-    ];
-    const relationships = [
-      { type: RelationType.SPOUSE, fromId: rootId, toId: spouseId },
-      { type: RelationType.PARENT_CHILD, fromId: rootId, toId: childId },
-    ];
-    const branches = [{ id: branchId, name: 'Chi Trưởng' }];
+        isAnonymous: true,
+        isDeceased: false,
+        gender: null,
+        birthYear: null,
+        deathYear: null,
+        deathCalendar: null,
+        hasAccount: false,
+      });
+      expect(gen2Units[0].members[1]).toMatchObject({
+        id: childSpouseId,
+        displayName: 'Lê Thị Hoa',
+        isSpouse: true,
+        isDeceased: false,
+      });
 
-    const { service } = createService({ profiles, relationships, branches });
-    const res = await service.getTreeRoot(memberUser, { depth: 2 });
+      // Đời 3 (Nguyễn Văn An) vẫn nối liền qua nút cầu nối Khuyết danh, và báo còn 1 con ở Đời 4 chưa tải
+      const gen3Units = res.childrenByFamilyId[childRemovedId];
+      expect(gen3Units).toHaveLength(1);
+      expect(gen3Units[0].members[0].id).toBe(grandChildId);
+      expect(gen3Units[0].childCount).toBe(1);
 
-    expect(res.root).not.toBeNull();
-    expect(res.root!.members).toHaveLength(2);
-    expect(res.root!.members[0].displayName).toBe('Cụ Tổ Nguyễn');
-    expect(res.root!.members[1].isSpouse).toBe(true);
-    expect(res.root!.childCount).toBe(1);
+      // Kiểm tra cấu trúc { nodes, edges } chuẩn React Flow + dagre
+      const nodeIds = res.nodes.map((n) => n.id);
+      expect(nodeIds).toEqual([rootId, rootSpouseId, childRemovedId, childSpouseId, grandChildId]);
+      // Đời 4 nằm ngoài depth = 3 nên chưa có trong nodes
+      expect(nodeIds).not.toContain(greatGrandChildId);
 
-    const children = res.childrenByFamilyId[rootId];
-    expect(children).toHaveLength(1);
-    expect(children[0].members[0].displayName).toBe('Khuyết danh');
-    expect(children[0].members[0].isAnonymous).toBe(true);
-    expect(children[0].members[0].birthYear).toBeNull();
+      const rootNode = res.nodes.find((n) => n.id === rootId)!;
+      const rootSpouseNode = res.nodes.find((n) => n.id === rootSpouseId)!;
+      expect(rootNode.type).toBe('member');
+      expect(rootNode.data.depth).toBe(0);
+      expect(rootSpouseNode.data.depth).toBe(0);
+      expect(rootNode.data.familyUnitId).toBe(rootSpouseNode.data.familyUnitId);
+      expect(rootNode.data.spouseIds).toEqual([rootSpouseId]);
+      expect(rootSpouseNode.data.spouseIds).toEqual([rootId]);
+
+      const anonymousNode = res.nodes.find((n) => n.id === childRemovedId)!;
+      expect(anonymousNode.data.displayName).toBe('Khuyết danh');
+      expect(anonymousNode.data.isAnonymous).toBe(true);
+      expect(anonymousNode.data.gender).toBeNull();
+      expect(anonymousNode.data.birthYear).toBeNull();
+
+      const grandChildNode = res.nodes.find((n) => n.id === grandChildId)!;
+      expect(grandChildNode.data.hasChildren).toBe(true);
+      expect(grandChildNode.data.childCount).toBe(1);
+
+      // Kiểm tra edges: giữ đủ cả SPOUSE (cùng hàng) và PARENT_CHILD đi qua nút Khuyết danh
+      expect(res.edges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: rootId,
+            target: rootSpouseId,
+            type: RelationType.SPOUSE,
+          }),
+          expect.objectContaining({
+            source: childRemovedId,
+            target: childSpouseId,
+            type: RelationType.SPOUSE,
+          }),
+          expect.objectContaining({
+            source: rootId,
+            target: childRemovedId,
+            type: RelationType.PARENT_CHILD,
+          }),
+          expect.objectContaining({
+            source: childRemovedId,
+            target: grandChildId,
+            type: RelationType.PARENT_CHILD,
+          }),
+        ]),
+      );
+      // Không có cạnh dẫn tới Đời 4 (ngoài depth = 3)
+      expect(res.edges.some((e) => e.target === greatGrandChildId)).toBe(false);
+    });
+
+    it('hỗ trợ depth = 1 (chỉ trả hộ gốc + vợ/chồng, không gọi CTE, vẫn báo hasChildren = true)', async () => {
+      const { service, getDescendantsMock } = createHarness({
+        profiles: sampleProfiles,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      const res = await service.getTreeRoot(memberUser, { depth: 1 });
+
+      expect(getDescendantsMock).not.toHaveBeenCalled();
+      expect(res.nodes.map((n) => n.id)).toEqual([rootId, rootSpouseId]);
+      expect(res.edges).toHaveLength(1);
+      expect(res.edges[0].type).toBe(RelationType.SPOUSE);
+      expect(res.root!.childCount).toBe(1);
+      expect(res.nodes[0].data.hasChildren).toBe(true);
+      expect(res.childrenByFamilyId).toEqual({});
+    });
   });
 
-  it('getTreeChildren báo 404 nếu hồ sơ không tồn tại hoặc khác dòng họ', async () => {
-    const { service } = createService({ findUniqueProfile: null });
-    await expect(service.getTreeChildren(memberUser, childId)).rejects.toThrow(NotFoundException);
+  // ───────────────────────── GET /api/tree/:profileId/children ─────────────────────────
+
+  describe('GET /api/tree/:profileId/children — mở rộng nhánh con', () => {
+    it('trả danh sách con kèm vợ/chồng cùng hàng, che hồ sơ REMOVED và trả nodes/edges tương ứng', async () => {
+      const { service } = createHarness({
+        profiles: sampleProfiles,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      const res = await service.getTreeChildren(memberUser, rootId);
+
+      expect(res.familyId).toBe(rootId);
+      expect(res.parentId).toBe(rootId);
+      expect(res.children).toHaveLength(1);
+      expect(res.children[0].members).toHaveLength(2);
+      expect(res.children[0].members[0]).toMatchObject({
+        id: childRemovedId,
+        displayName: 'Khuyết danh',
+        isAnonymous: true,
+        isDeceased: false,
+        gender: null,
+        birthYear: null,
+      });
+      expect(res.children[0].members[1]).toMatchObject({
+        id: childSpouseId,
+        displayName: 'Lê Thị Hoa',
+        isSpouse: true,
+      });
+      expect(res.children[0].childCount).toBe(1);
+
+      expect(res.nodes.map((n) => n.id)).toEqual([childRemovedId, childSpouseId]);
+      expect(res.nodes[0].data.spouseIds).toEqual([childSpouseId]);
+      expect(res.nodes[0].data.hasChildren).toBe(true);
+      expect(res.edges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: rootId,
+            target: childRemovedId,
+            type: RelationType.PARENT_CHILD,
+          }),
+          expect.objectContaining({
+            source: rootSpouseId,
+            target: childRemovedId,
+            type: RelationType.PARENT_CHILD,
+          }),
+          expect.objectContaining({
+            source: childRemovedId,
+            target: childSpouseId,
+            type: RelationType.SPOUSE,
+          }),
+        ]),
+      );
+    });
+
+    it('trả về danh sách rỗng khi nút lá chưa có con', async () => {
+      const { service } = createHarness({
+        profiles: sampleProfiles,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      const res = await service.getTreeChildren(memberUser, greatGrandChildId);
+
+      expect(res).toEqual({
+        familyId: greatGrandChildId,
+        parentId: greatGrandChildId,
+        children: [],
+        nodes: [],
+        edges: [],
+      });
+    });
+
+    it('báo 404 nếu hồ sơ không tồn tại hoặc thuộc dòng họ khác', async () => {
+      const foreignProfile: TestProfile = {
+        ...sampleProfiles[0],
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        clanId: otherClanId,
+      };
+      const { service } = createHarness({
+        profiles: [...sampleProfiles, foreignProfile],
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      await expect(service.getTreeChildren(memberUser, foreignProfile.id)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(
+        service.getTreeChildren(memberUser, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  // ───────────────────────── Controller & DTO validation ─────────────────────────
+
+  describe('TreeController & GetTreeQueryDto', () => {
+    it('ủy quyền đúng cho TreeService ở cả hai endpoint', async () => {
+      const { controller } = createHarness({
+        profiles: sampleProfiles,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      const treeRes = await controller.getTree(memberUser, { depth: 2 });
+      expect(treeRes.root?.id).toBe(rootId);
+      expect(treeRes.nodes.length).toBeGreaterThan(0);
+
+      const childrenRes = await controller.getChildren(memberUser, rootId);
+      expect(childrenRes.parentId).toBe(rootId);
+      expect(childrenRes.children).toHaveLength(1);
+    });
+
+    it('validate rootId là UUID và depth trong khoảng 1..10', async () => {
+      const validDto = plainToInstance(GetTreeQueryDto, { rootId, depth: '4' });
+      expect(await validate(validDto)).toHaveLength(0);
+      expect(validDto.depth).toBe(4);
+
+      const invalidDto = plainToInstance(GetTreeQueryDto, {
+        rootId: 'not-a-uuid',
+        depth: '99',
+      });
+      const errors = await validate(invalidDto);
+      expect(errors.map((e) => e.property).sort()).toEqual(['depth', 'rootId']);
+    });
   });
 });
