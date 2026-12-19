@@ -95,7 +95,7 @@ export class BranchesController {
   }
 }
 
-@ApiTags('Profiles (UC-10)')
+@ApiTags('Profiles (UC-10, UC-17, UC-18)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('profiles')
@@ -103,7 +103,15 @@ export class ProfilesController {
   constructor(private readonly profileService: ProfileService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List member profiles in the current clan with filters and pagination' })
+  @ApiOperation({
+    summary:
+      'Tìm kiếm & liệt kê hồ sơ thành viên trong dòng họ (UC-17 / UI-12), đã lọc quyền riêng tư và ẩn danh',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Danh sách hồ sơ phân trang cursor đã qua bộ lọc riêng tư',
+  })
+  @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })
   listProfiles(@CurrentUser() user: AuthUser, @Query() query: ListProfilesQueryDto) {
     return this.profileService.listProfiles(user, query);
   }
@@ -124,14 +132,21 @@ export class ProfilesController {
     summary:
       'Get member profile detail with relations and PrivacySetting contact masking (B3-03 / UC-17, UC-18)',
   })
+  @ApiResponse({ status: 200, description: 'Chi tiết hồ sơ đã lọc riêng tư cho ngăn kéo UI-10' })
+  @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })
+  @ApiResponse({ status: 404, description: 'Không tìm thấy hồ sơ trong dòng họ' })
   getProfileDetail(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.profileService.getProfileDetail(user, id);
   }
 
   @Get(':id')
   @ApiOperation({
-    summary: 'Get member profile detail (includes updatedAt for optimistic locking)',
+    summary:
+      'Xem chi tiết hồ sơ thành viên theo ID (UC-18): lọc quyền riêng tư, che hồ sơ khuyết danh, kèm quan hệ trực hệ và updatedAt',
   })
+  @ApiResponse({ status: 200, description: 'Hồ sơ thành viên đã lọc riêng tư + quan hệ trực hệ' })
+  @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })
+  @ApiResponse({ status: 404, description: 'Không tìm thấy hồ sơ trong dòng họ' })
   getProfile(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.profileService.getProfileById(user, id);
   }
