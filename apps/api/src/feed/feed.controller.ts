@@ -12,7 +12,16 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AuthUser, JwtAuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { CreateCommentDto, CreatePostDto, ListPostsQueryDto, PutReactionDto } from './dto';
+import {
+  CommentViewDto,
+  CreateCommentDto,
+  CreatePostDto,
+  ListCommentsQueryDto,
+  ListPostsQueryDto,
+  PaginatedCommentsResponseDto,
+  PutReactionDto,
+  ReactionResultDto,
+} from './dto';
 import { FeedService } from './feed.service';
 
 @ApiTags('Feed (UC-19, 20, 21)')
@@ -37,18 +46,29 @@ export class FeedController {
   }
 
   @Get(':id/comments')
-  @ApiOperation({ summary: 'Lấy danh sách bình luận của bài viết (UC-21)' })
+  @ApiOperation({
+    summary: 'Lấy danh sách bình luận hiển thị của bài viết phân trang con trỏ (UC-21, B3-05)',
+  })
+  @ApiResponse({
+    status: 200,
+    type: PaginatedCommentsResponseDto,
+    description: 'Danh sách bình luận đang hiển thị của bài viết',
+  })
+  @ApiResponse({ status: 400, description: 'Bài viết đã ẩn hoặc đã xóa' })
+  @ApiResponse({ status: 403, description: 'Không có quyền xem bài viết của chi khác' })
   listComments(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: ListCommentsQueryDto,
   ) {
-    return this.feedService.listComments(user, id);
+    return this.feedService.listComments(user, id, query);
   }
 
   @Post(':id/comments')
-  @ApiOperation({ summary: 'Thêm bình luận vào bài viết (UC-21)' })
-  @ApiResponse({ status: 201, description: 'Bình luận đã được lưu' })
-  @ApiResponse({ status: 400, description: 'Bài viết đã ẩn hoặc đã xóa' })
+  @ApiOperation({ summary: 'Thêm bình luận vào bài viết (UC-21, B3-05)' })
+  @ApiResponse({ status: 201, type: CommentViewDto, description: 'Bình luận đã được lưu' })
+  @ApiResponse({ status: 400, description: 'Nội dung rỗng hoặc bài viết đã ẩn/đã xóa' })
+  @ApiResponse({ status: 403, description: 'Không có quyền tương tác với bài viết của chi khác' })
   createComment(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
@@ -58,8 +78,14 @@ export class FeedController {
   }
 
   @Put(':id/reaction')
-  @ApiOperation({ summary: 'Thả, đổi hoặc gỡ cảm xúc trên bài viết (UC-21)' })
-  @ApiResponse({ status: 200, description: 'Cập nhật cảm xúc thành công' })
+  @ApiOperation({ summary: 'Thả, đổi hoặc gỡ cảm xúc trên bài viết (UC-21, B3-05)' })
+  @ApiResponse({
+    status: 200,
+    type: ReactionResultDto,
+    description: 'Cập nhật cảm xúc thành công',
+  })
+  @ApiResponse({ status: 400, description: 'Loại cảm xúc không hợp lệ hoặc bài viết đã ẩn/đã xóa' })
+  @ApiResponse({ status: 403, description: 'Không có quyền tương tác với bài viết của chi khác' })
   putReaction(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,

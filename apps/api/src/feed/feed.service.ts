@@ -4,29 +4,26 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ContentStatus, Prisma, RoleType } from '@prisma/client';
+import { ContentStatus, MemberStatus, Prisma, RoleType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  CommentViewDto,
   CreateCommentDto,
   CreatePostDto,
+  ListCommentsQueryDto,
   ListPostsQueryDto,
   PostScopeDto,
   PutReactionDto,
+  REACTION_KINDS,
   ReactionKindDto,
+  ReactionResultDto,
 } from './dto';
 
-export interface CommentViewDto {
-  id: string;
-  postId: string;
-  authorId: string;
-  authorName: string;
-  content: string;
-  createdAt: string;
-}
+export { CommentViewDto, ReactionResultDto } from './dto';
 
 export interface PostViewDto {
   id: string;
@@ -47,12 +44,11 @@ export interface PostViewDto {
   commentCount: number;
 }
 
-export interface ReactionResultDto {
-  postId: string;
-  myReaction: ReactionKindDto | null;
-  reactionCount: number;
-  reactionCounts: Record<string, number>;
-}
+type AuthorRelation = {
+  displayName?: string | null;
+  accountCode?: string | null;
+  profile?: { fullName: string; status?: MemberStatus } | null;
+} | null;
 
 @Injectable()
 export class FeedService {
@@ -61,6 +57,24 @@ export class FeedService {
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
   ) {}
+
+  private readonly safeAuthorSelect = {
+    displayName: true,
+    accountCode: true,
+    profile: { select: { fullName: true, status: true } },
+  } as const;
+
+  private resolveAuthorName(author?: AuthorRelation): string {
+    if (author?.profile?.status === MemberStatus.REMOVED) {
+      return 'Khuyết danh';
+    }
+    return (
+      author?.profile?.fullName ??
+      author?.displayName ??
+      author?.accountCode ??
+      'Thành viên gia tộc'
+    );
+  }
 
   private async resolveViewerContext(user: AuthUser) {
     const clanId = user.clanId ?? user.profileLinks?.[0]?.clanId ?? null;
@@ -98,10 +112,16 @@ export class FeedService {
       throw new NotFoundException('Không tìm thấy bài viết');
     }
     if (post.branchId && !viewer.isClanHead && !viewer.allowedBranchIds.includes(post.branchId)) {
-      throw new ForbiddenException('Bạn không có quyền xem hoặc tương tác với bài viết của chi khác');
+      throw new ForbiddenException(
+        'Bạn không có quyền xem hoặc tương tác với bài viết của chi khác',
+      );
     }
   }
 
+  /**
+   * Helper dùng chung (UC-21 / B3-05): kiểm tra thành viên thuộc dòng họ,
+   * bài viết tồn tại trong cùng clanId, thuộc phạm vi được phép xem và đang ở trạng thái PUBLISHED.
+   */
   private async assertPostInteractable(
     postId: string,
     viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
@@ -155,21 +175,13 @@ export class FeedService {
       official: boolean;
       createdAt: Date;
       branch?: { name: string } | null;
-      author?: {
-        phone?: string | null;
-        accountCode?: string | null;
-        profile?: { fullName: string } | null;
-      } | null;
+      author?: AuthorRelation;
       reactions?: { accountId: string; kind: string }[];
       _count?: { comments: number };
     },
     viewerId: string,
   ): PostViewDto {
-    const authorName =
-      post.author?.profile?.fullName ??
-      post.author?.phone ??
-      post.author?.accountCode ??
-      'Thành viên gia tộc';
+    const authorName = this.resolveAuthorName(post.author);
     const summary = this.buildReactionSummary(post.reactions ?? [], viewerId);
     return {
       id: post.id,
@@ -191,6 +203,26 @@ export class FeedService {
     };
   }
 
+  private mapCommentView(row: {
+    id: string;
+    postId: string;
+    authorId: string;
+    content: string;
+    status: ContentStatus;
+    createdAt: Date;
+    author?: AuthorRelation;
+  }): CommentViewDto {
+    return {
+      id: row.id,
+      postId: row.postId,
+      authorId: row.authorId,
+      authorName: this.resolveAuthorName(row.author),
+      content: row.content,
+      status: row.status,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
   /**
    * UC-19 (B3-04): Đăng bài mới. Bài xuất bản ngay (BR-07), kiểm tra quyền và phạm vi TOAN_HO / TRONG_CHI.
    */
@@ -205,7 +237,8 @@ export class FeedService {
     let targetBranchId: string | null = null;
 
     if (scope === 'TRONG_CHI') {
-      targetBranchId = dto.branchId ?? viewer.profile?.branchId ?? viewer.allowedBranchIds[0] ?? null;
+      targetBranchId =
+        dto.branchId ?? viewer.profile?.branchId ?? viewer.allowedBranchIds[0] ?? null;
       if (!targetBranchId) {
         throw new BadRequestException('Bạn chưa thuộc chi phái nào để đăng bài phạm vi Trong chi');
       }
@@ -233,13 +266,7 @@ export class FeedService {
       },
       include: {
         branch: { select: { name: true } },
-        author: {
-          select: {
-            phone: true,
-            accountCode: true,
-            profile: { select: { fullName: true } },
-          },
-        },
+        author: { select: this.safeAuthorSelect },
         reactions: { select: { accountId: true, kind: true } },
         _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
       },
@@ -295,13 +322,7 @@ export class FeedService {
       orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       include: {
         branch: { select: { name: true } },
-        author: {
-          select: {
-            phone: true,
-            accountCode: true,
-            profile: { select: { fullName: true } },
-          },
-        },
+        author: { select: this.safeAuthorSelect },
         reactions: { select: { accountId: true, kind: true } },
         _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
       },
@@ -318,55 +339,53 @@ export class FeedService {
   }
 
   /**
-   * UC-21 (B3-05): Lấy danh sách bình luận công khai của một bài viết.
+   * UC-21 (B3-05): Lấy danh sách bình luận đang hiển thị (PUBLISHED) của bài viết theo phân trang con trỏ.
    */
-  async listComments(user: AuthUser, postId: string): Promise<CommentViewDto[]> {
+  async listComments(
+    user: AuthUser,
+    postId: string,
+    query: ListCommentsQueryDto = {},
+  ): Promise<PaginatedResult<CommentViewDto>> {
     const viewer = await this.resolveViewerContext(user);
     await this.assertPostInteractable(postId, viewer);
 
+    const limit = query.limit ?? 20;
     const rows = await this.prisma.comment.findMany({
       where: { postId, status: ContentStatus.PUBLISHED },
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: {
-        author: {
-          select: {
-            phone: true,
-            accountCode: true,
-            profile: { select: { fullName: true } },
-          },
-        },
+        author: { select: this.safeAuthorSelect },
       },
     });
 
-    return rows.map((row) => ({
-      id: row.id,
-      postId: row.postId,
-      authorId: row.authorId,
-      authorName:
-        row.author?.profile?.fullName ??
-        row.author?.phone ??
-        row.author?.accountCode ??
-        'Thành viên gia tộc',
-      content: row.content,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+
+    return {
+      items: sliced.map((row) => this.mapCommentView(row)),
+      nextCursor,
+    };
   }
 
   /**
-   * UC-21 (B3-05): Thêm bình luận vào bài viết (kiểm lại trạng thái PUBLISHED và quyền phạm vi trước khi lưu).
+   * UC-21 (B3-05): Thêm bình luận vào bài viết (kiểm lại trạng thái PUBLISHED & phạm vi ngay trước khi lưu)
+   * và ghi nhận audit log.
    */
   async createComment(
     user: AuthUser,
     postId: string,
     dto: CreateCommentDto,
   ): Promise<CommentViewDto> {
-    const viewer = await this.resolveViewerContext(user);
-    await this.assertPostInteractable(postId, viewer);
-
-    const content = dto.content.trim();
+    const content = dto.content?.trim() ?? '';
     if (!content) {
       throw new BadRequestException('Nội dung bình luận không được để trống');
     }
+
+    const viewer = await this.resolveViewerContext(user);
+    await this.assertPostInteractable(postId, viewer);
 
     const created = await this.prisma.comment.create({
       data: {
@@ -376,46 +395,41 @@ export class FeedService {
         status: ContentStatus.PUBLISHED,
       },
       include: {
-        author: {
-          select: {
-            phone: true,
-            accountCode: true,
-            profile: { select: { fullName: true } },
-          },
-        },
+        author: { select: this.safeAuthorSelect },
       },
     });
 
-    return {
-      id: created.id,
-      postId: created.postId,
-      authorId: created.authorId,
-      authorName:
-        created.author?.profile?.fullName ??
-        created.author?.phone ??
-        created.author?.accountCode ??
-        'Thành viên gia tộc',
-      content: created.content,
-      createdAt: created.createdAt.toISOString(),
-    };
+    await this.audit.log({
+      actorId: user.id,
+      action: 'COMMENT_CREATED',
+      entityType: 'Comment',
+      entityId: created.id,
+      after: { postId, status: ContentStatus.PUBLISHED },
+    });
+
+    return this.mapCommentView(created);
   }
 
   /**
-   * UC-21 (B3-05): Thả / đổi / gỡ cảm xúc (mỗi tài khoản tối đa 1 cảm xúc cho mỗi bài).
+   * UC-21 (B3-05): Thả / đổi / gỡ cảm xúc trên bài viết.
+   * Ràng buộc mỗi tài khoản tối đa 1 cảm xúc cho mỗi bài viết (upsert theo postId_accountId hoặc xóa khi hủy).
    */
   async putReaction(
     user: AuthUser,
     postId: string,
     dto: PutReactionDto,
   ): Promise<ReactionResultDto> {
+    const desiredKind = dto.kind ?? null;
+    if (desiredKind !== null && !REACTION_KINDS.includes(desiredKind)) {
+      throw new BadRequestException('Loại cảm xúc không hợp lệ (LOVE, LIKE, CARE, JOY)');
+    }
+
     const viewer = await this.resolveViewerContext(user);
     await this.assertPostInteractable(postId, viewer);
 
     const existing = await this.prisma.reaction.findUnique({
       where: { postId_accountId: { postId, accountId: user.id } },
     });
-
-    const desiredKind = dto.kind ?? null;
 
     if (!desiredKind || (existing && existing.kind === desiredKind)) {
       if (existing) {
@@ -439,6 +453,16 @@ export class FeedService {
     });
 
     const summary = this.buildReactionSummary(allReactions, user.id);
+
+    await this.audit.log({
+      actorId: user.id,
+      action: 'POST_REACTION_UPDATED',
+      entityType: 'Post',
+      entityId: postId,
+      before: { kind: existing?.kind ?? null },
+      after: { kind: summary.myReaction },
+    });
+
     return {
       postId,
       ...summary,
