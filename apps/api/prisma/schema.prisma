@@ -95,6 +95,14 @@ enum ContentStatus {
   DELETED
 }
 
+enum PostEmbedType {
+  NORMAL
+  MEMORIAL
+  EVENT
+  FUNDRAISING
+  SHARE
+}
+
 enum NotificationChannel {
   IN_APP
   EMAIL
@@ -399,16 +407,18 @@ model AuditLog {
 
 /// 3.15 Bảng bai_viet
 model Post {
-  id        String        @id @default(uuid())
-  clanId    String
-  branchId  String?
-  authorId  String
-  category  String
-  content   String
-  pinned    Boolean       @default(false)
-  official  Boolean       @default(false)
-  status    ContentStatus @default(PUBLISHED)
-  createdAt DateTime      @default(now())
+  id           String        @id @default(uuid())
+  clanId       String
+  branchId     String?
+  authorId     String
+  category     String
+  content      String
+  embedType    PostEmbedType @default(NORMAL)
+  embedPayload Json?
+  pinned       Boolean       @default(false)
+  official     Boolean       @default(false)
+  status       ContentStatus @default(PUBLISHED)
+  createdAt    DateTime      @default(now())
 
   clan        Clan         @relation(fields: [clanId], references: [id])
   branch      Branch?      @relation(fields: [branchId], references: [id])
@@ -418,6 +428,7 @@ model Post {
   attachments Attachment[]
 
   @@index([clanId, branchId, createdAt])
+  @@index([clanId, status, createdAt])
 }
 
 /// 3.16 Bảng tep_dinh_kem
@@ -427,6 +438,9 @@ model Attachment {
   mimeType              String
   sizeBytes             Int
   storageKey            String
+  sortOrder             Int      @default(0)
+  caption               String?
+  thumbnailUrl          String?
   createdAt             DateTime @default(now())
   postId                String?
   contributionRequestId String?
@@ -435,6 +449,8 @@ model Attachment {
   post                Post?                @relation(fields: [postId], references: [id])
   contributionRequest ContributionRequest? @relation(fields: [contributionRequestId], references: [id])
   fundTransaction     FundTransaction?     @relation(fields: [fundTransactionId], references: [id])
+
+  @@index([postId, sortOrder])
 }
 
 /// 3.17 Bảng binh_luan

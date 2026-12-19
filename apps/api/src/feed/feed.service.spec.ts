@@ -1,16 +1,19 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { ContentStatus, RoleType } from '@prisma/client';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ContentStatus, MemberStatus, PostEmbedType, RoleType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { FeedService } from './feed.service';
 
-describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
+describe('FeedService (B3-04, B3-05, B3-13 / UC-19, 20, 21)', () => {
   const clanId = '11111111-1111-4111-8111-111111111111';
   const branchA = '22222222-2222-4222-8222-222222222222';
   const branchB = '33333333-3333-4333-8333-333333333333';
   const postId = '44444444-4444-4444-8444-444444444444';
+  const mediaId1 = '55555555-5555-4555-8555-555555555551';
+  const mediaId2 = '55555555-5555-4555-8555-555555555552';
+  const targetUuid = '66666666-6666-4666-8666-666666666666';
 
   const memberBranchA: AuthUser = {
     id: 'acc-member-a',
@@ -20,12 +23,23 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
     roles: [],
   };
 
+  const clanHead: AuthUser = {
+    id: 'acc-head',
+    profileId: 'prof-head',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-head' }],
+    roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+  };
+
   function makeService(mocks?: {
     profileBranchId?: string | null;
     postRecord?: Record<string, unknown> | null;
     existingReaction?: { kind: string } | null;
     reactionsAfter?: { accountId: string; kind: string }[];
     listPostsRows?: unknown[];
+    attachmentFindManyRows?: unknown[];
+    attachmentFindFirstRow?: Record<string, unknown> | null;
+    branchLookup?: Record<string, { id: string; clanId: string } | null>;
   }) {
     const prisma = {
       memberProfile: {
@@ -36,41 +50,78 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
         }),
       },
       branch: {
-        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
-          id: where.id,
-          clanId,
-        })),
+        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+          if (mocks?.branchLookup && where.id in mocks.branchLookup) {
+            return mocks.branchLookup[where.id];
+          }
+          return { id: where.id, clanId };
+        }),
       },
       post: {
-        create: jest.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-          id: postId,
-          clanId: data.clanId,
-          branchId: data.branchId ?? null,
-          authorId: data.authorId,
-          category: data.category,
-          content: data.content,
-          pinned: false,
-          official: false,
-          status: ContentStatus.PUBLISHED,
-          createdAt: new Date('2026-12-16T00:00:00.000Z'),
-          branch: data.branchId ? { name: 'Chi Trưởng' } : null,
-          author: { phone: '0901000003', accountCode: 'ACC03', profile: { fullName: 'Nguyễn Văn A' } },
-          reactions: [],
-          _count: { comments: 0 },
-        })),
+        create: jest
+          .fn()
+          .mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+            const createdAttachments = (
+              (data.attachments as { create?: Record<string, unknown>[] } | undefined)?.create ?? []
+            ).map((item, idx) => ({
+              id: `55555555-5555-4555-8555-55555555555${idx + 1}`,
+              fileName: item.fileName,
+              mimeType: item.mimeType,
+              sizeBytes: item.sizeBytes,
+              storageKey: item.storageKey,
+              sortOrder: item.sortOrder,
+              caption: item.caption ?? null,
+              thumbnailUrl: item.thumbnailUrl ?? null,
+              createdAt: new Date(`2026-12-16T00:00:0${idx}.000Z`),
+            }));
+
+            return {
+              id: postId,
+              clanId: data.clanId,
+              branchId: data.branchId ?? null,
+              authorId: data.authorId,
+              category: data.category,
+              content: data.content,
+              embedType: data.embedType ?? PostEmbedType.NORMAL,
+              embedPayload: data.embedPayload ?? null,
+              pinned: false,
+              official: false,
+              status: ContentStatus.PUBLISHED,
+              createdAt: new Date('2026-12-16T00:00:00.000Z'),
+              branch: data.branchId ? { name: 'Chi Trưởng' } : null,
+              author: {
+                displayName: 'Nguyễn Văn A',
+                accountCode: 'ACC03',
+                profile: { fullName: 'Nguyễn Văn A', status: MemberStatus.ALIVE },
+              },
+              attachments: createdAttachments,
+              reactions: [],
+              _count: { comments: 0 },
+            };
+          }),
         findMany: jest.fn().mockResolvedValue(mocks?.listPostsRows ?? []),
         findUnique: jest.fn().mockResolvedValue(mocks?.postRecord ?? null),
       },
+      attachment: {
+        findMany: jest.fn().mockResolvedValue(mocks?.attachmentFindManyRows ?? []),
+        findFirst: jest.fn().mockResolvedValue(mocks?.attachmentFindFirstRow ?? null),
+      },
       comment: {
-        create: jest.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-          id: 'comment-1',
-          postId: data.postId,
-          authorId: data.authorId,
-          content: data.content,
-          status: ContentStatus.PUBLISHED,
-          createdAt: new Date('2026-12-16T00:05:00.000Z'),
-          author: { phone: '0901000003', accountCode: 'ACC03', profile: { fullName: 'Nguyễn Văn A' } },
-        })),
+        create: jest
+          .fn()
+          .mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+            id: 'comment-1',
+            postId: data.postId,
+            authorId: data.authorId,
+            content: data.content,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-16T00:05:00.000Z'),
+            author: {
+              displayName: 'Nguyễn Văn A',
+              accountCode: 'ACC03',
+              profile: { fullName: 'Nguyễn Văn A', status: MemberStatus.ALIVE },
+            },
+          })),
         findMany: jest.fn().mockResolvedValue([]),
       },
       reaction: {
@@ -95,8 +146,16 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
 
     expect(created.scope).toBe('TOAN_HO');
     expect(created.branchId).toBeNull();
+    expect(created.embedType).toBe('NORMAL');
+    expect(created.embedPayload).toBeNull();
+    expect(created.media).toEqual([]);
+    expect(created.images).toEqual([]);
     expect(audit.log).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'POST_CREATED', entityType: 'Post' }),
+      expect.objectContaining({
+        action: 'POST_CREATED',
+        entityType: 'Post',
+        after: expect.objectContaining({ embedType: PostEmbedType.NORMAL, mediaCount: 0 }),
+      }),
     );
   });
 
@@ -165,18 +224,316 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
   });
 
   it('Trưởng họ xem được mọi bài viết các chi trong dòng họ', async () => {
-    const clanHead: AuthUser = {
-      id: 'acc-head',
-      profileId: 'prof-head',
-      clanId,
-      profileLinks: [{ clanId, profileId: 'prof-head' }],
-      roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
-    };
     const { service, prisma } = makeService({ listPostsRows: [] });
     await service.listPosts(clanHead, { scope: 'ALL' });
 
     const callArg = (prisma.post.findMany as jest.Mock).mock.calls[0][0];
     expect(callArg.where.OR).toBeUndefined();
     expect(callArg.where.clanId).toBe(clanId);
+  });
+
+  describe('B3-13: Bài viết nhiều ảnh, album và hợp đồng nội dung nhúng', () => {
+    it('đăng bài kèm nhiều ảnh có sortOrder, caption, thumbnailUrl và sắp xếp đúng thứ tự', async () => {
+      const { service, prisma, audit } = makeService();
+      const created = await service.createPost(memberBranchA, {
+        content: 'Ảnh lễ giỗ tổ năm 2026',
+        scope: 'TOAN_HO',
+        media: [
+          {
+            fileName: 'anh-2.webp',
+            mimeType: 'image/webp',
+            sizeBytes: 120000,
+            storageKey: 'clans/c1/posts/anh-2.webp',
+            sortOrder: 2,
+            caption: 'Chụp tập thể trước sân',
+          },
+          {
+            fileName: 'anh-1.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 98000,
+            storageKey: 'clans/c1/posts/anh-1.jpg',
+            sortOrder: 0,
+            caption: 'Dâng hương từ đường',
+            thumbnailUrl: '/api/storage/objects/clans/c1/posts/anh-1-thumb.webp',
+          },
+        ],
+      });
+
+      const createCall = (prisma.post.create as jest.Mock).mock.calls[0][0];
+      expect(createCall.data.attachments.create).toHaveLength(2);
+      expect(createCall.data.attachments.create[0].fileName).toBe('anh-1.jpg');
+      expect(createCall.data.attachments.create[0].sortOrder).toBe(0);
+      expect(createCall.data.attachments.create[1].fileName).toBe('anh-2.webp');
+      expect(createCall.data.attachments.create[1].sortOrder).toBe(2);
+
+      expect(created.media).toHaveLength(2);
+      expect(created.media[0]).toEqual(
+        expect.objectContaining({
+          fileName: 'anh-1.jpg',
+          sortOrder: 0,
+          caption: 'Dâng hương từ đường',
+          url: '/api/storage/objects/clans/c1/posts/anh-1.jpg',
+          thumbnailUrl: '/api/storage/objects/clans/c1/posts/anh-1-thumb.webp',
+        }),
+      );
+      expect(created.media[1].thumbnailUrl).toBe(
+        '/api/storage/objects/clans/c1/posts/anh-2.webp?variant=thumbnail',
+      );
+      expect(created.images).toEqual([
+        '/api/storage/objects/clans/c1/posts/anh-1.jpg',
+        '/api/storage/objects/clans/c1/posts/anh-2.webp',
+      ]);
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'POST_CREATED',
+          after: expect.objectContaining({ mediaCount: 2 }),
+        }),
+      );
+    });
+
+    it('chặn ảnh có storageKey traversal hoặc MIME không hợp lệ (400)', async () => {
+      const { service } = makeService();
+
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Ảnh chứa path traversal',
+          media: [
+            {
+              fileName: 'evil.jpg',
+              mimeType: 'image/jpeg',
+              sizeBytes: 1024,
+              storageKey: '../../etc/passwd',
+            },
+          ],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Ảnh sai định dạng MIME',
+          media: [
+            {
+              fileName: 'script.svg',
+              mimeType: 'image/svg+xml' as never,
+              sizeBytes: 1024,
+              storageKey: 'clans/c1/script.svg',
+            },
+          ],
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('hỗ trợ đầy đủ 4 loại embedPayload hợp lệ (MEMORIAL, EVENT, FUNDRAISING, SHARE)', async () => {
+      const { service } = makeService();
+
+      const memorial = await service.createPost(memberBranchA, {
+        content: 'Tưởng nhớ cụ tổ',
+        embedType: 'MEMORIAL',
+        embedPayload: {
+          profileId: targetUuid,
+          fullName: 'Cụ Nguyễn Văn Tổ',
+          lunarDate: '15/03 ÂL',
+        },
+      });
+      expect(memorial.embedType).toBe('MEMORIAL');
+      expect(memorial.embedPayload).toEqual({
+        profileId: targetUuid,
+        fullName: 'Cụ Nguyễn Văn Tổ',
+        lunarDate: '15/03 ÂL',
+      });
+
+      const eventPost = await service.createPost(memberBranchA, {
+        content: 'Thông báo họp họ thường niên',
+        embedType: 'EVENT',
+        embedPayload: {
+          eventId: targetUuid,
+          title: 'Họp họ 2026',
+          location: 'Từ đường chi Trưởng',
+        },
+      });
+      expect(eventPost.embedType).toBe('EVENT');
+      expect(eventPost.embedPayload).toEqual({
+        eventId: targetUuid,
+        title: 'Họp họ 2026',
+        location: 'Từ đường chi Trưởng',
+      });
+
+      const fundraising = await service.createPost(memberBranchA, {
+        content: 'Kêu gọi quỹ khuyến học',
+        embedType: 'FUNDRAISING',
+        embedPayload: {
+          campaignId: targetUuid,
+          title: 'Quỹ khuyến học 2026',
+          targetAmount: 50000000,
+        },
+      });
+      expect(fundraising.embedType).toBe('FUNDRAISING');
+      expect(fundraising.embedPayload).toEqual({
+        campaignId: targetUuid,
+        title: 'Quỹ khuyến học 2026',
+        targetAmount: 50000000,
+      });
+
+      const share = await service.createPost(memberBranchA, {
+        content: 'Chia sẻ bài viết hay',
+        embedType: 'SHARE',
+        embedPayload: { sharedPostId: targetUuid, title: 'Bài gốc' },
+      });
+      expect(share.embedType).toBe('SHARE');
+      expect(share.embedPayload).toEqual({ sharedPostId: targetUuid, title: 'Bài gốc' });
+    });
+
+    it('chặn embedPayload sai hợp đồng (NORMAL có payload, thiếu trường bắt buộc, url độc hại)', async () => {
+      const { service } = makeService();
+
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Bài thường nhưng truyền embedPayload',
+          embedType: 'NORMAL',
+          embedPayload: { extra: true },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Bài MEMORIAL thiếu profileId',
+          embedType: 'MEMORIAL',
+          embedPayload: { fullName: 'Thiếu UUID' },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Bài SHARE dùng javascript URL',
+          embedType: 'SHARE',
+          embedPayload: { url: 'javascript:alert(1)' },
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('listAlbumMedia lọc chặt theo phạm vi chi và loại bỏ bài HIDDEN/DELETED', async () => {
+      const { service, prisma } = makeService({
+        attachmentFindManyRows: [
+          {
+            id: mediaId1,
+            fileName: 'ho-gia-pha.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 42000,
+            storageKey: 'clans/c1/ho-gia-pha.jpg',
+            sortOrder: 0,
+            caption: 'Ảnh toàn họ',
+            thumbnailUrl: null,
+            createdAt: new Date('2026-12-16T01:00:00.000Z'),
+            postId,
+            post: {
+              id: postId,
+              branchId: null,
+              category: 'Kỷ niệm gia đình',
+              authorId: memberBranchA.id,
+              createdAt: new Date('2026-12-16T01:00:00.000Z'),
+              branch: null,
+              author: {
+                displayName: 'Nguyễn Văn A',
+                accountCode: 'ACC03',
+                profile: { fullName: 'Nguyễn Văn A', status: MemberStatus.ALIVE },
+              },
+            },
+          },
+        ],
+      });
+
+      const res = await service.listAlbumMedia(memberBranchA, { scope: 'ALL', limit: 12 });
+      const callArg = (prisma.attachment.findMany as jest.Mock).mock.calls[0][0];
+
+      expect(callArg.where.post.clanId).toBe(clanId);
+      expect(callArg.where.post.status).toBe(ContentStatus.PUBLISHED);
+      expect(callArg.where.post.OR).toEqual([{ branchId: null }, { branchId: { in: [branchA] } }]);
+      expect(res.items).toHaveLength(1);
+      expect(res.items[0]).toEqual(
+        expect.objectContaining({
+          id: mediaId1,
+          postId,
+          postScope: 'TOAN_HO',
+          authorName: 'Nguyễn Văn A',
+          thumbnailUrl: '/api/storage/objects/clans/c1/ho-gia-pha.jpg?variant=thumbnail',
+        }),
+      );
+      expect(res.nextCursor).toBeNull();
+    });
+
+    it('chặn thành viên chi A xem album của chi B (403), nhưng Trưởng họ xem được', async () => {
+      const { service } = makeService({ profileBranchId: branchA });
+      await expect(
+        service.listAlbumMedia(memberBranchA, { scope: 'TRONG_CHI', branchId: branchB }),
+      ).rejects.toThrow(ForbiddenException);
+
+      const headCtx = makeService({ attachmentFindManyRows: [] });
+      await headCtx.service.listAlbumMedia(clanHead, { scope: 'TRONG_CHI', branchId: branchB });
+      const headArg = (headCtx.prisma.attachment.findMany as jest.Mock).mock.calls[0][0];
+      expect(headArg.where.post.branchId).toBe(branchB);
+      expect(headArg.where.post.status).toBe(ContentStatus.PUBLISHED);
+    });
+
+    it('chặn truy cập danh sách ảnh / chi tiết ảnh của bài viết chi khác (403) hoặc bài đã ẩn/xóa (404)', async () => {
+      const otherBranch = makeService({
+        profileBranchId: branchA,
+        postRecord: { id: postId, clanId, branchId: branchB, status: ContentStatus.PUBLISHED },
+      });
+      await expect(otherBranch.service.listPostMedia(memberBranchA, postId)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(
+        otherBranch.service.getPostMediaById(memberBranchA, postId, mediaId1),
+      ).rejects.toThrow(ForbiddenException);
+
+      const hiddenPost = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.HIDDEN },
+      });
+      await expect(hiddenPost.service.listPostMedia(memberBranchA, postId)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(
+        hiddenPost.service.getPostMediaById(memberBranchA, postId, mediaId1),
+      ).rejects.toThrow(NotFoundException);
+
+      const deletedPost = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.DELETED },
+      });
+      await expect(
+        deletedPost.service.getPostMediaById(memberBranchA, postId, mediaId2),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('che tên tác giả thành "Khuyết danh" nếu hồ sơ đã bị xóa mềm (REMOVED)', async () => {
+      const { service } = makeService({
+        listPostsRows: [
+          {
+            id: postId,
+            clanId,
+            branchId: null,
+            category: 'CHUNG',
+            authorId: 'acc-removed',
+            content: 'Bài viết cũ',
+            embedType: PostEmbedType.NORMAL,
+            embedPayload: null,
+            pinned: false,
+            official: false,
+            createdAt: new Date('2026-12-15T00:00:00.000Z'),
+            branch: null,
+            author: {
+              displayName: 'Tên Thật',
+              accountCode: 'ACC99',
+              profile: { fullName: 'Tên Thật', status: MemberStatus.REMOVED },
+            },
+            attachments: [],
+            reactions: [],
+            _count: { comments: 0 },
+          },
+        ],
+      });
+
+      const res = await service.listPosts(memberBranchA, { limit: 10 });
+      expect(res.items[0].authorName).toBe('Khuyết danh');
+    });
   });
 });
