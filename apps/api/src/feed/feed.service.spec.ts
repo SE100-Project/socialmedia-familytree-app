@@ -1,13 +1,46 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { ContentStatus, RoleType } from '@prisma/client';
+import 'reflect-metadata';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ContentStatus, MemberStatus, RoleType } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { CreatePostDto, ListPostsQueryDto, POST_CATEGORIES } from './dto';
+import { FeedController } from './feed.controller';
 import { FeedService } from './feed.service';
 
-describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
+interface MockPostRecord {
+  id: string;
+  clanId: string;
+  branchId: string | null;
+  authorId: string;
+  category: string;
+  content: string;
+  pinned: boolean;
+  official: boolean;
+  status: ContentStatus;
+  createdAt: Date;
+  branch: { name: string } | null;
+  author: {
+    id: string;
+    displayName?: string | null;
+    profile: {
+      id: string;
+      fullName: string;
+      status: MemberStatus;
+      branchId: string | null;
+      generation: number | null;
+    } | null;
+  };
+  reactions: { accountId: string; kind: string }[];
+  _count: { comments: number };
+}
+
+describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', () => {
   const clanId = '11111111-1111-4111-8111-111111111111';
+  const otherClanId = '99999999-9999-4999-8999-999999999999';
   const branchA = '22222222-2222-4222-8222-222222222222';
   const branchB = '33333333-3333-4333-8333-333333333333';
   const postId = '44444444-4444-4444-8444-444444444444';
@@ -20,57 +53,173 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
     roles: [],
   };
 
+  const branchHeadB: AuthUser = {
+    id: 'acc-head-b',
+    profileId: 'prof-a',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-a' }],
+    roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchB }],
+  };
+
+  const clanHead: AuthUser = {
+    id: 'acc-clan-head',
+    profileId: 'prof-head',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-head' }],
+    roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+  };
+
+  const unlinkedUser: AuthUser = {
+    id: 'acc-unlinked',
+    profileId: null,
+    clanId: null,
+    profileLinks: [],
+    roles: [],
+  };
+
+  const techSupportUser: AuthUser = {
+    id: 'acc-tech',
+    profileId: null,
+    clanId,
+    profileLinks: [],
+    roles: [{ type: RoleType.TECH_SUPPORT, clanId, branchId: null }],
+  };
+
+  function matchesPostWhere(post: MockPostRecord, where?: Record<string, unknown>): boolean {
+    if (!where) return true;
+    if (typeof where.clanId === 'string' && post.clanId !== where.clanId) return false;
+    if (where.status && post.status !== where.status) return false;
+    if (typeof where.category === 'string' && post.category !== where.category) return false;
+
+    if ('branchId' in where) {
+      const bf = where.branchId;
+      if (bf === null && post.branchId !== null) return false;
+      if (typeof bf === 'string' && post.branchId !== bf) return false;
+      if (bf && typeof bf === 'object') {
+        const obj = bf as { not?: null; in?: string[] };
+        if (obj.not === null && post.branchId === null) return false;
+        if (Array.isArray(obj.in) && (!post.branchId || !obj.in.includes(post.branchId))) {
+          return false;
+        }
+      }
+    }
+
+    if (Array.isArray(where.OR)) {
+      const matchedAny = (where.OR as Record<string, unknown>[]).some((sub) =>
+        matchesPostWhere(post, sub),
+      );
+      if (!matchedAny) return false;
+    }
+
+    return true;
+  }
+
   function makeService(mocks?: {
     profileBranchId?: string | null;
     postRecord?: Record<string, unknown> | null;
     existingReaction?: { kind: string } | null;
     reactionsAfter?: { accountId: string; kind: string }[];
-    listPostsRows?: unknown[];
+    storedPosts?: MockPostRecord[];
+    branchClanMap?: Record<string, string>;
   }) {
+    const branchClanMap = mocks?.branchClanMap ?? { [branchA]: clanId, [branchB]: clanId };
+    const storedPosts = mocks?.storedPosts ?? [];
+
     const prisma = {
       memberProfile: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'prof-a',
-          branchId: mocks?.profileBranchId === undefined ? branchA : mocks.profileBranchId,
-          fullName: 'Nguyễn Văn A',
-        }),
-      },
-      branch: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
           id: where.id,
-          clanId,
+          branchId: mocks?.profileBranchId === undefined ? branchA : mocks.profileBranchId,
+          fullName: 'Nguyễn Văn A',
         })),
       },
+      branch: {
+        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+          const cid = branchClanMap[where.id];
+          return cid ? { id: where.id, clanId: cid } : null;
+        }),
+      },
       post: {
-        create: jest.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-          id: postId,
-          clanId: data.clanId,
-          branchId: data.branchId ?? null,
-          authorId: data.authorId,
-          category: data.category,
-          content: data.content,
-          pinned: false,
-          official: false,
-          status: ContentStatus.PUBLISHED,
-          createdAt: new Date('2026-12-16T00:00:00.000Z'),
-          branch: data.branchId ? { name: 'Chi Trưởng' } : null,
-          author: { phone: '0901000003', accountCode: 'ACC03', profile: { fullName: 'Nguyễn Văn A' } },
-          reactions: [],
-          _count: { comments: 0 },
-        })),
-        findMany: jest.fn().mockResolvedValue(mocks?.listPostsRows ?? []),
+        create: jest
+          .fn()
+          .mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+            id: postId,
+            clanId: data.clanId,
+            branchId: data.branchId ?? null,
+            authorId: data.authorId,
+            category: data.category,
+            content: data.content,
+            pinned: false,
+            official: false,
+            status: data.status ?? ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-16T00:00:00.000Z'),
+            branch: data.branchId
+              ? { name: data.branchId === branchA ? 'Chi Trưởng' : 'Chi Thứ' }
+              : null,
+            author: {
+              id: data.authorId,
+              displayName: 'Nguyễn Văn A',
+              profile: {
+                id: 'prof-a',
+                fullName: 'Nguyễn Văn A',
+                status: MemberStatus.ALIVE,
+                branchId: branchA,
+                generation: 3,
+              },
+            },
+            reactions: [],
+            _count: { comments: 0 },
+          })),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            async (args?: {
+              where?: Record<string, unknown>;
+              take?: number;
+              cursor?: { id: string };
+              skip?: number;
+            }) => {
+              let rows = storedPosts.filter((p) => matchesPostWhere(p, args?.where));
+              rows = [...rows].sort((a, b) => {
+                if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+                const td = b.createdAt.getTime() - a.createdAt.getTime();
+                if (td !== 0) return td;
+                return b.id.localeCompare(a.id);
+              });
+              if (args?.cursor?.id) {
+                const idx = rows.findIndex((r) => r.id === args.cursor!.id);
+                rows = idx >= 0 ? rows.slice(idx + (args.skip ?? 0)) : [];
+              }
+              if (args?.take !== undefined) {
+                rows = rows.slice(0, args.take);
+              }
+              return rows;
+            },
+          ),
         findUnique: jest.fn().mockResolvedValue(mocks?.postRecord ?? null),
       },
       comment: {
-        create: jest.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-          id: 'comment-1',
-          postId: data.postId,
-          authorId: data.authorId,
-          content: data.content,
-          status: ContentStatus.PUBLISHED,
-          createdAt: new Date('2026-12-16T00:05:00.000Z'),
-          author: { phone: '0901000003', accountCode: 'ACC03', profile: { fullName: 'Nguyễn Văn A' } },
-        })),
+        create: jest
+          .fn()
+          .mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+            id: 'comment-1',
+            postId: data.postId,
+            authorId: data.authorId,
+            content: data.content,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-16T00:05:00.000Z'),
+            author: {
+              id: data.authorId,
+              displayName: 'Nguyễn Văn A',
+              profile: {
+                id: 'prof-a',
+                fullName: 'Nguyễn Văn A',
+                status: MemberStatus.ALIVE,
+                branchId: branchA,
+                generation: 3,
+              },
+            },
+          })),
         findMany: jest.fn().mockResolvedValue([]),
       },
       reaction: {
@@ -83,100 +232,409 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
 
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
     const service = new FeedService(prisma, new PolicyService(), audit);
-    return { service, prisma, audit };
+    const controller = new FeedController(service);
+    return { service, controller, prisma, audit };
   }
 
-  it('đăng bài toàn họ xuất bản ngay (BR-07) và ghi audit', async () => {
-    const { service, audit } = makeService();
-    const created = await service.createPost(memberBranchA, {
-      content: 'Chúc mừng năm mới cả gia tộc!',
-      scope: 'TOAN_HO',
-    });
+  // ───────────────────────── Phân quyền (403) ─────────────────────────
 
-    expect(created.scope).toBe('TOAN_HO');
-    expect(created.branchId).toBeNull();
-    expect(audit.log).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'POST_CREATED', entityType: 'Post' }),
-    );
+  describe('Kiểm tra quyền bằng PolicyService.assertMember (403)', () => {
+    it('chặn tài khoản chưa liên kết hồ sơ và TECH_SUPPORT ở cả POST /api/posts và GET /api/posts', async () => {
+      const { service } = makeService();
+
+      await expect(service.createPost(unlinkedUser, { content: 'Xin chào' })).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.listPosts(unlinkedUser, {})).rejects.toThrow(ForbiddenException);
+      await expect(service.createPost(techSupportUser, { content: 'Xin chào' })).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.listPosts(techSupportUser, {})).rejects.toThrow(ForbiddenException);
+    });
   });
 
-  it('chặn thành viên chi A đăng bài vào chi B (403)', async () => {
-    const { service } = makeService({ profileBranchId: branchA });
-    await expect(
-      service.createPost(memberBranchA, {
-        content: 'Đăng nhầm sang chi khác',
+  // ───────────────────────── Đăng bài POST /api/posts (UC-19) ─────────────────────────
+
+  describe('POST /api/posts (UC-19, BR-07)', () => {
+    it('đăng bài TOAN_HO xuất bản ngay (PUBLISHED), hỗ trợ 5 chuyên mục theo thiết kế và ghi audit', async () => {
+      const { service, audit } = makeService();
+
+      const created = await service.createPost(memberBranchA, {
+        content: '  Chúc mừng cháu đỗ đại học!  ',
+        scope: 'TOAN_HO',
+        category: 'KHUYEN_HOC_THANH_TICH',
+      });
+
+      expect(created.scope).toBe('TOAN_HO');
+      expect(created.branchId).toBeNull();
+      expect(created.status).toBe(ContentStatus.PUBLISHED);
+      expect(created.content).toBe('Chúc mừng cháu đỗ đại học!');
+      expect(created.category).toBe('KHUYEN_HOC_THANH_TICH');
+      expect(created.categoryLabel).toBe('Khuyến học–Thành tích');
+      expect(created.author).toMatchObject({
+        id: memberBranchA.id,
+        displayName: 'Nguyễn Văn A',
+        isAnonymous: false,
+      });
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: memberBranchA.id,
+          action: 'POST_CREATED',
+          entityType: 'POST',
+          entityId: postId,
+          after: expect.objectContaining({
+            clanId,
+            branchId: null,
+            scope: 'TOAN_HO',
+            category: 'KHUYEN_HOC_THANH_TICH',
+            status: ContentStatus.PUBLISHED,
+          }),
+        }),
+      );
+    });
+
+    it('từ chối nội dung rỗng sau trim và chuyên mục ngoài 5 chuyên mục quy định (400)', async () => {
+      const { service } = makeService();
+
+      await expect(service.createPost(memberBranchA, { content: '    ' })).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Bài viết hợp lệ',
+          category: 'CHUYEN_MUC_LA' as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('chặn thành viên chi A đăng bài TRONG_CHI vào chi B (403), nhưng cho phép Trưởng chi B và Trưởng họ', async () => {
+      const { service } = makeService({ profileBranchId: branchA });
+
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Đăng nhầm sang chi khác',
+          scope: 'TRONG_CHI',
+          branchId: branchB,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trưởng chi B đăng được vào chi B
+      const byBranchHead = await service.createPost(branchHeadB, {
+        content: 'Thông báo họp mặt Chi Thứ',
         scope: 'TRONG_CHI',
         branchId: branchB,
-      }),
-    ).rejects.toThrow(ForbiddenException);
-  });
+        category: 'BAO_HY',
+      });
+      expect(byBranchHead.scope).toBe('TRONG_CHI');
+      expect(byBranchHead.branchId).toBe(branchB);
 
-  it('listPosts lọc bài HIDDEN/DELETED và chỉ lấy phạm vi toàn họ + chi của người xem', async () => {
-    const { service, prisma } = makeService({ listPostsRows: [] });
-    await service.listPosts(memberBranchA, { limit: 10 });
-
-    const callArg = (prisma.post.findMany as jest.Mock).mock.calls[0][0];
-    expect(callArg.where.status).toBe(ContentStatus.PUBLISHED);
-    expect(callArg.where.OR).toEqual([{ branchId: null }, { branchId: { in: [branchA] } }]);
-  });
-
-  it('không cho bình luận vào bài viết đã ẩn hoặc đã xóa', async () => {
-    const { service } = makeService({
-      postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.HIDDEN },
+      // Trưởng họ đăng được vào chi B
+      const byClanHead = await service.createPost(clanHead, {
+        content: 'Trưởng họ gửi lời chúc Chi Thứ',
+        scope: 'TRONG_CHI',
+        branchId: branchB,
+      });
+      expect(byClanHead.branchId).toBe(branchB);
     });
 
-    await expect(
-      service.createComment(memberBranchA, postId, { content: 'Thử bình luận bài ẩn' }),
-    ).rejects.toThrow(BadRequestException);
+    it('trả 404 khi đăng bài TRONG_CHI vào chi thuộc dòng họ khác', async () => {
+      const foreignBranchId = '55555555-5555-4555-8555-555555555555';
+      const { service } = makeService({
+        branchClanMap: { [branchA]: clanId, [foreignBranchId]: otherClanId },
+      });
+
+      await expect(
+        service.createPost(clanHead, {
+          content: 'Đăng vào chi khác họ',
+          scope: 'TRONG_CHI',
+          branchId: foreignBranchId,
+        }),
+      ).rejects.toThrow(NotFoundException);
+    });
   });
 
-  it('chặn bình luận bài của chi khác (403)', async () => {
-    const { service } = makeService({
-      profileBranchId: branchA,
-      postRecord: { id: postId, clanId, branchId: branchB, status: ContentStatus.PUBLISHED },
-    });
+  // ───────────────────────── Xem bảng tin GET /api/posts (UC-20) ─────────────────────────
 
-    await expect(
-      service.createComment(memberBranchA, postId, { content: 'Thử bình luận chi khác' }),
-    ).rejects.toThrow(ForbiddenException);
-  });
-
-  it('putReaction tạo mới, đổi loại cảm xúc và gỡ cảm xúc khi bấm lặp (mỗi tài khoản 1 cảm xúc)', async () => {
-    const { service, prisma } = makeService({
-      postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
-      existingReaction: null,
-      reactionsAfter: [{ accountId: memberBranchA.id, kind: 'LOVE' }],
-    });
-
-    const first = await service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
-    expect(prisma.reaction.upsert).toHaveBeenCalledTimes(1);
-    expect(first.myReaction).toBe('LOVE');
-    expect(first.reactionCount).toBe(1);
-
-    const toggleOff = makeService({
-      postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
-      existingReaction: { kind: 'LOVE' },
-      reactionsAfter: [],
-    });
-    const removed = await toggleOff.service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
-    expect(toggleOff.prisma.reaction.delete).toHaveBeenCalledTimes(1);
-    expect(removed.myReaction).toBeNull();
-    expect(removed.reactionCount).toBe(0);
-  });
-
-  it('Trưởng họ xem được mọi bài viết các chi trong dòng họ', async () => {
-    const clanHead: AuthUser = {
-      id: 'acc-head',
-      profileId: 'prof-head',
-      clanId,
-      profileLinks: [{ clanId, profileId: 'prof-head' }],
-      roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+  describe('GET /api/posts (UC-20) — phạm vi TOAN_HO vs TRONG_CHI, phân trang & ẩn danh tác giả', () => {
+    const baseAuthor = {
+      id: 'acc-author',
+      displayName: 'Nguyễn Văn An',
+      profile: {
+        id: 'prof-an',
+        fullName: 'Nguyễn Văn An',
+        status: MemberStatus.ALIVE,
+        branchId: branchA,
+        generation: 3,
+      },
     };
-    const { service, prisma } = makeService({ listPostsRows: [] });
-    await service.listPosts(clanHead, { scope: 'ALL' });
 
-    const callArg = (prisma.post.findMany as jest.Mock).mock.calls[0][0];
-    expect(callArg.where.OR).toBeUndefined();
-    expect(callArg.where.clanId).toBe(clanId);
+    const removedAuthor = {
+      id: 'acc-removed',
+      displayName: 'Tên Thật Không Được Lộ',
+      profile: {
+        id: 'prof-removed',
+        fullName: 'Tên Thật Không Được Lộ',
+        status: MemberStatus.REMOVED,
+        branchId: branchA,
+        generation: 2,
+      },
+    };
+
+    const feedDataset: MockPostRecord[] = [
+      {
+        id: '10000000-0000-4000-8000-000000000001',
+        clanId,
+        branchId: null,
+        authorId: baseAuthor.id,
+        category: 'BAO_HY',
+        content: 'Bài toàn họ 1',
+        pinned: true,
+        official: true,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-16T08:00:00.000Z'),
+        branch: null,
+        author: baseAuthor,
+        reactions: [
+          { accountId: memberBranchA.id, kind: 'LOVE' },
+          { accountId: 'acc-other', kind: 'LIKE' },
+        ],
+        _count: { comments: 3 },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000002',
+        clanId,
+        branchId: branchA,
+        authorId: removedAuthor.id,
+        category: 'GOC_HOAI_NIEM',
+        content: 'Bài nội bộ Chi A (tác giả đã xóa mềm)',
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-16T07:00:00.000Z'),
+        branch: { name: 'Chi Trưởng' },
+        author: removedAuthor,
+        reactions: [],
+        _count: { comments: 1 },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000003',
+        clanId,
+        branchId: branchB,
+        authorId: baseAuthor.id,
+        category: 'KY_NIEM_GIA_DINH',
+        content: 'Bài nội bộ Chi B — thành viên Chi A KHÔNG ĐƯỢC THẤY',
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-16T06:00:00.000Z'),
+        branch: { name: 'Chi Thứ' },
+        author: baseAuthor,
+        reactions: [],
+        _count: { comments: 0 },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000004',
+        clanId,
+        branchId: null,
+        authorId: baseAuthor.id,
+        category: 'TIN_BUON',
+        content: 'Bài đã bị ẩn (HIDDEN)',
+        pinned: false,
+        official: false,
+        status: ContentStatus.HIDDEN,
+        createdAt: new Date('2026-12-16T05:00:00.000Z'),
+        branch: null,
+        author: baseAuthor,
+        reactions: [],
+        _count: { comments: 0 },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000005',
+        clanId,
+        branchId: branchA,
+        authorId: baseAuthor.id,
+        category: 'TIN_BUON',
+        content: 'Bài đã bị xóa (DELETED)',
+        pinned: false,
+        official: false,
+        status: ContentStatus.DELETED,
+        createdAt: new Date('2026-12-16T04:00:00.000Z'),
+        branch: { name: 'Chi Trưởng' },
+        author: baseAuthor,
+        reactions: [],
+        _count: { comments: 0 },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000006',
+        clanId: otherClanId,
+        branchId: null,
+        authorId: baseAuthor.id,
+        category: 'BAO_HY',
+        content: 'Bài dòng họ khác',
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-16T09:00:00.000Z'),
+        branch: null,
+        author: baseAuthor,
+        reactions: [],
+        _count: { comments: 0 },
+      },
+    ];
+
+    it('thành viên Chi A chỉ thấy bài TOAN_HO và bài TRONG_CHI của Chi A; KHÔNG thấy bài TRONG_CHI Chi B, HIDDEN, DELETED hay họ khác', async () => {
+      const { service } = makeService({ profileBranchId: branchA, storedPosts: feedDataset });
+
+      const res = await service.listPosts(memberBranchA, { limit: 20 });
+
+      expect(res.items.map((p) => p.id)).toEqual([
+        '10000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000002',
+      ]);
+      expect(res.nextCursor).toBeNull();
+
+      // Bài 1: tổng hợp cảm xúc, cảm xúc hiện tại của user và số bình luận
+      expect(res.items[0]).toMatchObject({
+        scope: 'TOAN_HO',
+        category: 'BAO_HY',
+        categoryLabel: 'Báo hỷ',
+        commentCount: 3,
+        reactionCount: 2,
+        reactionCounts: { LOVE: 1, LIKE: 1 },
+        myReaction: 'LOVE',
+      });
+
+      // Bài 2: tác giả có hồ sơ REMOVED phải hiển thị "Khuyết danh"
+      expect(res.items[1]).toMatchObject({
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+        authorName: 'Khuyết danh',
+        author: expect.objectContaining({
+          displayName: 'Khuyết danh',
+          isAnonymous: true,
+        }),
+      });
+      expect(JSON.stringify(res)).not.toContain('Tên Thật Không Được Lộ');
+      expect(JSON.stringify(res)).not.toContain('Bài nội bộ Chi B');
+    });
+
+    it('Trưởng họ xem được bài PUBLISHED của tất cả các chi (kể cả Chi A và Chi B) trong dòng họ mình', async () => {
+      const { service } = makeService({ profileBranchId: branchA, storedPosts: feedDataset });
+
+      const res = await service.listPosts(clanHead, { scope: 'ALL', limit: 20 });
+
+      expect(res.items.map((p) => p.id)).toEqual([
+        '10000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000002',
+        '10000000-0000-4000-8000-000000000003',
+      ]);
+    });
+
+    it('hỗ trợ phân trang cursor { items, nextCursor } chuẩn xác', async () => {
+      const { service } = makeService({ profileBranchId: branchA, storedPosts: feedDataset });
+
+      const page1 = await service.listPosts(clanHead, { limit: 2 });
+      expect(page1.items).toHaveLength(2);
+      expect(page1.nextCursor).toBe('10000000-0000-4000-8000-000000000002');
+
+      const page2 = await service.listPosts(clanHead, { limit: 2, cursor: page1.nextCursor! });
+      expect(page2.items.map((p) => p.id)).toEqual(['10000000-0000-4000-8000-000000000003']);
+      expect(page2.nextCursor).toBeNull();
+    });
+  });
+
+  // ───────────────────────── DTO & Controller ─────────────────────────
+
+  describe('CreatePostDto, ListPostsQueryDto & FeedController', () => {
+    it('chấp nhận cả 5 chuyên mục (mã hoặc tên tiếng Việt) và từ chối giá trị không hợp lệ', async () => {
+      expect(POST_CATEGORIES).toHaveLength(5);
+
+      const fromVietnamese = plainToInstance(CreatePostDto, {
+        content: '  Tin vui gia tộc  ',
+        scope: 'TOAN_HO',
+        category: 'Khuyến học–Thành tích',
+      });
+      expect(await validate(fromVietnamese)).toHaveLength(0);
+      expect(fromVietnamese.content).toBe('Tin vui gia tộc');
+      expect(fromVietnamese.category).toBe('KHUYEN_HOC_THANH_TICH');
+
+      const invalid = plainToInstance(CreatePostDto, {
+        content: '   ',
+        scope: 'INVALID_SCOPE',
+        category: 'Quảng cáo',
+      });
+      const errors = await validate(invalid);
+      expect(errors.map((e) => e.property).sort()).toEqual(['category', 'content', 'scope']);
+
+      const validQuery = plainToInstance(ListPostsQueryDto, {
+        scope: 'TRONG_CHI',
+        category: 'Báo hỷ',
+        limit: '15',
+      });
+      expect(await validate(validQuery)).toHaveLength(0);
+      expect(validQuery.category).toBe('BAO_HY');
+      expect(validQuery.limit).toBe(15);
+    });
+
+    it('FeedController ủy quyền đúng cho FeedService', async () => {
+      const { controller } = makeService();
+      const created = await controller.createPost(memberBranchA, {
+        content: 'Bài đăng qua controller',
+        scope: 'TOAN_HO',
+        category: 'BAO_HY',
+      });
+      expect(created.category).toBe('BAO_HY');
+
+      const list = await controller.listPosts(memberBranchA, {});
+      expect(list).toEqual({ items: [], nextCursor: null });
+    });
+  });
+
+  // ───────────────────────── Tương tác UC-21 (giữ tương thích) ─────────────────────────
+
+  describe('Bình luận & cảm xúc (UC-21)', () => {
+    it('không cho bình luận vào bài viết đã ẩn hoặc đã xóa', async () => {
+      const { service } = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.HIDDEN },
+      });
+
+      await expect(
+        service.createComment(memberBranchA, postId, { content: 'Thử bình luận bài ẩn' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('chặn bình luận bài của chi khác (403)', async () => {
+      const { service } = makeService({
+        profileBranchId: branchA,
+        postRecord: { id: postId, clanId, branchId: branchB, status: ContentStatus.PUBLISHED },
+      });
+
+      await expect(
+        service.createComment(memberBranchA, postId, { content: 'Thử bình luận chi khác' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('putReaction tạo mới, đổi loại cảm xúc và gỡ cảm xúc khi bấm lặp', async () => {
+      const { service, prisma } = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        existingReaction: null,
+        reactionsAfter: [{ accountId: memberBranchA.id, kind: 'LOVE' }],
+      });
+
+      const first = await service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
+      expect(prisma.reaction.upsert).toHaveBeenCalledTimes(1);
+      expect(first.myReaction).toBe('LOVE');
+      expect(first.reactionCount).toBe(1);
+
+      const toggleOff = makeService({
+        postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
+        existingReaction: { kind: 'LOVE' },
+        reactionsAfter: [],
+      });
+      const removed = await toggleOff.service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
+      expect(toggleOff.prisma.reaction.delete).toHaveBeenCalledTimes(1);
+      expect(removed.myReaction).toBeNull();
+      expect(removed.reactionCount).toBe(0);
+    });
   });
 });
