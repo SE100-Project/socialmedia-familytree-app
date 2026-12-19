@@ -34,7 +34,9 @@ export class CreatePostDto {
   @IsIn(POST_SCOPES, { message: 'Phạm vi bài viết chỉ chấp nhận TOAN_HO hoặc TRONG_CHI' })
   scope?: PostScopeDto;
 
-  @ApiPropertyOptional({ description: 'UUID chi phái khi scope = TRONG_CHI (mặc định chi của người đăng)' })
+  @ApiPropertyOptional({
+    description: 'UUID chi phái khi scope = TRONG_CHI (mặc định chi của người đăng)',
+  })
   @IsOptional()
   @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
   branchId?: string;
@@ -80,6 +82,21 @@ export class CreateCommentDto {
   content!: string;
 }
 
+export class ListCommentsQueryDto {
+  @ApiPropertyOptional({ description: 'Con trỏ phân trang (UUID bình luận cuối trang trước)' })
+  @IsOptional()
+  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  cursor?: string;
+
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'limit phải là số nguyên' })
+  @Min(1, { message: 'limit tối thiểu là 1' })
+  @Max(50, { message: 'limit tối đa là 50' })
+  limit?: number;
+}
+
 export class PutReactionDto {
   @ApiPropertyOptional({
     enum: REACTION_KINDS,
@@ -89,4 +106,49 @@ export class PutReactionDto {
   @IsOptional()
   @IsIn(REACTION_KINDS, { message: 'Loại cảm xúc không hợp lệ (LOVE, LIKE, CARE, JOY)' })
   kind?: ReactionKindDto | null;
+}
+
+export class CommentViewDto {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  postId!: string;
+
+  @ApiProperty()
+  authorId!: string;
+
+  @ApiProperty()
+  authorName!: string;
+
+  @ApiProperty()
+  content!: string;
+
+  @ApiProperty({ enum: ['PUBLISHED', 'HIDDEN', 'DELETED'] })
+  status!: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+
+  @ApiProperty()
+  createdAt!: string;
+}
+
+export class PaginatedCommentsResponseDto {
+  @ApiProperty({ type: [CommentViewDto] })
+  items!: CommentViewDto[];
+
+  @ApiPropertyOptional({ nullable: true })
+  nextCursor!: string | null;
+}
+
+export class ReactionResultDto {
+  @ApiProperty()
+  postId!: string;
+
+  @ApiPropertyOptional({ enum: REACTION_KINDS, nullable: true })
+  myReaction!: ReactionKindDto | null;
+
+  @ApiProperty()
+  reactionCount!: number;
+
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'number' } })
+  reactionCounts!: Record<string, number>;
 }
