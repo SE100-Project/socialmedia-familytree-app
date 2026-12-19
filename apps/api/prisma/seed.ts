@@ -11,6 +11,7 @@ const {
   AccountStatus,
   ContentStatus,
   FundScope,
+  VisibilityScope,
 } = prismaPkg;
 import { hash } from '@node-rs/argon2';
 import { encryptTotpSecret } from '../src/common/totp.ts';
@@ -471,6 +472,43 @@ async function main() {
       { accountId: accTruongHo.id, clanId: clan.id, profileId: p3An.id },
       { accountId: accTruongChi.id, clanId: clan.id, profileId: p3Binh.id },
       { accountId: accThanhVien.id, clanId: clan.id, profileId: p4Dung.id },
+    ],
+  });
+
+  // 8b. Cấu hình riêng tư mẫu (cau_hinh_rieng_tu - 7 trường cá nhân, UC-41)
+  console.log('8b. Tạo cấu hình riêng tư mẫu (7 trường cá nhân)...');
+  await prisma.privacySetting.createMany({
+    data: [
+      {
+        profileId: p3An.id,
+        phoneScope: VisibilityScope.CLAN,
+        emailScope: VisibilityScope.CLAN,
+        addressScope: VisibilityScope.BRANCH,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.CLAN,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope: VisibilityScope.CLAN,
+      },
+      {
+        profileId: p3Binh.id,
+        phoneScope: VisibilityScope.BRANCH,
+        emailScope: VisibilityScope.BRANCH,
+        addressScope: VisibilityScope.PRIVATE,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.BRANCH,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope: VisibilityScope.CLAN,
+      },
+      {
+        profileId: p4Dung.id,
+        phoneScope: VisibilityScope.BRANCH,
+        emailScope: VisibilityScope.PRIVATE,
+        addressScope: VisibilityScope.PRIVATE,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.BRANCH,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope: VisibilityScope.CLAN,
+      },
     ],
   });
 

@@ -157,12 +157,18 @@ model MemberProfile {
   accountId     String?       @unique
   fullName      String
   gender        Gender
+  phone         String?
+  email         String?
+  address       String?
+  hometown      String?
+  avatarUrl     String?
   bio           String?
   birthDate     DateTime?     @db.Date
   deathDate     DateTime?     @db.Date
   deathCalendar CalendarType?
   status        MemberStatus  @default(ALIVE)
   generation    Int?
+  version       Int           @default(1)
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
@@ -279,13 +285,18 @@ model Relationship {
   @@index([toId])
 }
 
-/// 3.8 Bảng cau_hinh_rieng_tu
+/// 3.8 Bảng cau_hinh_rieng_tu (7 trường cá nhân: SĐT, Email, Địa chỉ, Quê quán, Ngày sinh, Tiểu sử, Ảnh đại diện)
 model PrivacySetting {
-  id           String          @id @default(uuid())
-  profileId    String          @unique
-  phoneScope   VisibilityScope @default(BRANCH)
-  addressScope VisibilityScope @default(BRANCH)
-  updatedAt    DateTime        @updatedAt
+  id             String          @id @default(uuid())
+  profileId      String          @unique
+  phoneScope     VisibilityScope @default(BRANCH)
+  emailScope     VisibilityScope @default(BRANCH)
+  addressScope   VisibilityScope @default(BRANCH)
+  hometownScope  VisibilityScope @default(CLAN)
+  birthDateScope VisibilityScope @default(CLAN)
+  bioScope       VisibilityScope @default(CLAN)
+  avatarScope    VisibilityScope @default(CLAN)
+  updatedAt      DateTime        @updatedAt
 
   profile MemberProfile @relation(fields: [profileId], references: [id])
 }
