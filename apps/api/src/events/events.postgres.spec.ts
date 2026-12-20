@@ -266,6 +266,23 @@ describePg('Events & Memorial Calendar PostgreSQL 16 Integration (B2-09 & B2-10)
       });
       expect(memorialCountAfterRace).toBe(1);
 
+      // 2b. Kiểm chứng ràng buộc duy nhất ở tầng DB (Event_clanId_sourceProfileId_key): chèn trùng trực tiếp phải bị PostgreSQL chặn P2002
+      await expect(
+        isolatedPrisma.event.create({
+          data: {
+            clanId: init.clan.id,
+            branchId: branchA.id,
+            title: 'Lịch giỗ trùng trái phép',
+            calendar: CalendarType.LUNAR,
+            originalDate: '2026-08-15',
+            solarDate: new Date('2026-09-25T00:00:00.000Z'),
+            recurringYearly: true,
+            sourceProfileId: elderProfile.id,
+            cancelled: false,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
       // 3. Sửa ngày mất qua EDIT_PROFILE -> cập nhật lịch giỗ tại chỗ & giữ nguyên location
       const reloadedElder = await isolatedPrisma.memberProfile.findUniqueOrThrow({
         where: { id: elderProfile.id },

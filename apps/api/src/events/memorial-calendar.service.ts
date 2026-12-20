@@ -153,10 +153,8 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
       fullName: event.fullName,
       deathDate: event.deathDate,
       deathCalendar: event.deathCalendar,
-      // Bảo toàn địa điểm cũ khi event là death_date_updated (burialPlace === undefined)
-      ...(event.eventType === GENEALOGY_MEMBER_DECEASED_EVENT && event.burialPlace !== undefined
-        ? { burialPlace: event.burialPlace }
-        : {}),
+      // Chỉ truyền burialPlace khi sự kiện có khai báo tường minh (undefined ở death_date_updated sẽ giữ nguyên location cũ)
+      ...(event.burialPlace !== undefined ? { burialPlace: event.burialPlace } : {}),
       actorId: event.approverId,
       sourceEventId: event.eventId,
       reason,
@@ -270,11 +268,10 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
 
       const existingSolarKey = existing.solarDate ? toUtcDateKey(existing.solarDate) : null;
       const nextLocation =
-        input.burialPlace !== undefined && existing.location === null
-          ? input.burialPlace?.trim() || null
-          : existing.location;
+        input.burialPlace !== undefined ? input.burialPlace?.trim() || null : existing.location;
 
       const hasChanged =
+        existing.title !== generatedTitle ||
         existing.originalDate !== parsed.canonical ||
         existing.calendar !== deathCalendar ||
         existingSolarKey !== occurrence.solarDate ||
@@ -290,6 +287,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
         where: { id: existing.id },
         data: {
           branchId: input.branchId,
+          title: generatedTitle,
           calendar: deathCalendar,
           originalDate: parsed.canonical,
           solarDate: solarDateObj,

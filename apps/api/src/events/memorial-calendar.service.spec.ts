@@ -47,24 +47,7 @@ function makeInMemoryPrisma() {
     [BRANCH_B_ID, { id: BRANCH_B_ID, clanId: CLAN_ID, name: 'Chi Thứ' }],
   ]);
   const events: Event[] = [];
-  type MockProfileRow = Pick<
-    MemberProfile,
-    | 'id'
-    | 'clanId'
-    | 'branchId'
-    | 'accountId'
-    | 'fullName'
-    | 'gender'
-    | 'bio'
-    | 'birthDate'
-    | 'deathDate'
-    | 'deathCalendar'
-    | 'status'
-    | 'generation'
-    | 'createdAt'
-    | 'updatedAt'
-  >;
-  const profiles: MockProfileRow[] = [];
+  const profiles: MemberProfile[] = [];
   const auditLogs: Array<Record<string, unknown>> = [];
 
   const txClient: any = {
@@ -298,6 +281,37 @@ describe('MemorialCalendarService (B2-09 / UC-15)', () => {
           calendar: CalendarType.LUNAR,
         }),
       });
+
+      // Cập nhật tường minh burialPlace sang địa điểm mới & đổi tên hồ sơ -> đồng bộ cả location và title
+      const renamedAndMoved = await service.upsertMemorialForProfile({
+        clanId: CLAN_ID,
+        branchId: BRANCH_A_ID,
+        profileId: 'prof-ancestor-2',
+        fullName: 'Cụ Nguyễn Phúc Thịnh (Đời 2)',
+        deathDate: '2010-04-06',
+        deathCalendar: CalendarType.SOLAR,
+        burialPlace: 'Nghĩa trang Gia tộc Đặng Giang',
+        actorId: 'acc-clan-head',
+      });
+      expect(renamedAndMoved.action).toBe('UPDATED');
+      expect(state.events[0]).toMatchObject({
+        title: 'Ngày giỗ Cụ Nguyễn Phúc Thịnh (Đời 2)',
+        location: 'Nghĩa trang Gia tộc Đặng Giang',
+      });
+
+      // Cập nhật tường minh burialPlace = null -> xóa địa điểm cũ về null
+      const clearedLocation = await service.upsertMemorialForProfile({
+        clanId: CLAN_ID,
+        branchId: BRANCH_A_ID,
+        profileId: 'prof-ancestor-2',
+        fullName: 'Cụ Nguyễn Phúc Thịnh (Đời 2)',
+        deathDate: '2010-04-06',
+        deathCalendar: CalendarType.SOLAR,
+        burialPlace: null,
+        actorId: 'acc-clan-head',
+      });
+      expect(clearedLocation.action).toBe('UPDATED');
+      expect(state.events[0].location).toBeNull();
     } finally {
       unsub();
     }
@@ -350,6 +364,7 @@ describe('MemorialCalendarService (B2-09 / UC-15)', () => {
         deathCalendar: CalendarType.SOLAR,
         status: MemberStatus.DECEASED,
         generation: 2,
+        portraitMediaId: null,
         createdAt: now,
         updatedAt: now,
       },
@@ -366,6 +381,7 @@ describe('MemorialCalendarService (B2-09 / UC-15)', () => {
         deathCalendar: CalendarType.LUNAR,
         status: MemberStatus.DECEASED,
         generation: 2,
+        portraitMediaId: null,
         createdAt: now,
         updatedAt: now,
       },
