@@ -4,7 +4,13 @@
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'PostEmbedType') THEN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE t.typname = 'PostEmbedType'
+      AND n.nspname = current_schema()
+  ) THEN
     CREATE TYPE "PostEmbedType" AS ENUM ('NORMAL', 'MEMORIAL', 'EVENT', 'FUNDRAISING', 'SHARE');
   END IF;
 END

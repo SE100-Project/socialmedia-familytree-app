@@ -20,7 +20,11 @@ ALTER TABLE "Comment"
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'Comment_parentCommentId_fkey'
+    SELECT 1
+    FROM pg_constraint c
+    JOIN pg_namespace n ON n.oid = c.connamespace
+    WHERE c.conname = 'Comment_parentCommentId_fkey'
+      AND n.nspname = current_schema()
   ) THEN
     ALTER TABLE "Comment"
       ADD CONSTRAINT "Comment_parentCommentId_fkey"
@@ -57,7 +61,11 @@ CREATE INDEX IF NOT EXISTS "CommentReaction_commentId_kind_idx"
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'CommentReaction_commentId_fkey'
+    SELECT 1
+    FROM pg_constraint c
+    JOIN pg_namespace n ON n.oid = c.connamespace
+    WHERE c.conname = 'CommentReaction_commentId_fkey'
+      AND n.nspname = current_schema()
   ) THEN
     ALTER TABLE "CommentReaction"
       ADD CONSTRAINT "CommentReaction_commentId_fkey"
@@ -65,7 +73,11 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'CommentReaction_accountId_fkey'
+    SELECT 1
+    FROM pg_constraint c
+    JOIN pg_namespace n ON n.oid = c.connamespace
+    WHERE c.conname = 'CommentReaction_accountId_fkey'
+      AND n.nspname = current_schema()
   ) THEN
     ALTER TABLE "CommentReaction"
       ADD CONSTRAINT "CommentReaction_accountId_fkey"
