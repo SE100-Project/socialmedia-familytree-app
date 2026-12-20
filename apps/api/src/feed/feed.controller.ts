@@ -27,7 +27,9 @@ import {
   CommentViewDto,
   CreateCommentDto,
   CreatePostDto,
+  ListCommentsQueryDto,
   ListPostsQueryDto,
+  PaginatedCommentsResponseDto,
   PaginatedPostsResponseDto,
   PostViewDto,
   PutReactionDto,
@@ -80,23 +82,32 @@ export class FeedController {
   }
 
   @Get(':id/comments')
-  @ApiOperation({ summary: 'Lấy danh sách bình luận công khai của bài viết (UC-21)' })
+  @ApiOperation({
+    summary: 'Lấy danh sách bình luận hiển thị của bài viết phân trang con trỏ (UC-21, B3-05)',
+  })
   @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
-  @ApiOkResponse({ type: [CommentViewDto], description: 'Danh sách bình luận đang hiển thị' })
+  @ApiOkResponse({
+    type: PaginatedCommentsResponseDto,
+    description: 'Danh sách bình luận đang hiển thị của bài viết',
+  })
+  @ApiBadRequestResponse({ description: 'Bài viết đã ẩn hoặc đã xóa' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiForbiddenResponse({ description: 'Không có quyền xem bài viết của chi khác' })
   @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết' })
   listComments(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
-  ): Promise<CommentViewDto[]> {
-    return this.feedService.listComments(user, id);
+    @Query() query: ListCommentsQueryDto,
+  ): Promise<PaginatedCommentsResponseDto> {
+    return this.feedService.listComments(user, id, query);
   }
 
   @Post(':id/comments')
-  @ApiOperation({ summary: 'Thêm bình luận vào bài viết (UC-21)' })
+  @ApiOperation({ summary: 'Thêm bình luận vào bài viết (UC-21, B3-05)' })
   @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
   @ApiCreatedResponse({ type: CommentViewDto, description: 'Bình luận đã được lưu' })
   @ApiBadRequestResponse({ description: 'Bài viết đã ẩn/đã xóa hoặc nội dung bình luận rỗng' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiForbiddenResponse({ description: 'Không có quyền bình luận bài viết của chi khác' })
   @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết' })
   createComment(
@@ -108,10 +119,11 @@ export class FeedController {
   }
 
   @Put(':id/reaction')
-  @ApiOperation({ summary: 'Thả, đổi hoặc gỡ cảm xúc trên bài viết (UC-21)' })
+  @ApiOperation({ summary: 'Thả, đổi hoặc gỡ cảm xúc trên bài viết (UC-21, B3-05)' })
   @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
   @ApiOkResponse({ type: ReactionResultDto, description: 'Tổng hợp cảm xúc sau cập nhật' })
-  @ApiBadRequestResponse({ description: 'Bài viết đã ẩn hoặc đã xóa' })
+  @ApiBadRequestResponse({ description: 'Loại cảm xúc không hợp lệ hoặc bài viết đã ẩn/đã xóa' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiForbiddenResponse({ description: 'Không có quyền tương tác với bài viết của chi khác' })
   @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết' })
   putReaction(
