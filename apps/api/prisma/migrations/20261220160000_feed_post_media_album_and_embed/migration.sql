@@ -31,3 +31,8 @@ ALTER TABLE "Attachment"
 
 CREATE INDEX IF NOT EXISTS "Attachment_postId_sortOrder_createdAt_idx"
   ON "Attachment"("postId", "sortOrder", "createdAt");
+
+-- Chống race condition (TOCTOU): mỗi MediaAsset chỉ được đính kèm tối đa 1 bài viết
+CREATE UNIQUE INDEX IF NOT EXISTS "Attachment_mediaAssetId_post_unique"
+  ON "Attachment"("mediaAssetId")
+  WHERE "postId" IS NOT NULL AND "mediaAssetId" IS NOT NULL;

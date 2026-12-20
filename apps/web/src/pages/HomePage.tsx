@@ -1,9 +1,9 @@
 import {
-  type InfiniteData,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
+  type InfiniteData,
 } from '@tanstack/react-query';
 import {
   Bookmark,
@@ -26,9 +26,8 @@ import {
 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button, Modal, Spinner, useToast } from '../components/ui';
+import { Avatar, Button, Modal, Spinner, useToast } from '../components/ui';
 import { ApiError, api, isMockMode } from '../lib/api';
-import type { PaginatedResult } from '../lib/genealogy-api';
 import {
   feedApi,
   type FeedCommentView,
@@ -36,7 +35,7 @@ import {
   type FeedPostView,
   type FeedReactionKind,
 } from '../lib/feed-api';
-import { genealogyApi } from '../lib/genealogy-api';
+import { genealogyApi, type PaginatedResult } from '../lib/genealogy-api';
 import {
   canViewAuditLogs,
   formatRoleLabel,
@@ -85,8 +84,8 @@ function PostCommentsPanel({
     queryKey: ['feed', 'comments', postId],
     queryFn: ({ pageParam }) =>
       feedApi.listComments(postId, {
+        cursor: pageParam,
         limit: 20,
-        cursor: typeof pageParam === 'string' ? pageParam : undefined,
       }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
@@ -94,45 +93,49 @@ function PostCommentsPanel({
 
   const comments = useMemo(() => {
     const seen = new Set<string>();
-    const list: FeedCommentView[] = [];
+    const merged: FeedCommentView[] = [];
     for (const page of commentsQuery.data?.pages ?? []) {
       for (const item of page.items) {
         if (!seen.has(item.id)) {
           seen.add(item.id);
-          list.push(item);
+          merged.push(item);
         }
       }
     }
-    return list;
+    return merged;
   }, [commentsQuery.data]);
 
   const addCommentMutation = useMutation({
     mutationFn: (content: string) => feedApi.createComment(postId, content),
     onSuccess: (created: FeedCommentView) => {
-      const existing = queryClient.getQueryData<InfiniteData<PaginatedResult<FeedCommentView>>>([
-        'feed',
-        'comments',
-        postId,
-      ]);
-      const lastPage = existing?.pages[existing.pages.length - 1];
-      if (!existing || !lastPage || lastPage.nextCursor === null) {
-        queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>>>(
-          ['feed', 'comments', postId],
-          (old) => {
-            if (!old || old.pages.length === 0) {
-              return { pages: [{ items: [created], nextCursor: null }], pageParams: [undefined] };
-            }
-            const nextPages = [...old.pages];
-            const tail = nextPages[nextPages.length - 1];
-            nextPages[nextPages.length - 1] = {
-              ...tail,
-              items: tail.items.some((item) => item.id === created.id)
-                ? tail.items
-                : [...tail.items, created],
+      const current = queryClient.getQueryData<
+        InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
+      >(['feed', 'comments', postId]);
+      const lastPage = current?.pages[current.pages.length - 1];
+
+      if (!current || current.pages.length === 0 || lastPage?.nextCursor === null) {
+        queryClient.setQueryData<
+          InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
+        >(['feed', 'comments', postId], (old) => {
+          if (!old || old.pages.length === 0) {
+            return {
+              pages: [{ items: [created], nextCursor: null }],
+              pageParams: [undefined],
             };
-            return { ...old, pages: nextPages };
-          },
-        );
+          }
+          const lastIdx = old.pages.length - 1;
+          const nextPages = old.pages.map((page, idx) =>
+            idx === lastIdx
+              ? {
+                  ...page,
+                  items: page.items.some((item) => item.id === created.id)
+                    ? page.items
+                    : [...page.items, created],
+                }
+              : page,
+          );
+          return { ...old, pages: nextPages };
+        });
       } else {
         void queryClient.invalidateQueries({ queryKey: ['feed', 'comments', postId] });
       }
@@ -169,9 +172,12 @@ function PostCommentsPanel({
         <>
           {comments.map((comment) => (
             <div key={comment.id} className="feed-comment-item">
-              <span className="app-user-avatar" style={{ marginTop: 2 }} aria-hidden="true">
-                {comment.authorName.slice(0, 2).toUpperCase()}
-              </span>
+              <Avatar
+                src={comment.authorAvatarUrl ?? null}
+                name={comment.authorName}
+                size="sm"
+                decorative
+              />
               <div className="feed-comment-bubble">
                 <div className="feed-comment-author">
                   {comment.authorName}{' '}
@@ -184,11 +190,11 @@ function PostCommentsPanel({
             </div>
           ))}
           {commentsQuery.hasNextPage && (
-            <div style={{ textAlign: 'left', marginTop: 4 }}>
+            <div>
               <Button
                 type="button"
-                variant="secondary"
                 size="sm"
+                variant="secondary"
                 isLoading={commentsQuery.isFetchingNextPage}
                 onClick={() => void commentsQuery.fetchNextPage()}
               >
@@ -370,9 +376,12 @@ export function HomePage() {
       <aside className="feed-sidebar feed-sidebar--left" aria-label="Lối tắt gia phả">
         <div className="card stack-sm" style={{ padding: 16 }}>
           <div className="row-wrap" style={{ gap: 10 }}>
-            <span className="feed-avatar" aria-hidden="true">
-              {authorInitials}
-            </span>
+            <Avatar
+              src={user?.avatarUrl ?? user?.portraitUrl ?? null}
+              fallbackText={authorInitials}
+              size="md"
+              decorative
+            />
             <div style={{ minWidth: 0 }}>
               <div className="feed-post-name" style={{ overflowWrap: 'anywhere' }}>
                 {authorDisplay}
@@ -501,9 +510,12 @@ export function HomePage() {
         {/* Post Composer (UC-19) */}
         <form className="feed-composer" onSubmit={onPublishPost}>
           <div className="feed-composer-top">
-            <span className="feed-avatar" aria-hidden="true">
-              {authorInitials}
-            </span>
+            <Avatar
+              src={user?.avatarUrl ?? user?.portraitUrl ?? null}
+              fallbackText={authorInitials}
+              size="md"
+              decorative
+            />
             <textarea
               className="feed-composer-textarea"
               aria-label="Viết chia sẻ với gia đình"
@@ -603,9 +615,12 @@ export function HomePage() {
                 <article key={post.id} className="feed-post">
                   <div className="feed-post-header">
                     <div className="feed-post-author">
-                      <span className="feed-avatar" aria-hidden="true">
-                        {post.authorName.slice(0, 2).toUpperCase()}
-                      </span>
+                      <Avatar
+                        src={post.author?.avatarUrl ?? null}
+                        name={post.authorName}
+                        size="md"
+                        decorative
+                      />
                       <div style={{ minWidth: 0 }}>
                         <div className="feed-post-name">{post.authorName}</div>
                         <div className="feed-post-meta">

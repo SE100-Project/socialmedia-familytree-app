@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
   ValidationPipe,
@@ -136,7 +137,19 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
       string,
       { id: string; clanId: string; branchId: string | null; status: ContentStatus }
     >;
+    profilesById?: Record<
+      string,
+      {
+        id: string;
+        clanId: string;
+        branchId: string | null;
+        status: MemberStatus;
+        fullName: string;
+      }
+    >;
     albumRows?: MockAttachmentRecord[];
+    postCreateError?: unknown;
+    failingStorageKeys?: string[];
   }) {
     const assets = opts?.assets ?? [makeAsset(media1Id), makeAsset(media2Id)];
     const postsById = opts?.postsById ?? {
@@ -203,11 +216,30 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
 
     const prisma: any = {
       memberProfile: {
-        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
-          id: where.id,
-          branchId: opts?.profileBranchId === undefined ? branchA : opts.profileBranchId,
-          fullName: 'Nguyễn Văn A',
-        })),
+        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+          if (opts?.profilesById && where.id in opts.profilesById) {
+            return opts.profilesById[where.id];
+          }
+          if (where.id === 'prof-a' || where.id === 'prof-head') {
+            return {
+              id: where.id,
+              clanId,
+              branchId: opts?.profileBranchId === undefined ? branchA : opts.profileBranchId,
+              status: MemberStatus.ALIVE,
+              fullName: 'Nguyễn Văn A',
+            };
+          }
+          if (where.id === '55555555-5555-4555-8555-555555555555') {
+            return {
+              id: where.id,
+              clanId,
+              branchId: branchA,
+              status: MemberStatus.DECEASED,
+              fullName: 'Cụ Nguyễn Phúc Khang',
+            };
+          }
+          return null;
+        }),
       },
       branch: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
@@ -231,6 +263,9 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
             async ({ where }: { where: { id: string } }) => postsById[where.id] ?? null,
           ),
         create: jest.fn().mockImplementation(async ({ data }: { data: any }) => {
+          if (opts?.postCreateError) {
+            throw opts.postCreateError;
+          }
           const createdPostId = 'cccc0000-0000-4000-8000-000000000001';
           const createdAt = new Date('2026-12-20T09:00:00.000Z');
           const attCreates = (data.attachments?.create ?? []) as Array<{
@@ -356,6 +391,9 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
             status: MediaStatus;
           }) => {
             if (!asset || asset.status !== MediaStatus.READY) return null;
+            if (opts?.failingStorageKeys?.includes(asset.storageKey)) {
+              throw new Error('MinIO presign timeout');
+            }
             return {
               url: `https://storage.local/signed/${asset.storageKey}`,
               thumbnailUrl: asset.thumbnailKey
@@ -485,13 +523,24 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         }),
       ).rejects.toThrow(ForbiddenException);
 
-      // Ảnh đã đính kèm vào bài khác -> 400
+      // Ảnh đã đính kèm vào bài khác -> 409 Conflict
       await expect(
         service.createPost(memberBranchA, {
           content: 'Dùng lại ảnh đã đính kèm',
           mediaItems: [{ mediaId: 'aaaa7777-7777-4777-8777-777777777777' }],
         }),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(ConflictException);
+
+      // Race condition (TOCTOU): DB ném P2002 từ partial unique index -> chuyển thành 409 Conflict
+      const raceHarness = makeHarness({
+        postCreateError: { code: 'P2002' },
+      });
+      await expect(
+        raceHarness.service.createPost(memberBranchA, {
+          content: 'Đính kèm song song cùng mediaAssetId',
+          mediaItems: [{ mediaId: media1Id }],
+        }),
+      ).rejects.toThrow(ConflictException);
 
       // Ảnh không tồn tại -> 404
       await expect(
@@ -576,6 +625,40 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
           content: 'Thiếu profileId',
           embedType: PostEmbedType.MEMORIAL,
           embedPayload: { fullName: 'Cụ Tổ' },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // MEMORIAL nhúng hồ sơ khác dòng họ (404) hoặc đã xóa mềm REMOVED (400)
+      const memorialGuard = makeHarness({
+        profilesById: {
+          '55555555-5555-4555-8555-555555555556': {
+            id: '55555555-5555-4555-8555-555555555556',
+            clanId: otherClanId,
+            branchId: null,
+            status: MemberStatus.DECEASED,
+            fullName: 'Hồ sơ dòng họ khác',
+          },
+          '55555555-5555-4555-8555-555555555557': {
+            id: '55555555-5555-4555-8555-555555555557',
+            clanId,
+            branchId: branchA,
+            status: MemberStatus.REMOVED,
+            fullName: 'Hồ sơ đã xóa mềm',
+          },
+        },
+      });
+      await expect(
+        memorialGuard.service.createPost(memberBranchA, {
+          content: 'Tưởng niệm hồ sơ dòng họ khác',
+          embedType: PostEmbedType.MEMORIAL,
+          embedPayload: { profileId: '55555555-5555-4555-8555-555555555556' },
+        }),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        memorialGuard.service.createPost(memberBranchA, {
+          content: 'Tưởng niệm hồ sơ đã xóa mềm',
+          embedType: PostEmbedType.MEMORIAL,
+          embedPayload: { profileId: '55555555-5555-4555-8555-555555555557' },
         }),
       ).rejects.toThrow(BadRequestException);
 
@@ -864,6 +947,17 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
       });
       expect(headPage2.items.map((i) => i.id)).toEqual(['e0000000-0000-4000-8000-000000000003']);
       expect(headPage2.nextCursor).toBeNull();
+
+      // Lỗi ký URL 1 ảnh từ MinIO/S3 KHÔNG được làm sập 500 cả trang album
+      const flakyStorage = makeHarness({
+        albumRows: albumDataset,
+        failingStorageKeys: [`clans/${clanId}/2026-12/toan-ho-1.jpg`],
+      });
+      const resilientAlbum = await flakyStorage.service.listAlbum(memberBranchA, { scope: 'ALL' });
+      expect(resilientAlbum.items).toHaveLength(2);
+      expect(resilientAlbum.items[0].url).toBeNull();
+      expect(resilientAlbum.items[0].thumbnailUrl).toBeNull();
+      expect(resilientAlbum.items[1].url).toContain('chi-a-1.jpg');
     });
 
     it('ValidationPipe xác thực chặt CreatePostDto (mediaItems, embedType) và ListAlbumQueryDto', async () => {

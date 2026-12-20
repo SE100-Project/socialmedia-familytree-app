@@ -441,6 +441,18 @@ describe('FeedService Nested Comments, Soft-Delete & Comment Reactions (B3-14 / 
       });
       (audit.log as jest.Mock).mockClear();
 
+      // Loại cảm xúc không hợp lệ (gọi trực tiếp service ngoài ValidationPipe) -> 400
+      await expect(
+        service.putCommentReaction(memberA, postPublicId, c1.id, {
+          kind: 'ANGRY' as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.putReaction(memberA, postPublicId, {
+          kind: 'ANGRY' as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
       // No-op: gửi kind: null khi chưa thả cảm xúc -> không ghi audit
       const noop = await controller.putCommentReaction(memberA, postPublicId, c1.id, {
         kind: null,
@@ -565,19 +577,29 @@ describe('FeedService Nested Comments, Soft-Delete & Comment Reactions (B3-14 / 
       const delLeaf = await service.softDeleteComment(memberA, postBranchAId, leaf.id);
       expect(delLeaf.preservedChildren).toBe(false);
 
-      // Liệt kê bình luận gốc: parent còn dạng khung che nội dung để không đứt nhánh con; leaf biến mất hẳn
+      // Liệt kê bình luận gốc: parent còn dạng khung che nội dung + ẩn authorId/avatar để không đứt nhánh con; leaf biến mất hẳn
       const listed = await service.listComments(memberA2, postBranchAId, {});
       expect(listed.items).toHaveLength(1);
       expect(listed.items[0]).toMatchObject({
         id: parent.id,
         status: ContentStatus.DELETED,
         isDeleted: true,
-        content: 'Bình luận đã bị xóa',
+        authorId: null,
         authorName: 'Đã ẩn',
+        authorAvatarUrl: null,
+        author: {
+          id: null,
+          profileId: null,
+          displayName: 'Đã ẩn',
+          isAnonymous: true,
+          avatarUrl: null,
+        },
+        content: 'Bình luận đã bị xóa',
         replyCount: 1,
         reactionCount: 0,
       });
       expect(JSON.stringify(listed)).not.toContain('Nội dung gốc nhạy cảm');
+      expect(JSON.stringify(listed)).not.toContain(memberA.id);
 
       // Nhánh con vẫn đọc bình thường
       const replies = await service.listCommentReplies(memberA2, postBranchAId, parent.id, {});

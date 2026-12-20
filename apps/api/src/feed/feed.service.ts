@@ -1,7 +1,9 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -18,7 +20,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
-import { MediaService } from '../media/media.service';
+import { MediaAssetUrls, MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AlbumMediaItemDto,
@@ -45,6 +47,7 @@ import {
   PostScopeDto,
   PostViewDto,
   PutReactionDto,
+  REACTION_KINDS,
   ReactionKindDto,
   ReactionResultDto,
   resolveCategoryLabel,
@@ -81,6 +84,14 @@ const POST_ATTACHMENT_MEDIA_SELECT = {
   height: true,
 } as const;
 
+const SAFE_MEDIA_SELECT = {
+  storageKey: true,
+  thumbnailKey: true,
+  status: true,
+} as const;
+
+type DbClient = PrismaService | Prisma.TransactionClient;
+
 interface PostAttachmentSource {
   id: string;
   postId: string | null;
@@ -103,21 +114,30 @@ interface PostAttachmentSource {
   } | null;
 }
 
+interface MediaRef {
+  storageKey: string;
+  thumbnailKey: string | null;
+  status: MediaStatus;
+}
+
 interface AuthorSource {
   id?: string;
   displayName?: string | null;
+  avatarMedia?: MediaRef | null;
   profile?: {
     id?: string;
     fullName: string;
     status?: MemberStatus;
     branchId?: string | null;
     generation?: number | null;
+    portraitMedia?: MediaRef | null;
   } | null;
 }
 
 const SAFE_AUTHOR_SELECT = {
   id: true,
   displayName: true,
+  avatarMedia: { select: SAFE_MEDIA_SELECT },
   profile: {
     select: {
       id: true,
@@ -125,26 +145,29 @@ const SAFE_AUTHOR_SELECT = {
       status: true,
       branchId: true,
       generation: true,
+      portraitMedia: { select: SAFE_MEDIA_SELECT },
     },
   },
 } as const;
 
 /**
- * Service nghiệp vụ Bảng tin dòng họ / chi (B3-04 & B3-05 / UC-19, UC-20, UC-21 — UI-13).
+ * Service nghiệp vụ Bảng tin dòng họ / chi (B3-04, B3-05, B3-13, B3-14 / UC-19, UC-20, UC-21 — UI-13).
  *
  * - Kiểm tra quyền thành viên bằng `PolicyService.assertMember(user)` và xác nhận đúng `clanId`.
  * - BR-07: Bài viết hợp lệ có trạng thái `PUBLISHED` ngay lập tức (không qua duyệt) và ghi `AuditLog`.
- * - Phạm vi hiển thị: Thành viên chỉ xem được bài `TOAN_HO` trong dòng họ mình và bài `TRONG_CHI`
- *   thuộc đúng chi của mình (hoặc chi được phân công quản lý); Trưởng họ xem được toàn bộ các chi.
+ * - Hỗ trợ nhiều ảnh đính kèm (B1-13 `MediaAsset`), album ảnh theo phạm vi quyền và 5 loại nội dung nhúng (`embedType`).
+ * - Hỗ trợ bình luận trả lời lồng nhau (tối đa 2 cấp), xóa mềm giữ cấu trúc cây nhánh và cảm xúc trên bình luận.
  * - Lọc tác giả an toàn: không bao giờ trả SĐT/mã tài khoản làm tên tác giả; hồ sơ `REMOVED` hiển thị `"Khuyết danh"`.
  */
 @Injectable()
 export class FeedService {
+  private readonly logger = new Logger(FeedService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
-    @Optional() private readonly mediaService?: MediaService,
+    @Optional() private readonly media?: MediaService,
   ) {}
 
   private async resolveViewerContext(user: AuthUser) {
@@ -156,7 +179,7 @@ export class FeedService {
     this.policy.assertMember(user, clanId);
 
     const profileId =
-      user.profileId ?? user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? null;
+      user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? user.profileId ?? null;
     const profile = profileId
       ? await this.prisma.memberProfile.findUnique({
           where: { id: profileId },
@@ -190,10 +213,16 @@ export class FeedService {
     }
   }
 
+  /**
+   * Helper dùng chung (UC-21 / B3-05, B3-13, B3-14):
+   * - Kiểm tra bài viết tồn tại trong cùng `clanId` (404).
+   * - Kiểm tra quyền phạm vi chi phái (`assertCanViewPostScope`, 403) TRƯỚC khi kiểm tra trạng thái
+   *   `PUBLISHED` (400) để không rò rỉ trạng thái ẩn/xóa của bài viết thuộc chi khác.
+   */
   private async assertPostInteractable(
     postId: string,
     viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
-    db: Prisma.TransactionClient | PrismaService = this.prisma,
+    db: DbClient = this.prisma,
   ) {
     const post = await db.post.findUnique({
       where: { id: postId },
@@ -209,11 +238,77 @@ export class FeedService {
     return post;
   }
 
+  private assertValidReactionKind(desiredKind: ReactionKindDto | null): void {
+    if (desiredKind !== null && !(REACTION_KINDS as readonly string[]).includes(desiredKind)) {
+      throw new BadRequestException('Loại cảm xúc không hợp lệ (LOVE, LIKE, CARE, JOY)');
+    }
+  }
+
+  private resolveAuthorAvatarUrl(
+    author?: AuthorSource | null,
+    cache?: Map<string, Promise<string | null>>,
+  ): Promise<string | null> {
+    if (!this.media || !author) return Promise.resolve(null);
+    if (author.profile?.status === MemberStatus.REMOVED) return Promise.resolve(null);
+
+    const chosen =
+      (author.avatarMedia?.status === MediaStatus.READY ? author.avatarMedia : null) ??
+      (author.profile?.portraitMedia?.status === MediaStatus.READY
+        ? author.profile.portraitMedia
+        : null);
+    if (!chosen) return Promise.resolve(null);
+
+    const cacheKey = chosen.thumbnailKey ?? chosen.storageKey;
+    const cached = cache?.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const pending = this.media
+      .resolveSignedUrls(chosen)
+      .then((urls) => urls?.thumbnailUrl ?? urls?.url ?? null)
+      .catch(() => null);
+    cache?.set(cacheKey, pending);
+    return pending;
+  }
+
+  private mapSafeAuthor(
+    authorId: string,
+    author?: AuthorSource | null,
+    avatarUrl: string | null = null,
+  ): PostAuthorDto {
+    const profile = author?.profile ?? null;
+    if (profile?.status === MemberStatus.REMOVED) {
+      return {
+        id: authorId,
+        profileId: null,
+        displayName: ANONYMOUS_AUTHOR_NAME,
+        isAnonymous: true,
+        branchId: null,
+        generation: null,
+        avatarUrl: null,
+      };
+    }
+
+    const displayName =
+      profile?.fullName?.trim() || author?.displayName?.trim() || FALLBACK_AUTHOR_NAME;
+
+    return {
+      id: authorId,
+      profileId: profile?.id ?? null,
+      displayName,
+      isAnonymous: false,
+      branchId: profile?.branchId ?? null,
+      generation: profile?.generation ?? null,
+      avatarUrl,
+    };
+  }
+
   /**
    * Bộ lọc hiển thị bình luận bảo toàn cấu trúc cây nhánh (depth 0..2):
    * - Giữ bình luận đang PUBLISHED.
    * - Giữ bình luận đã ẩn/xóa mềm NẾU còn ít nhất một trả lời con/cháu đang PUBLISHED
-   *   (khi trả về sẽ che nội dung và tác giả).
+   *   (khi trả về sẽ che nội dung, tác giả và `authorId`).
    */
   private buildVisibleCommentFilter(): Prisma.CommentWhereInput {
     return {
@@ -230,169 +325,6 @@ export class FeedService {
           },
         },
       ],
-    };
-  }
-
-  private async aggregateReactionsForComments(
-    commentIds: readonly string[],
-    viewerId: string,
-    db: Prisma.TransactionClient | PrismaService = this.prisma,
-  ): Promise<
-    Map<
-      string,
-      {
-        reactionCount: number;
-        reactionCounts: Record<string, number>;
-        myReaction: ReactionKindDto | null;
-      }
-    >
-  > {
-    const summaryByCommentId = new Map<
-      string,
-      {
-        reactionCount: number;
-        reactionCounts: Record<string, number>;
-        myReaction: ReactionKindDto | null;
-      }
-    >();
-    if (commentIds.length === 0) {
-      return summaryByCommentId;
-    }
-
-    const ids = [...commentIds];
-    const [grouped, viewerReactions] = await Promise.all([
-      db.commentReaction.groupBy({
-        by: ['commentId', 'kind'],
-        where: { commentId: { in: ids } },
-        _count: { _all: true },
-      }),
-      db.commentReaction.findMany({
-        where: { commentId: { in: ids }, accountId: viewerId },
-        select: { commentId: true, kind: true },
-      }),
-    ]);
-
-    for (const id of ids) {
-      summaryByCommentId.set(id, {
-        reactionCount: 0,
-        reactionCounts: {},
-        myReaction: null,
-      });
-    }
-
-    for (const row of grouped) {
-      const entry = summaryByCommentId.get(row.commentId);
-      if (!entry) continue;
-      const count = row._count._all;
-      entry.reactionCounts[row.kind] = (entry.reactionCounts[row.kind] ?? 0) + count;
-      entry.reactionCount += count;
-    }
-
-    for (const row of viewerReactions) {
-      const entry = summaryByCommentId.get(row.commentId);
-      if (!entry) continue;
-      entry.myReaction = row.kind as ReactionKindDto;
-    }
-
-    return summaryByCommentId;
-  }
-
-  private mapCommentView(
-    row: {
-      id: string;
-      postId: string;
-      parentCommentId?: string | null;
-      depth?: number;
-      authorId: string;
-      content: string;
-      status?: ContentStatus;
-      createdAt: Date;
-      author?: AuthorSource | null;
-      _count?: { replies: number };
-    },
-    reactionSummary: {
-      reactionCount: number;
-      reactionCounts: Record<string, number>;
-      myReaction: ReactionKindDto | null;
-    } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
-  ): CommentViewDto {
-    const status = row.status ?? ContentStatus.PUBLISHED;
-    const isDeleted = status !== ContentStatus.PUBLISHED;
-    const replyCount = row._count?.replies ?? 0;
-
-    if (isDeleted) {
-      return {
-        id: row.id,
-        postId: row.postId,
-        parentCommentId: row.parentCommentId ?? null,
-        depth: row.depth ?? 0,
-        status,
-        isDeleted: true,
-        authorId: row.authorId,
-        authorName: MASKED_COMMENT_AUTHOR_NAME,
-        author: {
-          id: row.authorId,
-          profileId: null,
-          displayName: MASKED_COMMENT_AUTHOR_NAME,
-          isAnonymous: true,
-          branchId: null,
-          generation: null,
-        },
-        content:
-          status === ContentStatus.HIDDEN
-            ? HIDDEN_COMMENT_PLACEHOLDER
-            : DELETED_COMMENT_PLACEHOLDER,
-        createdAt: row.createdAt.toISOString(),
-        replyCount,
-        reactionCount: 0,
-        reactionCounts: {},
-        myReaction: null,
-      };
-    }
-
-    const author = this.mapSafeAuthor(row.authorId, row.author);
-    return {
-      id: row.id,
-      postId: row.postId,
-      parentCommentId: row.parentCommentId ?? null,
-      depth: row.depth ?? 0,
-      status,
-      isDeleted: false,
-      authorId: row.authorId,
-      authorName: author.displayName,
-      author,
-      content: row.content,
-      createdAt: row.createdAt.toISOString(),
-      replyCount,
-      reactionCount: reactionSummary.reactionCount,
-      reactionCounts: reactionSummary.reactionCounts,
-      myReaction: reactionSummary.myReaction,
-    };
-  }
-
-  private mapSafeAuthor(authorId: string, author?: AuthorSource | null): PostAuthorDto {
-    const profile = author?.profile ?? null;
-    if (profile?.status === MemberStatus.REMOVED) {
-      return {
-        id: authorId,
-        profileId: null,
-        displayName: ANONYMOUS_AUTHOR_NAME,
-        isAnonymous: true,
-        branchId: null,
-        generation: null,
-      };
-    }
-
-    const displayName =
-      profile?.fullName?.trim() || author?.displayName?.trim() || FALLBACK_AUTHOR_NAME;
-
-    return {
-      id: authorId,
-      profileId: profile?.id ?? null,
-      displayName,
-      isAnonymous: false,
-      branchId: profile?.branchId ?? null,
-      generation: profile?.generation ?? null,
     };
   }
 
@@ -459,15 +391,106 @@ export class FeedService {
     return summaryByPostId;
   }
 
-  private async mapPostMediaItem(att: PostAttachmentSource): Promise<PostMediaItemDto | null> {
+  private async aggregateReactionsForComments(
+    commentIds: readonly string[],
+    viewerId: string,
+    db: DbClient = this.prisma,
+  ): Promise<
+    Map<
+      string,
+      {
+        reactionCount: number;
+        reactionCounts: Record<string, number>;
+        myReaction: ReactionKindDto | null;
+      }
+    >
+  > {
+    const summaryByCommentId = new Map<
+      string,
+      {
+        reactionCount: number;
+        reactionCounts: Record<string, number>;
+        myReaction: ReactionKindDto | null;
+      }
+    >();
+    if (commentIds.length === 0) {
+      return summaryByCommentId;
+    }
+
+    const ids = [...commentIds];
+    const [grouped, viewerReactions] = await Promise.all([
+      db.commentReaction.groupBy({
+        by: ['commentId', 'kind'],
+        where: { commentId: { in: ids } },
+        _count: { _all: true },
+      }),
+      db.commentReaction.findMany({
+        where: { commentId: { in: ids }, accountId: viewerId },
+        select: { commentId: true, kind: true },
+      }),
+    ]);
+
+    for (const id of ids) {
+      summaryByCommentId.set(id, {
+        reactionCount: 0,
+        reactionCounts: {},
+        myReaction: null,
+      });
+    }
+
+    for (const row of grouped) {
+      const entry = summaryByCommentId.get(row.commentId);
+      if (!entry) continue;
+      const count = row._count._all;
+      entry.reactionCounts[row.kind] = (entry.reactionCounts[row.kind] ?? 0) + count;
+      entry.reactionCount += count;
+    }
+
+    for (const row of viewerReactions) {
+      const entry = summaryByCommentId.get(row.commentId);
+      if (!entry) continue;
+      entry.myReaction = row.kind as ReactionKindDto;
+    }
+
+    return summaryByCommentId;
+  }
+
+  private resolveAttachmentSignedUrls(
+    asset: MediaRef,
+    cache?: Map<string, Promise<MediaAssetUrls | null>>,
+  ): Promise<MediaAssetUrls | null> {
+    if (!this.media || asset.status !== MediaStatus.READY) {
+      return Promise.resolve(null);
+    }
+
+    const cacheKey = `${asset.storageKey}::${asset.thumbnailKey ?? ''}`;
+    const cached = cache?.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const pending = this.media.resolveSignedUrls(asset).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Không thể ký Presigned URL cho tệp ${asset.storageKey} (trả về null an toàn): ${message}`,
+      );
+      return null;
+    });
+    cache?.set(cacheKey, pending);
+    return pending;
+  }
+
+  private async mapPostMediaItem(
+    att: PostAttachmentSource,
+    mediaUrlCache?: Map<string, Promise<MediaAssetUrls | null>>,
+  ): Promise<PostMediaItemDto | null> {
     if (att.mediaAsset && att.mediaAsset.status !== MediaStatus.READY) {
       return null;
     }
 
-    const signed =
-      att.mediaAsset && this.mediaService
-        ? await this.mediaService.resolveSignedUrls(att.mediaAsset)
-        : null;
+    const signed = att.mediaAsset
+      ? await this.resolveAttachmentSignedUrls(att.mediaAsset, mediaUrlCache)
+      : null;
 
     return {
       id: att.id,
@@ -489,11 +512,14 @@ export class FeedService {
 
   private async mapPostMediaList(
     attachments?: readonly PostAttachmentSource[],
+    mediaUrlCache?: Map<string, Promise<MediaAssetUrls | null>>,
   ): Promise<PostMediaItemDto[]> {
     if (!attachments || attachments.length === 0) {
       return [];
     }
-    const resolved = await Promise.all(attachments.map((att) => this.mapPostMediaItem(att)));
+    const resolved = await Promise.all(
+      attachments.map((att) => this.mapPostMediaItem(att, mediaUrlCache)),
+    );
     return resolved.filter((item): item is PostMediaItemDto => item !== null);
   }
 
@@ -521,9 +547,11 @@ export class FeedService {
       reactionCounts: Record<string, number>;
       myReaction: ReactionKindDto | null;
     } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
+    authorAvatarUrl: string | null = null,
+    mediaUrlCache?: Map<string, Promise<MediaAssetUrls | null>>,
   ): Promise<PostViewDto> {
-    const author = this.mapSafeAuthor(post.authorId, post.author);
-    const media = await this.mapPostMediaList(post.attachments);
+    const author = this.mapSafeAuthor(post.authorId, post.author, authorAvatarUrl);
+    const media = await this.mapPostMediaList(post.attachments, mediaUrlCache);
     const images = media
       .map((item) => item.url ?? item.thumbnailUrl)
       .filter((url): url is string => Boolean(url));
@@ -563,6 +591,83 @@ export class FeedService {
     };
   }
 
+  private mapCommentView(
+    row: {
+      id: string;
+      postId: string;
+      parentCommentId?: string | null;
+      depth?: number;
+      authorId: string;
+      content: string;
+      status?: ContentStatus;
+      createdAt: Date;
+      author?: AuthorSource | null;
+      _count?: { replies: number };
+    },
+    reactionSummary: {
+      reactionCount: number;
+      reactionCounts: Record<string, number>;
+      myReaction: ReactionKindDto | null;
+    } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
+    authorAvatarUrl: string | null = null,
+  ): CommentViewDto {
+    const status = row.status ?? ContentStatus.PUBLISHED;
+    const isDeleted = status !== ContentStatus.PUBLISHED;
+    const replyCount = row._count?.replies ?? 0;
+
+    if (isDeleted) {
+      return {
+        id: row.id,
+        postId: row.postId,
+        parentCommentId: row.parentCommentId ?? null,
+        depth: row.depth ?? 0,
+        status,
+        isDeleted: true,
+        authorId: null,
+        authorName: MASKED_COMMENT_AUTHOR_NAME,
+        author: {
+          id: null,
+          profileId: null,
+          displayName: MASKED_COMMENT_AUTHOR_NAME,
+          isAnonymous: true,
+          branchId: null,
+          generation: null,
+          avatarUrl: null,
+        },
+        authorAvatarUrl: null,
+        content:
+          status === ContentStatus.HIDDEN
+            ? HIDDEN_COMMENT_PLACEHOLDER
+            : DELETED_COMMENT_PLACEHOLDER,
+        createdAt: row.createdAt.toISOString(),
+        replyCount,
+        reactionCount: 0,
+        reactionCounts: {},
+        myReaction: null,
+      };
+    }
+
+    const author = this.mapSafeAuthor(row.authorId, row.author, authorAvatarUrl);
+    return {
+      id: row.id,
+      postId: row.postId,
+      parentCommentId: row.parentCommentId ?? null,
+      depth: row.depth ?? 0,
+      status,
+      isDeleted: false,
+      authorId: row.authorId,
+      authorName: author.displayName,
+      author,
+      authorAvatarUrl: author.avatarUrl ?? null,
+      content: row.content,
+      createdAt: row.createdAt.toISOString(),
+      replyCount,
+      reactionCount: reactionSummary.reactionCount,
+      reactionCounts: reactionSummary.reactionCounts,
+      myReaction: reactionSummary.myReaction,
+    };
+  }
+
   private assertUuidField(payload: Record<string, unknown>, fieldName: string, label: string) {
     const value = payload[fieldName];
     if (typeof value !== 'string' || !UUID_REGEX.test(value.trim())) {
@@ -576,6 +681,7 @@ export class FeedService {
     rawPayload: Record<string, unknown> | null | undefined,
     viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
     targetBranchId: string | null,
+    db: DbClient = this.prisma,
   ): Promise<Record<string, unknown> | null> {
     if (embedType === PostEmbedType.NORMAL) {
       if (rawPayload !== undefined && rawPayload !== null) {
@@ -600,6 +706,16 @@ export class FeedService {
     switch (embedType) {
       case PostEmbedType.MEMORIAL: {
         const profileId = this.assertUuidField(rawPayload, 'profileId', 'ID hồ sơ tưởng niệm');
+        const targetProfile = await db.memberProfile.findUnique({
+          where: { id: profileId },
+          select: { id: true, clanId: true, status: true },
+        });
+        if (!targetProfile || targetProfile.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy hồ sơ tưởng niệm trong dòng họ');
+        }
+        if (targetProfile.status === MemberStatus.REMOVED) {
+          throw new BadRequestException('Không thể nhúng hồ sơ đã xóa mềm (Khuyết danh)');
+        }
         return { ...rawPayload, profileId };
       }
 
@@ -628,7 +744,7 @@ export class FeedService {
           'targetPostId',
           'ID bài viết được chia sẻ',
         );
-        const sharedPost = await this.prisma.post.findUnique({
+        const sharedPost = await db.post.findUnique({
           where: { id: targetPostId },
           select: { id: true, clanId: true, branchId: true, status: true },
         });
@@ -655,7 +771,8 @@ export class FeedService {
   private async validateAndPrepareMediaItems(
     user: AuthUser,
     viewer: { clanId: string },
-    rawItems?: CreatePostMediaItemDto[],
+    rawItems: CreatePostMediaItemDto[] | undefined,
+    db: DbClient,
   ): Promise<
     Array<{
       mediaAssetId: string;
@@ -699,7 +816,7 @@ export class FeedService {
       return { mediaId, caption, sortOrder, originalIndex: idx };
     });
 
-    const assets = await this.prisma.mediaAsset.findMany({
+    const assets = await db.mediaAsset.findMany({
       where: { id: { in: Array.from(seenIds) } },
       include: {
         attachments: {
@@ -734,7 +851,7 @@ export class FeedService {
         throw new BadRequestException('Bài viết chỉ hỗ trợ đính kèm tệp ảnh (IMAGE)');
       }
       if (asset.attachments && asset.attachments.length > 0) {
-        throw new BadRequestException('Tệp ảnh này đã được đính kèm vào một bài viết khác');
+        throw new ConflictException('Tệp ảnh này đã được đính kèm vào một bài viết khác');
       }
 
       return {
@@ -765,10 +882,19 @@ export class FeedService {
     return normalized as PostCategoryDto;
   }
 
+  private isPrismaUniqueError(err: unknown): boolean {
+    return (
+      typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      (err as { code?: string }).code === 'P2002'
+    );
+  }
+
   /**
-   * UC-19 (B3-04): Đăng bài mới lên bảng tin dòng họ hoặc chi.
+   * UC-19 (B3-04, B3-13): Đăng bài mới lên bảng tin dòng họ hoặc chi kèm nhiều ảnh và nội dung nhúng.
    * - BR-07: Bài viết hợp lệ có trạng thái `PUBLISHED` ngay lập tức (không qua duyệt).
-   * - Kiểm tra quyền phạm vi `TOAN_HO` / `TRONG_CHI` và ghi `AuditLog`.
+   * - Kiểm tra `MediaAsset` và tạo `Attachment` bên trong cùng transaction (kết hợp partial unique index ở DB -> 409).
    */
   async createPost(user: AuthUser, dto: CreatePostDto): Promise<PostViewDto> {
     const viewer = await this.resolveViewerContext(user);
@@ -809,54 +935,69 @@ export class FeedService {
     }
 
     const embedType = dto.embedType ?? PostEmbedType.NORMAL;
-    const normalizedEmbedPayload = await this.validateAndNormalizeEmbed(
-      embedType,
-      dto.embedPayload,
-      viewer,
-      targetBranchId,
-    );
-    const preparedMedia = await this.validateAndPrepareMediaItems(user, viewer, dto.mediaItems);
 
     const created = await this.prisma.$transaction(async (tx) => {
-      const post = await tx.post.create({
-        data: {
-          clanId: viewer.clanId,
-          branchId: targetBranchId,
-          authorId: user.id,
-          category,
-          content,
-          embedType,
-          embedPayload:
-            normalizedEmbedPayload !== null
-              ? (normalizedEmbedPayload as Prisma.InputJsonValue)
-              : Prisma.DbNull,
-          status: ContentStatus.PUBLISHED,
-          ...(preparedMedia.length > 0
-            ? {
-                attachments: {
-                  create: preparedMedia.map((item) => ({
-                    fileName: item.fileName,
-                    mimeType: item.mimeType,
-                    sizeBytes: item.sizeBytes,
-                    storageKey: item.storageKey,
-                    sortOrder: item.sortOrder,
-                    caption: item.caption,
-                    mediaAssetId: item.mediaAssetId,
-                  })),
-                },
-              }
-            : {}),
-        },
-        include: {
-          branch: { select: { name: true } },
-          author: { select: SAFE_AUTHOR_SELECT },
-          attachments: {
-            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-            include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+      const normalizedEmbedPayload = await this.validateAndNormalizeEmbed(
+        embedType,
+        dto.embedPayload,
+        viewer,
+        targetBranchId,
+        tx,
+      );
+      const preparedMedia = await this.validateAndPrepareMediaItems(
+        user,
+        viewer,
+        dto.mediaItems,
+        tx,
+      );
+
+      let post;
+      try {
+        post = await tx.post.create({
+          data: {
+            clanId: viewer.clanId,
+            branchId: targetBranchId,
+            authorId: user.id,
+            category,
+            content,
+            embedType,
+            embedPayload:
+              normalizedEmbedPayload !== null
+                ? (normalizedEmbedPayload as Prisma.InputJsonValue)
+                : Prisma.DbNull,
+            status: ContentStatus.PUBLISHED,
+            ...(preparedMedia.length > 0
+              ? {
+                  attachments: {
+                    create: preparedMedia.map((item) => ({
+                      fileName: item.fileName,
+                      mimeType: item.mimeType,
+                      sizeBytes: item.sizeBytes,
+                      storageKey: item.storageKey,
+                      sortOrder: item.sortOrder,
+                      caption: item.caption,
+                      mediaAssetId: item.mediaAssetId,
+                    })),
+                  },
+                }
+              : {}),
           },
-          _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
-        },
-      });
+          include: {
+            branch: { select: { name: true } },
+            author: { select: SAFE_AUTHOR_SELECT },
+            attachments: {
+              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+              include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+            },
+            _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
+          },
+        });
+      } catch (err) {
+        if (this.isPrismaUniqueError(err)) {
+          throw new ConflictException('Tệp ảnh này đã được đính kèm vào một bài viết khác');
+        }
+        throw err;
+      }
 
       await this.audit.log({
         actorId: user.id,
@@ -878,18 +1019,16 @@ export class FeedService {
       return post;
     });
 
-    return this.mapPostView(created);
+    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author);
+    return this.mapPostView(created, undefined, avatarUrl);
   }
 
   /**
-   * UC-20 (B3-04): Xem bảng tin phân trang con trỏ (`{ items, nextCursor }`).
+   * UC-20 (B3-04, B3-13): Xem bảng tin phân trang con trỏ (`{ items, nextCursor }`).
    * - Chỉ lấy bài `PUBLISHED` (loại `HIDDEN`, `DELETED`).
    * - Thành viên chỉ thấy bài `TOAN_HO` của dòng họ mình và bài `TRONG_CHI` thuộc chi của mình;
    *   Trưởng họ thấy bài của tất cả các chi trong dòng họ.
-   * - Tổng hợp cảm xúc bằng `reaction.groupBy` ở PostgreSQL thay vì kéo toàn bộ danh sách `Reaction` về Node.js.
-   * - Hạn chế đã biết của Prisma `{ id }` cursor với `orderBy: [pinned desc, createdAt desc, id desc]`:
-   *   nếu bài viết tại vị trí `cursor` vừa bị ẩn/xóa hoặc đổi trạng thái `pinned` trong lúc đang cuộn,
-   *   trang kế tiếp có thể kết thúc sớm hoặc lệch vị trí (hướng nâng cấp dài hạn: tách bài ghim hoặc dùng keyset cursor `(pinned, createdAt, id)`).
+   * - Tổng hợp cảm xúc bằng `reaction.groupBy`, ký URL ảnh đính kèm & avatar có cache + chống lỗi đơn lẻ.
    */
   async listPosts(user: AuthUser, query: ListPostsQueryDto): Promise<PaginatedResult<PostViewDto>> {
     const viewer = await this.resolveViewerContext(user);
@@ -947,8 +1086,14 @@ export class FeedService {
       user.id,
     );
 
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+
     const items = await Promise.all(
-      sliced.map((row) => this.mapPostView(row, reactionSummaries.get(row.id))),
+      sliced.map(async (row) => {
+        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);
+        return this.mapPostView(row, reactionSummaries.get(row.id), avatarUrl, mediaUrlCache);
+      }),
     );
 
     return {
@@ -959,7 +1104,7 @@ export class FeedService {
 
   /**
    * UC-19 mở rộng (B3-13): Lấy danh sách ảnh đính kèm theo bài viết đã sắp xếp theo `sortOrder`.
-   * Chặn truy cập bài ngoài phạm vi chi (403) và bài đã ẩn/đã xóa (400).
+   * Chỉ trả tệp ảnh `READY` (`MediaKind.IMAGE`) để đồng bộ với `listAlbum`; chặn bài chi khác (403) và bài ẩn/xóa (400).
    */
   async listPostMedia(user: AuthUser, postId: string): Promise<PostMediaItemDto[]> {
     const viewer = await this.resolveViewerContext(user);
@@ -968,10 +1113,10 @@ export class FeedService {
     const attachments = await this.prisma.attachment.findMany({
       where: {
         postId,
-        OR: [
-          { mediaAssetId: null },
-          { mediaAsset: { status: MediaStatus.READY, kind: MediaKind.IMAGE } },
-        ],
+        mediaAsset: {
+          status: MediaStatus.READY,
+          kind: MediaKind.IMAGE,
+        },
       },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       include: {
@@ -979,7 +1124,8 @@ export class FeedService {
       },
     });
 
-    return this.mapPostMediaList(attachments);
+    const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+    return this.mapPostMediaList(attachments, mediaUrlCache);
   }
 
   /**
@@ -1072,11 +1218,17 @@ export class FeedService {
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
 
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+
     const items = (
       await Promise.all(
         sliced.map(async (row): Promise<AlbumMediaItemDto | null> => {
           if (!row.post) return null;
-          const mediaItem = await this.mapPostMediaItem(row);
+          const [mediaItem, avatarUrl] = await Promise.all([
+            this.mapPostMediaItem(row, mediaUrlCache),
+            this.resolveAuthorAvatarUrl(row.post.author, avatarCache),
+          ]);
           if (!mediaItem) return null;
           return {
             ...mediaItem,
@@ -1087,7 +1239,7 @@ export class FeedService {
             category: row.post.category,
             categoryLabel: resolveCategoryLabel(row.post.category),
             postCreatedAt: row.post.createdAt.toISOString(),
-            author: this.mapSafeAuthor(row.post.authorId, row.post.author),
+            author: this.mapSafeAuthor(row.post.authorId, row.post.author, avatarUrl),
           };
         }),
       )
@@ -1098,8 +1250,10 @@ export class FeedService {
 
   /**
    * UC-21 mở rộng (B3-14): Lấy danh sách bình luận gốc hoặc nhánh trả lời theo phân trang con trỏ (`{ items, nextCursor }`).
-   * - Giữ lại khung ẩn nội dung cho bình luận đã xóa mềm nếu vẫn còn trả lời con đang hiển thị (bảo toàn cây nhánh).
+   * - Giữ lại khung ẩn nội dung (và ẩn `authorId`/`authorAvatarUrl`) cho bình luận đã xóa mềm nếu vẫn còn trả lời con đang hiển thị.
    * - Đếm `replyCount` và tổng hợp cảm xúc bình luận bằng `commentReaction.groupBy`.
+   * - Hạn chế đã biết của Prisma `{ id }` cursor: nếu bình luận tại vị trí `cursor` vừa bị xóa mềm và không còn
+   *   trả lời con nào, trang kế tiếp có thể kết thúc sớm (hướng nâng cấp dài hạn: keyset cursor `(createdAt, id)`).
    */
   async listComments(
     user: AuthUser,
@@ -1152,8 +1306,19 @@ export class FeedService {
       .map((row) => row.id);
     const reactionSummaries = await this.aggregateReactionsForComments(publishedIds, user.id);
 
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const items = await Promise.all(
+      sliced.map(async (row) => {
+        const isPublished = (row.status ?? ContentStatus.PUBLISHED) === ContentStatus.PUBLISHED;
+        const avatarUrl = isPublished
+          ? await this.resolveAuthorAvatarUrl(row.author, avatarCache)
+          : null;
+        return this.mapCommentView(row, reactionSummaries.get(row.id), avatarUrl);
+      }),
+    );
+
     return {
-      items: sliced.map((row) => this.mapCommentView(row, reactionSummaries.get(row.id))),
+      items,
       nextCursor,
     };
   }
@@ -1250,7 +1415,8 @@ export class FeedService {
       return comment;
     });
 
-    return this.mapCommentView(created);
+    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author);
+    return this.mapCommentView(created, undefined, avatarUrl);
   }
 
   /**
@@ -1338,7 +1504,7 @@ export class FeedService {
 
   /**
    * UC-21 mở rộng (B3-14): Thả / đổi / gỡ cảm xúc trên bình luận (toggle chính xác khi bấm lặp).
-   * Chặn thả cảm xúc nếu bài viết hoặc bình luận đã ẩn/xóa; ghi `AuditService.log(...)` khi có thay đổi.
+   * Kiểm tra `REACTION_KINDS`, chặn nếu bài viết hoặc bình luận đã ẩn/xóa; ghi `AuditService.log(...)` khi có thay đổi.
    */
   async putCommentReaction(
     user: AuthUser,
@@ -1346,6 +1512,9 @@ export class FeedService {
     commentId: string,
     dto: PutReactionDto,
   ): Promise<CommentReactionResultDto> {
+    const desiredKind = dto.kind ?? null;
+    this.assertValidReactionKind(desiredKind);
+
     const viewer = await this.resolveViewerContext(user);
 
     return this.prisma.$transaction(async (tx) => {
@@ -1366,19 +1535,17 @@ export class FeedService {
         where: { commentId_accountId: { commentId, accountId: user.id } },
       });
 
-      const desiredKind = dto.kind ?? null;
       let nextReaction: ReactionKindDto | null = (existing?.kind as ReactionKindDto) ?? null;
       let changed = false;
 
       if (!desiredKind && !existing) {
-        // No-op: chưa thả cảm xúc và gửi gỡ -> không ghi DB / không ghi rác audit
         nextReaction = null;
       } else if (!desiredKind || (existing && existing.kind === desiredKind)) {
-        await tx.commentReaction.deleteMany({
+        const deleted = await tx.commentReaction.deleteMany({
           where: { commentId, accountId: user.id },
         });
         nextReaction = null;
-        changed = Boolean(existing);
+        changed = deleted.count > 0;
       } else {
         await tx.commentReaction.upsert({
           where: { commentId_accountId: { commentId, accountId: user.id } },
@@ -1433,13 +1600,16 @@ export class FeedService {
 
   /**
    * UC-21 (B3-05): Thả / đổi / gỡ cảm xúc trên bài viết (mỗi tài khoản tối đa 1 cảm xúc cho mỗi bài).
-   * Chạy trong transaction, đếm bằng `groupBy` và ghi `AuditService.log(...)` khi có thay đổi.
+   * Kiểm tra `REACTION_KINDS`, chạy trong transaction, đếm bằng `groupBy` và ghi `AuditService.log(...)` khi có thay đổi.
    */
   async putReaction(
     user: AuthUser,
     postId: string,
     dto: PutReactionDto,
   ): Promise<ReactionResultDto> {
+    const desiredKind = dto.kind ?? null;
+    this.assertValidReactionKind(desiredKind);
+
     const viewer = await this.resolveViewerContext(user);
 
     return this.prisma.$transaction(async (tx) => {
@@ -1449,18 +1619,17 @@ export class FeedService {
         where: { postId_accountId: { postId, accountId: user.id } },
       });
 
-      const desiredKind = dto.kind ?? null;
       let nextReaction: ReactionKindDto | null = (existing?.kind as ReactionKindDto) ?? null;
       let changed = false;
 
       if (!desiredKind && !existing) {
         nextReaction = null;
       } else if (!desiredKind || (existing && existing.kind === desiredKind)) {
-        await tx.reaction.deleteMany({
+        const deleted = await tx.reaction.deleteMany({
           where: { postId, accountId: user.id },
         });
         nextReaction = null;
-        changed = Boolean(existing);
+        changed = deleted.count > 0;
       } else {
         await tx.reaction.upsert({
           where: { postId_accountId: { postId, accountId: user.id } },

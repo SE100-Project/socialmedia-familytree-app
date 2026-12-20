@@ -13,6 +13,15 @@ export interface FeedPostView {
   category: string;
   authorId: string;
   authorName: string;
+  author?: {
+    id: string | null;
+    profileId: string | null;
+    displayName: string;
+    isAnonymous: boolean;
+    branchId: string | null;
+    generation: number | null;
+    avatarUrl?: string | null;
+  };
   content: string;
   pinned: boolean;
   official: boolean;
@@ -32,8 +41,9 @@ export interface FeedCommentView {
   depth?: number;
   status?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
   isDeleted?: boolean;
-  authorId: string;
+  authorId: string | null;
   authorName: string;
+  authorAvatarUrl?: string | null;
   content: string;
   createdAt: string;
   replyCount?: number;
@@ -97,10 +107,7 @@ export const feedApi = {
     const res = await api<PaginatedResult<FeedCommentView> | FeedCommentView[]>(
       `/posts/${encodeURIComponent(postId)}/comments${query ? `?${query}` : ''}`,
     );
-    if (Array.isArray(res)) {
-      return { items: res, nextCursor: null };
-    }
-    return res;
+    return Array.isArray(res) ? { items: res, nextCursor: null } : res;
   },
 
   createComment(postId: string, content: string, parentCommentId?: string) {

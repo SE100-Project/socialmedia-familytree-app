@@ -345,7 +345,8 @@ export class CreateCommentDto {
 export class ListCommentRepliesQueryDto {
   @ApiPropertyOptional({
     format: 'uuid',
-    description: 'Con trỏ phân trang (UUID bình luận cuối trang trước)',
+    description:
+      'Con trỏ phân trang (UUID bình luận cuối trang trước). Lưu ý: nếu bình luận tại vị trí cursor vừa bị xóa mềm và không còn trả lời con, trang tiếp theo có thể trả rỗng sớm.',
   })
   @IsOptional()
   @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
@@ -383,8 +384,12 @@ export class PutReactionDto {
 }
 
 export class PostAuthorDto {
-  @ApiProperty({ format: 'uuid', description: 'ID tài khoản tác giả' })
-  id!: string;
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description: 'ID tài khoản tác giả (null nếu bình luận đã bị ẩn/xóa mềm)',
+  })
+  id!: string | null;
 
   @ApiPropertyOptional({ format: 'uuid', nullable: true, description: 'ID hồ sơ phả hệ tác giả' })
   profileId!: string | null;
@@ -400,6 +405,13 @@ export class PostAuthorDto {
 
   @ApiPropertyOptional({ type: Number, nullable: true })
   generation!: number | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'URL ảnh đại diện tài khoản (hoặc fallback ảnh chân dung)',
+  })
+  avatarUrl?: string | null;
 }
 
 export class PostMediaItemDto {
@@ -605,14 +617,25 @@ export class CommentViewDto {
   })
   isDeleted!: boolean;
 
-  @ApiProperty({ format: 'uuid' })
-  authorId!: string;
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description: 'ID tài khoản người bình luận (null khi bình luận đã bị ẩn/xóa mềm)',
+  })
+  authorId!: string | null;
 
   @ApiProperty({ example: 'Nguyễn Văn An' })
   authorName!: string;
 
   @ApiProperty({ type: () => PostAuthorDto })
   author!: PostAuthorDto;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'URL ảnh đại diện người bình luận (null khi ẩn danh hoặc bình luận đã xóa/ẩn)',
+  })
+  authorAvatarUrl?: string | null;
 
   @ApiProperty()
   content!: string;

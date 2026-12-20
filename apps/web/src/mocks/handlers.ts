@@ -13,6 +13,7 @@ import type {
   RequestStatus,
   UpdateProfilePayload,
 } from '../lib/genealogy-api';
+import { clearMockMediaRegistry, getMockMediaUrl } from '../lib/media-api';
 import { buildProfileDetailView } from '../lib/profile-detail-api';
 import { buildClanTreeIndex, sliceTreeRootFromIndex } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
@@ -66,6 +67,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
   joinDecisions.clear();
   invites.length = 0;
   mockTotpSecrets.clear();
+  clearMockMediaRegistry();
   seedDemoTotp();
   const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
   if (locked) locked.status = 'LOCKED';
@@ -473,6 +475,32 @@ async function executeMockApi<T>(
       success: true,
       message: 'Đã cập nhật thông tin cá nhân',
       data: personal,
+    } as T;
+  }
+
+  if (pathname === '/auth/me/avatar' && method === 'PATCH') {
+    const account = getCurrentAccount(token);
+    const body = parseBody<{ mediaId?: string | null }>(init);
+    if (body.mediaId === undefined) {
+      throw new ApiError('Thiếu trường mediaId (UUID hợp lệ hoặc null để gỡ ảnh)', 400);
+    }
+    if (body.mediaId === null) {
+      account.avatarUrl = null;
+      return {
+        success: true,
+        message: 'Đã gỡ ảnh đại diện tài khoản',
+        data: { avatarMediaId: null, avatarUrl: null },
+      } as T;
+    }
+    const resolvedUrl = getMockMediaUrl(body.mediaId);
+    if (!resolvedUrl) {
+      throw new ApiError('Tệp ảnh chưa sẵn sàng hoặc không tồn tại', 400);
+    }
+    account.avatarUrl = resolvedUrl;
+    return {
+      success: true,
+      message: 'Đã cập nhật ảnh đại diện tài khoản',
+      data: { avatarMediaId: body.mediaId, avatarUrl: resolvedUrl },
     } as T;
   }
 
@@ -1671,11 +1699,28 @@ async function executeMockApi<T>(
   }
   const feedPosts = holder[feedStoreKey];
 
+  const resolveMockAuthorInfo = (authorId: string) => {
+    const account = db.accounts.find((a) => a.id === authorId);
+    const profile = account?.profileId
+      ? db.profiles.find((pr) => pr.id === account.profileId)
+      : null;
+    if (profile?.status === 'REMOVED') {
+      return { profile: null, isAnonymous: true, avatarUrl: null };
+    }
+    return {
+      profile: profile ?? null,
+      isAnonymous: false,
+      avatarUrl: account?.avatarUrl ?? account?.portraitUrl ?? null,
+    };
+  };
+
   const summarizeFeedPost = (p: MockFeedPost) => {
     const reactionCounts: Record<string, number> = {};
     for (const kind of Object.values(p.reactions)) {
       reactionCounts[kind] = (reactionCounts[kind] ?? 0) + 1;
     }
+    const authorInfo = resolveMockAuthorInfo(p.authorId);
+    const safeAuthorName = authorInfo.isAnonymous ? 'Khuyết danh' : p.authorName;
     return {
       id: p.id,
       clanId: p.clanId,
@@ -1684,7 +1729,16 @@ async function executeMockApi<T>(
       scope: p.scope,
       category: p.category,
       authorId: p.authorId,
-      authorName: p.authorName,
+      authorName: safeAuthorName,
+      author: {
+        id: p.authorId,
+        profileId: authorInfo.profile?.id ?? null,
+        displayName: safeAuthorName,
+        isAnonymous: authorInfo.isAnonymous,
+        branchId: authorInfo.profile?.branchId ?? null,
+        generation: authorInfo.profile?.generation ?? null,
+        avatarUrl: authorInfo.avatarUrl,
+      },
       content: p.content,
       pinned: p.pinned,
       official: p.official,
@@ -1808,15 +1862,23 @@ async function executeMockApi<T>(
       throw new ApiError('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác', 400);
     }
     if (method === 'GET') {
-      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 20), 1), 50);
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 50);
       const cursor = url.searchParams.get('cursor');
-      let list = [...target.comments];
+      let startIdx = 0;
       if (cursor) {
-        const idx = list.findIndex((c) => c.id === cursor);
-        list = idx >= 0 ? list.slice(idx + 1) : [];
+        const foundIdx = target.comments.findIndex((c) => c.id === cursor);
+        startIdx = foundIdx >= 0 ? foundIdx + 1 : target.comments.length;
       }
-      const hasMore = list.length > limit;
-      const items = hasMore ? list.slice(0, limit) : list;
+      const sliced = target.comments.slice(startIdx, startIdx + limit + 1);
+      const hasMore = sliced.length > limit;
+      const items = (hasMore ? sliced.slice(0, limit) : sliced).map((c) => {
+        const authorInfo = resolveMockAuthorInfo(c.authorId);
+        return {
+          ...c,
+          authorName: authorInfo.isAnonymous ? 'Khuyết danh' : c.authorName,
+          authorAvatarUrl: authorInfo.avatarUrl,
+        };
+      });
       const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
       return { items, nextCursor } as T;
     }
@@ -1834,7 +1896,12 @@ async function executeMockApi<T>(
         createdAt: new Date().toISOString(),
       };
       target.comments.push(created);
-      return created as T;
+      const authorInfo = resolveMockAuthorInfo(created.authorId);
+      return {
+        ...created,
+        authorName: authorInfo.isAnonymous ? 'Khuyết danh' : created.authorName,
+        authorAvatarUrl: authorInfo.avatarUrl,
+      } as T;
     }
   }
 

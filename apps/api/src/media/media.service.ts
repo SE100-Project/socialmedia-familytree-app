@@ -279,13 +279,18 @@ export class MediaService {
     user: AuthUser,
     posts: Array<{ id: string; clanId: string; branchId: string | null; status: ContentStatus }>,
   ): Promise<void> {
-    const userClanId = user.clanId ?? user.profileLinks?.[0]?.clanId ?? null;
     let viewerBranchId: string | null | undefined;
 
-    // Kiểm tra phạm vi (clan/branch) TRƯỚC khi kiểm tra trạng thái bài để không rò rỉ trạng thái bài của chi khác
+    // Kiểm tra quyền thành viên + phạm vi (clan/branch) TRƯỚC khi kiểm tra trạng thái bài
+    // để chặn TECH_SUPPORT / tài khoản chưa liên kết hồ sơ và không rò rỉ trạng thái bài chi khác
     for (const post of posts) {
-      if (!userClanId || post.clanId !== userClanId) {
-        throw new ForbiddenException('Bạn không có quyền truy cập ảnh thuộc dòng họ khác');
+      const hasLinkedProfileInClan =
+        Boolean(user.profileLinks?.some((l) => l.clanId === post.clanId)) ||
+        (Boolean(user.profileId) && user.clanId === post.clanId);
+      if (!hasLinkedProfileInClan) {
+        throw new ForbiddenException(
+          'Tài khoản chưa được liên kết với hồ sơ thành viên trong dòng họ để truy cập ảnh bài viết này',
+        );
       }
       if (post.branchId) {
         const isClanHead = user.roles.some(

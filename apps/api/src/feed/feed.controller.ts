@@ -257,10 +257,12 @@ export class FeedController {
   }
 
   @Put(':id/reaction')
-  @ApiOperation({ summary: 'Thả, đổi hoặc gỡ cảm xúc trên bài viết (UC-21)' })
+  @ApiOperation({ summary: 'Thả, đổi hoặc gỡ cảm xúc trên bài viết (UC-21, B3-05)' })
   @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
   @ApiOkResponse({ type: ReactionResultDto, description: 'Tổng hợp cảm xúc sau cập nhật' })
-  @ApiBadRequestResponse({ description: 'Bài viết đã ẩn hoặc đã xóa' })
+  @ApiBadRequestResponse({
+    description: 'Loại cảm xúc không hợp lệ hoặc bài viết đã ẩn/đã xóa',
+  })
   @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiForbiddenResponse({ description: 'Không có quyền tương tác với bài viết của chi khác' })
   @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết' })

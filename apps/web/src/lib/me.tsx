@@ -28,6 +28,10 @@ export interface Me {
   phone?: string | null;
   email?: string | null;
   status?: string;
+  /** Ảnh đại diện tài khoản (dùng trên bảng tin, bình luận, header — độc lập với ảnh chân dung). */
+  avatarUrl?: string | null;
+  /** Ảnh chân dung hồ sơ phả hệ liên kết (fallback khi chưa đặt avatar tài khoản). */
+  portraitUrl?: string | null;
   profileId: string | null;
   clanId: string | null;
   profileLinks?: Array<{ clanId: string; profileId: string }>;

@@ -350,6 +350,56 @@ describe('MediaService', () => {
           'media-hidden-post',
         ),
       ).rejects.toThrow(NotFoundException);
+
+      // TECH_SUPPORT và tài khoản chưa liên kết hồ sơ KHÔNG được tải ảnh bài viết TOAN_HO (403)
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-public-post',
+        clanId: 'clan-1',
+        uploaderId: 'acc-a',
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/public.jpg',
+        thumbnailKey: null,
+        mimeType: 'image/jpeg',
+        profilePortrait: null,
+        accountAvatar: null,
+        attachments: [
+          {
+            post: {
+              id: 'post-public',
+              clanId: 'clan-1',
+              branchId: null,
+              status: ContentStatus.PUBLISHED,
+            },
+          },
+        ],
+      });
+
+      await expect(
+        service.getSignedDownloadUrl(
+          makeUser({
+            id: 'acc-tech',
+            clanId: 'clan-1',
+            profileId: null,
+            profileLinks: [],
+            roles: [{ type: RoleType.TECH_SUPPORT, clanId: 'clan-1', branchId: null }],
+          }),
+          'media-public-post',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.getSignedDownloadUrl(
+          makeUser({
+            id: 'acc-unlinked',
+            clanId: 'clan-1',
+            profileId: null,
+            profileLinks: [],
+            roles: [],
+          }),
+          'media-public-post',
+        ),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 
