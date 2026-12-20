@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
@@ -359,6 +360,52 @@ describePg('Events & Memorial Calendar PostgreSQL 16 Integration (B2-09 & B2-10)
       ).toBe(true);
     } finally {
       unsub();
+    }
+  });
+
+  it('migration 20261220220000_event_unique_source_profile báo lỗi an toàn và KHÔNG xóa dữ liệu khi có lịch giỗ trùng', async () => {
+    const dupSchema = `test_events_dup_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const migrationPath = path.join(
+      apiRoot,
+      'prisma/migrations/20261220220000_event_unique_source_profile/migration.sql',
+    );
+    const migrationSql = fs.readFileSync(migrationPath, 'utf8');
+    const [doBlock] = migrationSql.split('CREATE UNIQUE INDEX');
+
+    await isolatedPrisma.$executeRawUnsafe(`CREATE SCHEMA "${dupSchema}"`);
+    try {
+      await isolatedPrisma.$executeRawUnsafe(`
+        CREATE TABLE "${dupSchema}"."Event" (
+          "id" TEXT PRIMARY KEY,
+          "clanId" TEXT NOT NULL,
+          "sourceProfileId" TEXT,
+          "title" TEXT NOT NULL,
+          "location" TEXT
+        )
+      `);
+      await isolatedPrisma.$executeRawUnsafe(`
+        INSERT INTO "${dupSchema}"."Event" ("id", "clanId", "sourceProfileId", "title", "location")
+        VALUES
+          ('ev-1', 'clan-1', 'prof-1', 'Ngày giỗ bản 1', 'Nhà thờ cũ'),
+          ('ev-2', 'clan-1', 'prof-1', 'Ngày giỗ bản 2', 'Nhà thờ mới')
+      `);
+
+      await expect(
+        isolatedPrisma.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(`SET LOCAL search_path TO "${dupSchema}"`);
+          await tx.$executeRawUnsafe(doBlock);
+        }),
+      ).rejects.toThrow(/duplicate \(clanId, sourceProfileId\) group\(s\)/);
+
+      const remaining = await isolatedPrisma.$queryRawUnsafe<
+        Array<{ id: string; title: string; location: string }>
+      >(`SELECT "id", "title", "location" FROM "${dupSchema}"."Event" ORDER BY "id"`);
+      expect(remaining).toEqual([
+        { id: 'ev-1', title: 'Ngày giỗ bản 1', location: 'Nhà thờ cũ' },
+        { id: 'ev-2', title: 'Ngày giỗ bản 2', location: 'Nhà thờ mới' },
+      ]);
+    } finally {
+      await isolatedPrisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${dupSchema}" CASCADE`);
     }
   });
 });
