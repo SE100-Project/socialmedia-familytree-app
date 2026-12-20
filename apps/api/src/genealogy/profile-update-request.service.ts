@@ -56,7 +56,14 @@ import {
   RejectProfileUpdateRequestDto,
 } from './profile-update-request.dto';
 import { CreateUnlinkedProfileInput, ProfileService } from './profile.service';
-import { isProfileOwner } from './profile-privacy.mapper';
+import {
+  ANONYMOUS_PROFILE_NAME,
+  buildPersonalFields,
+  canViewerSeeScope,
+  isProfileOwner,
+  mapPrivacySettingsDto,
+  ProfileViewerContext,
+} from './profile-privacy.mapper';
 import { RelationshipService } from './relationship.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -706,6 +713,11 @@ export class ProfileUpdateRequestService {
         applied.deathEvent = postCommitDeathEvent;
       }
 
+      if (applied.profile) {
+        const approverViewer = await this.resolveViewerContextInTx(tx, approver, clanId);
+        applied.profile = await this.maskProfileForViewerInTx(tx, applied.profile, approverViewer);
+      }
+
       await this.audit.log({
         actorId: approver.id,
         action: 'APPROVE_PROFILE_UPDATE_REQUEST',
@@ -852,10 +864,10 @@ export class ProfileUpdateRequestService {
         return this.prepareEditProfileInTx(tx, clanId, requester, dto.subjectId, raw);
 
       case ProfileRequestType.REMOVE_PROFILE:
-        return this.prepareRemoveProfileInTx(tx, clanId, dto.subjectId, raw);
+        return this.prepareRemoveProfileInTx(tx, clanId, requester, dto.subjectId, raw);
 
       case ProfileRequestType.MARK_DECEASED:
-        return this.prepareMarkDeceasedInTx(tx, clanId, dto.subjectId, raw);
+        return this.prepareMarkDeceasedInTx(tx, clanId, requester, dto.subjectId, raw);
 
       case ProfileRequestType.ADD_CHILD:
         return this.prepareAddChildOrSpouseInTx(
@@ -893,41 +905,34 @@ export class ProfileUpdateRequestService {
     const subject = await this.requireActiveProfileInTx(tx, clanId, subjectId, 'subjectId');
     const normalized = this.normalizeEditProfilePayload(raw);
 
-    // Chặn người đề nghị (không phải chủ hồ sơ / Trưởng họ) ghi đè hoặc xóa trường PRIVATE (CHI_TOI) qua UC-12.
-    const canSeePrivateFields =
-      isProfileOwner(subject, requester) || this.policy.isClanHead(requester, clanId);
-    const subjectPrivacy = !canSeePrivateFields
-      ? await tx.privacySetting.findUnique({ where: { profileId: subject.id } })
-      : null;
+    // Chặn người đề nghị ghi đè/xóa birthDate/bio ngoài quyền xem theo PrivacySetting (cả PRIVATE lẫn BRANCH khác chi).
+    const fieldAccess = await this.evaluateSubjectFieldAccessInTx(tx, clanId, subject, requester);
 
-    if (!canSeePrivateFields && subjectPrivacy) {
-      const isBirthDatePrivate = subjectPrivacy.birthDateScope === VisibilityScope.PRIVATE;
-      const isBioPrivate = subjectPrivacy.bioScope === VisibilityScope.PRIVATE;
-
-      if (isBirthDatePrivate && normalized.birthDate !== undefined) {
-        if (normalized.birthDate !== null) {
-          throw new ForbiddenException(
-            'Không thể đề nghị chỉnh sửa ngày sinh đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
-          );
-        }
-        delete normalized.birthDate;
+    if (!fieldAccess.canSeeBirthDate && normalized.birthDate !== undefined) {
+      if (normalized.birthDate !== null) {
+        throw new ForbiddenException(
+          'Không thể đề nghị chỉnh sửa ngày sinh đang được chủ hồ sơ giới hạn theo cài đặt riêng tư',
+        );
       }
+      delete normalized.birthDate;
+    }
 
-      if (isBioPrivate && normalized.bio !== undefined) {
-        if (normalized.bio !== null && normalized.bio.trim() !== '') {
-          throw new ForbiddenException(
-            'Không thể đề nghị chỉnh sửa tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
-          );
-        }
-        delete normalized.bio;
+    if (!fieldAccess.canSeeBio && normalized.bio !== undefined) {
+      if (normalized.bio !== null && normalized.bio.trim() !== '') {
+        throw new ForbiddenException(
+          'Không thể đề nghị chỉnh sửa tiểu sử đang được chủ hồ sơ giới hạn theo cài đặt riêng tư',
+        );
       }
+      delete normalized.bio;
+    }
 
+    if (!fieldAccess.canSeeBirthDate || !fieldAccess.canSeeBio) {
       const remainingEditableKeys = Object.keys(normalized).filter(
         (key) => key !== 'expectedUpdatedAt',
       );
       if (remainingEditableKeys.length === 0) {
         throw new ForbiddenException(
-          'Không thể đề nghị chỉnh sửa trường đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          'Không thể đề nghị chỉnh sửa trường đang được chủ hồ sơ giới hạn theo cài đặt riêng tư',
         );
       }
     }
@@ -986,13 +991,11 @@ export class ProfileUpdateRequestService {
     }
 
     const beforeSnapshot = this.snapshotProfile(subject);
-    if (!canSeePrivateFields && subjectPrivacy) {
-      if (subjectPrivacy.birthDateScope === VisibilityScope.PRIVATE) {
-        beforeSnapshot.birthDate = null;
-      }
-      if (subjectPrivacy.bioScope === VisibilityScope.PRIVATE) {
-        beforeSnapshot.bio = null;
-      }
+    if (!fieldAccess.canSeeBirthDate) {
+      beforeSnapshot.birthDate = null;
+    }
+    if (!fieldAccess.canSeeBio) {
+      beforeSnapshot.bio = null;
     }
 
     return {
@@ -1011,6 +1014,7 @@ export class ProfileUpdateRequestService {
   private async prepareRemoveProfileInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
+    requester: AuthUser,
     subjectId: string | undefined,
     raw: Record<string, unknown>,
   ): Promise<PreparedRequestData> {
@@ -1028,9 +1032,11 @@ export class ProfileUpdateRequestService {
       'Không thể đề nghị xóa mềm hồ sơ của Trưởng họ đang đương nhiệm',
     );
 
+    const beforeSnapshot = await this.snapshotProfileForViewerInTx(tx, clanId, subject, requester);
+
     return {
       subjectId: subject.id,
-      before: this.snapshotProfile(subject),
+      before: beforeSnapshot,
       proposed: { expectedUpdatedAt },
       affectedBranchIds: [subject.branchId],
       targetAccountId,
@@ -1045,6 +1051,7 @@ export class ProfileUpdateRequestService {
   private async prepareMarkDeceasedInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
+    requester: AuthUser,
     subjectId: string | undefined,
     raw: Record<string, unknown>,
   ): Promise<PreparedRequestData> {
@@ -1113,9 +1120,11 @@ export class ProfileUpdateRequestService {
       this.readOptionalIsoString(raw.expectedUpdatedAt, 'expectedUpdatedAt') ?? undefined,
     );
 
+    const beforeSnapshot = await this.snapshotProfileForViewerInTx(tx, clanId, subject, requester);
+
     return {
       subjectId: subject.id,
-      before: this.snapshotProfile(subject),
+      before: beforeSnapshot,
       proposed: {
         status: MemberStatus.DECEASED,
         deathDate: normalizedDeathDate,
@@ -1449,44 +1458,35 @@ export class ProfileUpdateRequestService {
           ...(proposed.branchId !== undefined ? [proposed.branchId as string | null] : []),
         ]);
 
-        // Phòng thủ vòng duyệt (UC-13): nếu chủ hồ sơ đã bật PRIVATE cho birthDate/bio và
-        // người duyệt không phải chủ hồ sơ/Trưởng họ (và đề nghị không do chính chủ gửi) -> không được ghi đè/xóa.
+        // Phòng thủ vòng duyệt (UC-13): kiểm tra quyền theo PrivacySetting (cả PRIVATE lẫn BRANCH)
+        // nếu đề nghị không do chính chủ hồ sơ gửi lên.
         const requesterIsOwner =
           subject.accountId !== null && req.requesterId === subject.accountId;
-        const approverCanOverridePrivate =
-          requesterIsOwner ||
-          isProfileOwner(subject, approver) ||
-          this.policy.isClanHead(approver, req.clanId);
         let effectiveBirthDate = proposed.birthDate as string | null | undefined;
         let effectiveBio = proposed.bio as string | null | undefined;
 
-        if (
-          !approverCanOverridePrivate &&
-          (effectiveBirthDate !== undefined || effectiveBio !== undefined)
-        ) {
-          const subjectPrivacy = await tx.privacySetting.findUnique({
-            where: { profileId: subject.id },
-          });
-          if (subjectPrivacy) {
-            if (
-              subjectPrivacy.birthDateScope === VisibilityScope.PRIVATE &&
-              effectiveBirthDate !== undefined
-            ) {
-              if (effectiveBirthDate !== null) {
-                throw new ForbiddenException(
-                  'Không thể phê duyệt thay đổi ngày sinh đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
-                );
-              }
-              effectiveBirthDate = undefined;
+        if (!requesterIsOwner && (effectiveBirthDate !== undefined || effectiveBio !== undefined)) {
+          const approverAccess = await this.evaluateSubjectFieldAccessInTx(
+            tx,
+            req.clanId,
+            subject,
+            approver,
+          );
+          if (!approverAccess.canSeeBirthDate && effectiveBirthDate !== undefined) {
+            if (effectiveBirthDate !== null) {
+              throw new ForbiddenException(
+                'Không thể phê duyệt thay đổi ngày sinh đang được chủ hồ sơ giới hạn theo cài đặt riêng tư',
+              );
             }
-            if (subjectPrivacy.bioScope === VisibilityScope.PRIVATE && effectiveBio !== undefined) {
-              if (effectiveBio !== null && effectiveBio.trim() !== '') {
-                throw new ForbiddenException(
-                  'Không thể phê duyệt thay đổi tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
-                );
-              }
-              effectiveBio = undefined;
+            effectiveBirthDate = undefined;
+          }
+          if (!approverAccess.canSeeBio && effectiveBio !== undefined) {
+            if (effectiveBio !== null && effectiveBio.trim() !== '') {
+              throw new ForbiddenException(
+                'Không thể phê duyệt thay đổi tiểu sử đang được chủ hồ sơ giới hạn theo cài đặt riêng tư',
+              );
             }
+            effectiveBio = undefined;
           }
         }
 
@@ -2349,6 +2349,114 @@ export class ProfileUpdateRequestService {
       throw new BadRequestException('Phiên bản cơ sở (expectedUpdatedAt) không hợp lệ');
     }
     return parsed;
+  }
+
+  private async resolveViewerContextInTx(
+    tx: Prisma.TransactionClient,
+    user: AuthUser,
+    clanId: string,
+  ): Promise<ProfileViewerContext> {
+    const viewerProfileId =
+      user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? user.profileId ?? null;
+    const viewerProfile = viewerProfileId
+      ? await tx.memberProfile.findUnique({
+          where: { id: viewerProfileId },
+          select: { id: true, branchId: true },
+        })
+      : null;
+
+    return {
+      user,
+      clanId,
+      viewerBranchId: viewerProfile?.branchId ?? null,
+      policy: this.policy,
+    };
+  }
+
+  private async evaluateSubjectFieldAccessInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    subject: MemberProfile,
+    actor: AuthUser,
+  ): Promise<{ canSeeBirthDate: boolean; canSeeBio: boolean }> {
+    const isOwner = isProfileOwner(subject, actor);
+    if (isOwner || this.policy.isClanHead(actor, clanId)) {
+      return { canSeeBirthDate: true, canSeeBio: true };
+    }
+
+    const privacy = await tx.privacySetting.findUnique({ where: { profileId: subject.id } });
+    const hasPrivacyOwner = subject.accountId !== null || privacy !== null;
+    if (!hasPrivacyOwner) {
+      return { canSeeBirthDate: true, canSeeBio: true };
+    }
+
+    const viewer = await this.resolveViewerContextInTx(tx, actor, clanId);
+    const scopes = mapPrivacySettingsDto(subject.id, privacy);
+    return {
+      canSeeBirthDate: canViewerSeeScope(scopes.birthDateScope, subject.branchId, false, viewer)
+        .allowed,
+      canSeeBio: canViewerSeeScope(scopes.bioScope, subject.branchId, false, viewer).allowed,
+    };
+  }
+
+  private async snapshotProfileForViewerInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    subject: MemberProfile,
+    actor: AuthUser,
+  ): Promise<Record<string, unknown>> {
+    const snapshot = this.snapshotProfile(subject);
+    const { canSeeBirthDate, canSeeBio } = await this.evaluateSubjectFieldAccessInTx(
+      tx,
+      clanId,
+      subject,
+      actor,
+    );
+    if (!canSeeBirthDate) {
+      snapshot.birthDate = null;
+    }
+    if (!canSeeBio) {
+      snapshot.bio = null;
+    }
+    return snapshot;
+  }
+
+  private async maskProfileForViewerInTx(
+    tx: Prisma.TransactionClient,
+    profile: MemberProfile,
+    viewer: ProfileViewerContext,
+  ): Promise<MemberProfile> {
+    if (profile.status === MemberStatus.REMOVED) {
+      return {
+        ...profile,
+        fullName: ANONYMOUS_PROFILE_NAME,
+        phone: null,
+        email: null,
+        address: null,
+        hometown: null,
+        birthDate: null,
+        deathDate: null,
+        deathCalendar: null,
+        bio: null,
+        portraitMediaId: null,
+        accountId: null,
+      };
+    }
+
+    const privacy = await tx.privacySetting.findUnique({ where: { profileId: profile.id } });
+    const isOwner = isProfileOwner(profile, viewer.user);
+    const personalFields = buildPersonalFields({ ...profile, privacy }, isOwner, viewer);
+
+    return {
+      ...profile,
+      phone: personalFields.phone.value,
+      email: personalFields.email.value,
+      address: personalFields.address.value,
+      hometown: personalFields.hometown.value,
+      birthDate: personalFields.birthDate.isPrivate ? null : profile.birthDate,
+      bio: personalFields.bio.value,
+      portraitMediaId: personalFields.portraitMediaId.value,
+    };
   }
 
   private snapshotProfile(profile: MemberProfile): Record<string, unknown> {

@@ -298,7 +298,11 @@ function createVerticalSliceDb() {
             statusMatches &&
             updatedAtMatches
           ) {
-            store.profiles[i] = { ...p, ...data, updatedAt: nextDate() };
+            const nextVersion =
+              data.version && typeof data.version === 'object' && 'increment' in data.version
+                ? p.version + Number(data.version.increment)
+                : (data.version ?? p.version);
+            store.profiles[i] = { ...p, ...data, version: nextVersion, updatedAt: nextDate() };
             count++;
           }
         }

@@ -1029,6 +1029,7 @@ export class ProfileService {
         status: MemberStatus.DECEASED,
         deathDate: parsedDeathDate,
         deathCalendar,
+        version: { increment: 1 },
       },
     });
 
@@ -1231,7 +1232,10 @@ export class ProfileService {
         status: { not: MemberStatus.REMOVED },
         ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
       },
-      data: { status: MemberStatus.REMOVED },
+      data: {
+        status: MemberStatus.REMOVED,
+        version: { increment: 1 },
+      },
     });
 
     if (result.count === 0) {

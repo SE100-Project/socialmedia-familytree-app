@@ -175,7 +175,11 @@ function createInMemoryHarness() {
             statusMatches &&
             updatedMatches
           ) {
-            store.profiles[i] = { ...p, ...data, updatedAt: nextDate() };
+            const nextVersion =
+              data.version && typeof data.version === 'object' && 'increment' in data.version
+                ? p.version + Number(data.version.increment)
+                : (data.version ?? p.version);
+            store.profiles[i] = { ...p, ...data, version: nextVersion, updatedAt: nextDate() };
             count++;
           }
         }
@@ -1736,16 +1740,23 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       generation: 3,
     });
 
+    const storedTarget = store.profiles.find((p) => p.id === target.id)!;
+    storedTarget.phone = '0909888777';
+    storedTarget.email = 'private-an@giapha.vn';
+    storedTarget.address = 'Số 99 Đường Bí Mật, Q.1';
+    storedTarget.hometown = 'Hải Phòng (Riêng tư)';
+    storedTarget.portraitMediaId = randomUUID();
+
     store.privacySettings.set(target.id, {
       id: randomUUID(),
       profileId: target.id,
-      phoneScope: VisibilityScope.BRANCH,
-      emailScope: VisibilityScope.BRANCH,
-      addressScope: VisibilityScope.BRANCH,
-      hometownScope: VisibilityScope.CLAN,
+      phoneScope: VisibilityScope.PRIVATE,
+      emailScope: VisibilityScope.PRIVATE,
+      addressScope: VisibilityScope.PRIVATE,
+      hometownScope: VisibilityScope.PRIVATE,
       birthDateScope: VisibilityScope.PRIVATE,
       bioScope: VisibilityScope.PRIVATE,
-      avatarScope: VisibilityScope.CLAN,
+      avatarScope: VisibilityScope.PRIVATE,
     });
 
     // 1. Thành viên khác đề nghị ghi đè birthDate PRIVATE bằng giá trị mới -> 403 Forbidden
@@ -1781,13 +1792,30 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     expect(beforeObj.birthDate).toBeNull();
     expect(beforeObj.bio).toBeNull();
 
-    // Trưởng chi duyệt -> generation đổi thành 4, birthDate & bio thật trong DB vẫn nguyên vẹn!
+    // Trưởng chi duyệt -> generation đổi thành 4; response applied.profile trả cho Trưởng chi PHẢI che cả 7 trường PRIVATE thành null,
+    // trong khi dữ liệu thật trong DB (store.profiles) vẫn được bảo toàn nguyên vẹn!
     const approved = await service.approveRequest(branchHeadA, req.id, {
       reason: 'Đã đối chiếu gia phả',
     });
     expect(approved.applied.profile?.generation).toBe(4);
-    expect(approved.applied.profile?.birthDate).toEqual(new Date('1988-05-10T00:00:00.000Z'));
-    expect(approved.applied.profile?.bio).toBe('Tiểu sử riêng tư của An');
+    expect(approved.applied.profile?.phone).toBeNull();
+    expect(approved.applied.profile?.email).toBeNull();
+    expect(approved.applied.profile?.address).toBeNull();
+    expect(approved.applied.profile?.hometown).toBeNull();
+    expect(approved.applied.profile?.birthDate).toBeNull();
+    expect(approved.applied.profile?.bio).toBeNull();
+    expect(approved.applied.profile?.portraitMediaId).toBeNull();
+    const rawApproved = JSON.stringify(approved.applied.profile);
+    expect(rawApproved).not.toContain('0909888777');
+    expect(rawApproved).not.toContain('private-an@giapha.vn');
+    expect(rawApproved).not.toContain('Đường Bí Mật');
+    expect(rawApproved).not.toContain('Tiểu sử riêng tư của An');
+
+    const dbTargetAfterEdit = store.profiles.find((p) => p.id === target.id)!;
+    expect(dbTargetAfterEdit.generation).toBe(4);
+    expect(dbTargetAfterEdit.birthDate).toEqual(new Date('1988-05-10T00:00:00.000Z'));
+    expect(dbTargetAfterEdit.bio).toBe('Tiểu sử riêng tư của An');
+    expect(dbTargetAfterEdit.phone).toBe('0909888777');
 
     // 3. Kịch bản chủ hồ sơ bật PRIVATE SAU khi yêu cầu đã tạo (trước khi duyệt): Trưởng chi duyệt -> 403
     store.privacySettings.set(target.id, {
@@ -1810,21 +1838,188 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     store.privacySettings.set(target.id, {
       id: randomUUID(),
       profileId: target.id,
-      phoneScope: VisibilityScope.BRANCH,
-      emailScope: VisibilityScope.BRANCH,
-      addressScope: VisibilityScope.BRANCH,
-      hometownScope: VisibilityScope.CLAN,
+      phoneScope: VisibilityScope.PRIVATE,
+      emailScope: VisibilityScope.PRIVATE,
+      addressScope: VisibilityScope.PRIVATE,
+      hometownScope: VisibilityScope.PRIVATE,
       birthDateScope: VisibilityScope.PRIVATE,
       bioScope: VisibilityScope.PRIVATE,
-      avatarScope: VisibilityScope.CLAN,
+      avatarScope: VisibilityScope.PRIVATE,
     });
     await expect(
       service.approveRequest(branchHeadA, reqBeforePrivate.id, { reason: 'Thử duyệt' }),
     ).rejects.toThrow(ForbiddenException);
-    // Trưởng họ vẫn có quyền duyệt theo ma trận quyền
+    // Trưởng họ vẫn có quyền duyệt và xem đủ trường PRIVATE trên applied.profile
     const headApproved = await service.approveRequest(clanHead, reqBeforePrivate.id, {
       reason: 'Trưởng họ xác nhận',
     });
     expect(headApproved.applied.profile?.bio).toBe('Ghi đè tiểu sử mới');
+    expect(headApproved.applied.profile?.phone).toBe('0909888777');
+
+    // 4. Trưởng chi duyệt MARK_DECEASED và REMOVE_PROFILE: applied.profile cũng không lộ trường PRIVATE và ẩn danh khi REMOVED, đồng thời tăng version
+    const versionBeforeDeath = store.profiles.find((p) => p.id === target.id)!.version;
+    const reqDeath = await service.createDeathRecordRequest(memberOther, {
+      profileId: target.id,
+      deathDate: '2026-04-01',
+      deathCalendar: CalendarType.SOLAR,
+      reason: 'Ghi nhận qua đời kiểm thử che trường PRIVATE',
+    });
+    expect((reqDeath.before as Record<string, unknown>).birthDate).toBeNull();
+    expect((reqDeath.before as Record<string, unknown>).bio).toBeNull();
+    const deathApproved = await service.approveRequest(branchHeadA, reqDeath.id, {
+      reason: 'Trưởng chi duyệt ghi nhận qua đời',
+    });
+    expect(deathApproved.applied.profile?.status).toBe(MemberStatus.DECEASED);
+    expect(deathApproved.applied.profile?.phone).toBeNull();
+    expect(deathApproved.applied.profile?.email).toBeNull();
+    expect(deathApproved.applied.profile?.birthDate).toBeNull();
+    expect(deathApproved.applied.profile?.bio).toBeNull();
+    expect(deathApproved.applied.profile?.portraitMediaId).toBeNull();
+    expect(store.profiles.find((p) => p.id === target.id)!.version).toBe(versionBeforeDeath + 1);
+
+    const versionBeforeRemove = store.profiles.find((p) => p.id === target.id)!.version;
+    const reqRemove = await service.createRequest(memberOther, {
+      type: ProfileRequestType.REMOVE_PROFILE,
+      subjectId: target.id,
+      proposed: {},
+      reason: 'Đề nghị xóa mềm kiểm thử ẩn danh applied.profile',
+    });
+    const removeApproved = await service.approveRequest(branchHeadA, reqRemove.id, {
+      reason: 'Trưởng chi duyệt xóa mềm',
+    });
+    expect(removeApproved.applied.profile?.status).toBe(MemberStatus.REMOVED);
+    expect(removeApproved.applied.profile?.fullName).toBe('Khuyết danh');
+    expect(removeApproved.applied.profile?.phone).toBeNull();
+    expect(removeApproved.applied.profile?.birthDate).toBeNull();
+    expect(removeApproved.applied.profile?.bio).toBeNull();
+    expect(removeApproved.applied.profile?.accountId).toBeNull();
+    expect(store.profiles.find((p) => p.id === target.id)!.version).toBe(versionBeforeRemove + 1);
+  });
+
+  it('UC-12/UC-13: tôn trọng phạm vi BRANCH (TRONG_CHI) khi thành viên chi khác gửi đề nghị EDIT_PROFILE (không lộ beforeSnapshot và không xóa mất birthDate/bio)', async () => {
+    const { store, service, profileService } = createInMemoryHarness();
+    const branchA = {
+      id: randomUUID(),
+      clanId,
+      name: 'Chi Trưởng',
+      headId: null,
+      createdAt: new Date(),
+    };
+    const branchB = {
+      id: randomUUID(),
+      clanId,
+      name: 'Chi Thứ',
+      headId: null,
+      createdAt: new Date(),
+    };
+    store.branches.push(branchA, branchB);
+
+    const branchHeadAProfile = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA.id,
+      fullName: 'Trưởng Chi A',
+      gender: Gender.MALE,
+      generation: 3,
+    });
+    const branchHeadA: AuthUser = {
+      id: randomUUID(),
+      clanId,
+      profileId: branchHeadAProfile.id,
+      profileLinks: [{ clanId, profileId: branchHeadAProfile.id }],
+      roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA.id }],
+    };
+    store.roles.push({
+      id: randomUUID(),
+      accountId: branchHeadA.id,
+      clanId,
+      branchId: branchA.id,
+      type: RoleType.BRANCH_HEAD,
+      validFrom: new Date(),
+      validTo: null,
+    });
+
+    const memberBProfile = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchB.id,
+      fullName: 'Thành Viên Chi B',
+      gender: Gender.FEMALE,
+      generation: 4,
+    });
+    const memberB: AuthUser = {
+      id: randomUUID(),
+      clanId,
+      profileId: memberBProfile.id,
+      profileLinks: [{ clanId, profileId: memberBProfile.id }],
+      roles: [],
+    };
+
+    const targetBranchA = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA.id,
+      accountId: randomUUID(),
+      fullName: 'Nguyễn Văn Chi A',
+      gender: Gender.MALE,
+      birthDate: '1985-08-20',
+      bio: 'Tiểu sử nội bộ Chi A',
+      generation: 3,
+    });
+
+    store.privacySettings.set(targetBranchA.id, {
+      id: randomUUID(),
+      profileId: targetBranchA.id,
+      phoneScope: VisibilityScope.BRANCH,
+      emailScope: VisibilityScope.BRANCH,
+      addressScope: VisibilityScope.BRANCH,
+      hometownScope: VisibilityScope.CLAN,
+      birthDateScope: VisibilityScope.BRANCH,
+      bioScope: VisibilityScope.BRANCH,
+      avatarScope: VisibilityScope.CLAN,
+    });
+
+    // Thành viên Chi B cố tình đề nghị sửa bio đặt BRANCH của thành viên Chi A -> 403
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: targetBranchA.id,
+        proposed: { bio: 'Ghi đè từ Chi B' },
+        reason: 'Sửa tiểu sử từ chi khác',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Thành viên Chi B gửi đề nghị sửa generation kèm birthDate: null, bio: null từ form đã che
+    const req = await service.createRequest(memberB, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: targetBranchA.id,
+      proposed: {
+        generation: 4,
+        birthDate: null,
+        bio: null,
+      },
+      reason: 'Đề nghị chỉnh đời',
+    });
+
+    // Response 201 Created: beforeSnapshot KHÔNG rò rỉ birthDate/bio của Chi A sang Chi B; proposed đã lọc bỏ birthDate/bio
+    const beforeObj = req.before as Record<string, unknown>;
+    const proposedObj = req.proposed as Record<string, unknown>;
+    expect(beforeObj.birthDate).toBeNull();
+    expect(beforeObj.bio).toBeNull();
+    expect(JSON.stringify(req)).not.toContain('1985-08-20');
+    expect(JSON.stringify(req)).not.toContain('Tiểu sử nội bộ Chi A');
+    expect(proposedObj.generation).toBe(4);
+    expect(proposedObj.birthDate).toBeUndefined();
+    expect(proposedObj.bio).toBeUndefined();
+
+    // Trưởng chi A duyệt -> generation đổi thành 4, birthDate & bio thật của thành viên Chi A KHÔNG bị xóa thành null!
+    // Đồng thời Trưởng chi A được phép xem trường BRANCH nên applied.profile trả đúng birthDate & bio
+    const approved = await service.approveRequest(branchHeadA, req.id, {
+      reason: 'Trưởng chi A xác nhận',
+    });
+    expect(approved.applied.profile?.generation).toBe(4);
+    expect(approved.applied.profile?.birthDate).toEqual(new Date('1985-08-20T00:00:00.000Z'));
+    expect(approved.applied.profile?.bio).toBe('Tiểu sử nội bộ Chi A');
+
+    const dbAfter = store.profiles.find((p) => p.id === targetBranchA.id)!;
+    expect(dbAfter.birthDate).toEqual(new Date('1985-08-20T00:00:00.000Z'));
+    expect(dbAfter.bio).toBe('Tiểu sử nội bộ Chi A');
   });
 });
