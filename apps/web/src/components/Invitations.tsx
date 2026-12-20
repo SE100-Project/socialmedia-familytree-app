@@ -39,7 +39,7 @@ export function SendInvitation({ userId }: { userId: string }) {
       .filter(
         (p) =>
           p.status === 'ALIVE' &&
-          !p.accountId &&
+          !(p.hasAccount ?? Boolean(p.accountId)) &&
           p.clanId === user?.clanId &&
           (clanHead || branches.includes(p.branchId ?? '')),
       ) ?? [];
@@ -197,7 +197,11 @@ export function SendInvitation({ userId }: { userId: string }) {
           disabled={sent.isFetching}
           onClick={() => void sent.refetch()}
         >
-          <RefreshCw size={16} aria-hidden="true" className={sent.isFetching ? 'spin' : undefined} />
+          <RefreshCw
+            size={16}
+            aria-hidden="true"
+            className={sent.isFetching ? 'spin' : undefined}
+          />
         </button>
       </div>
       {sent.error && (

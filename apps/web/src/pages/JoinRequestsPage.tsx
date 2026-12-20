@@ -147,12 +147,14 @@ export function JoinRequestsPage() {
         (profile) =>
           profile.clanId === decisionRequest?.targetScope.clanId &&
           (!requestBranchId || profile.branchId === requestBranchId) &&
-          profile.accountId === null &&
+          !(profile.hasAccount ?? Boolean(profile.accountId)) &&
           profile.status === 'ALIVE',
       ) ?? [];
     if (!decisionRequest) return list;
     // Hồ sơ trùng tên / ngày sinh với người xin được đưa lên đầu để gợi ý.
-    return [...list].sort((a, b) => matchScore(decisionRequest, b) - matchScore(decisionRequest, a));
+    return [...list].sort(
+      (a, b) => matchScore(decisionRequest, b) - matchScore(decisionRequest, a),
+    );
   }, [profilesQuery.data, decisionRequest, requestBranchId]);
 
   const suggestedProfiles = useMemo(
@@ -451,7 +453,10 @@ export function JoinRequestsPage() {
                 ]}
               />
               {requestsQuery.hasNextPage && (
-                <div className="form-actions form-actions--plain" style={{ justifyContent: 'center' }}>
+                <div
+                  className="form-actions form-actions--plain"
+                  style={{ justifyContent: 'center' }}
+                >
                   <Button
                     type="button"
                     variant="secondary"
@@ -693,7 +698,7 @@ export function JoinRequestsPage() {
                           a: decisionRequest.requester.gender
                             ? GENDER_LABEL[decisionRequest.requester.gender]
                             : '—',
-                          b: GENDER_LABEL[chosenProfile.gender],
+                          b: chosenProfile.gender ? GENDER_LABEL[chosenProfile.gender] : '—',
                           same: decisionRequest.requester.gender === chosenProfile.gender,
                         },
                         {

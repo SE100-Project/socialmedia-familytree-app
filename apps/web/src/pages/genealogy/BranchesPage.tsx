@@ -42,7 +42,7 @@ export function BranchesPage() {
     return items.filter(
       (p) =>
         p.status === 'ALIVE' &&
-        Boolean(p.accountId) &&
+        (p.hasAccount ?? Boolean(p.accountId)) &&
         (p.branchId === null || p.branchId === editing.id),
     );
   }, [profilesQuery.data, editing]);

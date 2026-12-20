@@ -14,9 +14,7 @@ import {
   MemberProfile,
   MemberStatus,
   Prisma,
-  RelationType,
   RoleType,
-  VisibilityScope,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
@@ -44,6 +42,40 @@ import {
   resolveMemberClanId,
   toUtcDateKey,
 } from './genealogy.helpers';
+import {
+  mapProfileById,
+  mapProfileDetail,
+  mapProfileListItem,
+  ProfileByIdDto,
+  ProfileDetailDto,
+  ProfileListItemDto,
+  ProfilePrivacySource,
+  ProfileRelationshipSource,
+  ProfileViewerContext,
+} from './profile-privacy.mapper';
+
+export {
+  ANONYMOUS_PROFILE_NAME,
+  ProfileByIdDto,
+  ProfileContactDto,
+  ProfileDetailDto,
+  ProfileEventItemDto,
+  ProfileListItemDto,
+  ProfileRelationItemDto,
+  ProfileRelationsDto,
+  SensitiveFieldDto,
+  SensitiveFieldState,
+} from './profile-privacy.mapper';
+
+const RELATION_NODE_SELECT = {
+  id: true,
+  fullName: true,
+  status: true,
+  gender: true,
+  generation: true,
+  branchId: true,
+  branch: { select: { name: true } },
+} as const;
 
 export interface CreateUnlinkedProfileInput {
   clanId: string;
@@ -74,59 +106,6 @@ export interface ApplyDeathRecordResult {
   profile: MemberProfile;
   lockedAccountId: string | null;
   revokedRoleIds: string[];
-}
-
-export type SensitiveFieldState = 'VISIBLE' | 'HIDDEN_BY_PRIVACY' | 'NOT_PROVIDED';
-
-export interface SensitiveFieldDto {
-  state: SensitiveFieldState;
-  value: string | null;
-  scope: VisibilityScope | null;
-  hiddenMessage: string | null;
-}
-
-export interface ProfileRelationItemDto {
-  id: string;
-  displayName: string;
-  status: MemberStatus;
-  isAnonymous: boolean;
-  generation: number | null;
-  branchName: string | null;
-}
-
-export interface ProfileEventItemDto {
-  id: string;
-  title: string;
-  dateLabel: string;
-  calendarType: CalendarType | null;
-  kind: 'ANNIVERSARY' | 'EVENT';
-}
-
-export interface ProfileDetailDto {
-  id: string;
-  displayName: string;
-  status: MemberStatus;
-  isAnonymous: boolean;
-  isOwner: boolean;
-  gender: Gender | null;
-  generation: number | null;
-  branchId: string | null;
-  branchName: string | null;
-  birthDate: string | null;
-  deathDate: string | null;
-  deathCalendar: CalendarType | null;
-  bio: string | null;
-  hasAccount: boolean;
-  contact: {
-    phone: SensitiveFieldDto;
-    address: SensitiveFieldDto;
-  };
-  relations: {
-    parents: ProfileRelationItemDto[];
-    spouses: ProfileRelationItemDto[];
-    children: ProfileRelationItemDto[];
-  };
-  events: ProfileEventItemDto[];
 }
 
 /**
@@ -183,25 +162,36 @@ export class ProfileService {
   }
 
   /**
-   * Lists member profiles in the caller's clan using cursor pagination and optional filters.
+   * Lists member profiles in the caller's clan using cursor pagination and optional filters (UC-17 / UI-12).
+   * Áp dụng bộ lọc quyền riêng tư và ẩn danh cho từng hồ sơ (không rò rỉ SĐT/địa chỉ hay tên thật hồ sơ REMOVED).
    */
   async listProfiles(
     user: AuthUser,
     query: ListProfilesQueryDto,
-  ): Promise<PaginatedResult<MemberProfile>> {
+  ): Promise<PaginatedResult<ProfileListItemDto>> {
     const clanId = resolveMemberClanId(this.policy, user);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
     const search = query.search?.trim();
+
+    if (search && query.status === MemberStatus.REMOVED) {
+      throw new BadRequestException(
+        'Không thể tìm kiếm theo tên trên hồ sơ đã xóa mềm (Khuyết danh)',
+      );
+    }
 
     const where: Prisma.MemberProfileWhereInput = {
       clanId,
       ...(query.branchId !== undefined ? { branchId: query.branchId } : {}),
       ...(query.generation !== undefined ? { generation: query.generation } : {}),
-      ...(query.status !== undefined
-        ? { status: query.status }
-        : query.unlinkedOnly
-          ? { status: { not: MemberStatus.REMOVED } }
-          : {}),
+      ...(search
+        ? {
+            status: query.status !== undefined ? query.status : { not: MemberStatus.REMOVED },
+          }
+        : query.status !== undefined
+          ? { status: query.status }
+          : query.unlinkedOnly
+            ? { status: { not: MemberStatus.REMOVED } }
+            : {}),
       ...(query.unlinkedOnly ? { accountId: null, accountProfileLink: null } : {}),
       ...(search
         ? {
@@ -213,28 +203,24 @@ export class ProfileService {
         : {}),
     };
 
-    const rows = await this.prisma.memberProfile.findMany({
-      where,
-      take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
+    const [rows, viewer] = await Promise.all([
+      this.prisma.memberProfile.findMany({
+        where,
+        include: {
+          branch: { select: { name: true } },
+          account: { select: { id: true, phone: true } },
+          privacy: true,
+        },
+        take: limit + 1,
+        ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
+      this.resolveViewerContext(user, clanId),
+    ]);
 
     const hasMore = rows.length > limit;
     const rawItems = hasMore ? rows.slice(0, limit) : rows;
-    const items = rawItems.map((item) =>
-      item.status === MemberStatus.REMOVED
-        ? {
-            ...item,
-            fullName: 'Khuyết danh',
-            bio: null,
-            birthDate: null,
-            deathDate: null,
-            deathCalendar: null,
-            accountId: null,
-          }
-        : item,
-    );
+    const items = rawItems.map((item) => mapProfileListItem(item as ProfilePrivacySource, viewer));
     const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
 
     return { items, nextCursor };
@@ -302,27 +288,40 @@ export class ProfileService {
     return [...exactMatches, ...otherMatches];
   }
 
-  /**
-   * Returns a single profile in the caller's clan (including updatedAt for optimistic locking).
-   */
-  async getProfileById(user: AuthUser, profileId: string): Promise<MemberProfile> {
-    const clanId = resolveMemberClanId(this.policy, user);
-    const profile = await this.prisma.memberProfile.findUnique({ where: { id: profileId } });
-    if (!profile || profile.clanId !== clanId) {
-      throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
-    }
-    return profile;
+  private async resolveViewerContext(
+    user: AuthUser,
+    clanId: string,
+  ): Promise<ProfileViewerContext> {
+    const viewerProfileId =
+      user.profileId ??
+      user.profileLinks?.find((link) => link.clanId === clanId)?.profileId ??
+      null;
+    const viewerProfile = viewerProfileId
+      ? await this.prisma.memberProfile.findUnique({
+          where: { id: viewerProfileId },
+          select: { id: true, branchId: true },
+        })
+      : null;
+
+    return {
+      user,
+      clanId,
+      viewerBranchId: viewerProfile?.branchId ?? null,
+      policy: this.policy,
+    };
   }
 
-  /**
-   * UC-17 / UC-18 (B3-03): Chi tiết hồ sơ trên cây & tra cứu quan hệ.
-   * Che SĐT/địa chỉ theo PrivacySetting (không trả nguyên MemberProfile hay giá trị ẩn ra ngoài phạm vi)
-   * và bảo toàn nút REMOVED theo BR-13.
-   */
-  async getProfileDetail(user: AuthUser, profileId: string): Promise<ProfileDetailDto> {
+  private async loadProfileWithRelations(
+    user: AuthUser,
+    profileId: string,
+  ): Promise<{
+    profile: ProfilePrivacySource;
+    relationships: ProfileRelationshipSource[];
+    viewer: ProfileViewerContext;
+  }> {
     const clanId = resolveMemberClanId(this.policy, user);
 
-    const [profile, viewerProfile] = await Promise.all([
+    const [profile, viewer] = await Promise.all([
       this.prisma.memberProfile.findUnique({
         where: { id: profileId },
         include: {
@@ -331,12 +330,7 @@ export class ProfileService {
           privacy: true,
         },
       }),
-      user.profileId
-        ? this.prisma.memberProfile.findUnique({
-            where: { id: user.profileId },
-            select: { id: true, branchId: true },
-          })
-        : Promise.resolve(null),
+      this.resolveViewerContext(user, clanId),
     ]);
 
     if (!profile || profile.clanId !== clanId) {
@@ -350,177 +344,40 @@ export class ProfileService {
         from: { clanId },
         to: { clanId },
       },
-      include: {
-        from: { include: { branch: { select: { name: true } } } },
-        to: { include: { branch: { select: { name: true } } } },
+      select: {
+        type: true,
+        fromId: true,
+        toId: true,
+        from: { select: RELATION_NODE_SELECT },
+        to: { select: RELATION_NODE_SELECT },
       },
     });
 
-    const toRelItem = (p: {
-      id: string;
-      fullName: string;
-      status: MemberStatus;
-      generation: number | null;
-      branch?: { name: string } | null;
-    }): ProfileRelationItemDto => {
-      if (p.status === MemberStatus.REMOVED) {
-        return {
-          id: p.id,
-          displayName: 'Khuyết danh',
-          status: MemberStatus.REMOVED,
-          isAnonymous: true,
-          generation: p.generation,
-          branchName: p.branch?.name ?? null,
-        };
-      }
-      return {
-        id: p.id,
-        displayName: p.fullName,
-        status: p.status,
-        isAnonymous: false,
-        generation: p.generation,
-        branchName: p.branch?.name ?? null,
-      };
-    };
-
-    const parentsMap = new Map<string, ProfileRelationItemDto>();
-    const spousesMap = new Map<string, ProfileRelationItemDto>();
-    const childrenMap = new Map<string, ProfileRelationItemDto>();
-
-    for (const rel of relationships) {
-      if (rel.type === RelationType.PARENT_CHILD) {
-        if (rel.toId === profile.id) {
-          parentsMap.set(rel.from.id, toRelItem(rel.from));
-        } else if (rel.fromId === profile.id) {
-          childrenMap.set(rel.to.id, toRelItem(rel.to));
-        }
-      } else if (rel.type === RelationType.SPOUSE) {
-        const other = rel.fromId === profile.id ? rel.to : rel.from;
-        spousesMap.set(other.id, toRelItem(other));
-      }
-    }
-
-    const isOwner =
-      (profile.accountId !== null && profile.accountId === user.id) ||
-      (user.profileId !== null && user.profileId === profile.id);
-    const viewerBranchId = viewerProfile?.branchId ?? null;
-
-    const emptyField: SensitiveFieldDto = {
-      state: 'NOT_PROVIDED',
-      value: null,
-      scope: null,
-      hiddenMessage: null,
-    };
-
-    if (profile.status === MemberStatus.REMOVED) {
-      return {
-        id: profile.id,
-        displayName: 'Khuyết danh',
-        status: MemberStatus.REMOVED,
-        isAnonymous: true,
-        isOwner: false,
-        gender: null,
-        generation: profile.generation,
-        branchId: profile.branchId,
-        branchName: profile.branch?.name ?? null,
-        birthDate: null,
-        deathDate: null,
-        deathCalendar: null,
-        bio: null,
-        hasAccount: false,
-        contact: { phone: emptyField, address: emptyField },
-        relations: {
-          parents: Array.from(parentsMap.values()),
-          spouses: Array.from(spousesMap.values()),
-          children: Array.from(childrenMap.values()),
-        },
-        events: [],
-      };
-    }
-
-    const hasPrivacyOwner = profile.accountId !== null || profile.privacy !== null;
-    const evaluateField = (
-      rawValue: string | null | undefined,
-      scope: VisibilityScope,
-    ): SensitiveFieldDto => {
-      const normalized = rawValue?.trim() ? rawValue.trim() : null;
-      if (!hasPrivacyOwner) {
-        return {
-          state: normalized ? 'VISIBLE' : 'NOT_PROVIDED',
-          value: normalized,
-          scope: null,
-          hiddenMessage: null,
-        };
-      }
-      // Kiểm tra quyền xem TRƯỚC khi kiểm tra rỗng để tránh rò rỉ thông tin có/không có dữ liệu.
-      let canView = isOwner || scope === VisibilityScope.CLAN;
-      let deniedMessage = 'Đã ẩn theo cài đặt riêng tư (Chỉ chủ hồ sơ mới xem được)';
-      if (!canView && scope === VisibilityScope.BRANCH) {
-        canView =
-          viewerBranchId !== null &&
-          profile.branchId !== null &&
-          viewerBranchId === profile.branchId;
-        deniedMessage = 'Đã ẩn theo cài đặt riêng tư (Chỉ thành viên cùng chi mới xem được)';
-      }
-      if (!canView) {
-        return {
-          state: 'HIDDEN_BY_PRIVACY',
-          value: null,
-          scope,
-          hiddenMessage: deniedMessage,
-        };
-      }
-      return {
-        state: normalized ? 'VISIBLE' : 'NOT_PROVIDED',
-        value: normalized,
-        scope,
-        hiddenMessage: null,
-      };
-    };
-
-    const phoneScope = profile.privacy?.phoneScope ?? VisibilityScope.BRANCH;
-    const addressScope = profile.privacy?.addressScope ?? VisibilityScope.BRANCH;
-
-    const events: ProfileEventItemDto[] = [];
-    if (profile.status === MemberStatus.DECEASED && profile.deathDate) {
-      const d = profile.deathDate;
-      const dd = String(d.getUTCDate()).padStart(2, '0');
-      const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-      events.push({
-        id: `anniversary-${profile.id}`,
-        title: `Ngày giỗ ${profile.fullName}`,
-        dateLabel: `${dd}/${mm}${profile.deathCalendar === CalendarType.LUNAR ? ' (Âm lịch)' : ' (Dương lịch)'}`,
-        calendarType: profile.deathCalendar ?? CalendarType.SOLAR,
-        kind: 'ANNIVERSARY',
-      });
-    }
-
     return {
-      id: profile.id,
-      displayName: profile.fullName,
-      status: profile.status,
-      isAnonymous: false,
-      isOwner,
-      gender: profile.gender,
-      generation: profile.generation,
-      branchId: profile.branchId,
-      branchName: profile.branch?.name ?? null,
-      birthDate: profile.birthDate ? profile.birthDate.toISOString().slice(0, 10) : null,
-      deathDate: profile.deathDate ? profile.deathDate.toISOString().slice(0, 10) : null,
-      deathCalendar: profile.deathCalendar ?? null,
-      bio: profile.bio ?? null,
-      hasAccount: profile.accountId !== null,
-      contact: {
-        phone: evaluateField(profile.account?.phone ?? null, phoneScope),
-        address: evaluateField(null, addressScope),
-      },
-      relations: {
-        parents: Array.from(parentsMap.values()),
-        spouses: Array.from(spousesMap.values()),
-        children: Array.from(childrenMap.values()),
-      },
-      events,
+      profile: profile as ProfilePrivacySource,
+      relationships: relationships as ProfileRelationshipSource[],
+      viewer,
     };
+  }
+
+  /**
+   * UC-18 (B3-03): Lấy hồ sơ thành viên theo ID kèm lọc quyền riêng tư (`PrivacySetting`),
+   * ẩn danh hồ sơ `REMOVED` (BR-13) và danh sách quan hệ trực hệ (cha/mẹ, vợ/chồng, con).
+   * Giữ nguyên `updatedAt` phục vụ optimistic locking.
+   */
+  async getProfileById(user: AuthUser, profileId: string): Promise<ProfileByIdDto> {
+    const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
+    return mapProfileById(profile, relationships, viewer);
+  }
+
+  /**
+   * UC-17 / UC-18 (B3-03 / UI-10): Chi tiết hồ sơ trên ngăn kéo cây gia phả & tra cứu quan hệ.
+   * Dùng chung bộ lọc `PrivacySetting` (chủ hồ sơ, Trưởng họ, Trưởng chi / cùng chi, khác chi)
+   * và bảo toàn nút `REMOVED` theo BR-13.
+   */
+  async getProfileDetail(user: AuthUser, profileId: string): Promise<ProfileDetailDto> {
+    const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
+    return mapProfileDetail(profile, relationships, viewer);
   }
 
   /**
