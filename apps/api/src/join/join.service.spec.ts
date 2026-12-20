@@ -766,7 +766,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         } as any),
       ).resolves.toBe(true);
 
-      const me = authController.me(mockReq.user!);
+      const me = await authController.me(mockReq.user!);
       expect(me.profileId).toBe(unlinkedBranch1ProfileId);
       expect(me.clanId).toBe(clanId);
       expect(me.profileLinks).toEqual([{ clanId, profileId: unlinkedBranch1ProfileId }]);

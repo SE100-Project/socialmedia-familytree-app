@@ -1,0 +1,66 @@
+import { useEffect, useState } from 'react';
+import { getInitials } from '../../lib/text';
+
+export interface AvatarProps {
+  src?: string | null;
+  name?: string | null;
+  fallbackText?: string;
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+  className?: string;
+  alt?: string;
+  decorative?: boolean;
+}
+
+const SIZE_PX: Record<NonNullable<AvatarProps['size']>, number> = {
+  xs: 26,
+  sm: 32,
+  md: 40,
+  lg: 56,
+  xl: 72,
+};
+
+/**
+ * Hiển thị ảnh đại diện / chân dung bo tròn với fallback tự động về chữ cái đầu
+ * khi chưa có ảnh hoặc khi ảnh lỗi tải.
+ */
+export function Avatar({
+  src,
+  name,
+  fallbackText,
+  size = 'md',
+  className = '',
+  alt,
+  decorative = false,
+}: AvatarProps) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const px = SIZE_PX[size];
+  const initials = fallbackText ?? getInitials(name, 'TV');
+  const showImage = Boolean(src) && !failed;
+
+  return (
+    <span
+      className={`ui-avatar ui-avatar--${size}${className ? ` ${className}` : ''}`}
+      style={{ width: px, height: px }}
+      aria-hidden={decorative || undefined}
+    >
+      {showImage ? (
+        <img
+          src={src!}
+          alt={decorative ? '' : (alt ?? name ?? 'Ảnh đại diện')}
+          className="ui-avatar-img"
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span className="ui-avatar-initials" aria-hidden="true">
+          {initials}
+        </span>
+      )}
+    </span>
+  );
+}

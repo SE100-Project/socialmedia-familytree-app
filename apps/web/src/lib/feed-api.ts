@@ -13,6 +13,15 @@ export interface FeedPostView {
   category: string;
   authorId: string;
   authorName: string;
+  author?: {
+    id: string;
+    profileId: string | null;
+    displayName: string;
+    isAnonymous: boolean;
+    branchId: string | null;
+    generation: number | null;
+    avatarUrl?: string | null;
+  };
   content: string;
   pinned: boolean;
   official: boolean;
@@ -30,6 +39,7 @@ export interface FeedCommentView {
   postId: string;
   authorId: string;
   authorName: string;
+  authorAvatarUrl?: string | null;
   content: string;
   createdAt: string;
 }

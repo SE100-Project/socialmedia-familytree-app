@@ -8,9 +8,11 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 const trimString = () =>
@@ -247,4 +249,16 @@ export class GoogleLoginDto {
   @IsString()
   @MaxLength(20)
   phone?: string;
+}
+
+export class UpdateAvatarDto {
+  @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    description:
+      'ID của MediaAsset (IMAGE, READY) làm ảnh đại diện tài khoản; bắt buộc truyền tường minh null để gỡ ảnh',
+  })
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID('all', { message: 'mediaId phải là UUID hợp lệ hoặc null để gỡ ảnh' })
+  mediaId: string | null;
 }

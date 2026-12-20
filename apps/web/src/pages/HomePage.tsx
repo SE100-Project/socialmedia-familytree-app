@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button, Modal, Spinner, useToast } from '../components/ui';
+import { Avatar, Button, Modal, Spinner, useToast } from '../components/ui';
 import { ApiError, api, isMockMode } from '../lib/api';
 import {
   feedApi,
@@ -172,9 +172,12 @@ function PostCommentsPanel({
         <>
           {comments.map((comment) => (
             <div key={comment.id} className="feed-comment-item">
-              <span className="app-user-avatar" style={{ marginTop: 2 }} aria-hidden="true">
-                {comment.authorName.slice(0, 2).toUpperCase()}
-              </span>
+              <Avatar
+                src={comment.authorAvatarUrl ?? null}
+                name={comment.authorName}
+                size="sm"
+                decorative
+              />
               <div className="feed-comment-bubble">
                 <div className="feed-comment-author">
                   {comment.authorName}{' '}
@@ -373,9 +376,12 @@ export function HomePage() {
       <aside className="feed-sidebar feed-sidebar--left" aria-label="Lối tắt gia phả">
         <div className="card stack-sm" style={{ padding: 16 }}>
           <div className="row-wrap" style={{ gap: 10 }}>
-            <span className="feed-avatar" aria-hidden="true">
-              {authorInitials}
-            </span>
+            <Avatar
+              src={user?.avatarUrl ?? user?.portraitUrl ?? null}
+              fallbackText={authorInitials}
+              size="md"
+              decorative
+            />
             <div style={{ minWidth: 0 }}>
               <div className="feed-post-name" style={{ overflowWrap: 'anywhere' }}>
                 {authorDisplay}
@@ -504,9 +510,12 @@ export function HomePage() {
         {/* Post Composer (UC-19) */}
         <form className="feed-composer" onSubmit={onPublishPost}>
           <div className="feed-composer-top">
-            <span className="feed-avatar" aria-hidden="true">
-              {authorInitials}
-            </span>
+            <Avatar
+              src={user?.avatarUrl ?? user?.portraitUrl ?? null}
+              fallbackText={authorInitials}
+              size="md"
+              decorative
+            />
             <textarea
               className="feed-composer-textarea"
               aria-label="Viết chia sẻ với gia đình"
@@ -606,9 +615,12 @@ export function HomePage() {
                 <article key={post.id} className="feed-post">
                   <div className="feed-post-header">
                     <div className="feed-post-author">
-                      <span className="feed-avatar" aria-hidden="true">
-                        {post.authorName.slice(0, 2).toUpperCase()}
-                      </span>
+                      <Avatar
+                        src={post.author?.avatarUrl ?? null}
+                        name={post.authorName}
+                        size="md"
+                        decorative
+                      />
                       <div style={{ minWidth: 0 }}>
                         <div className="feed-post-name">{post.authorName}</div>
                         <div className="feed-post-meta">
