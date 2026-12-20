@@ -6,7 +6,14 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { MediaAsset, MediaKind, MediaStatus, MemberStatus } from '@prisma/client';
+import {
+  ContentStatus,
+  MediaAsset,
+  MediaKind,
+  MediaStatus,
+  MemberStatus,
+  RoleType,
+} from '@prisma/client';
 import sharp, { type Metadata } from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
@@ -199,6 +206,19 @@ export class MediaService {
             profile: { select: { status: true } },
           },
         },
+        attachments: {
+          where: { postId: { not: null } },
+          select: {
+            post: {
+              select: {
+                id: true,
+                clanId: true,
+                branchId: true,
+                status: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -223,6 +243,24 @@ export class MediaService {
       throw new NotFoundException('Không tìm thấy tệp media');
     }
 
+    // B3-13: Kiểm soát quyền truy cập ảnh gắn với bài viết (chặn ngoài phạm vi chi và bài đã ẩn/xóa)
+    const attachedPosts = (asset.attachments ?? [])
+      .map((att) => att.post)
+      .filter(
+        (
+          p,
+        ): p is {
+          id: string;
+          clanId: string;
+          branchId: string | null;
+          status: ContentStatus;
+        } => Boolean(p),
+      );
+
+    if (attachedPosts.length > 0) {
+      await this.assertCanAccessAttachedPosts(user, attachedPosts);
+    }
+
     const useThumb = variant === 'thumb' && Boolean(asset.thumbnailKey);
     const key = useThumb ? asset.thumbnailKey! : asset.storageKey;
     const url = await this.storage.presignGetObject({
@@ -235,6 +273,55 @@ export class MediaService {
       expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
       mimeType: useThumb ? 'image/webp' : asset.mimeType,
     };
+  }
+
+  private async assertCanAccessAttachedPosts(
+    user: AuthUser,
+    posts: Array<{ id: string; clanId: string; branchId: string | null; status: ContentStatus }>,
+  ): Promise<void> {
+    const userClanId = user.clanId ?? user.profileLinks?.[0]?.clanId ?? null;
+    let viewerBranchId: string | null | undefined;
+
+    // Kiểm tra phạm vi (clan/branch) TRƯỚC khi kiểm tra trạng thái bài để không rò rỉ trạng thái bài của chi khác
+    for (const post of posts) {
+      if (!userClanId || post.clanId !== userClanId) {
+        throw new ForbiddenException('Bạn không có quyền truy cập ảnh thuộc dòng họ khác');
+      }
+      if (post.branchId) {
+        const isClanHead = user.roles.some(
+          (r) => r.type === RoleType.CLAN_HEAD && r.clanId === post.clanId,
+        );
+        const isBranchHead = user.roles.some(
+          (r) =>
+            r.type === RoleType.BRANCH_HEAD &&
+            r.clanId === post.clanId &&
+            r.branchId === post.branchId,
+        );
+        if (!isClanHead && !isBranchHead) {
+          if (viewerBranchId === undefined) {
+            const profileId =
+              user.profileLinks?.find((l) => l.clanId === post.clanId)?.profileId ??
+              user.profileId ??
+              null;
+            const profile = profileId
+              ? await this.prisma.memberProfile.findUnique({
+                  where: { id: profileId },
+                  select: { branchId: true },
+                })
+              : null;
+            viewerBranchId = profile?.branchId ?? null;
+          }
+          if (viewerBranchId !== post.branchId) {
+            throw new ForbiddenException('Bạn không có quyền truy cập ảnh thuộc phạm vi chi khác');
+          }
+        }
+      }
+    }
+
+    // Chặn truy cập ảnh gắn với bài viết đã ẩn (HIDDEN / DA_AN) hoặc đã xóa (DELETED / DA_XOA)
+    if (posts.some((post) => post.status !== ContentStatus.PUBLISHED)) {
+      throw new NotFoundException('Không tìm thấy tệp media');
+    }
   }
 
   async deleteMedia(user: AuthUser, mediaId: string): Promise<{ success: true; message: string }> {

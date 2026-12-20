@@ -106,6 +106,14 @@ enum ContentStatus {
   DELETED
 }
 
+enum PostEmbedType {
+  NORMAL
+  MEMORIAL
+  EVENT
+  FUNDRAISING
+  SHARE
+}
+
 enum NotificationChannel {
   IN_APP
   EMAIL
@@ -416,16 +424,18 @@ model AuditLog {
 
 /// 3.15 Bảng bai_viet
 model Post {
-  id        String        @id @default(uuid())
-  clanId    String
-  branchId  String?
-  authorId  String
-  category  String
-  content   String
-  pinned    Boolean       @default(false)
-  official  Boolean       @default(false)
-  status    ContentStatus @default(PUBLISHED)
-  createdAt DateTime      @default(now())
+  id           String        @id @default(uuid())
+  clanId       String
+  branchId     String?
+  authorId     String
+  category     String
+  content      String
+  embedType    PostEmbedType @default(NORMAL)
+  embedPayload Json?
+  pinned       Boolean       @default(false)
+  official     Boolean       @default(false)
+  status       ContentStatus @default(PUBLISHED)
+  createdAt    DateTime      @default(now())
 
   clan        Clan         @relation(fields: [clanId], references: [id])
   branch      Branch?      @relation(fields: [branchId], references: [id])
@@ -445,6 +455,8 @@ model Attachment {
   mimeType              String
   sizeBytes             Int
   storageKey            String
+  sortOrder             Int      @default(0)
+  caption               String?
   createdAt             DateTime @default(now())
   postId                String?
   contributionRequestId String?
@@ -457,6 +469,7 @@ model Attachment {
   mediaAsset          MediaAsset?          @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
 
   @@index([mediaAssetId])
+  @@index([postId, sortOrder, createdAt])
 }
 
 /// Lưu trữ tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) với kiểm soát quyền theo dòng họ

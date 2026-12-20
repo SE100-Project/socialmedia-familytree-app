@@ -130,7 +130,7 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     const branchClanMap = mocks?.branchClanMap ?? { [branchA]: clanId, [branchB]: clanId };
     const storedPosts = mocks?.storedPosts ?? [];
 
-    const prisma = {
+    const prisma: any = {
       memberProfile: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
           id: where.id,
@@ -281,10 +281,11 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
             },
           ),
       },
-    } as unknown as PrismaService;
+    };
+    prisma.$transaction = jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma));
 
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-    const service = new FeedService(prisma, new PolicyService(), audit);
+    const service = new FeedService(prisma as unknown as PrismaService, new PolicyService(), audit);
     const controller = new FeedController(service);
     return { service, controller, prisma, audit };
   }

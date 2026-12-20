@@ -1,10 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ContentStatus } from '@prisma/client';
+import { ContentStatus, PostEmbedType } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
+  IsEnum,
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -12,6 +16,8 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 
 export const POST_SCOPES = ['TOAN_HO', 'TRONG_CHI'] as const;
@@ -98,6 +104,54 @@ export function resolveCategoryLabel(category: string): string {
 export const REACTION_KINDS = ['LOVE', 'LIKE', 'CARE', 'JOY'] as const;
 export type ReactionKindDto = (typeof REACTION_KINDS)[number];
 
+export const POST_EMBED_TYPES = [
+  PostEmbedType.NORMAL,
+  PostEmbedType.MEMORIAL,
+  PostEmbedType.EVENT,
+  PostEmbedType.FUNDRAISING,
+  PostEmbedType.SHARE,
+] as const;
+
+export const MAX_POST_MEDIA_ITEMS = 10;
+
+export class CreatePostMediaItemDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'UUID của MediaAsset đã hoàn tất tải lên (status = READY, kind = IMAGE)',
+  })
+  @IsUUID('all', { message: 'mediaId phải là UUID hợp lệ' })
+  mediaId!: string;
+
+  @ApiPropertyOptional({
+    description: 'Chú thích cho ảnh (tối đa 300 ký tự)',
+    maxLength: 300,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) return value;
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  })
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Chú thích ảnh phải là chuỗi ký tự' })
+  @MaxLength(300, { message: 'Chú thích ảnh tối đa 300 ký tự' })
+  caption?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Thứ tự hiển thị ảnh trong bài viết (mặc định theo thứ tự mảng, >= 0)',
+    minimum: 0,
+    maximum: 100,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'sortOrder phải là số nguyên không âm' })
+  @Min(0, { message: 'sortOrder tối thiểu là 0' })
+  @Max(100, { message: 'sortOrder tối đa là 100' })
+  sortOrder?: number;
+}
+
 export class CreatePostDto {
   @ApiProperty({
     description: 'Nội dung bài viết (bắt buộc, không rỗng sau trim, tối đa 5000 ký tự)',
@@ -139,6 +193,93 @@ export class CreatePostDto {
       'Chuyên mục không hợp lệ (chỉ chấp nhận: Báo hỷ, Tin buồn, Kỷ niệm gia đình, Khuyến học–Thành tích, Góc hoài niệm)',
   })
   category?: PostCategoryDto;
+
+  @ApiPropertyOptional({
+    type: () => [CreatePostMediaItemDto],
+    maxItems: MAX_POST_MEDIA_ITEMS,
+    description: `Danh sách ảnh đính kèm theo bài (tối đa ${MAX_POST_MEDIA_ITEMS} ảnh, mỗi ảnh là MediaAsset đã READY từ B1-13)`,
+  })
+  @IsOptional()
+  @IsArray({ message: 'mediaItems phải là một mảng ảnh đính kèm' })
+  @ArrayMaxSize(MAX_POST_MEDIA_ITEMS, {
+    message: `Mỗi bài viết tối đa ${MAX_POST_MEDIA_ITEMS} ảnh đính kèm`,
+  })
+  @ValidateNested({ each: true })
+  @Type(() => CreatePostMediaItemDto)
+  mediaItems?: CreatePostMediaItemDto[];
+
+  @ApiPropertyOptional({
+    enum: PostEmbedType,
+    default: PostEmbedType.NORMAL,
+    description:
+      'Loại nội dung nhúng của khung bài viết dùng chung: NORMAL | MEMORIAL | EVENT | FUNDRAISING | SHARE',
+  })
+  @IsOptional()
+  @IsEnum(PostEmbedType, {
+    message: 'embedType chỉ chấp nhận NORMAL, MEMORIAL, EVENT, FUNDRAISING hoặc SHARE',
+  })
+  embedType?: PostEmbedType;
+
+  @ApiPropertyOptional({
+    type: 'object',
+    nullable: true,
+    additionalProperties: true,
+    description:
+      'Dữ liệu nội dung nhúng đi kèm embedType (MEMORIAL: { profileId, ... }; EVENT: { eventId, ... }; FUNDRAISING: { campaignId, ... }; SHARE: { targetPostId, ... }; NORMAL: null/không truyền)',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsObject({ message: 'embedPayload phải là một đối tượng JSON hợp lệ' })
+  embedPayload?: Record<string, unknown> | null;
+}
+
+export class ListAlbumQueryDto {
+  @ApiPropertyOptional({
+    enum: ['ALL', 'TOAN_HO', 'TRONG_CHI'],
+    default: 'ALL',
+    description: 'Lọc phạm vi album ảnh (ALL, TOAN_HO, TRONG_CHI)',
+  })
+  @IsOptional()
+  @IsIn(['ALL', 'TOAN_HO', 'TRONG_CHI'], {
+    message: 'Phạm vi lọc album chỉ chấp nhận ALL, TOAN_HO hoặc TRONG_CHI',
+  })
+  scope?: 'ALL' | PostScopeDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Lọc album theo chi cụ thể (không hợp lệ khi scope = TOAN_HO)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
+  branchId?: string;
+
+  @ApiPropertyOptional({
+    enum: POST_CATEGORIES,
+    description: 'Lọc album ảnh theo 1 trong 5 chuyên mục bài viết',
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizePostCategoryInput(value))
+  @IsIn(POST_CATEGORIES, {
+    message:
+      'Chuyên mục lọc không hợp lệ (chỉ chấp nhận: Báo hỷ, Tin buồn, Kỷ niệm gia đình, Khuyến học–Thành tích, Góc hoài niệm)',
+  })
+  category?: PostCategoryDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Con trỏ phân trang (UUID ảnh/tệp đính kèm cuối trang trước)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  cursor?: string;
+
+  @ApiPropertyOptional({ default: 24, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'limit phải là số nguyên' })
+  @Min(1, { message: 'limit tối thiểu là 1' })
+  @Max(50, { message: 'limit tối đa là 50' })
+  limit?: number;
 }
 
 export class ListPostsQueryDto {
@@ -223,6 +364,89 @@ export class PostAuthorDto {
   generation!: number | null;
 }
 
+export class PostMediaItemDto {
+  @ApiProperty({ format: 'uuid', description: 'UUID bản ghi tệp đính kèm (Attachment)' })
+  id!: string;
+
+  @ApiProperty({ format: 'uuid', description: 'UUID bài viết chứa ảnh' })
+  postId!: string;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true, description: 'UUID MediaAsset (B1-13)' })
+  mediaAssetId!: string | null;
+
+  @ApiProperty({ example: 'gio-to-2026.jpg' })
+  fileName!: string;
+
+  @ApiProperty({ example: 'image/jpeg' })
+  mimeType!: string;
+
+  @ApiProperty({ example: 245120 })
+  sizeBytes!: number;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  width!: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  height!: number | null;
+
+  @ApiProperty({ example: 0, description: 'Thứ tự hiển thị ảnh trong bài viết' })
+  sortOrder!: number;
+
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Chú thích ảnh' })
+  caption!: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Presigned GET URL ngắn hạn của ảnh gốc (từ B1-13 MediaService)',
+  })
+  url!: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Presigned GET URL ngắn hạn của ảnh thu nhỏ WebP (từ B1-13 MediaService)',
+  })
+  thumbnailUrl!: string | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Thời hạn URL (giây)' })
+  expiresInSeconds!: number | null;
+
+  @ApiProperty({ format: 'date-time' })
+  createdAt!: string;
+}
+
+export class AlbumMediaItemDto extends PostMediaItemDto {
+  @ApiProperty({ enum: POST_SCOPES })
+  postScope!: PostScopeDto;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  branchId!: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  branchName!: string | null;
+
+  @ApiProperty({ example: 'KY_NIEM_GIA_DINH' })
+  category!: string;
+
+  @ApiProperty({ example: 'Kỷ niệm gia đình' })
+  categoryLabel!: string;
+
+  @ApiProperty({ format: 'date-time' })
+  postCreatedAt!: string;
+
+  @ApiProperty({ type: () => PostAuthorDto })
+  author!: PostAuthorDto;
+}
+
+export class PaginatedAlbumResponseDto {
+  @ApiProperty({ type: () => [AlbumMediaItemDto] })
+  items!: AlbumMediaItemDto[];
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  nextCursor!: string | null;
+}
+
 export class PostViewDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;
@@ -259,6 +483,29 @@ export class PostViewDto {
 
   @ApiProperty()
   content!: string;
+
+  @ApiProperty({ enum: PostEmbedType, default: PostEmbedType.NORMAL })
+  embedType!: PostEmbedType;
+
+  @ApiPropertyOptional({
+    type: 'object',
+    nullable: true,
+    additionalProperties: true,
+    description: 'Payload nội dung nhúng đi kèm embedType',
+  })
+  embedPayload!: Record<string, unknown> | null;
+
+  @ApiProperty({ type: () => [PostMediaItemDto], description: 'Danh sách ảnh đính kèm đã sắp xếp' })
+  media!: PostMediaItemDto[];
+
+  @ApiProperty({ description: 'Số lượng ảnh đính kèm của bài viết' })
+  mediaCount!: number;
+
+  @ApiProperty({
+    type: [String],
+    description: 'Danh sách URL ảnh hiển thị nhanh (tương thích ngược với FE)',
+  })
+  images!: string[];
 
   @ApiProperty()
   pinned!: boolean;

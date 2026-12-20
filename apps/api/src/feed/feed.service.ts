@@ -3,23 +3,39 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { ContentStatus, MemberStatus, Prisma, RoleType } from '@prisma/client';
+import {
+  ContentStatus,
+  MediaKind,
+  MediaStatus,
+  MemberStatus,
+  PostEmbedType,
+  Prisma,
+  RoleType,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  AlbumMediaItemDto,
   CommentViewDto,
   CreateCommentDto,
   CreatePostDto,
+  CreatePostMediaItemDto,
   DEFAULT_POST_CATEGORY,
+  ListAlbumQueryDto,
   ListPostsQueryDto,
+  MAX_POST_MEDIA_ITEMS,
   normalizePostCategoryInput,
+  PaginatedAlbumResponseDto,
   POST_CATEGORIES,
   PostAuthorDto,
   PostCategoryDto,
+  PostMediaItemDto,
   PostScopeDto,
   PostViewDto,
   PutReactionDto,
@@ -28,10 +44,52 @@ import {
   resolveCategoryLabel,
 } from './dto';
 
-export { CommentViewDto, PostAuthorDto, PostViewDto, ReactionResultDto } from './dto';
+export {
+  AlbumMediaItemDto,
+  CommentViewDto,
+  PaginatedAlbumResponseDto,
+  PostAuthorDto,
+  PostMediaItemDto,
+  PostViewDto,
+  ReactionResultDto,
+} from './dto';
 
 const ANONYMOUS_AUTHOR_NAME = 'Khuyết danh';
 const FALLBACK_AUTHOR_NAME = 'Thành viên gia tộc';
+const MAX_EMBED_PAYLOAD_BYTES = 8192;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const POST_ATTACHMENT_MEDIA_SELECT = {
+  id: true,
+  status: true,
+  kind: true,
+  storageKey: true,
+  thumbnailKey: true,
+  width: true,
+  height: true,
+} as const;
+
+interface PostAttachmentSource {
+  id: string;
+  postId: string | null;
+  mediaAssetId: string | null;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  storageKey: string;
+  sortOrder?: number;
+  caption?: string | null;
+  createdAt: Date;
+  mediaAsset?: {
+    id: string;
+    status: MediaStatus;
+    kind: MediaKind;
+    storageKey: string;
+    thumbnailKey: string | null;
+    width: number | null;
+    height: number | null;
+  } | null;
+}
 
 interface AuthorSource {
   id?: string;
@@ -74,6 +132,7 @@ export class FeedService {
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
+    @Optional() private readonly mediaService?: MediaService,
   ) {}
 
   private async resolveViewerContext(user: AuthUser) {
@@ -249,7 +308,45 @@ export class FeedService {
     return summaryByPostId;
   }
 
-  private mapPostView(
+  private async mapPostMediaItem(att: PostAttachmentSource): Promise<PostMediaItemDto | null> {
+    if (att.mediaAsset && att.mediaAsset.status !== MediaStatus.READY) {
+      return null;
+    }
+
+    const signed =
+      att.mediaAsset && this.mediaService
+        ? await this.mediaService.resolveSignedUrls(att.mediaAsset)
+        : null;
+
+    return {
+      id: att.id,
+      postId: att.postId ?? '',
+      mediaAssetId: att.mediaAssetId ?? att.mediaAsset?.id ?? null,
+      fileName: att.fileName,
+      mimeType: att.mimeType,
+      sizeBytes: att.sizeBytes,
+      width: att.mediaAsset?.width ?? null,
+      height: att.mediaAsset?.height ?? null,
+      sortOrder: att.sortOrder ?? 0,
+      caption: att.caption ?? null,
+      url: signed?.url ?? null,
+      thumbnailUrl: signed?.thumbnailUrl ?? null,
+      expiresInSeconds: signed?.expiresInSeconds ?? null,
+      createdAt: att.createdAt.toISOString(),
+    };
+  }
+
+  private async mapPostMediaList(
+    attachments?: readonly PostAttachmentSource[],
+  ): Promise<PostMediaItemDto[]> {
+    if (!attachments || attachments.length === 0) {
+      return [];
+    }
+    const resolved = await Promise.all(attachments.map((att) => this.mapPostMediaItem(att)));
+    return resolved.filter((item): item is PostMediaItemDto => item !== null);
+  }
+
+  private async mapPostView(
     post: {
       id: string;
       clanId: string;
@@ -258,11 +355,14 @@ export class FeedService {
       status?: ContentStatus;
       authorId: string;
       content: string;
+      embedType?: PostEmbedType;
+      embedPayload?: Prisma.JsonValue | null;
       pinned: boolean;
       official: boolean;
       createdAt: Date;
       branch?: { name: string } | null;
       author?: AuthorSource | null;
+      attachments?: PostAttachmentSource[];
       _count?: { comments: number };
     },
     reactionSummary: {
@@ -270,8 +370,20 @@ export class FeedService {
       reactionCounts: Record<string, number>;
       myReaction: ReactionKindDto | null;
     } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
-  ): PostViewDto {
+  ): Promise<PostViewDto> {
     const author = this.mapSafeAuthor(post.authorId, post.author);
+    const media = await this.mapPostMediaList(post.attachments);
+    const images = media
+      .map((item) => item.url ?? item.thumbnailUrl)
+      .filter((url): url is string => Boolean(url));
+
+    const embedPayload =
+      post.embedPayload &&
+      typeof post.embedPayload === 'object' &&
+      !Array.isArray(post.embedPayload)
+        ? (post.embedPayload as Record<string, unknown>)
+        : null;
+
     return {
       id: post.id,
       clanId: post.clanId,
@@ -285,6 +397,11 @@ export class FeedService {
       authorName: author.displayName,
       author,
       content: post.content,
+      embedType: post.embedType ?? PostEmbedType.NORMAL,
+      embedPayload,
+      media,
+      mediaCount: media.length,
+      images,
       pinned: post.pinned,
       official: post.official,
       createdAt: post.createdAt.toISOString(),
@@ -293,6 +410,192 @@ export class FeedService {
       myReaction: reactionSummary.myReaction,
       commentCount: post._count?.comments ?? 0,
     };
+  }
+
+  private assertUuidField(payload: Record<string, unknown>, fieldName: string, label: string) {
+    const value = payload[fieldName];
+    if (typeof value !== 'string' || !UUID_REGEX.test(value.trim())) {
+      throw new BadRequestException(`embedPayload.${fieldName} (${label}) phải là UUID hợp lệ`);
+    }
+    return value.trim();
+  }
+
+  private async validateAndNormalizeEmbed(
+    embedType: PostEmbedType,
+    rawPayload: Record<string, unknown> | null | undefined,
+    viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+    targetBranchId: string | null,
+  ): Promise<Record<string, unknown> | null> {
+    if (embedType === PostEmbedType.NORMAL) {
+      if (rawPayload !== undefined && rawPayload !== null) {
+        throw new BadRequestException('Bài viết thường (NORMAL) không đi kèm embedPayload');
+      }
+      return null;
+    }
+
+    if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+      throw new BadRequestException(
+        `embedPayload là bắt buộc và phải là đối tượng JSON khi embedType = ${embedType}`,
+      );
+    }
+
+    const serializedSize = Buffer.byteLength(JSON.stringify(rawPayload), 'utf8');
+    if (serializedSize > MAX_EMBED_PAYLOAD_BYTES) {
+      throw new BadRequestException(
+        `embedPayload vượt quá giới hạn tối đa ${MAX_EMBED_PAYLOAD_BYTES} bytes`,
+      );
+    }
+
+    switch (embedType) {
+      case PostEmbedType.MEMORIAL: {
+        const profileId = this.assertUuidField(rawPayload, 'profileId', 'ID hồ sơ tưởng niệm');
+        return { ...rawPayload, profileId };
+      }
+
+      case PostEmbedType.EVENT: {
+        const eventId = this.assertUuidField(rawPayload, 'eventId', 'ID sự kiện dòng họ');
+        return { ...rawPayload, eventId };
+      }
+
+      case PostEmbedType.FUNDRAISING: {
+        const campaignId = this.assertUuidField(rawPayload, 'campaignId', 'ID đợt vận động quỹ');
+        if (rawPayload.targetAmount !== undefined && rawPayload.targetAmount !== null) {
+          if (
+            typeof rawPayload.targetAmount !== 'number' ||
+            !Number.isFinite(rawPayload.targetAmount) ||
+            rawPayload.targetAmount <= 0
+          ) {
+            throw new BadRequestException('embedPayload.targetAmount phải là số dương hợp lệ');
+          }
+        }
+        return { ...rawPayload, campaignId };
+      }
+
+      case PostEmbedType.SHARE: {
+        const targetPostId = this.assertUuidField(
+          rawPayload,
+          'targetPostId',
+          'ID bài viết được chia sẻ',
+        );
+        const sharedPost = await this.prisma.post.findUnique({
+          where: { id: targetPostId },
+          select: { id: true, clanId: true, branchId: true, status: true },
+        });
+        if (!sharedPost || sharedPost.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy bài viết gốc để chia sẻ');
+        }
+        this.assertCanViewPostScope(sharedPost, viewer);
+        if (sharedPost.status !== ContentStatus.PUBLISHED) {
+          throw new BadRequestException('Không thể chia sẻ bài viết đã bị ẩn hoặc đã xóa');
+        }
+        if (sharedPost.branchId && sharedPost.branchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ bài viết nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return { ...rawPayload, targetPostId };
+      }
+
+      default:
+        throw new BadRequestException('embedType không được hỗ trợ');
+    }
+  }
+
+  private async validateAndPrepareMediaItems(
+    user: AuthUser,
+    viewer: { clanId: string },
+    rawItems?: CreatePostMediaItemDto[],
+  ): Promise<
+    Array<{
+      mediaAssetId: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      storageKey: string;
+      sortOrder: number;
+      caption: string | null;
+    }>
+  > {
+    if (!rawItems || rawItems.length === 0) {
+      return [];
+    }
+
+    if (rawItems.length > MAX_POST_MEDIA_ITEMS) {
+      throw new BadRequestException(`Mỗi bài viết tối đa ${MAX_POST_MEDIA_ITEMS} ảnh đính kèm`);
+    }
+
+    const seenIds = new Set<string>();
+    const indexed = rawItems.map((item, idx) => {
+      const mediaId = item.mediaId?.trim();
+      if (!mediaId || !UUID_REGEX.test(mediaId)) {
+        throw new BadRequestException('mediaId phải là UUID hợp lệ');
+      }
+      if (seenIds.has(mediaId)) {
+        throw new BadRequestException('Danh sách ảnh đính kèm không được chứa mediaId trùng lặp');
+      }
+      seenIds.add(mediaId);
+      const caption =
+        typeof item.caption === 'string' && item.caption.trim().length > 0
+          ? item.caption.trim()
+          : null;
+      if (caption && caption.length > 300) {
+        throw new BadRequestException('Chú thích ảnh tối đa 300 ký tự');
+      }
+      const sortOrder = item.sortOrder ?? idx;
+      if (!Number.isInteger(sortOrder) || sortOrder < 0) {
+        throw new BadRequestException('sortOrder phải là số nguyên không âm');
+      }
+      return { mediaId, caption, sortOrder, originalIndex: idx };
+    });
+
+    const assets = await this.prisma.mediaAsset.findMany({
+      where: { id: { in: Array.from(seenIds) } },
+      include: {
+        attachments: {
+          where: { postId: { not: null } },
+          select: { id: true, postId: true },
+        },
+      },
+    });
+    const assetMap = new Map(assets.map((asset) => [asset.id, asset]));
+
+    const sorted = [...indexed].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.originalIndex - b.originalIndex,
+    );
+
+    return sorted.map((item) => {
+      const asset = assetMap.get(item.mediaId);
+      if (!asset || asset.status === MediaStatus.DELETED) {
+        throw new NotFoundException(`Không tìm thấy tệp ảnh đính kèm (${item.mediaId})`);
+      }
+      if (asset.uploaderId !== user.id) {
+        throw new ForbiddenException('Bạn chỉ có thể đính kèm ảnh do chính mình tải lên');
+      }
+      if (asset.clanId && asset.clanId !== viewer.clanId) {
+        throw new ForbiddenException('Không thể đính kèm ảnh thuộc dòng họ khác');
+      }
+      if (asset.status !== MediaStatus.READY) {
+        throw new BadRequestException(
+          'Ảnh đính kèm chưa hoàn tất xác nhận tải lên (chưa ở trạng thái READY)',
+        );
+      }
+      if (asset.kind !== MediaKind.IMAGE) {
+        throw new BadRequestException('Bài viết chỉ hỗ trợ đính kèm tệp ảnh (IMAGE)');
+      }
+      if (asset.attachments && asset.attachments.length > 0) {
+        throw new BadRequestException('Tệp ảnh này đã được đính kèm vào một bài viết khác');
+      }
+
+      return {
+        mediaAssetId: asset.id,
+        fileName: asset.fileName,
+        mimeType: asset.mimeType,
+        sizeBytes: asset.sizeBytes,
+        storageKey: asset.storageKey,
+        sortOrder: item.sortOrder,
+        caption: item.caption,
+      };
+    });
   }
 
   private resolveValidatedCategory(rawCategory?: string): PostCategoryDto {
@@ -354,34 +657,74 @@ export class FeedService {
       }
     }
 
-    const created = await this.prisma.post.create({
-      data: {
-        clanId: viewer.clanId,
-        branchId: targetBranchId,
-        authorId: user.id,
-        category,
-        content,
-        status: ContentStatus.PUBLISHED,
-      },
-      include: {
-        branch: { select: { name: true } },
-        author: { select: SAFE_AUTHOR_SELECT },
-        _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
-      },
-    });
+    const embedType = dto.embedType ?? PostEmbedType.NORMAL;
+    const normalizedEmbedPayload = await this.validateAndNormalizeEmbed(
+      embedType,
+      dto.embedPayload,
+      viewer,
+      targetBranchId,
+    );
+    const preparedMedia = await this.validateAndPrepareMediaItems(user, viewer, dto.mediaItems);
 
-    await this.audit.log({
-      actorId: user.id,
-      action: 'POST_CREATED',
-      entityType: 'POST',
-      entityId: created.id,
-      after: {
-        clanId: viewer.clanId,
-        branchId: targetBranchId,
-        scope,
-        category,
-        status: ContentStatus.PUBLISHED,
-      },
+    const created = await this.prisma.$transaction(async (tx) => {
+      const post = await tx.post.create({
+        data: {
+          clanId: viewer.clanId,
+          branchId: targetBranchId,
+          authorId: user.id,
+          category,
+          content,
+          embedType,
+          embedPayload:
+            normalizedEmbedPayload !== null
+              ? (normalizedEmbedPayload as Prisma.InputJsonValue)
+              : Prisma.DbNull,
+          status: ContentStatus.PUBLISHED,
+          ...(preparedMedia.length > 0
+            ? {
+                attachments: {
+                  create: preparedMedia.map((item) => ({
+                    fileName: item.fileName,
+                    mimeType: item.mimeType,
+                    sizeBytes: item.sizeBytes,
+                    storageKey: item.storageKey,
+                    sortOrder: item.sortOrder,
+                    caption: item.caption,
+                    mediaAssetId: item.mediaAssetId,
+                  })),
+                },
+              }
+            : {}),
+        },
+        include: {
+          branch: { select: { name: true } },
+          author: { select: SAFE_AUTHOR_SELECT },
+          attachments: {
+            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+            include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+          },
+          _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
+        },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'POST_CREATED',
+        entityType: 'POST',
+        entityId: post.id,
+        after: {
+          clanId: viewer.clanId,
+          branchId: targetBranchId,
+          scope,
+          category,
+          embedType,
+          mediaCount: preparedMedia.length,
+          status: ContentStatus.PUBLISHED,
+        },
+        tx,
+      });
+
+      return post;
     });
 
     return this.mapPostView(created);
@@ -437,6 +780,10 @@ export class FeedService {
       include: {
         branch: { select: { name: true } },
         author: { select: SAFE_AUTHOR_SELECT },
+        attachments: {
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+          include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+        },
         _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
       },
     });
@@ -449,10 +796,153 @@ export class FeedService {
       user.id,
     );
 
+    const items = await Promise.all(
+      sliced.map((row) => this.mapPostView(row, reactionSummaries.get(row.id))),
+    );
+
     return {
-      items: sliced.map((row) => this.mapPostView(row, reactionSummaries.get(row.id))),
+      items,
       nextCursor,
     };
+  }
+
+  /**
+   * UC-19 mở rộng (B3-13): Lấy danh sách ảnh đính kèm theo bài viết đã sắp xếp theo `sortOrder`.
+   * Chặn truy cập bài ngoài phạm vi chi (403) và bài đã ẩn/đã xóa (400).
+   */
+  async listPostMedia(user: AuthUser, postId: string): Promise<PostMediaItemDto[]> {
+    const viewer = await this.resolveViewerContext(user);
+    await this.assertPostInteractable(postId, viewer);
+
+    const attachments = await this.prisma.attachment.findMany({
+      where: {
+        postId,
+        OR: [
+          { mediaAssetId: null },
+          { mediaAsset: { status: MediaStatus.READY, kind: MediaKind.IMAGE } },
+        ],
+      },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      include: {
+        mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT },
+      },
+    });
+
+    return this.mapPostMediaList(attachments);
+  }
+
+  /**
+   * UC-19 mở rộng (B3-13): Lấy album ảnh dòng họ / chi phân trang con trỏ (`{ items, nextCursor }`).
+   * - Chỉ lấy ảnh READY thuộc các bài PUBLISHED trong phạm vi quyền của người xem.
+   * - Chặn rò rỉ ảnh từ bài `HIDDEN` (`DA_AN`), `DELETED` (`DA_XOA`) hoặc bài `TRONG_CHI` của chi khác.
+   */
+  async listAlbum(user: AuthUser, query: ListAlbumQueryDto): Promise<PaginatedAlbumResponseDto> {
+    const viewer = await this.resolveViewerContext(user);
+    const limit = Math.min(Math.max(query.limit ?? 24, 1), 50);
+    const scope = query.scope ?? 'ALL';
+
+    if (scope === 'TOAN_HO' && query.branchId !== undefined) {
+      throw new BadRequestException(
+        'Không được truyền branchId khi lọc album ở phạm vi Toàn họ (TOAN_HO)',
+      );
+    }
+
+    const normalizedCategory = query.category?.trim()
+      ? this.resolveValidatedCategory(query.category)
+      : undefined;
+
+    const postWhere: Prisma.PostWhereInput = {
+      clanId: viewer.clanId,
+      status: ContentStatus.PUBLISHED,
+      ...(normalizedCategory ? { category: normalizedCategory } : {}),
+    };
+
+    if (query.branchId) {
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: query.branchId },
+        select: { id: true, clanId: true },
+      });
+      if (!branch || branch.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
+      }
+      if (!viewer.isClanHead && !viewer.allowedBranchIds.includes(query.branchId)) {
+        throw new ForbiddenException('Bạn không có quyền xem album ảnh của chi khác');
+      }
+      postWhere.branchId = query.branchId;
+    } else if (scope === 'TOAN_HO') {
+      postWhere.branchId = null;
+    } else if (scope === 'TRONG_CHI') {
+      if (viewer.isClanHead) {
+        postWhere.branchId = { not: null };
+      } else if (viewer.allowedBranchIds.length > 0) {
+        postWhere.branchId = { in: viewer.allowedBranchIds };
+      } else {
+        return { items: [], nextCursor: null };
+      }
+    } else if (!viewer.isClanHead) {
+      postWhere.OR = [
+        { branchId: null },
+        ...(viewer.allowedBranchIds.length > 0
+          ? [{ branchId: { in: viewer.allowedBranchIds } }]
+          : []),
+      ];
+    }
+
+    const rows = await this.prisma.attachment.findMany({
+      where: {
+        postId: { not: null },
+        mediaAsset: {
+          status: MediaStatus.READY,
+          kind: MediaKind.IMAGE,
+        },
+        post: postWhere,
+      },
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ createdAt: 'desc' }, { sortOrder: 'asc' }, { id: 'desc' }],
+      include: {
+        mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT },
+        post: {
+          select: {
+            id: true,
+            clanId: true,
+            branchId: true,
+            category: true,
+            authorId: true,
+            createdAt: true,
+            branch: { select: { name: true } },
+            author: { select: SAFE_AUTHOR_SELECT },
+          },
+        },
+      },
+    });
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+
+    const items = (
+      await Promise.all(
+        sliced.map(async (row): Promise<AlbumMediaItemDto | null> => {
+          if (!row.post) return null;
+          const mediaItem = await this.mapPostMediaItem(row);
+          if (!mediaItem) return null;
+          return {
+            ...mediaItem,
+            postId: row.post.id,
+            postScope: row.post.branchId ? 'TRONG_CHI' : 'TOAN_HO',
+            branchId: row.post.branchId,
+            branchName: row.post.branch?.name ?? null,
+            category: row.post.category,
+            categoryLabel: resolveCategoryLabel(row.post.category),
+            postCreatedAt: row.post.createdAt.toISOString(),
+            author: this.mapSafeAuthor(row.post.authorId, row.post.author),
+          };
+        }),
+      )
+    ).filter((item): item is AlbumMediaItemDto => item !== null);
+
+    return { items, nextCursor };
   }
 
   /**
