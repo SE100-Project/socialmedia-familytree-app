@@ -1,4 +1,10 @@
-import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { CalendarType, Gender, MediaStatus, MemberStatus, RelationType } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
@@ -203,6 +209,8 @@ function buildGraphEdges(
  */
 @Injectable()
 export class TreeService {
+  private readonly logger = new Logger(TreeService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
@@ -216,27 +224,45 @@ export class TreeService {
   ): Promise<void> {
     if (!this.media) return;
     const urlByProfileId = new Map<string, string | null>();
-    const toResolve: Array<{ id: string; media: NonNullable<ProfileRow['portraitMedia']> }> = [];
+    const pendingByKey = new Map<string, Promise<string | null>>();
+    const tasks: Promise<void>[] = [];
 
     for (const unit of units) {
       for (const member of unit.members) {
         if (member.isAnonymous || urlByProfileId.has(member.id)) continue;
+        urlByProfileId.set(member.id, null);
         const row = profileById.get(member.id);
-        if (row?.status !== MemberStatus.REMOVED && row?.portraitMedia?.status === MediaStatus.READY) {
-          toResolve.push({ id: member.id, media: row.portraitMedia });
-          urlByProfileId.set(member.id, null);
-        } else {
-          urlByProfileId.set(member.id, null);
+        if (
+          row?.status === MemberStatus.REMOVED ||
+          row?.portraitMedia?.status !== MediaStatus.READY
+        ) {
+          continue;
         }
+        const media = row.portraitMedia;
+        const key = media.thumbnailKey ?? media.storageKey;
+        let pending = pendingByKey.get(key);
+        if (!pending) {
+          pending = this.media
+            .resolveSignedUrls(media)
+            .then((urls) => urls?.thumbnailUrl ?? urls?.url ?? null)
+            .catch((err) => {
+              this.logger.warn(
+                `Không thể ký URL ảnh chân dung cho hồ sơ ${member.id}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+              return null;
+            });
+          pendingByKey.set(key, pending);
+        }
+        const memberId = member.id;
+        tasks.push(
+          pending.then((resolved) => {
+            urlByProfileId.set(memberId, resolved);
+          }),
+        );
       }
     }
 
-    await Promise.all(
-      toResolve.map(async ({ id, media }) => {
-        const urls = await this.media!.resolveSignedUrls(media);
-        urlByProfileId.set(id, urls?.thumbnailUrl ?? urls?.url ?? null);
-      }),
-    );
+    await Promise.all(tasks);
 
     for (const unit of units) {
       for (const member of unit.members) {

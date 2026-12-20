@@ -9,6 +9,7 @@ import {
 import {
   CalendarType,
   Gender,
+  MediaStatus,
   MemberStatus,
   RelationType,
   RoleType,
@@ -17,6 +18,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateMyPersonalInfoDto, UpdateMyPrivacySettingsDto } from './dto';
 import { evaluateSensitiveField } from './profile-privacy.mapper';
@@ -128,6 +130,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
     targetOverrides?: Partial<ReturnType<typeof createBaseTarget>>;
     viewerBranchId?: string | null;
     relationships?: unknown[];
+    media?: Partial<Pick<MediaService, 'resolveSignedUrls'>>;
   }) {
     let targetState: ReturnType<typeof createBaseTarget> | null = opts?.targetOverrides
       ? { ...createBaseTarget(), ...opts.targetOverrides }
@@ -214,7 +217,13 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
 
     const prisma = makeClient() as unknown as PrismaService;
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-    const service = new ProfileService(prisma, new PolicyService(), audit);
+    const service = new ProfileService(
+      prisma,
+      new PolicyService(),
+      audit,
+      undefined,
+      opts?.media as MediaService | undefined,
+    );
     return {
       service,
       prisma,
@@ -899,6 +908,53 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         isPrivate: true,
         scope: VisibilityScope.PRIVATE,
       });
+    });
+  });
+
+  describe('Ảnh chân dung trên GET /api/profiles/:id/detail (portraitUrl, BR-13, chịu lỗi storage)', () => {
+    const portraitMedia = {
+      storageKey: 'clans/c1/portraits/an.jpg',
+      thumbnailKey: 'clans/c1/portraits/an.thumb.webp',
+      status: MediaStatus.READY,
+    };
+
+    it('trả portraitUrl khi hồ sơ còn hiển thị và ẩn về null khi hồ sơ REMOVED (BR-13)', async () => {
+      const resolveSignedUrls = jest.fn().mockResolvedValue({
+        url: 'https://signed.local/an.jpg',
+        thumbnailUrl: 'https://signed.local/an.thumb.webp',
+        expiresInSeconds: 1800,
+      });
+
+      const alive = makeService({
+        targetProfile: { ...baseTarget, portraitMedia },
+        viewerBranchId: branchA,
+        media: { resolveSignedUrls },
+      });
+      const aliveDetail = await alive.service.getProfileDetail(ownerUser, targetId);
+      expect(aliveDetail.portraitUrl).toBe('https://signed.local/an.jpg');
+
+      const removed = makeService({
+        targetProfile: { ...baseTarget, status: MemberStatus.REMOVED, portraitMedia },
+        viewerBranchId: branchA,
+        media: { resolveSignedUrls },
+      });
+      const removedDetail = await removed.service.getProfileDetail(clanHeadUser, targetId);
+      expect(removedDetail.isAnonymous).toBe(true);
+      expect(removedDetail.portraitUrl).toBeNull();
+      expect(resolveSignedUrls).toHaveBeenCalledTimes(1);
+    });
+
+    it('không làm sập GET /profiles/:id/detail khi Storage/MinIO lỗi ký URL', async () => {
+      const resolveSignedUrls = jest.fn().mockRejectedValue(new Error('Storage offline'));
+      const { service } = makeService({
+        targetProfile: { ...baseTarget, portraitMedia },
+        viewerBranchId: branchA,
+        media: { resolveSignedUrls },
+      });
+
+      const detail = await service.getProfileDetail(ownerUser, targetId);
+      expect(detail.id).toBe(targetId);
+      expect(detail.portraitUrl).toBeNull();
     });
   });
 });

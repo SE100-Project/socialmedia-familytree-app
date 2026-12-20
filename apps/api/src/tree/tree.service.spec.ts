@@ -1,10 +1,18 @@
 import 'reflect-metadata';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { CalendarType, Gender, MemberStatus, RelationType, RoleType } from '@prisma/client';
+import {
+  CalendarType,
+  Gender,
+  MediaStatus,
+  MemberStatus,
+  RelationType,
+  RoleType,
+} from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DEFAULT_INITIAL_TREE_DEPTH, GetTreeQueryDto, MAX_INITIAL_TREE_DEPTH } from './dto';
 import { TreeController } from './tree.controller';
@@ -25,6 +33,7 @@ interface TestProfile {
   status: MemberStatus;
   generation: number | null;
   createdAt: Date;
+  portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
 }
 
 interface TestRelationship {
@@ -183,6 +192,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
     profiles?: TestProfile[];
     relationships?: TestRelationship[];
     branches?: { id: string; name: string }[];
+    media?: Partial<Pick<MediaService, 'resolveSignedUrls'>>;
   }) {
     const profiles = opts?.profiles ?? [];
     const relationships = (opts?.relationships ?? []).map((r) => ({
@@ -387,7 +397,12 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
     } as unknown as TreeRepository;
 
     const policy = new PolicyService();
-    const service = new TreeService(prisma, policy, treeRepo);
+    const service = new TreeService(
+      prisma,
+      policy,
+      treeRepo,
+      opts?.media as MediaService | undefined,
+    );
     const controller = new TreeController(service);
     return {
       service,
@@ -929,6 +944,68 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       });
       const errors = await validate(invalidDto);
       expect(errors.map((e) => e.property).sort()).toEqual(['depth', 'rootId']);
+    });
+  });
+
+  // ───────────────────────── Ảnh chân dung phả hệ (Phase 3) ─────────────────────────
+
+  describe('Ảnh chân dung trên cây gia phả (portraitUrl, BR-13, chịu lỗi storage)', () => {
+    const readyPortrait = {
+      storageKey: 'clans/c1/portraits/root.jpg',
+      thumbnailKey: 'clans/c1/portraits/root.thumb.webp',
+      status: MediaStatus.READY,
+    };
+
+    const profilesWithPortraits = (): TestProfile[] =>
+      sampleProfiles.map((p) =>
+        p.id === rootId || p.id === childRemovedId
+          ? { ...p, portraitMedia: readyPortrait }
+          : p,
+      );
+
+    it('gắn portraitUrl (ưu tiên thumbnail) cho hồ sơ READY và ẩn về null với hồ sơ REMOVED (BR-13)', async () => {
+      const resolveSignedUrls = jest
+        .fn()
+        .mockResolvedValue({
+          url: 'https://signed.local/root.jpg',
+          thumbnailUrl: 'https://signed.local/root.thumb.webp',
+          expiresInSeconds: 1800,
+        });
+
+      const { service } = createHarness({
+        profiles: profilesWithPortraits(),
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolveSignedUrls },
+      });
+
+      const res = await service.getTreeRoot(memberUser, { depth: 3 });
+      const rootMember = res.root?.members.find((m) => m.id === rootId);
+      expect(rootMember?.portraitUrl).toBe('https://signed.local/root.thumb.webp');
+
+      const removedMember = res.childrenByFamilyId[res.root!.id]?.[0]?.members.find(
+        (m) => m.id === childRemovedId,
+      );
+      expect(removedMember?.isAnonymous).toBe(true);
+      expect(removedMember?.portraitUrl).toBeNull();
+      // Chỉ ký 1 lần cho root (hồ sơ REMOVED bị bỏ qua hoàn toàn)
+      expect(resolveSignedUrls).toHaveBeenCalledTimes(1);
+    });
+
+    it('không làm sập GET /tree khi Storage/MinIO lỗi ký URL, trả portraitUrl = null an toàn', async () => {
+      const resolveSignedUrls = jest.fn().mockRejectedValue(new Error('MinIO down'));
+
+      const { service } = createHarness({
+        profiles: profilesWithPortraits(),
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolveSignedUrls },
+      });
+
+      const res = await service.getTreeRoot(memberUser, { depth: 2 });
+      const rootMember = res.root?.members.find((m) => m.id === rootId);
+      expect(rootMember?.id).toBe(rootId);
+      expect(rootMember?.portraitUrl).toBeNull();
     });
   });
 });

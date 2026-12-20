@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -135,6 +136,8 @@ export interface ApplyDeathRecordResult {
  */
 @Injectable()
 export class ProfileService {
+  private readonly logger = new Logger(ProfileService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
@@ -418,8 +421,15 @@ export class ProfileService {
           portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: 'PENDING' | 'READY' | 'DELETED' } | null;
         }
       ).portraitMedia;
-      const urls = await this.media.resolveSignedUrls(portraitMedia);
-      detail.portraitUrl = urls?.url ?? urls?.thumbnailUrl ?? null;
+      try {
+        const urls = await this.media.resolveSignedUrls(portraitMedia);
+        detail.portraitUrl = urls?.url ?? urls?.thumbnailUrl ?? null;
+      } catch (err) {
+        this.logger.warn(
+          `Không thể ký URL ảnh chân dung cho hồ sơ ${profileId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        detail.portraitUrl = null;
+      }
     } else {
       detail.portraitUrl = null;
     }
