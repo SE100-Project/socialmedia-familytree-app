@@ -6,7 +6,7 @@ import { validate } from 'class-validator';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { DEFAULT_INITIAL_TREE_DEPTH, GetTreeQueryDto } from './dto';
+import { DEFAULT_INITIAL_TREE_DEPTH, GetTreeQueryDto, MAX_INITIAL_TREE_DEPTH } from './dto';
 import { TreeController } from './tree.controller';
 import { TreeRepository } from './tree.repository';
 import { TreeService } from './tree.service';
@@ -192,59 +192,22 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
     const branches = opts?.branches ?? [];
     const profileById = new Map(profiles.map((p) => [p.id, p]));
 
-    const matchesProfileWhere = (p: TestProfile, where?: Record<string, unknown>): boolean => {
-      if (!where) return true;
-      if (typeof where.clanId === 'string' && p.clanId !== where.clanId) return false;
-      if (typeof where.id === 'string' && p.id !== where.id) return false;
-      if (where.id && typeof where.id === 'object') {
-        const idFilter = where.id as { in?: string[]; not?: string };
-        if (idFilter.in && !idFilter.in.includes(p.id)) return false;
-        if (idFilter.not && p.id === idFilter.not) return false;
-      }
-      if (where.relationsTo && typeof where.relationsTo === 'object') {
-        const noneFilter = (
-          where.relationsTo as { none?: { type?: RelationType; active?: boolean } }
-        ).none;
-        if (noneFilter) {
-          const hasMatching = relationships.some(
-            (r) =>
-              r.toId === p.id &&
-              (noneFilter.active === undefined || r.active === noneFilter.active) &&
-              (noneFilter.type === undefined || r.type === noneFilter.type),
-          );
-          if (hasMatching) return false;
-        }
-      }
-      if (where.relationsFrom && typeof where.relationsFrom === 'object') {
-        const noneFilter = (
-          where.relationsFrom as { none?: { type?: RelationType; active?: boolean } }
-        ).none;
-        if (noneFilter) {
-          const hasMatching = relationships.some(
-            (r) =>
-              r.fromId === p.id &&
-              (noneFilter.active === undefined || r.active === noneFilter.active) &&
-              (noneFilter.type === undefined || r.type === noneFilter.type),
-          );
-          if (hasMatching) return false;
-        }
-      }
-      return true;
-    };
-
     const matchesRelWhere = (r: TestRelationship, where?: Record<string, unknown>): boolean => {
       if (!where) return true;
       if (typeof where.active === 'boolean' && r.active !== where.active) return false;
       if (where.type && r.type !== where.type) return false;
-      if (where.from && typeof (where.from as { clanId?: string }).clanId === 'string') {
+      if (where.from && typeof where.from === 'object') {
         const fromProfile = profileById.get(r.fromId);
-        if (!fromProfile || fromProfile.clanId !== (where.from as { clanId: string }).clanId) {
+        if (
+          !fromProfile ||
+          !matchesProfileWhere(fromProfile, where.from as Record<string, unknown>)
+        ) {
           return false;
         }
       }
-      if (where.to && typeof (where.to as { clanId?: string }).clanId === 'string') {
+      if (where.to && typeof where.to === 'object') {
         const toProfile = profileById.get(r.toId);
-        if (!toProfile || toProfile.clanId !== (where.to as { clanId: string }).clanId) {
+        if (!toProfile || !matchesProfileWhere(toProfile, where.to as Record<string, unknown>)) {
           return false;
         }
       }
@@ -263,6 +226,60 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
           matchesRelWhere(r, sub),
         );
         if (!anyMatched) return false;
+      }
+      return true;
+    };
+
+    const matchesProfileWhere = (p: TestProfile, where?: Record<string, unknown>): boolean => {
+      if (!where) return true;
+      if (typeof where.clanId === 'string' && p.clanId !== where.clanId) return false;
+      if (typeof where.id === 'string' && p.id !== where.id) return false;
+      if (where.id && typeof where.id === 'object') {
+        const idFilter = where.id as { in?: string[]; not?: string };
+        if (idFilter.in && !idFilter.in.includes(p.id)) return false;
+        if (idFilter.not && p.id === idFilter.not) return false;
+      }
+      if (where.relationsTo && typeof where.relationsTo === 'object') {
+        const relFilter = where.relationsTo as {
+          none?: Record<string, unknown>;
+          some?: Record<string, unknown>;
+        };
+        if (relFilter.none) {
+          const hasMatching = relationships.some(
+            (r) => r.toId === p.id && matchesRelWhere(r, relFilter.none),
+          );
+          if (hasMatching) return false;
+        }
+        if (relFilter.some) {
+          const hasMatching = relationships.some(
+            (r) => r.toId === p.id && matchesRelWhere(r, relFilter.some),
+          );
+          if (!hasMatching) return false;
+        }
+      }
+      if (where.relationsFrom && typeof where.relationsFrom === 'object') {
+        const relFilter = where.relationsFrom as {
+          none?: Record<string, unknown>;
+          some?: Record<string, unknown>;
+        };
+        if (relFilter.none) {
+          const hasMatching = relationships.some(
+            (r) => r.fromId === p.id && matchesRelWhere(r, relFilter.none),
+          );
+          if (hasMatching) return false;
+        }
+        if (relFilter.some) {
+          const hasMatching = relationships.some(
+            (r) => r.fromId === p.id && matchesRelWhere(r, relFilter.some),
+          );
+          if (!hasMatching) return false;
+        }
+      }
+      if (Array.isArray(where.AND)) {
+        const allMatched = (where.AND as Record<string, unknown>[]).every((sub) =>
+          matchesProfileWhere(p, sub),
+        );
+        if (!allMatched) return false;
       }
       return true;
     };
@@ -298,20 +315,38 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
         findMany: jest.fn(async (args?: { where?: Record<string, unknown> }) =>
           relationships.filter((r) => matchesRelWhere(r, args?.where)),
         ),
+        count: jest.fn(
+          async (args?: { where?: Record<string, unknown> }) =>
+            relationships.filter((r) => matchesRelWhere(r, args?.where)).length,
+        ),
       },
       branch: {
         findMany: jest.fn(async () => [...branches]),
       },
     } as unknown as PrismaService;
 
-    const getDescendantsMock = jest.fn(
-      async (startId: string, maxDepth = 10, filterClanId?: string): Promise<TreeMemberNode[]> => {
-        const start = profileById.get(startId);
-        if (!start) return [];
-        if (filterClanId && start.clanId !== filterClanId) return [];
+    const getDescendantsForRootsMock = jest.fn(
+      async (
+        startIds: readonly string[],
+        maxDepth = 10,
+        filterClanId?: string,
+      ): Promise<TreeMemberNode[]> => {
+        const validStarts = startIds
+          .map((id) => profileById.get(id))
+          .filter(
+            (p): p is TestProfile => Boolean(p) && (!filterClanId || p!.clanId === filterClanId),
+          );
+        if (validStarts.length === 0) return [];
 
-        const visited = new Set<string>([start.id]);
-        const queue: Array<{ id: string; depth: number }> = [{ id: start.id, depth: 0 }];
+        const rootIdSet = new Set(validStarts.map((p) => p.id));
+        const visited = new Set<string>(rootIdSet);
+        const queue: Array<{ id: string; clanId: string; depth: number }> = validStarts.map(
+          (p) => ({
+            id: p.id,
+            clanId: p.clanId,
+            depth: 0,
+          }),
+        );
         const result: TreeMemberNode[] = [];
 
         while (queue.length > 0) {
@@ -323,7 +358,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
               continue;
             }
             const child = profileById.get(rel.toId);
-            if (!child || child.clanId !== start.clanId || visited.has(child.id)) continue;
+            if (!child || child.clanId !== curr.clanId || visited.has(child.id)) continue;
             visited.add(child.id);
             const nextDepth = curr.depth + 1;
             result.push({
@@ -336,7 +371,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
               branchId: child.branchId,
               depth: nextDepth,
             });
-            queue.push({ id: child.id, depth: nextDepth });
+            queue.push({ id: child.id, clanId: child.clanId, depth: nextDepth });
           }
         }
 
@@ -345,13 +380,23 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
     );
 
     const treeRepo = {
-      getDescendants: getDescendantsMock,
+      getDescendants: jest.fn((startId: string, maxDepth?: number, filterClanId?: string) =>
+        getDescendantsForRootsMock([startId], maxDepth, filterClanId),
+      ),
+      getDescendantsForRoots: getDescendantsForRootsMock,
     } as unknown as TreeRepository;
 
     const policy = new PolicyService();
     const service = new TreeService(prisma, policy, treeRepo);
     const controller = new TreeController(service);
-    return { service, controller, prisma, policy, treeRepo, getDescendantsMock };
+    return {
+      service,
+      controller,
+      prisma,
+      policy,
+      treeRepo,
+      getDescendantsMock: getDescendantsForRootsMock,
+    };
   }
 
   // ───────────────────────── Phân quyền (403) ─────────────────────────
@@ -435,11 +480,11 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
 
       const res = await service.getTreeRoot(memberUser, {});
 
-      // Mặc định depth = 3 => gọi CTE lấy 2 đời hậu duệ cho cả 2 vợ/chồng ở hộ gốc
+      // Mặc định depth = 3 => gọi 1 truy vấn CTE duy nhất (getDescendantsForRoots) cho cả hộ gốc
       expect(res.depth).toBe(3);
       expect(res.rootId).toBe(rootId);
-      expect(getDescendantsMock).toHaveBeenCalledWith(rootId, 2, clanId);
-      expect(getDescendantsMock).toHaveBeenCalledWith(rootSpouseId, 2, clanId);
+      expect(getDescendantsMock).toHaveBeenCalledTimes(1);
+      expect(getDescendantsMock).toHaveBeenCalledWith([rootId, rootSpouseId], 2, clanId);
 
       // Hộ gốc: vợ/chồng xếp cùng hàng và gắn cờ DECEASED (DA_MAT)
       expect(res.root).not.toBeNull();
@@ -563,6 +608,124 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       expect(res.nodes[0].data.hasChildren).toBe(true);
       expect(res.childrenByFamilyId).toEqual({});
     });
+
+    it('không chọn nhầm hồ sơ rời rạc hoặc Dâu/Rể có generation=1 tạo sớm hơn làm Thủy tổ (Review 1.1)', async () => {
+      const orphanEarlyId = '10101010-1010-4010-8010-101010101010';
+      const inLawEarlyId = '20202020-2020-4020-8020-202020202020';
+
+      const profilesWithTraps: TestProfile[] = [
+        // Hồ sơ rời rạc (chưa có con) tạo sớm hơn Cụ Tổ
+        {
+          ...sampleProfiles[0],
+          id: orphanEarlyId,
+          fullName: 'Hồ Sơ Rời Rạc',
+          generation: 1,
+          createdAt: new Date(now.getTime() - 200),
+        },
+        // Dâu/Rể (cưới con của Cụ Tổ) không có cha mẹ trong họ, tạo sớm hơn Cụ Tổ và có generation=1
+        {
+          ...sampleProfiles[3],
+          id: inLawEarlyId,
+          fullName: 'Dâu Cưới Đời 2',
+          generation: 1,
+          createdAt: new Date(now.getTime() - 100),
+        },
+        ...sampleProfiles,
+      ];
+      const relsWithTraps: TestRelationship[] = [
+        ...sampleRelationships,
+        { type: RelationType.SPOUSE, fromId: childRemovedId, toId: inLawEarlyId, active: true },
+        { type: RelationType.PARENT_CHILD, fromId: inLawEarlyId, toId: grandChildId, active: true },
+      ];
+
+      const { service } = createHarness({
+        profiles: profilesWithTraps,
+        relationships: relsWithTraps,
+        branches: sampleBranches,
+      });
+
+      const res = await service.getTreeRoot(memberUser, {});
+      expect(res.rootId).toBe(rootId);
+      expect(res.nodes.length).toBeGreaterThanOrEqual(5);
+    });
+
+    it('fallback sang hồ sơ rời rạc khi dòng họ chưa có bất kỳ cạnh PARENT_CHILD nào (Review 1.1)', async () => {
+      const soloId = '30303030-3030-4030-8030-303030303030';
+      const { service } = createHarness({
+        profiles: [{ ...sampleProfiles[0], id: soloId, fullName: 'Thành Viên Đầu Tiên' }],
+        relationships: [],
+        branches: [],
+      });
+
+      const res = await service.getTreeRoot(memberUser, {});
+      expect(res.rootId).toBe(soloId);
+      expect(res.nodes).toHaveLength(1);
+    });
+
+    it('nhất quán childCount, hasChildren, nodes và getTreeChildren khi Đời 2+ chỉ có con gắn qua vợ/chồng (Review 1.3)', async () => {
+      const stepChildId = '40404040-4040-4040-8040-404040404040';
+      // Đời 2 (childRemovedId) kết hôn với childSpouseId; chỉ có cạnh childSpouseId -> stepChildId (không có childRemovedId -> stepChildId)
+      const profiles: TestProfile[] = [
+        ...sampleProfiles.slice(0, 4), // root, rootSpouse, childRemoved, childSpouse
+        {
+          ...sampleProfiles[4],
+          id: stepChildId,
+          fullName: 'Con Riêng Của Dâu',
+          generation: 3,
+        },
+      ];
+      const relationships: TestRelationship[] = [
+        { type: RelationType.SPOUSE, fromId: rootId, toId: rootSpouseId, active: true },
+        { type: RelationType.PARENT_CHILD, fromId: rootId, toId: childRemovedId, active: true },
+        {
+          type: RelationType.PARENT_CHILD,
+          fromId: rootSpouseId,
+          toId: childRemovedId,
+          active: true,
+        },
+        { type: RelationType.SPOUSE, fromId: childRemovedId, toId: childSpouseId, active: true },
+        { type: RelationType.PARENT_CHILD, fromId: childSpouseId, toId: stepChildId, active: true },
+      ];
+
+      const { service } = createHarness({ profiles, relationships, branches: sampleBranches });
+
+      const treeRes = await service.getTreeRoot(memberUser, { depth: 3 });
+      const gen2Unit = treeRes.childrenByFamilyId[rootId][0];
+      expect(gen2Unit.childCount).toBe(0);
+      expect(treeRes.childrenByFamilyId[childRemovedId]).toEqual([]);
+      expect(treeRes.nodes.find((n) => n.id === childRemovedId)?.data.hasChildren).toBe(false);
+      expect(treeRes.nodes.map((n) => n.id)).not.toContain(stepChildId);
+
+      // Mở rộng trực tiếp nút Đời 2 cũng nhất quán (không trả con riêng của vợ/chồng)
+      const expandGen2 = await service.getTreeChildren(memberUser, childRemovedId);
+      expect(expandGen2.children).toEqual([]);
+      expect(expandGen2.nodes).toEqual([]);
+
+      // Mở rộng từ root cũng báo childCount = 0 cho hộ Đời 2
+      const expandRoot = await service.getTreeChildren(memberUser, rootId);
+      expect(expandRoot.children[0].childCount).toBe(0);
+    });
+
+    it('chỉ query PARENT_CHILD ở bước 4 (không tải trùng SPOUSE) và kẹp depth phòng thủ khi gọi service trực tiếp (Review 2.1 & 3)', async () => {
+      const { service, prisma } = createHarness({
+        profiles: sampleProfiles,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      const clampedLow = await service.getTreeRoot(memberUser, { depth: 0 });
+      expect(clampedLow.depth).toBe(1);
+
+      const clampedHigh = await service.getTreeRoot(memberUser, { depth: 999 });
+      expect(clampedHigh.depth).toBe(MAX_INITIAL_TREE_DEPTH);
+
+      // Mọi lần gọi relationship.findMany trong getTreeRoot đều chỉ định tường minh type (không query không-type kéo trùng SPOUSE)
+      const relCalls = (prisma.relationship.findMany as jest.Mock).mock.calls;
+      expect(relCalls.length).toBeGreaterThan(0);
+      for (const [arg] of relCalls) {
+        expect(arg.where.type).toBeDefined();
+      }
+    });
   });
 
   // ───────────────────────── GET /api/tree/:profileId/children ─────────────────────────
@@ -656,6 +819,53 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       await expect(
         service.getTreeChildren(memberUser, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('gán đúng spouseIds trong getTreeChildren khi người con tái hôn có nhiều vợ/chồng (Review 1.2)', async () => {
+      const secondSpouseId = '50505050-5050-4050-8050-505050505050';
+      const profiles: TestProfile[] = [
+        ...sampleProfiles,
+        {
+          ...sampleProfiles[3],
+          id: secondSpouseId,
+          fullName: 'Phạm Thị Kế Thất',
+          generation: 2,
+          createdAt: new Date(now.getTime() + 10),
+        },
+      ];
+      const relationships: TestRelationship[] = [
+        ...sampleRelationships,
+        { type: RelationType.SPOUSE, fromId: childRemovedId, toId: secondSpouseId, active: true },
+      ];
+
+      const { service } = createHarness({ profiles, relationships, branches: sampleBranches });
+      const res = await service.getTreeChildren(memberUser, rootId);
+
+      const childNode = res.nodes.find((n) => n.id === childRemovedId)!;
+      const firstSpouseNode = res.nodes.find((n) => n.id === childSpouseId)!;
+      const secondSpouseNode = res.nodes.find((n) => n.id === secondSpouseId)!;
+
+      // Người con kết nối cả 2 vợ; nhưng 2 người vợ KHÔNG bị gán là vợ/chồng của nhau
+      expect(childNode.data.spouseIds.sort()).toEqual([childSpouseId, secondSpouseId].sort());
+      expect(firstSpouseNode.data.spouseIds).toEqual([childRemovedId]);
+      expect(secondSpouseNode.data.spouseIds).toEqual([childRemovedId]);
+    });
+
+    it('phòng thủ loại trừ unitMemberIdSet khỏi grandChildIds trong getTreeChildren (Review 3)', async () => {
+      // Giả lập dữ liệu bất thường có cạnh PARENT_CHILD quay ngược từ con lên cha/mẹ (rootId)
+      const relationshipsWithBackEdge: TestRelationship[] = [
+        ...sampleRelationships,
+        { type: RelationType.PARENT_CHILD, fromId: childRemovedId, toId: rootId, active: true },
+      ];
+      const { service } = createHarness({
+        profiles: sampleProfiles,
+        relationships: relationshipsWithBackEdge,
+        branches: sampleBranches,
+      });
+
+      const res = await service.getTreeChildren(memberUser, rootId);
+      // Chỉ đếm grandChildId (1), không đếm rootId quay ngược
+      expect(res.children[0].childCount).toBe(1);
     });
   });
 

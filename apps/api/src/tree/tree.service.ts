@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_INITIAL_TREE_DEPTH,
   GetTreeQueryDto,
+  MAX_INITIAL_TREE_DEPTH,
   TreeBranchChildrenResponseDto,
   TreeFamilyUnitDto,
   TreeGraphEdgeDto,
@@ -64,6 +65,13 @@ function extractYear(date: Date | null): number | null {
   if (!date) return null;
   const year = date.getUTCFullYear();
   return Number.isFinite(year) ? year : null;
+}
+
+function clampInitialDepth(rawDepth: number | undefined): number {
+  if (rawDepth === undefined || !Number.isFinite(rawDepth)) {
+    return DEFAULT_INITIAL_TREE_DEPTH;
+  }
+  return Math.min(Math.max(Math.trunc(rawDepth), 1), MAX_INITIAL_TREE_DEPTH);
 }
 
 function sanitizeMember(
@@ -167,11 +175,16 @@ function buildGraphEdges(
 /**
  * Service nghiệp vụ dựng cây gia phả trực quan (B3-02 / UC-16, UI-09).
  *
- * - Ủy quyền truy vấn đệ quy sang `TreeRepository.getDescendants` (PostgreSQL Recursive CTE, B3-01)
- *   thay vì nạp toàn bộ dòng họ vào bộ nhớ ứng dụng.
- * - Kiểm tra quyền bằng `PolicyService.assertMember(user)` + xác nhận đúng `clanId`.
+ * - Ủy quyền truy vấn đệ quy sang `TreeRepository.getDescendantsForRoots` (1 truy vấn PostgreSQL
+ *   Recursive CTE duy nhất cho cả hộ gốc, B3-01) thay vì nạp toàn bộ dòng họ vào bộ nhớ.
+ * - Giữ bất biến huyết thống nhất quán giữa `getTreeRoot` và `getTreeChildren`:
+ *   ở Đời 2+, con của hộ được tính theo thành viên huyết thống (khớp đường duyệt `PARENT_CHILD` của CTE),
+ *   tránh lệch giữa `childCount`/`hasChildren` và danh sách `nodes`/`childrenByFamilyId`.
  * - Trả đồng thời `{ nodes, edges }` chuẩn hóa cho React Flow + dagre và cấu trúc hộ gia đình
  *   (`root`, `childrenByFamilyId`, `children`) để tương thích hoàn toàn với UI-09 hiện có.
+ * - Lưu ý hôn nhân nội tộc: khi 2 nhánh kết hôn nhau, thành viên được ghép làm `isSpouse` chỉ xuất hiện
+ *   dưới nhánh duyệt trước trong `childrenByFamilyId`, nhưng `edges` vẫn giữ đủ mọi cạnh `PARENT_CHILD`
+ *   và `SPOUSE` để FE ưu tiên dựng đồ thị theo `nodes`/`edges`.
  */
 @Injectable()
 export class TreeService {
@@ -197,6 +210,14 @@ export class TreeService {
     return clanId;
   }
 
+  /**
+   * Xác định nút gốc mặc định (Thủy tổ) của dòng họ theo thứ tự ưu tiên chặt chẽ:
+   * 1. Hồ sơ không có cha/mẹ `active` trong họ, CÓ ít nhất 1 con `active` trong họ, và KHÔNG phải
+   *    dâu/rể kết hôn với thành viên đã có cha/mẹ trong họ (tránh hồ sơ rời rạc hoặc dâu/rể cướp root).
+   * 2. Fallback: hồ sơ không có cha/mẹ `active` và có ít nhất 1 con `active`.
+   * 3. Fallback khi dòng họ chưa có bất kỳ cạnh `PARENT_CHILD` nào: hồ sơ không có cha/mẹ `active`.
+   * 4. Fallback phòng thủ cuối cùng (dữ liệu bất thường có vòng khép kín): hồ sơ đời nhỏ nhất, tạo sớm nhất.
+   */
   private async resolveRootProfile(
     clanId: string,
     requestedRootId?: string,
@@ -212,69 +233,119 @@ export class TreeService {
       return requested;
     }
 
-    // Mặc định chọn Thủy tổ: hồ sơ chưa có cha/mẹ active trong dòng họ, đời nhỏ nhất, tạo sớm nhất.
-    const primaryRoot = await this.prisma.memberProfile.findFirst({
+    const orderBy = [
+      { generation: 'asc' as const },
+      { createdAt: 'asc' as const },
+      { id: 'asc' as const },
+    ];
+    const hasNoParentInClan = {
+      none: {
+        type: RelationType.PARENT_CHILD,
+        active: true,
+        from: { clanId },
+      },
+    };
+    const hasChildInClan = {
+      some: {
+        type: RelationType.PARENT_CHILD,
+        active: true,
+        to: { clanId },
+      },
+    };
+    const hasParentInClan = {
+      some: {
+        type: RelationType.PARENT_CHILD,
+        active: true,
+        from: { clanId },
+      },
+    };
+
+    // Ưu tiên 1: Thủy tổ huyết thống — không có cha/mẹ, có con, và không phải dâu/rể cưới vào nhánh đã có cha/mẹ.
+    const progenitor = await this.prisma.memberProfile.findFirst({
       where: {
         clanId,
-        relationsTo: {
-          none: {
-            type: RelationType.PARENT_CHILD,
-            active: true,
-            from: { clanId },
+        relationsTo: hasNoParentInClan,
+        relationsFrom: hasChildInClan,
+        AND: [
+          {
+            relationsFrom: {
+              none: {
+                type: RelationType.SPOUSE,
+                active: true,
+                to: { clanId, relationsTo: hasParentInClan },
+              },
+            },
           },
-        },
+          {
+            relationsTo: {
+              none: {
+                type: RelationType.SPOUSE,
+                active: true,
+                from: { clanId, relationsTo: hasParentInClan },
+              },
+            },
+          },
+        ],
       },
       select: PROFILE_SELECT,
-      orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      orderBy,
     });
+    if (progenitor) return progenitor;
 
-    if (primaryRoot) return primaryRoot;
+    // Ưu tiên 2: Bất kỳ hồ sơ không có cha/mẹ nào có ít nhất 1 con trong họ.
+    const rootWithChildren = await this.prisma.memberProfile.findFirst({
+      where: {
+        clanId,
+        relationsTo: hasNoParentInClan,
+        relationsFrom: hasChildInClan,
+      },
+      select: PROFILE_SELECT,
+      orderBy,
+    });
+    if (rootWithChildren) return rootWithChildren;
+
+    // Ưu tiên 3: Dòng họ chưa có cạnh PARENT_CHILD nào (chỉ có hồ sơ rời rạc / cặp vợ chồng).
+    const orphanRoot = await this.prisma.memberProfile.findFirst({
+      where: {
+        clanId,
+        relationsTo: hasNoParentInClan,
+      },
+      select: PROFILE_SELECT,
+      orderBy,
+    });
+    if (orphanRoot) return orphanRoot;
 
     // Fallback phòng thủ nếu dữ liệu toàn bộ có vòng khép kín.
     return this.prisma.memberProfile.findFirst({
       where: { clanId },
       select: PROFILE_SELECT,
-      orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      orderBy,
     });
   }
 
   /**
    * UC-16: `GET /api/tree?rootId=&depth=`
+   * - Phòng thủ kẹp `depth` trong khoảng `[1, MAX_INITIAL_TREE_DEPTH]` ngay tại service.
    * - Nếu dòng họ chưa có hồ sơ: trả HTTP 200 với `{ root: null, nodes: [], edges: [] }`.
-   * - Dùng `TreeRepository.getDescendants` (CTE) lấy hậu duệ trong phạm vi `depth - 1` đời,
-   *   kèm vợ/chồng cùng hàng (`SPOUSE`) và số con trực tiếp (`childCount`) cho từng hộ.
+   * - Chạy song song `count`, `branches`, `resolveRootProfile` và gọi 1 truy vấn Recursive CTE duy nhất
+   *   (`TreeRepository.getDescendantsForRoots`) cho cả hộ gốc.
    */
   async getTreeRoot(user: AuthUser, query: GetTreeQueryDto): Promise<TreeRootResponseDto> {
     const clanId = this.resolveMemberClanId(user);
-    const depth = query.depth ?? DEFAULT_INITIAL_TREE_DEPTH;
+    const depth = clampInitialDepth(query.depth);
 
-    const [totalProfiles, branches] = await Promise.all([
+    // Gộp count, danh sách chi và tìm nút gốc chạy song song trong cùng 1 round-trip.
+    const [totalProfiles, branches, rootProfile] = await Promise.all([
       this.prisma.memberProfile.count({ where: { clanId } }),
       this.prisma.branch.findMany({
         where: { clanId },
         select: { id: true, name: true },
         orderBy: [{ name: 'asc' }, { id: 'asc' }],
       }),
+      this.resolveRootProfile(clanId, query.rootId),
     ]);
 
-    if (totalProfiles === 0 && !query.rootId) {
-      return {
-        clanId,
-        rootId: null,
-        depth,
-        totalProfiles: 0,
-        connectedProfiles: 0,
-        unconnectedCount: 0,
-        root: null,
-        childrenByFamilyId: {},
-        branches,
-        nodes: [],
-        edges: [],
-      };
-    }
-
-    const rootProfile = await this.resolveRootProfile(clanId, query.rootId);
-    if (!rootProfile) {
+    if (!rootProfile || (totalProfiles === 0 && !query.rootId)) {
       return {
         clanId,
         rootId: null,
@@ -309,21 +380,20 @@ export class TreeService {
       ),
     );
     const rootUnitMemberIds = [rootProfile.id, ...rootSpouseIds];
+    const rootUnitMemberIdSet = new Set(rootUnitMemberIds);
 
-    // 2. Truy vấn hậu duệ theo độ sâu bằng PostgreSQL Recursive CTE (TreeRepository, B3-01).
+    // 2. Truy vấn hậu duệ theo độ sâu bằng 1 truy vấn PostgreSQL Recursive CTE duy nhất (B3-01).
     const descendantHops = depth - 1;
     const descendantIds = new Set<string>();
     if (descendantHops >= 1) {
-      const descendantLists = await Promise.all(
-        rootUnitMemberIds.map((memberId) =>
-          this.treeRepo.getDescendants(memberId, descendantHops, clanId),
-        ),
+      const descendants = await this.treeRepo.getDescendantsForRoots(
+        rootUnitMemberIds,
+        descendantHops,
+        clanId,
       );
-      for (const list of descendantLists) {
-        for (const node of list) {
-          if (!rootUnitMemberIds.includes(node.id)) {
-            descendantIds.add(node.id);
-          }
+      for (const node of descendants) {
+        if (!rootUnitMemberIdSet.has(node.id)) {
+          descendantIds.add(node.id);
         }
       }
     }
@@ -344,15 +414,20 @@ export class TreeService {
           })
         : [];
 
-    const scopedIdSet = new Set<string>([...rootUnitMemberIds, ...descendantIdArray]);
+    // Tập ID thành viên huyết thống + hộ gốc: mọi hậu duệ & bộ đếm childCount được tính nhất quán từ tập này.
+    const bloodlineIdSet = new Set<string>([...rootUnitMemberIds, ...descendantIdArray]);
+    const bloodlineIds = Array.from(bloodlineIdSet);
+
+    const scopedIdSet = new Set<string>(bloodlineIds);
     for (const rel of descendantSpouseRels) {
       scopedIdSet.add(rel.fromId);
       scopedIdSet.add(rel.toId);
     }
     const scopedIds = Array.from(scopedIdSet);
 
-    // 4. Nạp thông tin chi tiết các hồ sơ trong phạm vi, các cạnh nội bộ, số con trực tiếp và hồ sơ rời rạc.
-    const [scopedProfiles, scopedRelationships, outgoingChildRels, unconnectedCount] =
+    // 4. Nạp chi tiết hồ sơ, cạnh PARENT_CHILD nội bộ (không query trùng SPOUSE đã tải ở bước 1 & 3),
+    //    số con trực tiếp từ thành viên huyết thống/hộ gốc, và số hồ sơ rời rạc chưa có quan hệ nào.
+    const [scopedProfiles, scopedParentChildRels, outgoingChildRels, unconnectedCount] =
       await Promise.all([
         this.prisma.memberProfile.findMany({
           where: { clanId, id: { in: scopedIds } },
@@ -362,6 +437,7 @@ export class TreeService {
         this.prisma.relationship.findMany({
           where: {
             active: true,
+            type: RelationType.PARENT_CHILD,
             fromId: { in: scopedIds },
             toId: { in: scopedIds },
             from: { clanId },
@@ -373,7 +449,7 @@ export class TreeService {
           where: {
             active: true,
             type: RelationType.PARENT_CHILD,
-            fromId: { in: scopedIds },
+            fromId: { in: bloodlineIds },
             to: { clanId },
           },
           select: { fromId: true, toId: true },
@@ -394,11 +470,17 @@ export class TreeService {
     }
     const branchNameById = new Map(branches.map((b) => [b.id, b.name]));
 
+    const allScopedRelationships: RelationshipRow[] = [
+      ...rootSpouseRels,
+      ...descendantSpouseRels,
+      ...scopedParentChildRels,
+    ];
+
     const childrenMap = new Map<string, Set<string>>();
     const parentsMap = new Map<string, Set<string>>();
     const spousesMap = new Map<string, Set<string>>();
 
-    for (const rel of [...rootSpouseRels, ...descendantSpouseRels, ...scopedRelationships]) {
+    for (const rel of allScopedRelationships) {
       if (!profileById.has(rel.fromId) || !profileById.has(rel.toId)) continue;
       if (rel.fromId === rel.toId) continue;
 
@@ -454,6 +536,7 @@ export class TreeService {
       const memberIdSet = new Set(members.map((m) => m.id));
       const directChildIdSet = new Set<string>();
       for (const member of members) {
+        if (!bloodlineIdSet.has(member.id)) continue;
         for (const cid of allOutgoingChildrenMap.get(member.id) ?? []) {
           if (!memberIdSet.has(cid)) directChildIdSet.add(cid);
         }
@@ -485,6 +568,7 @@ export class TreeService {
       const unit = unitsById[current.primaryId];
       const childIds = new Set<string>();
       for (const member of unit.members) {
+        if (!bloodlineIdSet.has(member.id)) continue;
         for (const cid of childrenMap.get(member.id) ?? []) {
           if (!claimed.has(cid)) childIds.add(cid);
         }
@@ -530,11 +614,9 @@ export class TreeService {
       }
     }
 
-    const edges = buildGraphEdges(
-      [...rootSpouseRels, ...descendantSpouseRels, ...scopedRelationships],
-      claimed,
-    );
+    const edges = buildGraphEdges(allScopedRelationships, claimed);
 
+    // Tổng số hồ sơ trong dòng họ có ít nhất 1 quan hệ active (gồm cả cụm liên thông độc lập nếu có).
     const connectedProfiles = Math.max(claimed.size, totalProfiles - unconnectedCount);
 
     return {
@@ -556,48 +638,70 @@ export class TreeService {
    * UC-16: `GET /api/tree/:profileId/children`
    * Tải mở rộng nhánh con trực tiếp của một nút trên cây (kèm vợ/chồng của các con)
    * với truy vấn khoanh vùng O(degree) không tải lại toàn bộ dòng họ.
+   *
+   * Giữ nhất quán bất biến với `getTreeRoot`:
+   * - Hộ gốc (chưa có cha/mẹ active trong họ) lấy con từ cả 2 vợ/chồng hộ gốc.
+   * - Các nút Đời 2+ lấy con trực tiếp từ chính nút huyết thống `profileId` (nhưng vẫn nạp đủ
+   *   cạnh đồng cha/mẹ từ vợ/chồng sang các con đó và đếm `childCount` theo con huyết thống).
    */
   async getTreeChildren(user: AuthUser, profileId: string): Promise<TreeBranchChildrenResponseDto> {
     const clanId = this.resolveMemberClanId(user);
-    const target = await this.prisma.memberProfile.findUnique({
-      where: { id: profileId },
-      select: { id: true, clanId: true, generation: true },
-    });
+
+    // 1. Gộp truy vấn hồ sơ đích, vợ/chồng của hộ đích và kiểm tra có cha/mẹ active trong họ.
+    const [target, unitSpouseRels, targetParentCount] = await Promise.all([
+      this.prisma.memberProfile.findUnique({
+        where: { id: profileId },
+        select: { id: true, clanId: true, generation: true },
+      }),
+      this.prisma.relationship.findMany({
+        where: {
+          active: true,
+          type: RelationType.SPOUSE,
+          OR: [{ fromId: profileId }, { toId: profileId }],
+          from: { clanId },
+          to: { clanId },
+        },
+        select: { fromId: true, toId: true },
+      }),
+      this.prisma.relationship.count({
+        where: {
+          active: true,
+          type: RelationType.PARENT_CHILD,
+          toId: profileId,
+          from: { clanId },
+        },
+      }),
+    ]);
+
     if (!target || target.clanId !== clanId) {
       throw new NotFoundException('Không tìm thấy hồ sơ trên cây gia phả');
     }
 
-    // 1. Lấy vợ/chồng của nút đích + con trực tiếp của cả hộ (target + spouses).
-    const unitSpouseRels = await this.prisma.relationship.findMany({
-      where: {
-        active: true,
-        type: RelationType.SPOUSE,
-        OR: [{ fromId: profileId }, { toId: profileId }],
-        from: { clanId },
-        to: { clanId },
-      },
-      select: { fromId: true, toId: true },
-    });
-    const unitMemberIds = Array.from(
-      new Set([
-        profileId,
-        ...unitSpouseRels.map((r) => (r.fromId === profileId ? r.toId : r.fromId)),
-      ]),
+    const spouseOnlyIds = Array.from(
+      new Set(
+        unitSpouseRels
+          .map((r) => (r.fromId === profileId ? r.toId : r.fromId))
+          .filter((id) => id !== profileId),
+      ),
     );
+    const unitMemberIds = [profileId, ...spouseOnlyIds];
     const unitMemberIdSet = new Set(unitMemberIds);
 
-    const directChildRels = await this.prisma.relationship.findMany({
+    // Hộ gốc (không có cha/mẹ trong họ) duyệt từ cả hộ gốc; Đời 2+ duyệt từ chính thành viên huyết thống.
+    const childSourceIds = targetParentCount === 0 ? unitMemberIds : [profileId];
+
+    const primaryChildRels = await this.prisma.relationship.findMany({
       where: {
         active: true,
         type: RelationType.PARENT_CHILD,
-        fromId: { in: unitMemberIds },
+        fromId: { in: childSourceIds },
         to: { clanId },
       },
       select: { type: true, fromId: true, toId: true },
     });
 
     const childIds = Array.from(
-      new Set(directChildRels.map((r) => r.toId).filter((id) => !unitMemberIdSet.has(id))),
+      new Set(primaryChildRels.map((r) => r.toId).filter((id) => !unitMemberIdSet.has(id))),
     );
     if (childIds.length === 0) {
       return {
@@ -609,8 +713,9 @@ export class TreeService {
       };
     }
 
-    // 2. Lấy vợ/chồng của các con trực tiếp + danh sách chi phái.
-    const [childSpouseRels, branches] = await Promise.all([
+    // 2. Lấy song song vợ/chồng của các con, cạnh đồng cha/mẹ (nếu Đời 2+) và danh sách chi phái.
+    const needCoParentRels = targetParentCount > 0 && spouseOnlyIds.length > 0;
+    const [childSpouseRels, coParentRels, branches] = await Promise.all([
       this.prisma.relationship.findMany({
         where: {
           active: true,
@@ -621,27 +726,44 @@ export class TreeService {
         },
         select: { type: true, fromId: true, toId: true },
       }),
+      needCoParentRels
+        ? this.prisma.relationship.findMany({
+            where: {
+              active: true,
+              type: RelationType.PARENT_CHILD,
+              fromId: { in: spouseOnlyIds },
+              toId: { in: childIds },
+              from: { clanId },
+              to: { clanId },
+            },
+            select: { type: true, fromId: true, toId: true },
+          })
+        : Promise.resolve<RelationshipRow[]>([]),
       this.prisma.branch.findMany({
         where: { clanId },
         select: { id: true, name: true },
       }),
     ]);
 
-    const childIdSet = new Set(childIds);
+    const directChildRels: RelationshipRow[] = [...primaryChildRels, ...coParentRels];
     const allNeededIds = new Set<string>(childIds);
-    const spousesByChild = new Map<string, Set<string>>();
+    const spousesMap = new Map<string, Set<string>>();
+
     for (const rel of childSpouseRels) {
-      const childInSet = childIdSet.has(rel.fromId) ? rel.fromId : rel.toId;
-      const spouseId = childInSet === rel.fromId ? rel.toId : rel.fromId;
-      if (unitMemberIdSet.has(spouseId)) continue;
-      if (!spousesByChild.has(childInSet)) spousesByChild.set(childInSet, new Set());
-      spousesByChild.get(childInSet)!.add(spouseId);
-      allNeededIds.add(spouseId);
+      if (rel.fromId === rel.toId) continue;
+      if (unitMemberIdSet.has(rel.fromId) || unitMemberIdSet.has(rel.toId)) continue;
+
+      if (!spousesMap.has(rel.fromId)) spousesMap.set(rel.fromId, new Set());
+      if (!spousesMap.has(rel.toId)) spousesMap.set(rel.toId, new Set());
+      spousesMap.get(rel.fromId)!.add(rel.toId);
+      spousesMap.get(rel.toId)!.add(rel.fromId);
+      allNeededIds.add(rel.fromId);
+      allNeededIds.add(rel.toId);
     }
 
     const neededIdArray = Array.from(allNeededIds);
 
-    // 3. Nạp chi tiết hồ sơ các con + vợ/chồng và đếm số cháu trực tiếp từ cả hộ con.
+    // 3. Nạp chi tiết hồ sơ các con + vợ/chồng và đếm số cháu trực tiếp từ thành viên con huyết thống.
     const [profiles, grandChildRels] = await Promise.all([
       this.prisma.memberProfile.findMany({
         where: { clanId, id: { in: neededIdArray } },
@@ -652,7 +774,7 @@ export class TreeService {
         where: {
           active: true,
           type: RelationType.PARENT_CHILD,
-          fromId: { in: neededIdArray },
+          fromId: { in: childIds },
           to: { clanId },
         },
         select: { fromId: true, toId: true },
@@ -676,6 +798,7 @@ export class TreeService {
       grandChildrenByParent.get(rel.fromId)!.add(rel.toId);
     }
 
+    const childIdSet = new Set(childIds);
     const claimed = new Set<string>();
     const sortedChildIds = childIds
       .filter((id) => profileById.has(id))
@@ -690,7 +813,7 @@ export class TreeService {
       claimed.add(cid);
 
       const members: TreeMemberDto[] = [sanitizeMember(primary, false, branchNameById)];
-      const spouseIds = Array.from(spousesByChild.get(cid) ?? [])
+      const spouseIds = Array.from(spousesMap.get(cid) ?? [])
         .filter((sid) => !claimed.has(sid) && profileById.has(sid))
         .sort((a, b) => compareProfiles(profileById.get(a)!, profileById.get(b)!));
 
@@ -702,8 +825,11 @@ export class TreeService {
       const memberIdSet = new Set(members.map((m) => m.id));
       const grandChildIds = new Set<string>();
       for (const member of members) {
+        if (!childIdSet.has(member.id)) continue;
         for (const gcid of grandChildrenByParent.get(member.id) ?? []) {
-          if (!memberIdSet.has(gcid)) grandChildIds.add(gcid);
+          if (!memberIdSet.has(gcid) && !unitMemberIdSet.has(gcid)) {
+            grandChildIds.add(gcid);
+          }
         }
       }
 
@@ -718,8 +844,11 @@ export class TreeService {
       };
       children.push(unit);
 
+      // Dùng spousesMap 2 chiều để tránh gán nhầm 2 vợ/chồng tái hôn của cùng 1 người thành vợ/chồng của nhau.
       for (const member of unit.members) {
-        const partnerIds = unit.members.filter((m) => m.id !== member.id).map((m) => m.id);
+        const partnerIds = Array.from(spousesMap.get(member.id) ?? []).filter(
+          (sid) => claimed.has(sid) && sid !== member.id,
+        );
         nodes.push({
           id: member.id,
           type: 'member',

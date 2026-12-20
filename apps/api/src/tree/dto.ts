@@ -3,7 +3,11 @@ import { CalendarType, Gender, MemberStatus, RelationType } from '@prisma/client
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
-/** Độ sâu khởi tạo mặc định cho màn hình cây gia phả UI-09 (gốc + 2 đời hậu duệ = 3 tầng). */
+/**
+ * Độ sâu khởi tạo mặc định cho màn hình cây gia phả UI-09 (gốc + 2 đời hậu duệ = 3 tầng).
+ * Lưu ý: với dòng họ có hệ số phân nhánh rất lớn, client nên truyền tường minh `?depth=2`
+ * (như `apps/web/src/lib/tree-api.ts`) để kiểm soát kích thước payload khởi tạo.
+ */
 export const DEFAULT_INITIAL_TREE_DEPTH = 3;
 
 /** Trần độ sâu tối đa cho một lần gọi GET /api/tree (tránh nghẽn layout React Flow). */
@@ -191,17 +195,24 @@ export class TreeRootResponseDto {
   @ApiProperty({ description: 'Tổng số hồ sơ thành viên trong dòng họ' })
   totalProfiles!: number;
 
-  @ApiProperty({ description: 'Số hồ sơ đã kết nối vào cây gia phả' })
+  @ApiProperty({
+    description:
+      'Số hồ sơ trong dòng họ đã có ít nhất 1 quan hệ active (bao gồm cả cụm liên thông độc lập nếu có, không chỉ riêng nhánh nối với rootId)',
+  })
   connectedProfiles!: number;
 
-  @ApiProperty({ description: 'Số hồ sơ rời rạc chưa gắn quan hệ nào trong dòng họ' })
+  @ApiProperty({
+    description:
+      'Số hồ sơ hoàn toàn rời rạc chưa gắn bất kỳ quan hệ active nào trong dòng họ (không tính nút gốc)',
+  })
   unconnectedCount!: number;
 
   @ApiPropertyOptional({ type: () => TreeFamilyUnitDto, nullable: true })
   root!: TreeFamilyUnitDto | null;
 
   @ApiProperty({
-    description: 'Bản đồ các hộ con đã tải theo familyUnitId (phục vụ tương thích ngược UI-09)',
+    description:
+      'Bản đồ các hộ con đã tải theo familyUnitId (phục vụ tương thích ngược UI-09). Lưu ý trường hợp hôn nhân nội tộc: hồ sơ bị ghép vào một hộ với tư cách isSpouse chỉ xuất hiện dưới nhánh duyệt trước trong childrenByFamilyId, trong khi edges vẫn giữ đủ mọi cạnh PARENT_CHILD — FE nên ưu tiên dựng đồ thị từ nodes/edges.',
     type: 'object',
     additionalProperties: {
       type: 'array',
