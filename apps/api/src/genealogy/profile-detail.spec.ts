@@ -19,15 +19,21 @@ import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateMyPersonalInfoDto, UpdateMyPrivacySettingsDto } from './dto';
+import { evaluateSensitiveField } from './profile-privacy.mapper';
 import { ProfileService } from './profile.service';
 
 describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, UC-18, UC-41)', () => {
   const clanId = '11111111-1111-4111-8111-111111111111';
+  const otherClanId = '99999999-9999-4999-8999-999999999999';
   const branchA = '22222222-2222-4222-8222-222222222222';
   const branchB = '33333333-3333-4333-8333-333333333333';
   const targetId = '44444444-4444-4444-8444-444444444444';
   const viewerProfileId = '55555555-5555-4555-8555-555555555555';
   const parentId = '66666666-6666-4666-8666-666666666666';
+  const motherId = '66666666-6666-4666-8666-666666666667';
+  const spouseId = '77777777-7777-4777-8777-777777777777';
+  const childId = '88888888-8888-4888-8888-888888888888';
+  const portraitMediaId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
   const now = new Date('2026-01-01T00:00:00.000Z');
 
@@ -91,7 +97,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       email: 'an.nguyen@giapha.vn' as string | null,
       address: '123 Lê Lợi, Q.1, TP.HCM' as string | null,
       hometown: 'Đặng Giang, Hải Phòng',
-      avatarUrl: 'https://cdn.giapha.vn/avatars/an.jpg',
+      portraitMediaId: portraitMediaId as string | null,
       bio: 'Kỹ sư phần mềm',
       birthDate: new Date('1988-05-10T00:00:00.000Z'),
       deathDate: null as Date | null,
@@ -223,7 +229,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
   // ───────────────────────── UC-11: Tự cập nhật trường cá nhân (PATCH /profiles/me) ─────────────────────────
 
   describe('PATCH /api/profiles/me (UC-11) — tự cập nhật trường cá nhân, khóa lạc quan & audit', () => {
-    it('cho phép thành viên tự cập nhật 7 trường cá nhân, tăng version và ghi audit', async () => {
+    it('cho phép thành viên tự cập nhật 6 trường cá nhân text/date, tăng version và ghi audit', async () => {
       const { service, audit } = makeStatefulService({ viewerBranchId: branchA });
 
       const updated = await service.updateMyProfile(ownerUser, {
@@ -234,7 +240,6 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         hometown: 'Nam Định',
         birthDate: '1989-07-20',
         bio: 'Tiểu sử mới tự cập nhật',
-        avatarUrl: 'https://cdn.giapha.vn/avatars/an-v2.png',
       });
 
       expect(updated.version).toBe(2);
@@ -244,10 +249,11 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       expect(updated.address).toBe('456 Hai Bà Trưng, Q.3, TP.HCM');
       expect(updated.hometown).toBe('Nam Định');
       expect(updated.bio).toBe('Tiểu sử mới tự cập nhật');
-      expect(updated.avatarUrl).toBe('https://cdn.giapha.vn/avatars/an-v2.png');
+      expect(updated.portraitMediaId).toBe(portraitMediaId);
       expect(updated.personalFields.phone.value).toBe('+84912345678');
       expect(updated.personalFields.hometown.value).toBe('Nam Định');
       expect(updated.personalFields.birthDate.value).toBe('1989-07-20');
+      expect(updated.personalFields.portraitMediaId.value).toBe(portraitMediaId);
 
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -306,7 +312,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('ValidationPipe chặn trường phả hệ cấm tự sửa (fullName, branchId, status) và avatarUrl XSS', async () => {
+    it('ValidationPipe chặn trường phả hệ cấm tự sửa (fullName, branchId, status) và avatarUrl tự do', async () => {
       const pipe = new ValidationPipe({
         whitelist: true,
         forbidNonWhitelisted: true,
@@ -322,7 +328,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
 
       await expect(
         pipe.transform(
-          { expectedVersion: 1, avatarUrl: 'javascript:alert(1)' },
+          { expectedVersion: 1, avatarUrl: 'https://evil.example/avatar.png' },
           { type: 'body', metatype: UpdateMyPersonalInfoDto },
         ),
       ).rejects.toThrow(BadRequestException);
@@ -380,7 +386,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         { type: 'body', metatype: UpdateMyPrivacySettingsDto },
       )) as UpdateMyPrivacySettingsDto;
 
-      const { service, audit } = makeStatefulService();
+      const { service, prisma, audit } = makeStatefulService();
       const updated = await service.updateMyPrivacySettings(ownerUser, dto);
 
       expect(updated.fields).toEqual({
@@ -393,12 +399,24 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         ANH_DAI_DIEN: VisibilityScope.BRANCH,
       });
       expect(updated.updatedAt).not.toBeNull();
+      // Đảm bảo khóa vòng đời hồ sơ (acquireProfileLifecycleLocks) được gọi trong transaction
+      expect((prisma as any).$executeRaw).toHaveBeenCalled();
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({
           actorId: ownerUser.id,
           action: 'UPDATE_PRIVACY_SETTINGS',
           entityType: 'PRIVACY_SETTING',
-          after: updated.fields,
+          before: expect.objectContaining({
+            clanId,
+            branchId: branchA,
+            profileId: targetId,
+          }),
+          after: {
+            clanId,
+            branchId: branchA,
+            profileId: targetId,
+            fields: updated.fields,
+          },
         }),
       );
 
@@ -453,7 +471,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         expect(byId.hometown).toBe('Đặng Giang, Hải Phòng');
         expect(byId.birthDate).toEqual(new Date('1988-05-10T00:00:00.000Z'));
         expect(byId.bio).toBe('Kỹ sư phần mềm');
-        expect(byId.avatarUrl).toBe('https://cdn.giapha.vn/avatars/an.jpg');
+        expect(byId.portraitMediaId).toBe(portraitMediaId);
       }
     });
 
@@ -472,7 +490,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         expect(byId.email).toBe('an.nguyen@giapha.vn');
         expect(byId.hometown).toBe('Đặng Giang, Hải Phòng');
         expect(byId.bio).toBe('Kỹ sư phần mềm');
-        expect(byId.avatarUrl).toBe('https://cdn.giapha.vn/avatars/an.jpg');
+        expect(byId.portraitMediaId).toBe(portraitMediaId);
 
         // PRIVATE -> bị che triệt để trên cả 3 API (không lọt trong JSON)
         for (const payload of [byId, detail, listed]) {
@@ -516,7 +534,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         expect(payload.address).toBeNull();
         expect(payload.hometown).toBeNull();
         expect(payload.birthDate).toBeNull();
-        expect(payload.avatarUrl).toBeNull();
+        expect(payload.portraitMediaId).toBeNull();
 
         const raw = JSON.stringify(payload);
         expect(raw).not.toContain('0909123456');
@@ -524,7 +542,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         expect(raw).not.toContain('123 Lê Lợi');
         expect(raw).not.toContain('Đặng Giang');
         expect(raw).not.toContain('1988-05-10');
-        expect(raw).not.toContain('avatars/an.jpg');
+        expect(raw).not.toContain(portraitMediaId);
       }
     });
 
@@ -556,7 +574,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       expect(detail.isAnonymous).toBe(true);
       expect(detail.bio).toBeNull();
       expect(detail.hometown).toBeNull();
-      expect(detail.avatarUrl).toBeNull();
+      expect(detail.portraitMediaId).toBeNull();
       expect(detail.birthDate).toBeNull();
       expect(detail.contact.phone.value).toBeNull();
       expect(detail.contact.email.value).toBeNull();
@@ -664,6 +682,223 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       };
       const detail = await service.getProfileDetail(multiClanOwner, targetId);
       expect(detail.isOwner).toBe(true);
+    });
+
+    it('khôi phục PR #38: từ chối tài khoản chưa liên kết (403) và hồ sơ khác dòng họ (404)', async () => {
+      const { service } = makeStatefulService({
+        targetOverrides: { clanId: otherClanId },
+        viewerBranchId: branchA,
+      });
+
+      await expect(service.getProfileById(unlinkedUser, targetId)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.getProfileDetail(unlinkedUser, targetId)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.listProfiles(unlinkedUser, {})).rejects.toThrow(ForbiddenException);
+      await expect(service.getProfileById(clanHeadUser, targetId)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('khôi phục PR #38: lọc chỉ 7 trường non-sensitive ở loadProfileRelationships và ẩn danh người thân REMOVED trong relations', async () => {
+      const { service, prisma } = makeStatefulService({
+        viewerBranchId: branchA,
+        relationships: [
+          {
+            type: RelationType.PARENT_CHILD,
+            fromId: parentId,
+            toId: targetId,
+            from: {
+              id: parentId,
+              fullName: 'Nguyễn Phúc Thịnh',
+              status: MemberStatus.DECEASED,
+              gender: Gender.MALE,
+              generation: 2,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+            to: {
+              id: targetId,
+              fullName: 'Nguyễn Văn An',
+              status: MemberStatus.ALIVE,
+              gender: Gender.MALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+          {
+            type: RelationType.PARENT_CHILD,
+            fromId: motherId,
+            toId: targetId,
+            from: {
+              id: motherId,
+              fullName: 'Tên Mẹ Đã Xóa Mềm',
+              status: MemberStatus.REMOVED,
+              gender: Gender.FEMALE,
+              generation: 2,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+            to: {
+              id: targetId,
+              fullName: 'Nguyễn Văn An',
+              status: MemberStatus.ALIVE,
+              gender: Gender.MALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+          {
+            type: RelationType.SPOUSE,
+            fromId: targetId,
+            toId: spouseId,
+            from: {
+              id: targetId,
+              fullName: 'Nguyễn Văn An',
+              status: MemberStatus.ALIVE,
+              gender: Gender.MALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+            to: {
+              id: spouseId,
+              fullName: 'Hoàng Thị Cúc',
+              status: MemberStatus.ALIVE,
+              gender: Gender.FEMALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+          {
+            type: RelationType.PARENT_CHILD,
+            fromId: targetId,
+            toId: childId,
+            from: {
+              id: targetId,
+              fullName: 'Nguyễn Văn An',
+              status: MemberStatus.ALIVE,
+              gender: Gender.MALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+            to: {
+              id: childId,
+              fullName: 'Nguyễn Văn Dũng',
+              status: MemberStatus.ALIVE,
+              gender: Gender.MALE,
+              generation: 4,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+        ],
+      });
+
+      const byId = await service.getProfileById(sameBranchUser, targetId);
+
+      // Kiểm tra relationship.findMany chỉ select 7 trường phi nhạy cảm (không include toàn bộ cột)
+      const relCall = (prisma.relationship.findMany as jest.Mock).mock.calls[0][0];
+      expect(relCall.include).toBeUndefined();
+      expect(relCall.select.from.select).toEqual({
+        id: true,
+        fullName: true,
+        status: true,
+        gender: true,
+        generation: true,
+        branchId: true,
+        branch: { select: { name: true } },
+      });
+
+      expect(byId.relations.parents).toHaveLength(2);
+      const removedMother = byId.relations.parents.find((p) => p.id === motherId);
+      expect(removedMother).toEqual({
+        id: motherId,
+        displayName: 'Khuyết danh',
+        status: MemberStatus.REMOVED,
+        isAnonymous: true,
+        gender: null,
+        generation: 2,
+        branchId: branchA,
+        branchName: 'Chi Trưởng',
+      });
+      expect(JSON.stringify(byId)).not.toContain('Tên Mẹ Đã Xóa Mềm');
+      expect(byId.relations.spouses[0].displayName).toBe('Hoàng Thị Cúc');
+      expect(byId.relations.children[0].displayName).toBe('Nguyễn Văn Dũng');
+    });
+
+    it('khôi phục PR #38: sinh sự kiện ngày giỗ cho hồ sơ DECEASED', async () => {
+      const { service } = makeStatefulService({
+        targetOverrides: {
+          status: MemberStatus.DECEASED,
+          deathDate: new Date('2010-04-05T00:00:00.000Z'),
+          deathCalendar: CalendarType.LUNAR,
+        },
+        viewerBranchId: branchA,
+      });
+
+      const detail = await service.getProfileDetail(sameBranchUser, targetId);
+      expect(detail.events).toEqual([
+        {
+          id: `anniversary-${targetId}`,
+          title: 'Ngày giỗ Nguyễn Văn An',
+          dateLabel: '05/04 (Âm lịch)',
+          calendarType: CalendarType.LUNAR,
+          kind: 'ANNIVERSARY',
+        },
+      ]);
+    });
+
+    it('khôi phục PR #38: listProfiles loại trừ REMOVED khi search không truyền status và giữ status=ALIVE khi truyền kèm search', async () => {
+      const { service, prisma } = makeStatefulService({ viewerBranchId: branchA });
+
+      await service.listProfiles(sameBranchUser, { search: 'Nguyễn' });
+      expect((prisma.memberProfile.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({
+        clanId,
+        status: { not: MemberStatus.REMOVED },
+        fullName: { contains: 'Nguyễn', mode: 'insensitive' },
+      });
+
+      (prisma.memberProfile.findMany as jest.Mock).mockClear();
+
+      await service.listProfiles(sameBranchUser, {
+        status: MemberStatus.ALIVE,
+        search: 'Nguyễn',
+      });
+      expect((prisma.memberProfile.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({
+        clanId,
+        status: MemberStatus.ALIVE,
+        fullName: { contains: 'Nguyễn', mode: 'insensitive' },
+      });
+    });
+
+    it('khôi phục PR #38: evaluateSensitiveField luôn kiểm tra quyền xem trước khi kiểm tra giá trị rỗng', () => {
+      const policy = new PolicyService();
+      const hiddenEmpty = evaluateSensitiveField(
+        null,
+        VisibilityScope.PRIVATE,
+        branchA,
+        false,
+        true,
+        {
+          user: otherBranchUser,
+          clanId,
+          viewerBranchId: branchB,
+          policy,
+        },
+      );
+      expect(hiddenEmpty).toMatchObject({
+        state: 'HIDDEN_BY_PRIVACY',
+        value: null,
+        isPrivate: true,
+        scope: VisibilityScope.PRIVATE,
+      });
     });
   });
 });

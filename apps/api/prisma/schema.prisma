@@ -175,7 +175,6 @@ model MemberProfile {
   email         String?
   address       String?
   hometown      String?
-  avatarUrl     String?
   bio           String?
   birthDate     DateTime?     @db.Date
   deathDate     DateTime?     @db.Date

@@ -86,6 +86,16 @@ const PROFILE_PRIVACY_INCLUDE = {
   privacy: true,
 } as const;
 
+const RELATION_NODE_SELECT = {
+  id: true,
+  fullName: true,
+  status: true,
+  gender: true,
+  generation: true,
+  branchId: true,
+  branch: { select: { name: true } },
+} as const;
+
 export interface CreateUnlinkedProfileInput {
   clanId: string;
   branchId?: string | null;
@@ -337,9 +347,12 @@ export class ProfileService {
         from: { clanId },
         to: { clanId },
       },
-      include: {
-        from: { include: { branch: { select: { name: true } } } },
-        to: { include: { branch: { select: { name: true } } } },
+      select: {
+        type: true,
+        fromId: true,
+        toId: true,
+        from: { select: RELATION_NODE_SELECT },
+        to: { select: RELATION_NODE_SELECT },
       },
     });
     return rows as ProfileRelationshipSource[];
@@ -396,7 +409,7 @@ export class ProfileService {
 
   /**
    * UC-11 (B3-06): Thành viên tự cập nhật các trường cá nhân được phép trên hồ sơ của chính mình
-   * (`phone`, `email`, `address`, `hometown`, `birthDate`, `bio`, `avatarUrl`),
+   * (`phone`, `email`, `address`, `hometown`, `birthDate`, `bio`; ảnh chân dung qua MediaAsset `portraitMediaId`),
    * có kiểm tra khóa lạc quan bằng `expectedVersion` (`409 Conflict`) và ghi `AuditLog`.
    */
   async updateMyProfile(user: AuthUser, dto: UpdateMyPersonalInfoDto): Promise<ProfileByIdDto> {
@@ -408,8 +421,7 @@ export class ProfileService {
       dto.address !== undefined ||
       dto.hometown !== undefined ||
       dto.birthDate !== undefined ||
-      dto.bio !== undefined ||
-      dto.avatarUrl !== undefined;
+      dto.bio !== undefined;
 
     if (!hasAnyField) {
       throw new BadRequestException(
@@ -458,7 +470,6 @@ export class ProfileService {
         ...(dto.hometown !== undefined ? { hometown: dto.hometown } : {}),
         ...(parsedBirthDate !== undefined ? { birthDate: parsedBirthDate } : {}),
         ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
-        ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
         version: { increment: 1 },
       };
 
@@ -495,7 +506,6 @@ export class ProfileService {
           hometown: existing.hometown,
           birthDate: existing.birthDate,
           bio: existing.bio,
-          avatarUrl: existing.avatarUrl,
           version: existing.version,
         },
         after: {
@@ -505,7 +515,6 @@ export class ProfileService {
           hometown: after.hometown,
           birthDate: after.birthDate,
           bio: after.bio,
-          avatarUrl: after.avatarUrl,
           version: after.version,
         },
         tx,
@@ -598,9 +607,11 @@ export class ProfileService {
     }
 
     const saved = await this.prisma.$transaction(async (tx) => {
+      await acquireProfileLifecycleLocks(tx, [profileId]);
+
       const profile = await tx.memberProfile.findUnique({
         where: { id: profileId },
-        select: { id: true, clanId: true, status: true, privacy: true },
+        select: { id: true, clanId: true, branchId: true, status: true, privacy: true },
       });
 
       if (!profile || profile.clanId !== clanId) {
@@ -630,8 +641,18 @@ export class ProfileService {
         action: 'UPDATE_PRIVACY_SETTINGS',
         entityType: AUDIT_ENTITY_TYPES.PRIVACY_SETTING,
         entityId: upserted.id,
-        before: before.fields,
-        after: after.fields,
+        before: {
+          clanId,
+          branchId: profile.branchId,
+          profileId,
+          fields: before.fields,
+        },
+        after: {
+          clanId,
+          branchId: profile.branchId,
+          profileId,
+          fields: after.fields,
+        },
         tx,
       });
 

@@ -139,7 +139,7 @@ export class ProfilesController {
     summary:
       'Thành viên tự cập nhật các trường cá nhân được phép trên hồ sơ của chính mình (UC-11 / B3-06)',
     description:
-      'Chỉ cho phép sửa phone, email, address, hometown, birthDate, bio, avatarUrl; kiểm tra expectedVersion (khóa lạc quan -> 409) và ghi audit.',
+      'Chỉ cho phép sửa phone, email, address, hometown, birthDate, bio (ảnh chân dung dùng luồng MediaAsset / portraitMediaId); kiểm tra expectedVersion (khóa lạc quan -> 409) và ghi audit.',
   })
   @ApiResponse({
     status: 200,
@@ -186,7 +186,10 @@ export class ProfilesController {
     summary:
       'Get member profile detail with relations and 7-field PrivacySetting masking (B3-03, B3-06 / UC-17, UC-18)',
   })
-  @ApiResponse({ status: 200, description: 'Chi tiết hồ sơ đã lọc 7 trường riêng tư cho ngăn kéo UI-10' })
+  @ApiResponse({
+    status: 200,
+    description: 'Chi tiết hồ sơ đã lọc 7 trường riêng tư cho ngăn kéo UI-10',
+  })
   @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })
   @ApiResponse({ status: 404, description: 'Không tìm thấy hồ sơ trong dòng họ' })
   getProfileDetail(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {

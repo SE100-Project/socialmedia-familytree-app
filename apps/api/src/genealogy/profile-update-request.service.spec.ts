@@ -21,6 +21,7 @@ import {
   RequestStatus,
   RoleAssignment,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
@@ -64,6 +65,20 @@ interface InMemoryStore {
     createdAt: Date;
   }>;
   accountStatuses: Map<string, AccountStatus>;
+  privacySettings: Map<
+    string,
+    {
+      id: string;
+      profileId: string;
+      phoneScope: VisibilityScope;
+      emailScope: VisibilityScope;
+      addressScope: VisibilityScope;
+      hometownScope: VisibilityScope;
+      birthDateScope: VisibilityScope;
+      bioScope: VisibilityScope;
+      avatarScope: VisibilityScope;
+    }
+  >;
 }
 
 function createInMemoryHarness() {
@@ -81,6 +96,7 @@ function createInMemoryHarness() {
     messages: [],
     auditLogs: [],
     accountStatuses: new Map(),
+    privacySettings: new Map(),
   };
 
   const prisma: any = {
@@ -103,7 +119,6 @@ function createInMemoryHarness() {
           email: data.email ?? null,
           address: data.address ?? null,
           hometown: data.hometown ?? null,
-          avatarUrl: data.avatarUrl ?? null,
           bio: data.bio ?? null,
           birthDate: data.birthDate ?? null,
           deathDate: data.deathDate ?? null,
@@ -165,6 +180,14 @@ function createInMemoryHarness() {
           }
         }
         return { count };
+      }),
+    },
+    privacySetting: {
+      findUnique: jest.fn(async ({ where }: any) => {
+        if (where.profileId) {
+          return store.privacySettings.get(where.profileId) ?? null;
+        }
+        return null;
       }),
     },
     account: {
@@ -426,6 +449,9 @@ function createInMemoryHarness() {
         messages: store.messages.map((x) => ({ ...x })),
         auditLogs: store.auditLogs.map((x) => ({ ...x })),
         accountStatuses: new Map(store.accountStatuses),
+        privacySettings: new Map(
+          Array.from(store.privacySettings.entries()).map(([k, v]) => [k, { ...v }]),
+        ),
       };
       try {
         return await cb(prisma);
@@ -1651,5 +1677,154 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('UC-12/UC-13: chặn đề nghị và phê duyệt ghi đè birthDate/bio đặt PRIVATE (CHI_TOI) nhưng bảo toàn dữ liệu khi gửi null kèm trường khác', async () => {
+    const { store, service, profileService } = createInMemoryHarness();
+    const branchA = {
+      id: randomUUID(),
+      clanId,
+      name: 'Chi Trưởng',
+      headId: null,
+      createdAt: new Date(),
+    };
+    store.branches.push(branchA);
+
+    const clanHeadProfileId = randomUUID();
+    const clanHead: AuthUser = {
+      id: randomUUID(),
+      clanId,
+      profileId: clanHeadProfileId,
+      profileLinks: [{ clanId, profileId: clanHeadProfileId }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+    };
+    const branchHeadAProfileId = randomUUID();
+    const branchHeadA: AuthUser = {
+      id: randomUUID(),
+      clanId,
+      profileId: branchHeadAProfileId,
+      profileLinks: [{ clanId, profileId: branchHeadAProfileId }],
+      roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA.id }],
+    };
+    store.roles.push({
+      id: randomUUID(),
+      accountId: branchHeadA.id,
+      clanId,
+      branchId: branchA.id,
+      type: RoleType.BRANCH_HEAD,
+      validFrom: new Date(),
+      validTo: null,
+    });
+    const memberOtherProfileId = randomUUID();
+    const memberOther: AuthUser = {
+      id: randomUUID(),
+      clanId,
+      profileId: memberOtherProfileId,
+      profileLinks: [{ clanId, profileId: memberOtherProfileId }],
+      roles: [],
+    };
+    const ownerAccountId = randomUUID();
+
+    const target = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA.id,
+      accountId: ownerAccountId,
+      fullName: 'Nguyễn Văn An',
+      gender: Gender.MALE,
+      birthDate: '1988-05-10',
+      bio: 'Tiểu sử riêng tư của An',
+      generation: 3,
+    });
+
+    store.privacySettings.set(target.id, {
+      id: randomUUID(),
+      profileId: target.id,
+      phoneScope: VisibilityScope.BRANCH,
+      emailScope: VisibilityScope.BRANCH,
+      addressScope: VisibilityScope.BRANCH,
+      hometownScope: VisibilityScope.CLAN,
+      birthDateScope: VisibilityScope.PRIVATE,
+      bioScope: VisibilityScope.PRIVATE,
+      avatarScope: VisibilityScope.CLAN,
+    });
+
+    // 1. Thành viên khác đề nghị ghi đè birthDate PRIVATE bằng giá trị mới -> 403 Forbidden
+    await expect(
+      service.createRequest(memberOther, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: target.id,
+        proposed: {
+          birthDate: '1991-01-01',
+        },
+        reason: 'Thử sửa ngày sinh riêng tư',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // 2. Thành viên khác gửi form sửa generation kèm birthDate: null và bio: null từ dữ liệu đã che
+    // -> Hệ thống lọc bỏ birthDate/bio khỏi proposed, che khỏi snapshot before, vẫn tạo đề nghị hợp lệ cho generation
+    const req = await service.createRequest(memberOther, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: target.id,
+      proposed: {
+        generation: 4,
+        birthDate: null,
+        bio: null,
+      },
+      reason: 'Đính chính đời từ 3 lên 4',
+    });
+
+    const proposedObj = req.proposed as Record<string, unknown>;
+    const beforeObj = req.before as Record<string, unknown>;
+    expect(proposedObj.generation).toBe(4);
+    expect(proposedObj.birthDate).toBeUndefined();
+    expect(proposedObj.bio).toBeUndefined();
+    expect(beforeObj.birthDate).toBeNull();
+    expect(beforeObj.bio).toBeNull();
+
+    // Trưởng chi duyệt -> generation đổi thành 4, birthDate & bio thật trong DB vẫn nguyên vẹn!
+    const approved = await service.approveRequest(branchHeadA, req.id, {
+      reason: 'Đã đối chiếu gia phả',
+    });
+    expect(approved.applied.profile?.generation).toBe(4);
+    expect(approved.applied.profile?.birthDate).toEqual(new Date('1988-05-10T00:00:00.000Z'));
+    expect(approved.applied.profile?.bio).toBe('Tiểu sử riêng tư của An');
+
+    // 3. Kịch bản chủ hồ sơ bật PRIVATE SAU khi yêu cầu đã tạo (trước khi duyệt): Trưởng chi duyệt -> 403
+    store.privacySettings.set(target.id, {
+      id: randomUUID(),
+      profileId: target.id,
+      phoneScope: VisibilityScope.BRANCH,
+      emailScope: VisibilityScope.BRANCH,
+      addressScope: VisibilityScope.BRANCH,
+      hometownScope: VisibilityScope.CLAN,
+      birthDateScope: VisibilityScope.CLAN,
+      bioScope: VisibilityScope.CLAN,
+      avatarScope: VisibilityScope.CLAN,
+    });
+    const reqBeforePrivate = await service.createRequest(memberOther, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: target.id,
+      proposed: { bio: 'Ghi đè tiểu sử mới' },
+      reason: 'Bổ sung tiểu sử',
+    });
+    store.privacySettings.set(target.id, {
+      id: randomUUID(),
+      profileId: target.id,
+      phoneScope: VisibilityScope.BRANCH,
+      emailScope: VisibilityScope.BRANCH,
+      addressScope: VisibilityScope.BRANCH,
+      hometownScope: VisibilityScope.CLAN,
+      birthDateScope: VisibilityScope.PRIVATE,
+      bioScope: VisibilityScope.PRIVATE,
+      avatarScope: VisibilityScope.CLAN,
+    });
+    await expect(
+      service.approveRequest(branchHeadA, reqBeforePrivate.id, { reason: 'Thử duyệt' }),
+    ).rejects.toThrow(ForbiddenException);
+    // Trưởng họ vẫn có quyền duyệt theo ma trận quyền
+    const headApproved = await service.approveRequest(clanHead, reqBeforePrivate.id, {
+      reason: 'Trưởng họ xác nhận',
+    });
+    expect(headApproved.applied.profile?.bio).toBe('Ghi đè tiểu sử mới');
   });
 });

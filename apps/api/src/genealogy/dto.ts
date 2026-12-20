@@ -537,21 +537,6 @@ export class UpdateMyPersonalInfoDto {
   @IsString({ message: 'Tiểu sử phải là chuỗi ký tự' })
   @MaxLength(2000, { message: 'Tiểu sử tối đa 2000 ký tự' })
   bio?: string | null;
-
-  @ApiPropertyOptional({
-    example: 'https://cdn.giapha.vn/avatars/an.jpg',
-    nullable: true,
-    description: 'Đường dẫn ảnh đại diện (http(s):// hoặc đường dẫn nội bộ /...)',
-  })
-  @IsOptional()
-  @trimOptionalNullableString()
-  @ValidateIf((_, value) => value !== null)
-  @IsString({ message: 'Đường dẫn ảnh đại diện phải là chuỗi ký tự' })
-  @MaxLength(1000, { message: 'Đường dẫn ảnh đại diện tối đa 1000 ký tự' })
-  @Matches(/^(https?:\/\/|\/)[^\s]+$/, {
-    message: 'Đường dẫn ảnh đại diện phải bắt đầu bằng http://, https:// hoặc /',
-  })
-  avatarUrl?: string | null;
 }
 
 /**

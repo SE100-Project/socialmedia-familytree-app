@@ -169,7 +169,6 @@ function createVerticalSliceDb() {
           email: data.email ?? null,
           address: data.address ?? null,
           hometown: data.hometown ?? null,
-          avatarUrl: data.avatarUrl ?? null,
           bio: data.bio ?? null,
           birthDate: data.birthDate ?? null,
           deathDate: data.deathDate ?? null,
@@ -314,6 +313,9 @@ function createVerticalSliceDb() {
               (!where?.status?.not || p.status !== where.status.not),
           ).length,
       ),
+    },
+    privacySetting: {
+      findUnique: jest.fn(async () => null),
     },
     account: {
       updateMany: jest.fn(async ({ where, data }: any) => {

@@ -78,7 +78,7 @@ export interface ProfilePersonalFieldsDto {
   hometown: SensitiveFieldDto;
   birthDate: SensitiveFieldDto;
   bio: SensitiveFieldDto;
-  avatarUrl: SensitiveFieldDto;
+  portraitMediaId: SensitiveFieldDto;
 }
 
 export interface ProfilePrivacySettingsDto {
@@ -131,7 +131,7 @@ export interface ProfileListItemDto {
   email: string | null;
   address: string | null;
   hometown: string | null;
-  avatarUrl: string | null;
+  portraitMediaId: string | null;
   bio: string | null;
   birthDate: Date | null;
   deathDate: Date | null;
@@ -168,7 +168,7 @@ export interface ProfileDetailDto {
   deathCalendar: CalendarType | null;
   bio: string | null;
   hometown: string | null;
-  avatarUrl: string | null;
+  portraitMediaId: string | null;
   version: number;
   hasAccount: boolean;
   contact: ProfileContactDto;
@@ -199,7 +199,7 @@ export interface ProfilePrivacySource {
   email?: string | null;
   address?: string | null;
   hometown?: string | null;
-  avatarUrl?: string | null;
+  portraitMediaId?: string | null;
   bio: string | null;
   birthDate: Date | null;
   deathDate: Date | null;
@@ -392,7 +392,7 @@ export function buildPersonalFields(
       hometown: { ...ANONYMOUS_SENSITIVE_FIELD },
       birthDate: { ...ANONYMOUS_SENSITIVE_FIELD },
       bio: { ...ANONYMOUS_SENSITIVE_FIELD },
-      avatarUrl: { ...ANONYMOUS_SENSITIVE_FIELD },
+      portraitMediaId: { ...ANONYMOUS_SENSITIVE_FIELD },
     };
   }
 
@@ -454,8 +454,8 @@ export function buildPersonalFields(
       hasPrivacyOwner,
       viewer,
     ),
-    avatarUrl: evaluateSensitiveField(
-      profile.avatarUrl ?? null,
+    portraitMediaId: evaluateSensitiveField(
+      profile.portraitMediaId ?? null,
       scopes.avatarScope,
       profile.branchId,
       isOwner,
@@ -568,7 +568,7 @@ export function mapProfileListItem(
       email: null,
       address: null,
       hometown: null,
-      avatarUrl: null,
+      portraitMediaId: null,
       bio: null,
       birthDate: null,
       deathDate: null,
@@ -604,7 +604,7 @@ export function mapProfileListItem(
     email: personalFields.email.value,
     address: personalFields.address.value,
     hometown: personalFields.hometown.value,
-    avatarUrl: personalFields.avatarUrl.value,
+    portraitMediaId: personalFields.portraitMediaId.value,
     bio: personalFields.bio.value,
     birthDate: personalFields.birthDate.isPrivate ? null : (profile.birthDate ?? null),
     deathDate: profile.deathDate ?? null,
@@ -669,7 +669,7 @@ export function mapProfileDetail(
     deathCalendar: mapped.deathCalendar,
     bio: mapped.bio,
     hometown: mapped.hometown,
-    avatarUrl: mapped.avatarUrl,
+    portraitMediaId: mapped.portraitMediaId,
     version: mapped.version,
     hasAccount: mapped.hasAccount,
     contact: mapped.contact,

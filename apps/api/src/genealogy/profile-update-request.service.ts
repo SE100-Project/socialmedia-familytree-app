@@ -21,6 +21,7 @@ import {
   RequestMessage,
   RequestStatus,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
@@ -55,6 +56,7 @@ import {
   RejectProfileUpdateRequestDto,
 } from './profile-update-request.dto';
 import { CreateUnlinkedProfileInput, ProfileService } from './profile.service';
+import { isProfileOwner } from './profile-privacy.mapper';
 import { RelationshipService } from './relationship.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,10 +74,7 @@ const EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES: ProfileRequestType[] = [
 ];
 
 export type RelativeOperation =
-  | 'CREATE_PROFILE'
-  | 'CREATE_RELATIONSHIP'
-  | 'UPDATE_RELATIONSHIP'
-  | 'DEACTIVATE_RELATIONSHIP';
+  'CREATE_PROFILE' | 'CREATE_RELATIONSHIP' | 'UPDATE_RELATIONSHIP' | 'DEACTIVATE_RELATIONSHIP';
 
 export interface ProfileUpdateRequestRouting {
   clanId: string;
@@ -211,7 +210,9 @@ export class ProfileUpdateRequestService {
         deathDate: dto.deathDate,
         deathCalendar: dto.deathCalendar ?? CalendarType.SOLAR,
         ...(dto.burialPlace !== undefined ? { burialPlace: dto.burialPlace } : {}),
-        ...(dto.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: dto.expectedUpdatedAt } : {}),
+        ...(dto.expectedUpdatedAt !== undefined
+          ? { expectedUpdatedAt: dto.expectedUpdatedAt }
+          : {}),
       },
       reason: dto.reason,
     });
@@ -245,7 +246,7 @@ export class ProfileUpdateRequestService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, dto);
+      const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, requester, dto);
 
       if (prepared.dedupKey) {
         await acquireTxAdvisoryLock(tx, 'profile_update_request_dedup', prepared.dedupKey);
@@ -841,13 +842,14 @@ export class ProfileUpdateRequestService {
   private async prepareAndValidateCreationInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
+    requester: AuthUser,
     dto: CreateProfileUpdateRequestDto,
   ): Promise<PreparedRequestData> {
     const raw = dto.proposed ?? {};
 
     switch (dto.type) {
       case ProfileRequestType.EDIT_PROFILE:
-        return this.prepareEditProfileInTx(tx, clanId, dto.subjectId, raw);
+        return this.prepareEditProfileInTx(tx, clanId, requester, dto.subjectId, raw);
 
       case ProfileRequestType.REMOVE_PROFILE:
         return this.prepareRemoveProfileInTx(tx, clanId, dto.subjectId, raw);
@@ -856,10 +858,22 @@ export class ProfileUpdateRequestService {
         return this.prepareMarkDeceasedInTx(tx, clanId, dto.subjectId, raw);
 
       case ProfileRequestType.ADD_CHILD:
-        return this.prepareAddChildOrSpouseInTx(tx, clanId, RelationType.PARENT_CHILD, dto.subjectId, raw);
+        return this.prepareAddChildOrSpouseInTx(
+          tx,
+          clanId,
+          RelationType.PARENT_CHILD,
+          dto.subjectId,
+          raw,
+        );
 
       case ProfileRequestType.ADD_SPOUSE:
-        return this.prepareAddChildOrSpouseInTx(tx, clanId, RelationType.SPOUSE, dto.subjectId, raw);
+        return this.prepareAddChildOrSpouseInTx(
+          tx,
+          clanId,
+          RelationType.SPOUSE,
+          dto.subjectId,
+          raw,
+        );
 
       case ProfileRequestType.ADD_RELATIVE:
         return this.prepareAddRelativeInTx(tx, clanId, dto.subjectId, raw);
@@ -872,11 +886,51 @@ export class ProfileUpdateRequestService {
   private async prepareEditProfileInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
+    requester: AuthUser,
     subjectId: string | undefined,
     raw: Record<string, unknown>,
   ): Promise<PreparedRequestData> {
     const subject = await this.requireActiveProfileInTx(tx, clanId, subjectId, 'subjectId');
     const normalized = this.normalizeEditProfilePayload(raw);
+
+    // Chặn người đề nghị (không phải chủ hồ sơ / Trưởng họ) ghi đè hoặc xóa trường PRIVATE (CHI_TOI) qua UC-12.
+    const canSeePrivateFields =
+      isProfileOwner(subject, requester) || this.policy.isClanHead(requester, clanId);
+    const subjectPrivacy = !canSeePrivateFields
+      ? await tx.privacySetting.findUnique({ where: { profileId: subject.id } })
+      : null;
+
+    if (!canSeePrivateFields && subjectPrivacy) {
+      const isBirthDatePrivate = subjectPrivacy.birthDateScope === VisibilityScope.PRIVATE;
+      const isBioPrivate = subjectPrivacy.bioScope === VisibilityScope.PRIVATE;
+
+      if (isBirthDatePrivate && normalized.birthDate !== undefined) {
+        if (normalized.birthDate !== null) {
+          throw new ForbiddenException(
+            'Không thể đề nghị chỉnh sửa ngày sinh đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          );
+        }
+        delete normalized.birthDate;
+      }
+
+      if (isBioPrivate && normalized.bio !== undefined) {
+        if (normalized.bio !== null && normalized.bio.trim() !== '') {
+          throw new ForbiddenException(
+            'Không thể đề nghị chỉnh sửa tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          );
+        }
+        delete normalized.bio;
+      }
+
+      const remainingEditableKeys = Object.keys(normalized).filter(
+        (key) => key !== 'expectedUpdatedAt',
+      );
+      if (remainingEditableKeys.length === 0) {
+        throw new ForbiddenException(
+          'Không thể đề nghị chỉnh sửa trường đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+        );
+      }
+    }
 
     if (normalized.status === MemberStatus.DECEASED && subject.status !== MemberStatus.DECEASED) {
       throw new BadRequestException(
@@ -931,9 +985,19 @@ export class ProfileUpdateRequestService {
       affectedBranchIds.push(normalized.branchId);
     }
 
+    const beforeSnapshot = this.snapshotProfile(subject);
+    if (!canSeePrivateFields && subjectPrivacy) {
+      if (subjectPrivacy.birthDateScope === VisibilityScope.PRIVATE) {
+        beforeSnapshot.birthDate = null;
+      }
+      if (subjectPrivacy.bioScope === VisibilityScope.PRIVATE) {
+        beforeSnapshot.bio = null;
+      }
+    }
+
     return {
       subjectId: subject.id,
-      before: this.snapshotProfile(subject),
+      before: beforeSnapshot,
       proposed: { ...normalized, expectedUpdatedAt },
       affectedBranchIds,
       dedupKey: `profile:${clanId}:${subject.id}`,
@@ -1327,10 +1391,14 @@ export class ProfileUpdateRequestService {
 
     if (operation === 'UPDATE_RELATIONSHIP') {
       if (raw.startDate === undefined) {
-        throw new BadRequestException('Vui lòng truyền trường startDate (hoặc null) để cập nhật quan hệ');
+        throw new BadRequestException(
+          'Vui lòng truyền trường startDate (hoặc null) để cập nhật quan hệ',
+        );
       }
       const nextStartDate =
-        raw.startDate === null ? null : this.readOptionalIsoString(raw.startDate, 'Ngày bắt đầu') ?? null;
+        raw.startDate === null
+          ? null
+          : (this.readOptionalIsoString(raw.startDate, 'Ngày bắt đầu') ?? null);
 
       return {
         subjectId: resolvedSubjectId,
@@ -1381,6 +1449,47 @@ export class ProfileUpdateRequestService {
           ...(proposed.branchId !== undefined ? [proposed.branchId as string | null] : []),
         ]);
 
+        // Phòng thủ vòng duyệt (UC-13): nếu chủ hồ sơ đã bật PRIVATE cho birthDate/bio và
+        // người duyệt không phải chủ hồ sơ/Trưởng họ (và đề nghị không do chính chủ gửi) -> không được ghi đè/xóa.
+        const requesterIsOwner =
+          subject.accountId !== null && req.requesterId === subject.accountId;
+        const approverCanOverridePrivate =
+          requesterIsOwner ||
+          isProfileOwner(subject, approver) ||
+          this.policy.isClanHead(approver, req.clanId);
+        let effectiveBirthDate = proposed.birthDate as string | null | undefined;
+        let effectiveBio = proposed.bio as string | null | undefined;
+
+        if (
+          !approverCanOverridePrivate &&
+          (effectiveBirthDate !== undefined || effectiveBio !== undefined)
+        ) {
+          const subjectPrivacy = await tx.privacySetting.findUnique({
+            where: { profileId: subject.id },
+          });
+          if (subjectPrivacy) {
+            if (
+              subjectPrivacy.birthDateScope === VisibilityScope.PRIVATE &&
+              effectiveBirthDate !== undefined
+            ) {
+              if (effectiveBirthDate !== null) {
+                throw new ForbiddenException(
+                  'Không thể phê duyệt thay đổi ngày sinh đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+                );
+              }
+              effectiveBirthDate = undefined;
+            }
+            if (subjectPrivacy.bioScope === VisibilityScope.PRIVATE && effectiveBio !== undefined) {
+              if (effectiveBio !== null && effectiveBio.trim() !== '') {
+                throw new ForbiddenException(
+                  'Không thể phê duyệt thay đổi tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+                );
+              }
+              effectiveBio = undefined;
+            }
+          }
+        }
+
         const baseUpdatedAt = this.extractExpectedUpdatedAt(before, proposed);
         const updated = await this.profileService.applyProfileUpdateInTx(tx, {
           clanId: req.clanId,
@@ -1393,9 +1502,7 @@ export class ProfileUpdateRequestService {
               : {}),
             ...(proposed.fullName !== undefined ? { fullName: proposed.fullName as string } : {}),
             ...(proposed.gender !== undefined ? { gender: proposed.gender as Gender } : {}),
-            ...(proposed.birthDate !== undefined
-              ? { birthDate: proposed.birthDate as string | null }
-              : {}),
+            ...(effectiveBirthDate !== undefined ? { birthDate: effectiveBirthDate } : {}),
             ...(proposed.deathDate !== undefined
               ? { deathDate: proposed.deathDate as string | null }
               : {}),
@@ -1406,7 +1513,7 @@ export class ProfileUpdateRequestService {
             ...(proposed.generation !== undefined
               ? { generation: proposed.generation as number | null }
               : {}),
-            ...(proposed.bio !== undefined ? { bio: proposed.bio as string | null } : {}),
+            ...(effectiveBio !== undefined ? { bio: effectiveBio } : {}),
           },
           expectedUpdatedAt: baseUpdatedAt,
           existing: subject,
@@ -1487,10 +1594,8 @@ export class ProfileUpdateRequestService {
         }
 
         const baseUpdatedAt = this.extractExpectedUpdatedAt(before, proposed);
-        const deathCalendar =
-          (proposed.deathCalendar as CalendarType | null) ?? CalendarType.SOLAR;
-        const burialPlace =
-          typeof proposed.burialPlace === 'string' ? proposed.burialPlace : null;
+        const deathCalendar = (proposed.deathCalendar as CalendarType | null) ?? CalendarType.SOLAR;
+        const burialPlace = typeof proposed.burialPlace === 'string' ? proposed.burialPlace : null;
 
         const deathResult = await this.profileService.applyDeathRecordInTx(tx, {
           clanId: req.clanId,
@@ -1540,7 +1645,7 @@ export class ProfileUpdateRequestService {
         const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
         const startDate =
           typeof proposed.startDate === 'string'
-            ? parseOptionalDate(proposed.startDate, 'Ngày bắt đầu') ?? null
+            ? (parseOptionalDate(proposed.startDate, 'Ngày bắt đầu') ?? null)
             : undefined;
 
         if (proposed.profile && typeof proposed.profile === 'object') {
@@ -1690,7 +1795,11 @@ export class ProfileUpdateRequestService {
             to: { select: { clanId: true, branchId: true } },
           },
         });
-        if (!existingRel || existingRel.from.clanId !== req.clanId || existingRel.to.clanId !== req.clanId) {
+        if (
+          !existingRel ||
+          existingRel.from.clanId !== req.clanId ||
+          existingRel.to.clanId !== req.clanId
+        ) {
           throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
         }
         this.assertApproverCanManageBranches(approver, req.clanId, [
@@ -1702,7 +1811,7 @@ export class ProfileUpdateRequestService {
           const parsedStartDate =
             proposed.startDate === null
               ? null
-              : parseOptionalDate(proposed.startDate as string, 'Ngày bắt đầu') ?? null;
+              : (parseOptionalDate(proposed.startDate as string, 'Ngày bắt đầu') ?? null);
           const updatedRel = await this.relationshipService.applyUpdateRelationshipInTx(tx, {
             clanId: req.clanId,
             relationshipId,
@@ -1921,7 +2030,8 @@ export class ProfileUpdateRequestService {
         select: { id: true, type: true, subjectId: true, proposed: true },
       });
       const dup = pendingRelReqs.find(
-        (r) => (r.proposed as Record<string, unknown> | null)?.relationshipId === check.relationshipId,
+        (r) =>
+          (r.proposed as Record<string, unknown> | null)?.relationshipId === check.relationshipId,
       );
       if (dup) {
         throw new ConflictException(
@@ -2077,7 +2187,8 @@ export class ProfileUpdateRequestService {
         this.readOptionalIsoString(raw.expectedUpdatedAt, 'expectedUpdatedAt') ?? undefined;
     }
     if (raw.branchId !== undefined) {
-      result.branchId = raw.branchId === null ? null : this.readRequiredUuid(raw.branchId, 'branchId');
+      result.branchId =
+        raw.branchId === null ? null : this.readRequiredUuid(raw.branchId, 'branchId');
       hasMutationField = true;
     }
     if (raw.fullName !== undefined) {
