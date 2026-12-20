@@ -1,4 +1,10 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   Bookmark,
   ClipboardList,
@@ -22,6 +28,7 @@ import { FormEvent, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Modal, Spinner, useToast } from '../components/ui';
 import { ApiError, api, isMockMode } from '../lib/api';
+import type { PaginatedResult } from '../lib/genealogy-api';
 import {
   feedApi,
   type FeedCommentView,
@@ -74,18 +81,61 @@ function PostCommentsPanel({
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
 
-  const commentsQuery = useQuery({
+  const commentsQuery = useInfiniteQuery({
     queryKey: ['feed', 'comments', postId],
-    queryFn: () => feedApi.listComments(postId),
+    queryFn: ({ pageParam }) =>
+      feedApi.listComments(postId, {
+        limit: 20,
+        cursor: typeof pageParam === 'string' ? pageParam : undefined,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
+
+  const comments = useMemo(() => {
+    const seen = new Set<string>();
+    const list: FeedCommentView[] = [];
+    for (const page of commentsQuery.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [commentsQuery.data]);
 
   const addCommentMutation = useMutation({
     mutationFn: (content: string) => feedApi.createComment(postId, content),
     onSuccess: (created: FeedCommentView) => {
-      queryClient.setQueryData<FeedCommentView[]>(['feed', 'comments', postId], (old) => [
-        ...(old ?? []),
-        created,
+      const existing = queryClient.getQueryData<InfiniteData<PaginatedResult<FeedCommentView>>>([
+        'feed',
+        'comments',
+        postId,
       ]);
+      const lastPage = existing?.pages[existing.pages.length - 1];
+      if (!existing || !lastPage || lastPage.nextCursor === null) {
+        queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>>>(
+          ['feed', 'comments', postId],
+          (old) => {
+            if (!old || old.pages.length === 0) {
+              return { pages: [{ items: [created], nextCursor: null }], pageParams: [undefined] };
+            }
+            const nextPages = [...old.pages];
+            const tail = nextPages[nextPages.length - 1];
+            nextPages[nextPages.length - 1] = {
+              ...tail,
+              items: tail.items.some((item) => item.id === created.id)
+                ? tail.items
+                : [...tail.items, created],
+            };
+            return { ...old, pages: nextPages };
+          },
+        );
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ['feed', 'comments', postId] });
+      }
       setDraft('');
       onCommentAdded();
     },
@@ -104,32 +154,49 @@ function PostCommentsPanel({
   return (
     <div className="feed-comments">
       {commentsQuery.isLoading ? (
-        <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>Đang tải bình luận…</div>
+        <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+          Đang tải bình luận…
+        </div>
       ) : commentsQuery.isError ? (
         <div role="alert" className="alert alert-error">
           {formatFeedError(commentsQuery.error)}
         </div>
-      ) : (commentsQuery.data?.length ?? 0) === 0 ? (
+      ) : comments.length === 0 ? (
         <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
           Chưa có bình luận nào. Hãy là người đầu tiên chia sẻ ý kiến!
         </div>
       ) : (
-        commentsQuery.data!.map((comment) => (
-          <div key={comment.id} className="feed-comment-item">
-            <span className="app-user-avatar" style={{ marginTop: 2 }} aria-hidden="true">
-              {comment.authorName.slice(0, 2).toUpperCase()}
-            </span>
-            <div className="feed-comment-bubble">
-              <div className="feed-comment-author">
-                {comment.authorName}{' '}
-                <span style={{ fontWeight: 400, color: 'var(--text-secondary)' }}>
-                  · {formatRelativeTime(new Date(comment.createdAt).getTime())}
-                </span>
+        <>
+          {comments.map((comment) => (
+            <div key={comment.id} className="feed-comment-item">
+              <span className="app-user-avatar" style={{ marginTop: 2 }} aria-hidden="true">
+                {comment.authorName.slice(0, 2).toUpperCase()}
+              </span>
+              <div className="feed-comment-bubble">
+                <div className="feed-comment-author">
+                  {comment.authorName}{' '}
+                  <span style={{ fontWeight: 400, color: 'var(--text-secondary)' }}>
+                    · {formatRelativeTime(new Date(comment.createdAt).getTime())}
+                  </span>
+                </div>
+                <div>{comment.content}</div>
               </div>
-              <div>{comment.content}</div>
             </div>
-          </div>
-        ))
+          ))}
+          {commentsQuery.hasNextPage && (
+            <div style={{ textAlign: 'left', marginTop: 4 }}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                isLoading={commentsQuery.isFetchingNextPage}
+                onClick={() => void commentsQuery.fetchNextPage()}
+              >
+                Xem thêm bình luận
+              </Button>
+            </div>
+          )}
+        </>
       )}
 
       <form className="feed-comment-form" onSubmit={onSubmit}>
@@ -246,7 +313,7 @@ export function HomePage() {
   const maxGeneration = allProfiles.reduce((max, p) => Math.max(max, p.generation ?? 0), 0);
 
   const myProfile = useMemo(
-    () => (user?.profileId ? allProfiles.find((p) => p.id === user.profileId) ?? null : null),
+    () => (user?.profileId ? (allProfiles.find((p) => p.id === user.profileId) ?? null) : null),
     [allProfiles, user?.profileId],
   );
   const myBranchName = useMemo(() => {
@@ -258,7 +325,9 @@ export function HomePage() {
     myProfile?.fullName ??
     user?.displayName ??
     user?.phone ??
-    user?.email ?? user?.accountCode ?? 'Thành viên gia tộc';
+    user?.email ??
+    user?.accountCode ??
+    'Thành viên gia tộc';
   const authorInitials = (() => {
     const parts = authorDisplay.trim().split(/\s+/).filter(Boolean);
     if (parts.length >= 2) {
@@ -274,9 +343,7 @@ export function HomePage() {
   );
 
   const visiblePosts =
-    scopeFilter === 'SAVED'
-      ? loadedPosts.filter((post) => savedPostIds.has(post.id))
-      : loadedPosts;
+    scopeFilter === 'SAVED' ? loadedPosts.filter((post) => savedPostIds.has(post.id)) : loadedPosts;
 
   function onPublishPost(e: FormEvent) {
     e.preventDefault();
@@ -392,7 +459,10 @@ export function HomePage() {
         <div className="feed-clan-banner">
           <div>
             <h1>{clan.data?.name ?? 'Bảng tin Gia tộc'}</h1>
-            <p>Không gian chia sẻ nội bộ của gia đình · Mọi thay đổi phả hệ đi qua quy trình phê duyệt.</p>
+            <p>
+              Không gian chia sẻ nội bộ của gia đình · Mọi thay đổi phả hệ đi qua quy trình phê
+              duyệt.
+            </p>
           </div>
           <Link to="/tree" className="ui-btn ui-btn--secondary ui-btn--md">
             <Network size={17} aria-hidden="true" />
@@ -549,7 +619,9 @@ export function HomePage() {
                           {post.pinned && (
                             <>
                               <span>·</span>
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                              <span
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                              >
                                 <Pin size={12} aria-hidden="true" />
                                 Đã ghim
                               </span>
@@ -593,9 +665,7 @@ export function HomePage() {
 
                   <div className="feed-post-stats">
                     <span>
-                      {post.reactionCount > 0
-                        ? `${post.reactionCount} cảm xúc`
-                        : 'Chưa có cảm xúc'}
+                      {post.reactionCount > 0 ? `${post.reactionCount} cảm xúc` : 'Chưa có cảm xúc'}
                     </span>
                     <span>{post.commentCount} bình luận</span>
                   </div>

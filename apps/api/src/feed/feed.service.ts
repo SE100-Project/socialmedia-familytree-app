@@ -22,16 +22,22 @@ import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AlbumMediaItemDto,
+  CommentReactionResultDto,
   CommentViewDto,
   CreateCommentDto,
   CreatePostDto,
   CreatePostMediaItemDto,
   DEFAULT_POST_CATEGORY,
+  DeleteCommentResultDto,
   ListAlbumQueryDto,
+  ListCommentRepliesQueryDto,
+  ListCommentsQueryDto,
   ListPostsQueryDto,
+  MAX_COMMENT_DEPTH,
   MAX_POST_MEDIA_ITEMS,
   normalizePostCategoryInput,
   PaginatedAlbumResponseDto,
+  PaginatedCommentsResponseDto,
   POST_CATEGORIES,
   PostAuthorDto,
   PostCategoryDto,
@@ -46,8 +52,11 @@ import {
 
 export {
   AlbumMediaItemDto,
+  CommentReactionResultDto,
   CommentViewDto,
+  DeleteCommentResultDto,
   PaginatedAlbumResponseDto,
+  PaginatedCommentsResponseDto,
   PostAuthorDto,
   PostMediaItemDto,
   PostViewDto,
@@ -56,6 +65,9 @@ export {
 
 const ANONYMOUS_AUTHOR_NAME = 'Khuyết danh';
 const FALLBACK_AUTHOR_NAME = 'Thành viên gia tộc';
+const DELETED_COMMENT_PLACEHOLDER = 'Bình luận đã bị xóa';
+const HIDDEN_COMMENT_PLACEHOLDER = 'Bình luận đã bị ẩn';
+const MASKED_COMMENT_AUTHOR_NAME = 'Đã ẩn';
 const MAX_EMBED_PAYLOAD_BYTES = 8192;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -181,8 +193,9 @@ export class FeedService {
   private async assertPostInteractable(
     postId: string,
     viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
   ) {
-    const post = await this.prisma.post.findUnique({
+    const post = await db.post.findUnique({
       where: { id: postId },
       select: { id: true, clanId: true, branchId: true, status: true },
     });
@@ -194,6 +207,167 @@ export class FeedService {
       throw new BadRequestException('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác');
     }
     return post;
+  }
+
+  /**
+   * Bộ lọc hiển thị bình luận bảo toàn cấu trúc cây nhánh (depth 0..2):
+   * - Giữ bình luận đang PUBLISHED.
+   * - Giữ bình luận đã ẩn/xóa mềm NẾU còn ít nhất một trả lời con/cháu đang PUBLISHED
+   *   (khi trả về sẽ che nội dung và tác giả).
+   */
+  private buildVisibleCommentFilter(): Prisma.CommentWhereInput {
+    return {
+      OR: [
+        { status: ContentStatus.PUBLISHED },
+        {
+          replies: {
+            some: {
+              OR: [
+                { status: ContentStatus.PUBLISHED },
+                { replies: { some: { status: ContentStatus.PUBLISHED } } },
+              ],
+            },
+          },
+        },
+      ],
+    };
+  }
+
+  private async aggregateReactionsForComments(
+    commentIds: readonly string[],
+    viewerId: string,
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<
+    Map<
+      string,
+      {
+        reactionCount: number;
+        reactionCounts: Record<string, number>;
+        myReaction: ReactionKindDto | null;
+      }
+    >
+  > {
+    const summaryByCommentId = new Map<
+      string,
+      {
+        reactionCount: number;
+        reactionCounts: Record<string, number>;
+        myReaction: ReactionKindDto | null;
+      }
+    >();
+    if (commentIds.length === 0) {
+      return summaryByCommentId;
+    }
+
+    const ids = [...commentIds];
+    const [grouped, viewerReactions] = await Promise.all([
+      db.commentReaction.groupBy({
+        by: ['commentId', 'kind'],
+        where: { commentId: { in: ids } },
+        _count: { _all: true },
+      }),
+      db.commentReaction.findMany({
+        where: { commentId: { in: ids }, accountId: viewerId },
+        select: { commentId: true, kind: true },
+      }),
+    ]);
+
+    for (const id of ids) {
+      summaryByCommentId.set(id, {
+        reactionCount: 0,
+        reactionCounts: {},
+        myReaction: null,
+      });
+    }
+
+    for (const row of grouped) {
+      const entry = summaryByCommentId.get(row.commentId);
+      if (!entry) continue;
+      const count = row._count._all;
+      entry.reactionCounts[row.kind] = (entry.reactionCounts[row.kind] ?? 0) + count;
+      entry.reactionCount += count;
+    }
+
+    for (const row of viewerReactions) {
+      const entry = summaryByCommentId.get(row.commentId);
+      if (!entry) continue;
+      entry.myReaction = row.kind as ReactionKindDto;
+    }
+
+    return summaryByCommentId;
+  }
+
+  private mapCommentView(
+    row: {
+      id: string;
+      postId: string;
+      parentCommentId?: string | null;
+      depth?: number;
+      authorId: string;
+      content: string;
+      status?: ContentStatus;
+      createdAt: Date;
+      author?: AuthorSource | null;
+      _count?: { replies: number };
+    },
+    reactionSummary: {
+      reactionCount: number;
+      reactionCounts: Record<string, number>;
+      myReaction: ReactionKindDto | null;
+    } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
+  ): CommentViewDto {
+    const status = row.status ?? ContentStatus.PUBLISHED;
+    const isDeleted = status !== ContentStatus.PUBLISHED;
+    const replyCount = row._count?.replies ?? 0;
+
+    if (isDeleted) {
+      return {
+        id: row.id,
+        postId: row.postId,
+        parentCommentId: row.parentCommentId ?? null,
+        depth: row.depth ?? 0,
+        status,
+        isDeleted: true,
+        authorId: row.authorId,
+        authorName: MASKED_COMMENT_AUTHOR_NAME,
+        author: {
+          id: row.authorId,
+          profileId: null,
+          displayName: MASKED_COMMENT_AUTHOR_NAME,
+          isAnonymous: true,
+          branchId: null,
+          generation: null,
+        },
+        content:
+          status === ContentStatus.HIDDEN
+            ? HIDDEN_COMMENT_PLACEHOLDER
+            : DELETED_COMMENT_PLACEHOLDER,
+        createdAt: row.createdAt.toISOString(),
+        replyCount,
+        reactionCount: 0,
+        reactionCounts: {},
+        myReaction: null,
+      };
+    }
+
+    const author = this.mapSafeAuthor(row.authorId, row.author);
+    return {
+      id: row.id,
+      postId: row.postId,
+      parentCommentId: row.parentCommentId ?? null,
+      depth: row.depth ?? 0,
+      status,
+      isDeleted: false,
+      authorId: row.authorId,
+      authorName: author.displayName,
+      author,
+      content: row.content,
+      createdAt: row.createdAt.toISOString(),
+      replyCount,
+      reactionCount: reactionSummary.reactionCount,
+      reactionCounts: reactionSummary.reactionCounts,
+      myReaction: reactionSummary.myReaction,
+    };
   }
 
   private mapSafeAuthor(authorId: string, author?: AuthorSource | null): PostAuthorDto {
@@ -219,29 +393,6 @@ export class FeedService {
       isAnonymous: false,
       branchId: profile?.branchId ?? null,
       generation: profile?.generation ?? null,
-    };
-  }
-
-  private buildReactionSummary(
-    reactions: { accountId: string; kind: string }[],
-    viewerId: string,
-  ): {
-    reactionCount: number;
-    reactionCounts: Record<string, number>;
-    myReaction: ReactionKindDto | null;
-  } {
-    const reactionCounts: Record<string, number> = {};
-    let myReaction: ReactionKindDto | null = null;
-    for (const r of reactions) {
-      reactionCounts[r.kind] = (reactionCounts[r.kind] ?? 0) + 1;
-      if (r.accountId === viewerId) {
-        myReaction = r.kind as ReactionKindDto;
-      }
-    }
-    return {
-      reactionCount: reactions.length,
-      reactionCounts,
-      myReaction,
     };
   }
 
@@ -946,32 +1097,86 @@ export class FeedService {
   }
 
   /**
-   * UC-21 (B3-05): Lấy danh sách bình luận công khai của một bài viết.
+   * UC-21 mở rộng (B3-14): Lấy danh sách bình luận gốc hoặc nhánh trả lời theo phân trang con trỏ (`{ items, nextCursor }`).
+   * - Giữ lại khung ẩn nội dung cho bình luận đã xóa mềm nếu vẫn còn trả lời con đang hiển thị (bảo toàn cây nhánh).
+   * - Đếm `replyCount` và tổng hợp cảm xúc bình luận bằng `commentReaction.groupBy`.
    */
-  async listComments(user: AuthUser, postId: string): Promise<CommentViewDto[]> {
+  async listComments(
+    user: AuthUser,
+    postId: string,
+    query: ListCommentsQueryDto = {},
+  ): Promise<PaginatedCommentsResponseDto> {
     const viewer = await this.resolveViewerContext(user);
     await this.assertPostInteractable(postId, viewer);
 
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
+    const parentCommentId = query.parentCommentId ?? null;
+
+    if (parentCommentId) {
+      const parent = await this.prisma.comment.findUnique({
+        where: { id: parentCommentId },
+        select: { id: true, postId: true },
+      });
+      if (!parent || parent.postId !== postId) {
+        throw new NotFoundException('Không tìm thấy bình luận cha trong bài viết');
+      }
+    }
+
+    const visibleFilter = this.buildVisibleCommentFilter();
+
     const rows = await this.prisma.comment.findMany({
-      where: { postId, status: ContentStatus.PUBLISHED },
+      where: {
+        postId,
+        parentCommentId,
+        AND: [visibleFilter],
+      },
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: {
         author: { select: SAFE_AUTHOR_SELECT },
+        _count: {
+          select: {
+            replies: { where: visibleFilter },
+          },
+        },
       },
     });
 
-    return rows.map((row) => ({
-      id: row.id,
-      postId: row.postId,
-      authorId: row.authorId,
-      authorName: this.mapSafeAuthor(row.authorId, row.author).displayName,
-      content: row.content,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+
+    const publishedIds = sliced
+      .filter((row) => (row.status ?? ContentStatus.PUBLISHED) === ContentStatus.PUBLISHED)
+      .map((row) => row.id);
+    const reactionSummaries = await this.aggregateReactionsForComments(publishedIds, user.id);
+
+    return {
+      items: sliced.map((row) => this.mapCommentView(row, reactionSummaries.get(row.id))),
+      nextCursor,
+    };
   }
 
   /**
-   * UC-21 (B3-05): Thêm bình luận vào bài viết (kiểm lại trạng thái PUBLISHED và quyền phạm vi trước khi lưu).
+   * UC-21 mở rộng (B3-14): Lấy danh sách trả lời theo nhánh của một bình luận cha (phân trang cursor).
+   */
+  async listCommentReplies(
+    user: AuthUser,
+    postId: string,
+    commentId: string,
+    query: ListCommentRepliesQueryDto = {},
+  ): Promise<PaginatedCommentsResponseDto> {
+    return this.listComments(user, postId, {
+      ...query,
+      parentCommentId: commentId,
+    });
+  }
+
+  /**
+   * UC-21 mở rộng (B3-14): Thêm bình luận hoặc trả lời lồng nhau (có giới hạn độ sâu `MAX_COMMENT_DEPTH = 2`).
+   * - Kiểm tra lại bài viết `PUBLISHED` và bình luận cha `PUBLISHED` ngay trong transaction.
+   * - Ghi `AuditService.log(...)` trong cùng transaction.
    */
   async createComment(
     user: AuthUser,
@@ -979,37 +1184,256 @@ export class FeedService {
     dto: CreateCommentDto,
   ): Promise<CommentViewDto> {
     const viewer = await this.resolveViewerContext(user);
-    await this.assertPostInteractable(postId, viewer);
-
     const content = dto.content?.trim() ?? '';
     if (!content) {
       throw new BadRequestException('Nội dung bình luận không được để trống');
     }
 
-    const created = await this.prisma.comment.create({
-      data: {
-        postId,
-        authorId: user.id,
-        content,
-        status: ContentStatus.PUBLISHED,
-      },
-      include: {
-        author: { select: SAFE_AUTHOR_SELECT },
-      },
+    const parentCommentId = dto.parentCommentId ?? null;
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const post = await this.assertPostInteractable(postId, viewer, tx);
+      let depth = 0;
+
+      if (parentCommentId) {
+        const parent = await tx.comment.findUnique({
+          where: { id: parentCommentId },
+          select: { id: true, postId: true, depth: true, status: true },
+        });
+        if (!parent || parent.postId !== postId) {
+          throw new NotFoundException('Không tìm thấy bình luận cha trong bài viết');
+        }
+        if (parent.status !== ContentStatus.PUBLISHED) {
+          throw new BadRequestException(
+            'Bình luận cha đã bị ẩn hoặc đã xóa, không thể gửi trả lời',
+          );
+        }
+        if (parent.depth >= MAX_COMMENT_DEPTH) {
+          throw new BadRequestException(
+            `Bình luận trả lời chỉ hỗ trợ tối đa ${MAX_COMMENT_DEPTH} cấp lồng nhau`,
+          );
+        }
+        depth = parent.depth + 1;
+      }
+
+      const comment = await tx.comment.create({
+        data: {
+          postId,
+          authorId: user.id,
+          parentCommentId,
+          depth,
+          content,
+          status: ContentStatus.PUBLISHED,
+        },
+        include: {
+          author: { select: SAFE_AUTHOR_SELECT },
+          _count: { select: { replies: true } },
+        },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'COMMENT_CREATED',
+        entityType: 'COMMENT',
+        entityId: comment.id,
+        after: {
+          clanId: viewer.clanId,
+          branchId: post.branchId,
+          postId,
+          parentCommentId,
+          depth,
+          status: ContentStatus.PUBLISHED,
+        },
+        tx,
+      });
+
+      return comment;
     });
 
-    return {
-      id: created.id,
-      postId: created.postId,
-      authorId: created.authorId,
-      authorName: this.mapSafeAuthor(created.authorId, created.author).displayName,
-      content: created.content,
-      createdAt: created.createdAt.toISOString(),
-    };
+    return this.mapCommentView(created);
   }
 
   /**
-   * UC-21 (B3-05): Thả / đổi / gỡ cảm xúc (mỗi tài khoản tối đa 1 cảm xúc cho mỗi bài).
+   * UC-21 mở rộng (B3-14): Xóa mềm bình luận (chuyển sang `DELETED`, giữ nguyên cấu trúc cây nhánh con)
+   * và ghi `AuditService.log(...)`.
+   */
+  async softDeleteComment(
+    user: AuthUser,
+    postId: string,
+    commentId: string,
+  ): Promise<DeleteCommentResultDto> {
+    const viewer = await this.resolveViewerContext(user);
+    const visibleFilter = this.buildVisibleCommentFilter();
+
+    return this.prisma.$transaction(async (tx) => {
+      const post = await this.assertPostInteractable(postId, viewer, tx);
+
+      const existing = await tx.comment.findUnique({
+        where: { id: commentId },
+        select: {
+          id: true,
+          postId: true,
+          authorId: true,
+          parentCommentId: true,
+          status: true,
+          _count: {
+            select: {
+              replies: { where: visibleFilter },
+            },
+          },
+        },
+      });
+
+      if (!existing || existing.postId !== postId) {
+        throw new NotFoundException('Không tìm thấy bình luận trong bài viết');
+      }
+
+      const canDelete =
+        existing.authorId === user.id ||
+        viewer.isClanHead ||
+        (post.branchId !== null && this.policy.isBranchHead(user, post.branchId));
+
+      if (!canDelete) {
+        throw new ForbiddenException('Bạn không có quyền xóa bình luận này');
+      }
+
+      if (existing.status === ContentStatus.DELETED) {
+        throw new BadRequestException('Bình luận này đã bị xóa trước đó');
+      }
+
+      await tx.comment.update({
+        where: { id: commentId },
+        data: { status: ContentStatus.DELETED },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'COMMENT_DELETED',
+        entityType: 'COMMENT',
+        entityId: commentId,
+        before: {
+          status: existing.status,
+          parentCommentId: existing.parentCommentId,
+        },
+        after: {
+          clanId: viewer.clanId,
+          branchId: post.branchId,
+          postId,
+          parentCommentId: existing.parentCommentId,
+          status: ContentStatus.DELETED,
+        },
+        tx,
+      });
+
+      const replyCount = existing._count?.replies ?? 0;
+      return {
+        id: commentId,
+        postId,
+        status: ContentStatus.DELETED,
+        preservedChildren: replyCount > 0,
+        replyCount,
+      };
+    });
+  }
+
+  /**
+   * UC-21 mở rộng (B3-14): Thả / đổi / gỡ cảm xúc trên bình luận (toggle chính xác khi bấm lặp).
+   * Chặn thả cảm xúc nếu bài viết hoặc bình luận đã ẩn/xóa; ghi `AuditService.log(...)` khi có thay đổi.
+   */
+  async putCommentReaction(
+    user: AuthUser,
+    postId: string,
+    commentId: string,
+    dto: PutReactionDto,
+  ): Promise<CommentReactionResultDto> {
+    const viewer = await this.resolveViewerContext(user);
+
+    return this.prisma.$transaction(async (tx) => {
+      const post = await this.assertPostInteractable(postId, viewer, tx);
+
+      const comment = await tx.comment.findUnique({
+        where: { id: commentId },
+        select: { id: true, postId: true, status: true },
+      });
+      if (!comment || comment.postId !== postId) {
+        throw new NotFoundException('Không tìm thấy bình luận trong bài viết');
+      }
+      if (comment.status !== ContentStatus.PUBLISHED) {
+        throw new BadRequestException('Bình luận đã bị ẩn hoặc đã xóa, không thể thả cảm xúc');
+      }
+
+      const existing = await tx.commentReaction.findUnique({
+        where: { commentId_accountId: { commentId, accountId: user.id } },
+      });
+
+      const desiredKind = dto.kind ?? null;
+      let nextReaction: ReactionKindDto | null = (existing?.kind as ReactionKindDto) ?? null;
+      let changed = false;
+
+      if (!desiredKind && !existing) {
+        // No-op: chưa thả cảm xúc và gửi gỡ -> không ghi DB / không ghi rác audit
+        nextReaction = null;
+      } else if (!desiredKind || (existing && existing.kind === desiredKind)) {
+        await tx.commentReaction.deleteMany({
+          where: { commentId, accountId: user.id },
+        });
+        nextReaction = null;
+        changed = Boolean(existing);
+      } else {
+        await tx.commentReaction.upsert({
+          where: { commentId_accountId: { commentId, accountId: user.id } },
+          create: { commentId, accountId: user.id, kind: desiredKind },
+          update: { kind: desiredKind },
+        });
+        nextReaction = desiredKind;
+        changed = existing?.kind !== desiredKind;
+      }
+
+      if (changed) {
+        await this.audit.log({
+          actorId: user.id,
+          action: 'COMMENT_REACTION_UPDATED',
+          entityType: 'COMMENT',
+          entityId: commentId,
+          before: { kind: existing?.kind ?? null },
+          after: {
+            clanId: viewer.clanId,
+            branchId: post.branchId,
+            postId,
+            commentId,
+            kind: nextReaction,
+          },
+          tx,
+        });
+      }
+
+      const grouped = await tx.commentReaction.groupBy({
+        by: ['kind'],
+        where: { commentId },
+        _count: { _all: true },
+      });
+
+      const reactionCounts: Record<string, number> = {};
+      let reactionCount = 0;
+      for (const row of grouped) {
+        const count = row._count._all;
+        reactionCounts[row.kind] = count;
+        reactionCount += count;
+      }
+
+      return {
+        postId,
+        commentId,
+        myReaction: nextReaction,
+        reactionCount,
+        reactionCounts,
+      };
+    });
+  }
+
+  /**
+   * UC-21 (B3-05): Thả / đổi / gỡ cảm xúc trên bài viết (mỗi tài khoản tối đa 1 cảm xúc cho mỗi bài).
+   * Chạy trong transaction, đếm bằng `groupBy` và ghi `AuditService.log(...)` khi có thay đổi.
    */
   async putReaction(
     user: AuthUser,
@@ -1017,39 +1441,73 @@ export class FeedService {
     dto: PutReactionDto,
   ): Promise<ReactionResultDto> {
     const viewer = await this.resolveViewerContext(user);
-    await this.assertPostInteractable(postId, viewer);
 
-    const existing = await this.prisma.reaction.findUnique({
-      where: { postId_accountId: { postId, accountId: user.id } },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const post = await this.assertPostInteractable(postId, viewer, tx);
 
-    const desiredKind = dto.kind ?? null;
-
-    if (!desiredKind || (existing && existing.kind === desiredKind)) {
-      if (existing) {
-        await this.prisma.reaction
-          .delete({ where: { postId_accountId: { postId, accountId: user.id } } })
-          .catch((err: { code?: string }) => {
-            if (err?.code !== 'P2025') throw err;
-          });
-      }
-    } else {
-      await this.prisma.reaction.upsert({
+      const existing = await tx.reaction.findUnique({
         where: { postId_accountId: { postId, accountId: user.id } },
-        create: { postId, accountId: user.id, kind: desiredKind },
-        update: { kind: desiredKind },
       });
-    }
 
-    const allReactions = await this.prisma.reaction.findMany({
-      where: { postId },
-      select: { accountId: true, kind: true },
+      const desiredKind = dto.kind ?? null;
+      let nextReaction: ReactionKindDto | null = (existing?.kind as ReactionKindDto) ?? null;
+      let changed = false;
+
+      if (!desiredKind && !existing) {
+        nextReaction = null;
+      } else if (!desiredKind || (existing && existing.kind === desiredKind)) {
+        await tx.reaction.deleteMany({
+          where: { postId, accountId: user.id },
+        });
+        nextReaction = null;
+        changed = Boolean(existing);
+      } else {
+        await tx.reaction.upsert({
+          where: { postId_accountId: { postId, accountId: user.id } },
+          create: { postId, accountId: user.id, kind: desiredKind },
+          update: { kind: desiredKind },
+        });
+        nextReaction = desiredKind;
+        changed = existing?.kind !== desiredKind;
+      }
+
+      if (changed) {
+        await this.audit.log({
+          actorId: user.id,
+          action: 'POST_REACTION_UPDATED',
+          entityType: 'POST',
+          entityId: postId,
+          before: { kind: existing?.kind ?? null },
+          after: {
+            clanId: viewer.clanId,
+            branchId: post.branchId,
+            postId,
+            kind: nextReaction,
+          },
+          tx,
+        });
+      }
+
+      const grouped = await tx.reaction.groupBy({
+        by: ['kind'],
+        where: { postId },
+        _count: { _all: true },
+      });
+
+      const reactionCounts: Record<string, number> = {};
+      let reactionCount = 0;
+      for (const row of grouped) {
+        const count = row._count._all;
+        reactionCounts[row.kind] = count;
+        reactionCount += count;
+      }
+
+      return {
+        postId,
+        myReaction: nextReaction,
+        reactionCount,
+        reactionCounts,
+      };
     });
-
-    const summary = this.buildReactionSummary(allReactions, user.id);
-    return {
-      postId,
-      ...summary,
-    };
   }
 }

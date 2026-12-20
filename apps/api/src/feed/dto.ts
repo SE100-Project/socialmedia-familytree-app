@@ -113,6 +113,7 @@ export const POST_EMBED_TYPES = [
 ] as const;
 
 export const MAX_POST_MEDIA_ITEMS = 10;
+export const MAX_COMMENT_DEPTH = 2;
 
 export class CreatePostMediaItemDto {
   @ApiProperty({
@@ -331,6 +332,43 @@ export class CreateCommentDto {
   @MinLength(1, { message: 'Vui lòng nhập nội dung bình luận' })
   @MaxLength(2000, { message: 'Nội dung bình luận tối đa 2000 ký tự' })
   content!: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: `UUID bình luận cha khi trả lời lồng nhau (tối đa ${MAX_COMMENT_DEPTH} cấp độ sâu)`,
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'parentCommentId phải là UUID hợp lệ' })
+  parentCommentId?: string;
+}
+
+export class ListCommentRepliesQueryDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Con trỏ phân trang (UUID bình luận cuối trang trước)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  cursor?: string;
+
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'limit phải là số nguyên' })
+  @Min(1, { message: 'limit tối thiểu là 1' })
+  @Max(50, { message: 'limit tối đa là 50' })
+  limit?: number;
+}
+
+export class ListCommentsQueryDto extends ListCommentRepliesQueryDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'UUID bình luận cha để lấy nhánh trả lời; bỏ trống để lấy danh sách bình luận gốc của bài viết',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'parentCommentId phải là UUID hợp lệ' })
+  parentCommentId?: string;
 }
 
 export class PutReactionDto {
@@ -548,17 +586,105 @@ export class CommentViewDto {
   @ApiProperty({ format: 'uuid' })
   postId!: string;
 
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description: 'UUID bình luận cha (null nếu là bình luận gốc)',
+  })
+  parentCommentId!: string | null;
+
+  @ApiProperty({ example: 0, description: `Độ sâu nhánh bình luận (0..${MAX_COMMENT_DEPTH})` })
+  depth!: number;
+
+  @ApiProperty({ enum: ContentStatus, example: ContentStatus.PUBLISHED })
+  status!: ContentStatus;
+
+  @ApiProperty({
+    description:
+      'true nếu bình luận đã bị xóa mềm/ẩn nhưng vẫn giữ khung nhánh cho các trả lời con',
+  })
+  isDeleted!: boolean;
+
   @ApiProperty({ format: 'uuid' })
   authorId!: string;
 
   @ApiProperty({ example: 'Nguyễn Văn An' })
   authorName!: string;
 
+  @ApiProperty({ type: () => PostAuthorDto })
+  author!: PostAuthorDto;
+
   @ApiProperty()
   content!: string;
 
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
+
+  @ApiProperty({
+    description: 'Số lượng bình luận trả lời trực tiếp đang hiển thị dưới bình luận này',
+  })
+  replyCount!: number;
+
+  @ApiProperty({ description: 'Tổng số lượt cảm xúc trên bình luận' })
+  reactionCount!: number;
+
+  @ApiProperty({
+    description: 'Tổng hợp số lượt cảm xúc trên bình luận theo loại (LOVE, LIKE, CARE, JOY)',
+    type: 'object',
+    additionalProperties: { type: 'number' },
+  })
+  reactionCounts!: Record<string, number>;
+
+  @ApiPropertyOptional({ enum: REACTION_KINDS, nullable: true })
+  myReaction!: ReactionKindDto | null;
+}
+
+export class PaginatedCommentsResponseDto {
+  @ApiProperty({ type: () => [CommentViewDto] })
+  items!: CommentViewDto[];
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  nextCursor!: string | null;
+}
+
+export class CommentReactionResultDto {
+  @ApiProperty({ format: 'uuid' })
+  postId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  commentId!: string;
+
+  @ApiPropertyOptional({ enum: REACTION_KINDS, nullable: true })
+  myReaction!: ReactionKindDto | null;
+
+  @ApiProperty()
+  reactionCount!: number;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'number' },
+  })
+  reactionCounts!: Record<string, number>;
+}
+
+export class DeleteCommentResultDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  postId!: string;
+
+  @ApiProperty({ enum: ContentStatus, example: ContentStatus.DELETED })
+  status!: ContentStatus;
+
+  @ApiProperty({
+    description:
+      'true nếu bình luận vẫn còn các trả lời con đang hiển thị nên được giữ lại dạng khung ẩn nội dung',
+  })
+  preservedChildren!: boolean;
+
+  @ApiProperty({ description: 'Số lượng bình luận trả lời con được giữ cấu trúc cây' })
+  replyCount!: number;
 }
 
 export class ReactionResultDto {

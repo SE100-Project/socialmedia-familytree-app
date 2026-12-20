@@ -231,29 +231,47 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
         findUnique: jest.fn().mockResolvedValue(mocks?.existingReaction ?? null),
         upsert: jest.fn().mockResolvedValue({}),
         delete: jest.fn().mockResolvedValue({}),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
         groupBy: jest
           .fn()
-          .mockImplementation(async (args?: { where?: { postId?: { in?: string[] } } }) => {
-            const targetIds = new Set(args?.where?.postId?.in ?? []);
-            const counts = new Map<string, { postId: string; kind: string; count: number }>();
-            for (const post of storedPosts) {
-              if (!targetIds.has(post.id)) continue;
-              for (const r of post.reactions) {
-                const key = `${post.id}:${r.kind}`;
-                const existing = counts.get(key);
-                if (existing) {
-                  existing.count += 1;
-                } else {
-                  counts.set(key, { postId: post.id, kind: r.kind, count: 1 });
+          .mockImplementation(
+            async (args?: { where?: { postId?: string | { in?: string[] } } }) => {
+              if (mocks?.reactionsAfter !== undefined) {
+                const byKind = new Map<string, number>();
+                for (const r of mocks.reactionsAfter) {
+                  byKind.set(r.kind, (byKind.get(r.kind) ?? 0) + 1);
+                }
+                return Array.from(byKind.entries()).map(([kind, count]) => ({
+                  postId: typeof args?.where?.postId === 'string' ? args.where.postId : postId,
+                  kind,
+                  _count: { _all: count },
+                }));
+              }
+              const postFilter = args?.where?.postId;
+              const targetIds =
+                typeof postFilter === 'string'
+                  ? new Set([postFilter])
+                  : new Set(postFilter?.in ?? []);
+              const counts = new Map<string, { postId: string; kind: string; count: number }>();
+              for (const post of storedPosts) {
+                if (!targetIds.has(post.id)) continue;
+                for (const r of post.reactions) {
+                  const key = `${post.id}:${r.kind}`;
+                  const existing = counts.get(key);
+                  if (existing) {
+                    existing.count += 1;
+                  } else {
+                    counts.set(key, { postId: post.id, kind: r.kind, count: 1 });
+                  }
                 }
               }
-            }
-            return Array.from(counts.values()).map((row) => ({
-              postId: row.postId,
-              kind: row.kind,
-              _count: { _all: row.count },
-            }));
-          }),
+              return Array.from(counts.values()).map((row) => ({
+                postId: row.postId,
+                kind: row.kind,
+                _count: { _all: row.count },
+              }));
+            },
+          ),
         findMany: jest
           .fn()
           .mockImplementation(
@@ -728,7 +746,7 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
         reactionsAfter: [],
       });
       const removed = await toggleOff.service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
-      expect(toggleOff.prisma.reaction.delete).toHaveBeenCalledTimes(1);
+      expect(toggleOff.prisma.reaction.deleteMany).toHaveBeenCalledTimes(1);
       expect(removed.myReaction).toBeNull();
       expect(removed.reactionCount).toBe(0);
     });

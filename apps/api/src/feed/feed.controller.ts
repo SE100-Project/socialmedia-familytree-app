@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -24,12 +25,17 @@ import {
 import { AuthUser, JwtAuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import {
+  CommentReactionResultDto,
   CommentViewDto,
   CreateCommentDto,
   CreatePostDto,
+  DeleteCommentResultDto,
   ListAlbumQueryDto,
+  ListCommentRepliesQueryDto,
+  ListCommentsQueryDto,
   ListPostsQueryDto,
   PaginatedAlbumResponseDto,
+  PaginatedCommentsResponseDto,
   PaginatedPostsResponseDto,
   PostMediaItemDto,
   PostViewDto,
@@ -132,25 +138,67 @@ export class FeedController {
   }
 
   @Get(':id/comments')
-  @ApiOperation({ summary: 'Lấy danh sách bình luận công khai của bài viết (UC-21)' })
+  @ApiOperation({
+    summary:
+      'Lấy danh sách bình luận gốc hoặc nhánh trả lời của bài viết theo phân trang cursor (UC-21 / B3-14)',
+    description:
+      'Truyền parentCommentId để lấy nhánh trả lời; bỏ trống để lấy bình luận gốc. Hỗ trợ replyCount, cảm xúc bình luận và bảo toàn cây khi bình luận cha bị xóa mềm.',
+  })
   @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
-  @ApiOkResponse({ type: [CommentViewDto], description: 'Danh sách bình luận đang hiển thị' })
+  @ApiOkResponse({
+    type: PaginatedCommentsResponseDto,
+    description: 'Danh sách bình luận phân trang { items, nextCursor }',
+  })
+  @ApiBadRequestResponse({ description: 'Bài viết đã bị ẩn/đã xóa hoặc tham số lọc không hợp lệ' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiForbiddenResponse({ description: 'Không có quyền xem bài viết của chi khác' })
-  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết hoặc bình luận cha' })
   listComments(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
-  ): Promise<CommentViewDto[]> {
-    return this.feedService.listComments(user, id);
+    @Query() query: ListCommentsQueryDto,
+  ): Promise<PaginatedCommentsResponseDto> {
+    return this.feedService.listComments(user, id, query);
+  }
+
+  @Get(':id/comments/:commentId/replies')
+  @ApiOperation({
+    summary: 'Lấy danh sách trả lời theo nhánh của một bình luận cha (phân trang cursor, B3-14)',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiParam({ name: 'commentId', format: 'uuid', description: 'UUID bình luận cha' })
+  @ApiOkResponse({
+    type: PaginatedCommentsResponseDto,
+    description: 'Danh sách bình luận trả lời phân trang { items, nextCursor }',
+  })
+  @ApiBadRequestResponse({ description: 'Bài viết đã bị ẩn/đã xóa hoặc cursor/limit không hợp lệ' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({ description: 'Không có quyền xem bài viết của chi khác' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết hoặc bình luận cha' })
+  listCommentReplies(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @Query() query: ListCommentRepliesQueryDto,
+  ): Promise<PaginatedCommentsResponseDto> {
+    return this.feedService.listCommentReplies(user, id, commentId, query);
   }
 
   @Post(':id/comments')
-  @ApiOperation({ summary: 'Thêm bình luận vào bài viết (UC-21)' })
+  @ApiOperation({
+    summary: 'Thêm bình luận hoặc trả lời lồng nhau vào bài viết (UC-21 / B3-14)',
+    description:
+      'Truyền parentCommentId để trả lời một bình luận (tối đa 2 cấp lồng nhau). Chặn nếu bài viết hoặc bình luận cha đã ẩn/xóa và ghi AuditLog.',
+  })
   @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
   @ApiCreatedResponse({ type: CommentViewDto, description: 'Bình luận đã được lưu' })
-  @ApiBadRequestResponse({ description: 'Bài viết đã ẩn/đã xóa hoặc nội dung bình luận rỗng' })
+  @ApiBadRequestResponse({
+    description:
+      'Bài viết/bình luận cha đã ẩn/xóa, vượt giới hạn độ sâu lồng nhau hoặc nội dung rỗng',
+  })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiForbiddenResponse({ description: 'Không có quyền bình luận bài viết của chi khác' })
-  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết hoặc bình luận cha' })
   createComment(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
@@ -159,11 +207,61 @@ export class FeedController {
     return this.feedService.createComment(user, id, dto);
   }
 
+  @Put(':id/comments/:commentId/reaction')
+  @ApiOperation({
+    summary: 'Thả, đổi hoặc gỡ cảm xúc trên bình luận (UC-21 mở rộng / B3-14)',
+    description:
+      'Bấm lặp cùng loại cảm xúc hoặc truyền kind = null để gỡ. Chặn nếu bài viết hoặc bình luận đã ẩn/xóa và ghi AuditLog.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiParam({ name: 'commentId', format: 'uuid', description: 'UUID bình luận' })
+  @ApiOkResponse({
+    type: CommentReactionResultDto,
+    description: 'Tổng hợp cảm xúc bình luận sau cập nhật',
+  })
+  @ApiBadRequestResponse({
+    description: 'Bài viết hoặc bình luận đã ẩn/xóa, hoặc loại cảm xúc sai',
+  })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({ description: 'Không có quyền tương tác với bài viết của chi khác' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết hoặc bình luận' })
+  putCommentReaction(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @Body() dto: PutReactionDto,
+  ): Promise<CommentReactionResultDto> {
+    return this.feedService.putCommentReaction(user, id, commentId, dto);
+  }
+
+  @Delete(':id/comments/:commentId')
+  @ApiOperation({
+    summary: 'Xóa mềm bình luận, giữ cấu trúc cây nhánh nếu còn trả lời con (B3-14)',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiParam({ name: 'commentId', format: 'uuid', description: 'UUID bình luận cần xóa mềm' })
+  @ApiOkResponse({
+    type: DeleteCommentResultDto,
+    description: 'Bình luận đã chuyển sang trạng thái DELETED và ghi AuditLog',
+  })
+  @ApiBadRequestResponse({ description: 'Bài viết đã ẩn/xóa hoặc bình luận đã bị xóa trước đó' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({ description: 'Không có quyền xóa bình luận của người khác' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết hoặc bình luận' })
+  softDeleteComment(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+  ): Promise<DeleteCommentResultDto> {
+    return this.feedService.softDeleteComment(user, id, commentId);
+  }
+
   @Put(':id/reaction')
   @ApiOperation({ summary: 'Thả, đổi hoặc gỡ cảm xúc trên bài viết (UC-21)' })
   @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
   @ApiOkResponse({ type: ReactionResultDto, description: 'Tổng hợp cảm xúc sau cập nhật' })
   @ApiBadRequestResponse({ description: 'Bài viết đã ẩn hoặc đã xóa' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiForbiddenResponse({ description: 'Không có quyền tương tác với bài viết của chi khác' })
   @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết' })
   putReaction(

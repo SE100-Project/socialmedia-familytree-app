@@ -28,10 +28,26 @@ export interface FeedPostView {
 export interface FeedCommentView {
   id: string;
   postId: string;
+  parentCommentId?: string | null;
+  depth?: number;
+  status?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+  isDeleted?: boolean;
   authorId: string;
   authorName: string;
   content: string;
   createdAt: string;
+  replyCount?: number;
+  reactionCount?: number;
+  reactionCounts?: Record<string, number>;
+  myReaction?: FeedReactionKind | null;
+}
+
+export interface FeedCommentReactionResult {
+  postId: string;
+  commentId: string;
+  myReaction: FeedReactionKind | null;
+  reactionCount: number;
+  reactionCounts: Record<string, number>;
 }
 
 export interface FeedReactionResult {
@@ -69,14 +85,50 @@ export const feedApi = {
     });
   },
 
-  listComments(postId: string) {
-    return api<FeedCommentView[]>(`/posts/${encodeURIComponent(postId)}/comments`);
+  async listComments(
+    postId: string,
+    params?: { parentCommentId?: string; cursor?: string; limit?: number },
+  ): Promise<PaginatedResult<FeedCommentView>> {
+    const qs = new URLSearchParams();
+    if (params?.parentCommentId) qs.set('parentCommentId', params.parentCommentId);
+    if (params?.cursor) qs.set('cursor', params.cursor);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const query = qs.toString();
+    const res = await api<PaginatedResult<FeedCommentView> | FeedCommentView[]>(
+      `/posts/${encodeURIComponent(postId)}/comments${query ? `?${query}` : ''}`,
+    );
+    if (Array.isArray(res)) {
+      return { items: res, nextCursor: null };
+    }
+    return res;
   },
 
-  createComment(postId: string, content: string) {
+  createComment(postId: string, content: string, parentCommentId?: string) {
     return api<FeedCommentView>(`/posts/${encodeURIComponent(postId)}/comments`, {
       method: 'POST',
-      body: JSON.stringify({ content }),
+      body: JSON.stringify(parentCommentId ? { content, parentCommentId } : { content }),
+    });
+  },
+
+  putCommentReaction(postId: string, commentId: string, kind: FeedReactionKind | null) {
+    return api<FeedCommentReactionResult>(
+      `/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}/reaction`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ kind }),
+      },
+    );
+  },
+
+  deleteComment(postId: string, commentId: string) {
+    return api<{
+      id: string;
+      postId: string;
+      status: string;
+      preservedChildren: boolean;
+      replyCount: number;
+    }>(`/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}`, {
+      method: 'DELETE',
     });
   },
 
