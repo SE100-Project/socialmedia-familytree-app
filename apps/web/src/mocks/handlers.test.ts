@@ -7,6 +7,7 @@ import type {
   Relationship,
 } from '../lib/genealogy-api';
 import type { Me } from '../lib/me';
+import { mediaApi } from '../lib/media-api';
 import { mockApi, resetMockDb } from './handlers';
 
 describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-10)', () => {
@@ -563,5 +564,72 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     expect(page2.items).toHaveLength(1);
     expect(page2.items[0]?.content).toBe('Bình luận thêm trang 2');
     expect(page2.nextCursor).toBeNull();
+  });
+
+  it('ánh xạ author.avatarUrl trong summarizeFeedPost và authorAvatarUrl trong GET/POST /posts/:id/comments ở mock mode', async () => {
+    vi.stubEnv('VITE_USE_MOCK', 'true');
+    const mockDataUrl = 'data:image/png;base64,YWJj';
+    class MockFileReader {
+      result: string | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL() {
+        this.result = mockDataUrl;
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal('FileReader', MockFileReader);
+    try {
+      const loginHead = await mockApi<{ accessToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+      });
+      const token = loginHead.accessToken;
+
+      const fakeFile = new File(['avatar-bytes'], 'avatar.png', { type: 'image/png' });
+      const uploaded = await mediaApi.uploadImage(fakeFile, 'AVATAR');
+
+      const updated = await mockApi<{ data: { avatarUrl: string | null } }>(
+        '/auth/me/avatar',
+        { method: 'PATCH', body: JSON.stringify({ mediaId: uploaded.id }) },
+        token,
+      );
+      expect(updated.data.avatarUrl).toBe(mockDataUrl);
+
+      const posts = await mockApi<{
+        items: Array<{ id: string; author: { id: string; avatarUrl: string | null } }>;
+      }>('/posts', {}, token);
+      const headPost = posts.items.find((p) => p.id === 'mock-post-1');
+      expect(headPost?.author.avatarUrl).toBe(mockDataUrl);
+
+      const createdComment = await mockApi<{
+        id: string;
+        authorAvatarUrl: string | null;
+      }>(
+        '/posts/mock-post-1/comments',
+        { method: 'POST', body: JSON.stringify({ content: 'Bình luận có avatar' }) },
+        token,
+      );
+      expect(createdComment.authorAvatarUrl).toBe(mockDataUrl);
+
+      const commentsPage = await mockApi<{
+        items: Array<{ id: string; authorAvatarUrl: string | null }>;
+      }>('/posts/mock-post-1/comments?limit=10', {}, token);
+      const found = commentsPage.items.find((c) => c.id === createdComment.id);
+      expect(found?.authorAvatarUrl).toBe(mockDataUrl);
+
+      await mockApi(
+        '/auth/me/avatar',
+        { method: 'PATCH', body: JSON.stringify({ mediaId: null }) },
+        token,
+      );
+      const postsAfterRemove = await mockApi<{
+        items: Array<{ id: string; author: { id: string; avatarUrl: string | null } }>;
+      }>('/posts', {}, token);
+      expect(postsAfterRemove.items.find((p) => p.id === 'mock-post-1')?.author.avatarUrl).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 });
