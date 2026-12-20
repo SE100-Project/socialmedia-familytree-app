@@ -668,15 +668,19 @@ model FundTransaction {
   description           String
   contributionRequestId String?         @unique
   reversesId            String?
+  adjustmentOfId        String?
   createdById           String
   createdAt             DateTime        @default(now())
 
   fund                Fund                 @relation(fields: [fundId], references: [id])
   contributionRequest ContributionRequest? @relation(fields: [contributionRequestId], references: [id])
+  adjustmentOf        FundTransaction?     @relation("FundTransactionAdjustment", fields: [adjustmentOfId], references: [id], onDelete: Restrict)
+  adjustments         FundTransaction[]    @relation("FundTransactionAdjustment")
   attachments         Attachment[]
   financialVouchers   FinancialVoucher[]
 
   @@index([fundId, occurredAt])
+  @@index([adjustmentOfId])
 }
 
 /// 3.28 Bảng chung_tu
