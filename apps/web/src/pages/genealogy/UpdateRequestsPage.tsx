@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   FileEdit,
   Flower2,
   MessageSquare,
+  RefreshCw,
   Send,
   XCircle,
 } from 'lucide-react';
@@ -59,23 +61,105 @@ function formatApiError(err: unknown): string {
   return err instanceof Error && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
 }
 
-function formatDiffValue(value: unknown): string {
+function formatDiffValue(key: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return '—';
+  if (key === 'gender') {
+    if (value === 'MALE') return 'Nam';
+    if (value === 'FEMALE') return 'Nữ';
+    if (value === 'OTHER') return 'Khác';
+  }
+  if (key === 'deathCalendar') {
+    if (value === 'LUNAR') return 'Âm lịch';
+    if (value === 'SOLAR') return 'Dương lịch';
+  }
+  if (key === 'status') {
+    if (value === 'ALIVE') return 'Còn sống';
+    if (value === 'DECEASED') return 'Đã mất';
+    if (value === 'REMOVED') return 'Khuyết danh';
+  }
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);
 }
 
 function getDiffRows(
-  before: Record<string, unknown> | null,
-  proposed: Record<string, unknown>,
+  req: ProfileUpdateRequestView,
+  profileById: Map<string, MemberProfile>,
 ): { field: string; label: string; beforeVal: string; afterVal: string }[] {
+  const { before, proposed, type } = req;
+
+  if (type === 'REMOVE_PROFILE') {
+    return [
+      {
+        field: 'status',
+        label: 'Tình trạng hồ sơ',
+        beforeVal: formatDiffValue('status', before?.status ?? 'ALIVE'),
+        afterVal: 'Khuyết danh (ẩn thông tin, giữ liên kết cây)',
+      },
+    ];
+  }
+
+  if (type === 'ADD_RELATIVE' && proposed.operation === 'CREATE_PROFILE') {
+    const profileObj =
+      proposed.profile && typeof proposed.profile === 'object' && !Array.isArray(proposed.profile)
+        ? (proposed.profile as Record<string, unknown>)
+        : proposed;
+    return Object.keys(profileObj)
+      .filter((k) => k !== 'operation' && profileObj[k] !== undefined && profileObj[k] !== null && profileObj[k] !== '')
+      .map((key) => ({
+        field: key,
+        label: DIFF_FIELD_LABELS[key] ?? key,
+        beforeVal: '— (Tạo mới)',
+        afterVal: formatDiffValue(key, profileObj[key]),
+      }));
+  }
+
+  if (type === 'ADD_RELATIVE' && proposed.operation === 'CREATE_RELATIONSHIP') {
+    const rel =
+      proposed.relationship &&
+      typeof proposed.relationship === 'object' &&
+      !Array.isArray(proposed.relationship)
+        ? (proposed.relationship as Record<string, unknown>)
+        : proposed;
+    const fromId = typeof rel.fromId === 'string' ? rel.fromId : '';
+    const toId = typeof rel.toId === 'string' ? rel.toId : '';
+    const rows = [
+      {
+        field: 'relType',
+        label: 'Loại quan hệ',
+        beforeVal: '—',
+        afterVal: rel.type === 'PARENT_CHILD' ? 'Cha/Mẹ → Con' : 'Vợ ↔ Chồng',
+      },
+      {
+        field: 'fromId',
+        label: rel.type === 'PARENT_CHILD' ? 'Cha / Mẹ' : 'Người thứ nhất',
+        beforeVal: '—',
+        afterVal: profileById.get(fromId)?.fullName ?? fromId,
+      },
+      {
+        field: 'toId',
+        label: rel.type === 'PARENT_CHILD' ? 'Con' : 'Người thứ hai',
+        beforeVal: '—',
+        afterVal: profileById.get(toId)?.fullName ?? toId,
+      },
+    ];
+    if (typeof rel.startDate === 'string' && rel.startDate) {
+      rows.push({
+        field: 'startDate',
+        label: 'Ngày bắt đầu',
+        beforeVal: '—',
+        afterVal: rel.startDate,
+      });
+    }
+    return rows;
+  }
+
   const keys = Object.keys(proposed).filter((k) => k !== 'expectedUpdatedAt');
   return keys.map((key) => ({
     field: key,
     label: DIFF_FIELD_LABELS[key] ?? key,
-    beforeVal: formatDiffValue(before?.[key]),
-    afterVal: formatDiffValue(proposed[key]),
+    beforeVal: formatDiffValue(key, before?.[key]),
+    afterVal: formatDiffValue(key, proposed[key]),
   }));
 }
 
@@ -83,7 +167,8 @@ export function UpdateRequestsPage() {
   const { user } = useMe();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const canApprove = isClanHead(user) || getManagedBranchIds(user).length > 0;
+  const clanHead = isClanHead(user);
+  const canApprove = clanHead || getManagedBranchIds(user).length > 0;
 
   const [activeTab, setActiveTab] = useState<'mine' | 'inbox'>(canApprove ? 'inbox' : 'mine');
   const [statusFilter, setStatusFilter] = useState<UpdateRequestStatus | ''>('');
@@ -111,7 +196,11 @@ export function UpdateRequestsPage() {
   const [approveNote, setApproveNote] = useState('');
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState('');
+  const [escalateReason, setEscalateReason] = useState('');
+  const [escalateError, setEscalateError] = useState('');
+  const [reviewError, setReviewError] = useState('');
   const [messageText, setMessageText] = useState('');
+  const [requestMoreInfo, setRequestMoreInfo] = useState(false);
 
   const profilesQuery = useQuery({
     queryKey: ['profiles', 'all'],
@@ -225,9 +314,14 @@ export function UpdateRequestsPage() {
     onSuccess: () => {
       toast.show('success', 'Đã phê duyệt và áp dụng thay đổi vào cây gia phả.');
       setApproveNote('');
+      setReviewError('');
       invalidateAll();
     },
-    onError: (err) => toast.show('error', formatApiError(err)),
+    onError: (err) => {
+      const msg = formatApiError(err);
+      setReviewError(msg);
+      toast.show('error', msg);
+    },
   });
 
   const rejectMutation = useMutation({
@@ -237,25 +331,53 @@ export function UpdateRequestsPage() {
       toast.show('info', 'Đã từ chối đề nghị; dữ liệu cây gia phả giữ nguyên.');
       setRejectReason('');
       setRejectError('');
+      setReviewError('');
       invalidateAll();
     },
-    onError: (err) => toast.show('error', formatApiError(err)),
+    onError: (err) => {
+      const msg = formatApiError(err);
+      setReviewError(msg);
+      toast.show('error', msg);
+    },
+  });
+
+  const escalateMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      updateRequestsApi.escalateRequest(id, reason),
+    onSuccess: () => {
+      toast.show('info', 'Đã chuyển cấp đề nghị lên Trưởng họ xem xét.');
+      setEscalateReason('');
+      setEscalateError('');
+      setReviewError('');
+      invalidateAll();
+    },
+    onError: (err) => {
+      const msg = formatApiError(err);
+      setReviewError(msg);
+      toast.show('error', msg);
+    },
   });
 
   const cancelMutation = useMutation({
     mutationFn: (id: string) => updateRequestsApi.cancelRequest(id),
     onSuccess: () => {
       toast.show('info', 'Đã hủy yêu cầu đang chờ duyệt.');
+      setReviewError('');
       invalidateAll();
     },
-    onError: (err) => toast.show('error', formatApiError(err)),
+    onError: (err) => {
+      const msg = formatApiError(err);
+      setReviewError(msg);
+      toast.show('error', msg);
+    },
   });
 
   const messageMutation = useMutation({
-    mutationFn: ({ id, content }: { id: string; content: string }) =>
-      updateRequestsApi.addMessage(id, content),
+    mutationFn: ({ id, content, askMore }: { id: string; content: string; askMore: boolean }) =>
+      updateRequestsApi.addMessage(id, content, askMore),
     onSuccess: () => {
       setMessageText('');
+      setRequestMoreInfo(false);
       invalidateAll();
     },
     onError: (err) => toast.show('error', formatApiError(err)),
@@ -306,6 +428,15 @@ export function UpdateRequestsPage() {
 
   const activeRequest: ProfileUpdateRequestView | null = detailQuery.data ?? null;
   const isSelfRequest = Boolean(activeRequest && user && activeRequest.requesterId === user.id);
+  const canEscalate = Boolean(
+    activeRequest &&
+      activeRequest.status === 'PENDING' &&
+      !clanHead &&
+      canApprove &&
+      activeTab === 'inbox' &&
+      !isSelfRequest &&
+      activeRequest.branchId,
+  );
 
   return (
     <div className="stack-md">
@@ -420,6 +551,9 @@ export function UpdateRequestsPage() {
                     setSelectedId(req.id);
                     setRejectError('');
                     setRejectReason('');
+                    setEscalateError('');
+                    setEscalateReason('');
+                    setReviewError('');
                     setApproveNote('');
                   }}
                 >
@@ -497,7 +631,7 @@ export function UpdateRequestsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {getDiffRows(activeRequest.before, activeRequest.proposed).map((row) => (
+                      {getDiffRows(activeRequest, profileById).map((row) => (
                         <tr key={row.field}>
                           <td>
                             <strong>{row.label}</strong>
@@ -527,6 +661,26 @@ export function UpdateRequestsPage() {
               {/* Actions when PENDING */}
               {activeRequest.status === 'PENDING' && (
                 <div className="stack-md" style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+                  {reviewError && (
+                    <div role="alert" className="alert alert-error stack-sm">
+                      <span>{reviewError}</span>
+                      <div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setReviewError('');
+                            invalidateAll();
+                          }}
+                        >
+                          <RefreshCw size={14} aria-hidden="true" />
+                          Tải lại đề nghị
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
                   {canApprove && activeTab === 'inbox' && (
                     isSelfRequest ? (
                       <div role="status" className="alert alert-info row-wrap">
@@ -587,6 +741,48 @@ export function UpdateRequestsPage() {
                           <XCircle size={16} aria-hidden="true" />
                           Từ chối đề nghị
                         </Button>
+
+                        {canEscalate && (
+                          <div
+                            className="stack-sm"
+                            style={{ borderTop: '1px dashed var(--border)', paddingTop: 10 }}
+                          >
+                            <FormField
+                              label="Chuyển cấp lên Trưởng họ (tùy chọn)"
+                              htmlFor="escalate-reason"
+                              error={escalateError}
+                            >
+                              <Input
+                                id="escalate-reason"
+                                placeholder="Lý do chuyển cấp lên Trưởng họ..."
+                                value={escalateReason}
+                                hasError={Boolean(escalateError)}
+                                onChange={(e) => {
+                                  setEscalateReason(e.target.value);
+                                  if (escalateError) setEscalateError('');
+                                }}
+                              />
+                            </FormField>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              isLoading={escalateMutation.isPending}
+                              onClick={() => {
+                                if (!escalateReason.trim()) {
+                                  setEscalateError('Vui lòng nhập lý do chuyển cấp lên Trưởng họ.');
+                                  return;
+                                }
+                                escalateMutation.mutate({
+                                  id: activeRequest.id,
+                                  reason: escalateReason.trim(),
+                                });
+                              }}
+                            >
+                              <ArrowUpRight size={15} aria-hidden="true" />
+                              Chuyển cấp lên Trưởng họ
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     )
                   )}
@@ -611,35 +807,52 @@ export function UpdateRequestsPage() {
                       <div key={m.id} className="feed-comment-bubble">
                         <div>{m.content}</div>
                         <small style={{ color: 'var(--text-muted)' }}>
+                          {m.author?.accountCode ? `${m.author.accountCode} · ` : ''}
                           {new Date(m.createdAt).toLocaleString('vi-VN')}
                         </small>
                       </div>
                     ))}
                     <form
-                      className="feed-comment-form"
+                      className="stack-sm"
                       onSubmit={(e) => {
                         e.preventDefault();
                         if (!messageText.trim()) return;
                         messageMutation.mutate({
                           id: activeRequest.id,
                           content: messageText.trim(),
+                          askMore: requestMoreInfo,
                         });
                       }}
                     >
-                      <Input
-                        placeholder="Gửi trao đổi hoặc bổ sung minh chứng..."
-                        value={messageText}
-                        onChange={(e) => setMessageText(e.target.value)}
-                      />
-                      <Button
-                        type="submit"
-                        size="sm"
-                        isLoading={messageMutation.isPending}
-                        disabled={!messageText.trim()}
-                      >
-                        <Send size={14} aria-hidden="true" />
-                        Gửi
-                      </Button>
+                      <div className="feed-comment-form">
+                        <Input
+                          placeholder="Gửi trao đổi hoặc bổ sung minh chứng..."
+                          value={messageText}
+                          onChange={(e) => setMessageText(e.target.value)}
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          isLoading={messageMutation.isPending}
+                          disabled={!messageText.trim()}
+                        >
+                          <Send size={14} aria-hidden="true" />
+                          Gửi
+                        </Button>
+                      </div>
+                      {canApprove && !isSelfRequest && (
+                        <label
+                          className="row-wrap"
+                          style={{ gap: 6, fontSize: '0.84rem', color: 'var(--text-secondary)' }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={requestMoreInfo}
+                            onChange={(e) => setRequestMoreInfo(e.target.checked)}
+                          />
+                          Đánh dấu là yêu cầu người gửi bổ sung minh chứng
+                        </label>
+                      )}
                     </form>
                   </div>
                 </div>

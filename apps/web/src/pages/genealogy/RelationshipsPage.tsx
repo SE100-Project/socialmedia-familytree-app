@@ -1,14 +1,13 @@
-import { Link2 } from 'lucide-react';
+import { FileEdit, Link2 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
 import { Button, FormField, Input, Spinner, Table, useToast } from '../../components/ui';
 import { genealogyApi, type MemberProfile, type RelationType } from '../../lib/genealogy-api';
-import { canManageBranch, getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
+import { updateRequestsApi } from '../../lib/update-requests-api';
 
 export function RelationshipsPage() {
-  const { user } = useMe();
-  const canWrite = isClanHead(user) || getManagedBranchIds(user).length > 0;
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -16,6 +15,7 @@ export function RelationshipsPage() {
   const [fromId, setFromId] = useState('');
   const [toId, setToId] = useState('');
   const [startDate, setStartDate] = useState('');
+  const [reason, setReason] = useState('');
   const [formError, setFormError] = useState('');
 
   const profilesQuery = useQuery({
@@ -35,10 +35,6 @@ export function RelationshipsPage() {
 
   const profiles = profilesQuery.data?.items ?? [];
   const activeProfiles = useMemo(() => profiles.filter((p) => p.status !== 'REMOVED'), [profiles]);
-  const manageableProfiles = useMemo(
-    () => activeProfiles.filter((p) => canManageBranch(user, p.branchId)),
-    [activeProfiles, user],
-  );
   const relationships = relationshipsQuery.data ?? [];
 
   const profileById = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
@@ -91,23 +87,32 @@ export function RelationshipsPage() {
     return map;
   }, [profiles, relationships, profileById]);
 
-  const createMutation = useMutation({
+  const proposeRelationMutation = useMutation({
     mutationFn: () =>
-      genealogyApi.createRelationship({
-        type,
-        fromId,
-        toId,
-        ...(startDate ? { startDate } : {}),
+      updateRequestsApi.createRequest({
+        type: 'ADD_RELATIVE',
+        subjectId: fromId,
+        proposed: {
+          operation: 'CREATE_RELATIONSHIP',
+          relationship: {
+            type,
+            fromId,
+            toId,
+            ...(startDate ? { startDate } : {}),
+          },
+        },
+        reason: reason.trim(),
       }),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['relationships'] }),
-        queryClient.invalidateQueries({ queryKey: ['profiles'] }),
-      ]);
-      toast.show('success', 'Đã thêm quan hệ phả hệ mới.');
+      await queryClient.invalidateQueries({ queryKey: ['profile-update-requests'] });
+      toast.show(
+        'success',
+        'Đã gửi đề nghị thêm quan hệ phả hệ. Cây gia phả sẽ cập nhật sau khi được phê duyệt.',
+      );
       setFromId('');
       setToId('');
       setStartDate('');
+      setReason('');
       setFormError('');
     },
     onError: (err: Error) => setFormError(err.message),
@@ -124,7 +129,11 @@ export function RelationshipsPage() {
       setFormError('Không thể tạo quan hệ với chính mình.');
       return;
     }
-    createMutation.mutate();
+    if (!reason.trim()) {
+      setFormError('Vui lòng nhập lý do hoặc minh chứng cho đề nghị thêm quan hệ.');
+      return;
+    }
+    proposeRelationMutation.mutate();
   }
 
   return (
@@ -133,10 +142,14 @@ export function RelationshipsPage() {
         <div>
           <h1 className="page-title">Quan hệ &amp; Sơ đồ Cây Phả hệ</h1>
           <p className="page-subtitle">
-            Thiết lập liên kết cha/mẹ – con hoặc vợ – chồng (chặn trùng lặp và vòng lặp tổ tiên) và
-            quan sát cấu trúc các đời trong dòng họ.
+            Gửi đề nghị liên kết cha/mẹ – con hoặc vợ – chồng qua luồng phê duyệt (chặn trùng lặp và
+            vòng lặp tổ tiên) và quan sát cấu trúc các đời trong dòng họ.
           </p>
         </div>
+        <Link to="/update-requests" className="btn btn-secondary">
+          <FileEdit size={16} aria-hidden="true" />
+          Danh sách đề nghị
+        </Link>
       </div>
 
       {(profilesQuery.isError || relationshipsQuery.isError) && (
@@ -162,84 +175,104 @@ export function RelationshipsPage() {
         </div>
       )}
 
-      {canWrite && (
-        <section className="card stack-md">
-          <h2 className="card-title" style={{ marginBottom: 0 }}>
-            Thêm quan hệ phả hệ mới
+      <section className="card stack-md">
+        <div>
+          <h2 className="card-title" style={{ marginBottom: 4 }}>
+            Đề nghị thêm quan hệ phả hệ mới
           </h2>
-          <form onSubmit={handleSubmit} noValidate className="stack-md">
-            <div className="grid-2">
-              <FormField label="Loại quan hệ" htmlFor="rel-type" required>
-                <select
-                  id="rel-type"
-                  className="select-input"
-                  value={type}
-                  onChange={(e) => setType(e.target.value as RelationType)}
-                >
-                  <option value="PARENT_CHILD">Cha/Mẹ → Con</option>
-                  <option value="SPOUSE">Vợ ↔ Chồng</option>
-                </select>
-              </FormField>
-
-              <FormField
-                label="Ngày bắt đầu"
-                htmlFor="rel-start-date"
-                hint="Tùy chọn (ngày cưới...)"
+          <p className="page-subtitle" style={{ margin: 0 }}>
+            Liên kết mới chỉ được áp dụng lên cây gia phả sau khi Trưởng chi / Trưởng họ phê duyệt.
+          </p>
+        </div>
+        <form onSubmit={handleSubmit} noValidate className="stack-md">
+          <div className="grid-2">
+            <FormField label="Loại quan hệ" htmlFor="rel-type" required>
+              <select
+                id="rel-type"
+                className="select-input"
+                value={type}
+                onChange={(e) => setType(e.target.value as RelationType)}
               >
-                <Input
-                  id="rel-start-date"
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                />
-              </FormField>
-            </div>
+                <option value="PARENT_CHILD">Cha/Mẹ → Con</option>
+                <option value="SPOUSE">Vợ ↔ Chồng</option>
+              </select>
+            </FormField>
 
-            <div className="grid-2">
-              <ProfilePicker
-                id="rel-from-id"
-                label={type === 'PARENT_CHILD' ? 'Cha / Mẹ' : 'Người thứ nhất'}
-                required
-                profiles={manageableProfiles}
-                branchNameById={branchNameById}
-                value={fromId}
-                excludeId={toId}
-                onChange={(val) => {
-                  setFromId(val);
-                  if (formError) setFormError('');
-                }}
+            <FormField
+              label="Ngày bắt đầu"
+              htmlFor="rel-start-date"
+              hint="Tùy chọn (ngày cưới...)"
+            >
+              <Input
+                id="rel-start-date"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
               />
+            </FormField>
+          </div>
 
-              <ProfilePicker
-                id="rel-to-id"
-                label={type === 'PARENT_CHILD' ? 'Con' : 'Người thứ hai'}
-                required
-                profiles={manageableProfiles}
-                branchNameById={branchNameById}
-                value={toId}
-                excludeId={fromId}
-                onChange={(val) => {
-                  setToId(val);
-                  if (formError) setFormError('');
-                }}
-              />
+          <div className="grid-2">
+            <ProfilePicker
+              id="rel-from-id"
+              label={type === 'PARENT_CHILD' ? 'Cha / Mẹ' : 'Người thứ nhất'}
+              required
+              profiles={activeProfiles}
+              branchNameById={branchNameById}
+              value={fromId}
+              excludeId={toId}
+              onChange={(val) => {
+                setFromId(val);
+                if (formError) setFormError('');
+              }}
+            />
+
+            <ProfilePicker
+              id="rel-to-id"
+              label={type === 'PARENT_CHILD' ? 'Con' : 'Người thứ hai'}
+              required
+              profiles={activeProfiles}
+              branchNameById={branchNameById}
+              value={toId}
+              excludeId={fromId}
+              onChange={(val) => {
+                setToId(val);
+                if (formError) setFormError('');
+              }}
+            />
+          </div>
+
+          <FormField
+            label="Lý do & minh chứng"
+            htmlFor="rel-reason"
+            required
+            hint="Ví dụ: Đối chiếu theo gia phả Chi Trưởng hoặc giấy khai sinh"
+          >
+            <Input
+              id="rel-reason"
+              placeholder="Nhập lý do đề nghị thêm quan hệ..."
+              value={reason}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (formError) setFormError('');
+              }}
+            />
+          </FormField>
+
+          {formError && (
+            <div role="alert" className="alert alert-error">
+              {formError}
             </div>
+          )}
 
-            {formError && (
-              <div role="alert" className="alert alert-error">
-                {formError}
-              </div>
-            )}
-
-            <div className="form-actions">
-              <Button type="submit" isLoading={createMutation.isPending}>
-                <Link2 size={16} aria-hidden="true" />
-                Tạo liên kết
-              </Button>
-            </div>
-          </form>
-        </section>
-      )}
+          <div className="form-actions">
+            <Button type="submit" isLoading={proposeRelationMutation.isPending}>
+              <Link2 size={16} aria-hidden="true" />
+              Gửi đề nghị thêm quan hệ
+            </Button>
+          </div>
+        </form>
+      </section>
 
       <section className="card stack-md">
         <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
