@@ -701,6 +701,11 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       expect(expandGen2.children).toEqual([]);
       expect(expandGen2.nodes).toEqual([]);
 
+      // Gọi trực tiếp bằng ID dâu/rể Đời 2+ (không có cha/mẹ trong họ) cũng cho kết quả nhất quán với hộ huyết thống
+      const expandByInLaw = await service.getTreeChildren(memberUser, childSpouseId);
+      expect(expandByInLaw.children).toEqual([]);
+      expect(expandByInLaw.nodes).toEqual([]);
+
       // Mở rộng từ root cũng báo childCount = 0 cho hộ Đời 2
       const expandRoot = await service.getTreeChildren(memberUser, rootId);
       expect(expandRoot.children[0].childCount).toBe(0);
@@ -866,6 +871,31 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       const res = await service.getTreeChildren(memberUser, rootId);
       // Chỉ đếm grandChildId (1), không đếm rootId quay ngược
       expect(res.children[0].childCount).toBe(1);
+    });
+
+    it('gọi trực tiếp GET /api/tree/:inLawId/children trả đủ con huyết thống và cạnh đồng cha/mẹ của hộ Đời 2+', async () => {
+      const { service } = createHarness({
+        profiles: sampleProfiles,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+      });
+
+      const res = await service.getTreeChildren(memberUser, childSpouseId);
+      expect(res.children.map((c) => c.id)).toEqual([grandChildId]);
+      expect(res.edges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: childRemovedId,
+            target: grandChildId,
+            type: RelationType.PARENT_CHILD,
+          }),
+          expect.objectContaining({
+            source: childSpouseId,
+            target: grandChildId,
+            type: RelationType.PARENT_CHILD,
+          }),
+        ]),
+      );
     });
   });
 

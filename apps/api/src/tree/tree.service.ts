@@ -687,8 +687,30 @@ export class TreeService {
     const unitMemberIds = [profileId, ...spouseOnlyIds];
     const unitMemberIdSet = new Set(unitMemberIds);
 
-    // Hộ gốc (không có cha/mẹ trong họ) duyệt từ cả hộ gốc; Đời 2+ duyệt từ chính thành viên huyết thống.
-    const childSourceIds = targetParentCount === 0 ? unitMemberIds : [profileId];
+    // Hộ gốc (cả hai vợ/chồng đều chưa có cha/mẹ trong họ) duyệt từ cả hộ gốc;
+    // Đời 2+ (kể cả khi gọi trực tiếp bằng ID dâu/rể) luôn duyệt con theo thành viên huyết thống của hộ.
+    const spouseParentRels =
+      targetParentCount === 0 && spouseOnlyIds.length > 0
+        ? await this.prisma.relationship.findMany({
+            where: {
+              active: true,
+              type: RelationType.PARENT_CHILD,
+              toId: { in: spouseOnlyIds },
+              from: { clanId },
+            },
+            select: { toId: true },
+          })
+        : [];
+    const bloodlineSpouseIds = Array.from(new Set(spouseParentRels.map((r) => r.toId)));
+
+    const childSourceIds =
+      targetParentCount > 0
+        ? [profileId]
+        : bloodlineSpouseIds.length > 0
+          ? bloodlineSpouseIds
+          : unitMemberIds;
+    const childSourceIdSet = new Set(childSourceIds);
+    const coParentSourceIds = unitMemberIds.filter((id) => !childSourceIdSet.has(id));
 
     const primaryChildRels = await this.prisma.relationship.findMany({
       where: {
@@ -714,7 +736,7 @@ export class TreeService {
     }
 
     // 2. Lấy song song vợ/chồng của các con, cạnh đồng cha/mẹ (nếu Đời 2+) và danh sách chi phái.
-    const needCoParentRels = targetParentCount > 0 && spouseOnlyIds.length > 0;
+    const needCoParentRels = coParentSourceIds.length > 0;
     const [childSpouseRels, coParentRels, branches] = await Promise.all([
       this.prisma.relationship.findMany({
         where: {
@@ -731,7 +753,7 @@ export class TreeService {
             where: {
               active: true,
               type: RelationType.PARENT_CHILD,
-              fromId: { in: spouseOnlyIds },
+              fromId: { in: coParentSourceIds },
               toId: { in: childIds },
               from: { clanId },
               to: { clanId },

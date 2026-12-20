@@ -151,66 +151,12 @@ export class TreeRepository implements TreeAncestorChecker {
     clanId?: string,
   ): Promise<TreeMemberNode[]> {
     const normalizedProfileId = this.assertId(profileId, 'profileId');
-    const normalizedClanId = clanId !== undefined ? this.assertId(clanId, 'clanId') : undefined;
-    const depth = this.normalizeDepth(maxDepth);
-    const clanFilter =
-      normalizedClanId !== undefined
-        ? Prisma.sql`AND m."clanId" = ${normalizedClanId}`
-        : Prisma.empty;
-
-    const rows = await this.prisma.$queryRaw<TreeRow[]>(Prisma.sql`
-      WITH RECURSIVE descendants AS (
-        SELECT
-          m."id"                AS id,
-          m."clanId"            AS clan_id,
-          0::int                AS depth,
-          ARRAY[m."id"]::text[] AS path
-        FROM "MemberProfile" m
-        WHERE m."id" = ${normalizedProfileId}
-          ${clanFilter}
-
-        UNION ALL
-
-        SELECT
-          c."id"           AS id,
-          c."clanId"       AS clan_id,
-          d.depth + 1      AS depth,
-          d.path || c."id" AS path
-        FROM descendants d
-        INNER JOIN "Relationship" r
-          ON r."fromId" = d.id
-         AND r."type" = 'PARENT_CHILD'::"RelationType"
-         AND r."active" = true
-        INNER JOIN "MemberProfile" c
-          ON c."id" = r."toId"
-         AND c."clanId" = d.clan_id
-        WHERE d.depth < ${depth}
-          AND NOT (c."id" = ANY(d.path))
-      ),
-      unique_descendants AS (
-        SELECT DISTINCT ON (id)
-          id,
-          depth
-        FROM descendants
-        WHERE depth >= 1
-        ORDER BY id, depth ASC
-      )
-      SELECT
-        m."id"           AS id,
-        m."fullName"     AS "fullName",
-        m."gender"::text AS gender,
-        m."status"::text AS status,
-        m."generation"   AS generation,
-        m."clanId"       AS "clanId",
-        m."branchId"     AS "branchId",
-        ud.depth         AS depth
-      FROM unique_descendants ud
-      INNER JOIN "MemberProfile" m
-        ON m."id" = ud.id
-      ORDER BY ud.depth ASC, m."fullName" ASC
-    `);
-
-    return this.toNodes(rows);
+    return this.queryDescendantsByAnchor(
+      Prisma.sql`m."id" = ${normalizedProfileId}`,
+      Prisma.empty,
+      maxDepth,
+      clanId,
+    );
   }
 
   /**
@@ -235,6 +181,24 @@ export class TreeRepository implements TreeAncestorChecker {
     const normalizedRootIds = Array.from(
       new Set(rootIds.map((id) => this.assertId(id, 'rootIds'))),
     );
+    return this.queryDescendantsByAnchor(
+      Prisma.sql`m."id" = ANY(${normalizedRootIds}::text[])`,
+      Prisma.sql`AND NOT (id = ANY(${normalizedRootIds}::text[]))`,
+      maxDepth,
+      clanId,
+    );
+  }
+
+  /**
+   * Helper dùng chung phần thân Recursive CTE cho {@link getDescendants} và {@link getDescendantsForRoots},
+   * tránh lặp SQL trong khi vẫn giữ nguyên hoàn toàn câu truy vấn & tham số binding của từng phương thức.
+   */
+  private async queryDescendantsByAnchor(
+    anchorFilter: Prisma.Sql,
+    extraUniqueFilter: Prisma.Sql,
+    maxDepth?: number,
+    clanId?: string,
+  ): Promise<TreeMemberNode[]> {
     const normalizedClanId = clanId !== undefined ? this.assertId(clanId, 'clanId') : undefined;
     const depth = this.normalizeDepth(maxDepth);
     const clanFilter =
@@ -250,7 +214,7 @@ export class TreeRepository implements TreeAncestorChecker {
           0::int                AS depth,
           ARRAY[m."id"]::text[] AS path
         FROM "MemberProfile" m
-        WHERE m."id" = ANY(${normalizedRootIds}::text[])
+        WHERE ${anchorFilter}
           ${clanFilter}
 
         UNION ALL
@@ -277,7 +241,7 @@ export class TreeRepository implements TreeAncestorChecker {
           depth
         FROM descendants
         WHERE depth >= 1
-          AND NOT (id = ANY(${normalizedRootIds}::text[]))
+          ${extraUniqueFilter}
         ORDER BY id, depth ASC
       )
       SELECT
