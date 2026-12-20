@@ -336,6 +336,23 @@ export class MediaService {
     return { url, thumbnailUrl, expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS };
   }
 
+  /**
+   * Chỉ ký đúng 1 key ưu tiên (thumbnail hoặc ảnh gốc) để giảm 50% chi phí ký S3
+   * trên các API danh sách lớn như cây gia phả.
+   */
+  async resolvePreferredSignedUrl(
+    asset: Pick<MediaAsset, 'storageKey' | 'thumbnailKey' | 'status'> | null | undefined,
+    prefer: 'thumb' | 'original' = 'thumb',
+  ): Promise<string | null> {
+    if (!asset || asset.status !== MediaStatus.READY) return null;
+    const key =
+      prefer === 'thumb' ? (asset.thumbnailKey ?? asset.storageKey) : asset.storageKey;
+    return this.storage.presignGetObject({
+      key,
+      expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
+    });
+  }
+
   private async toMediaAssetView(asset: MediaAsset): Promise<MediaAssetView> {
     const urls = await this.resolveSignedUrls(asset);
     return {

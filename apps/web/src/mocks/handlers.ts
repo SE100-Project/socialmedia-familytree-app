@@ -478,6 +478,27 @@ async function executeMockApi<T>(
     } as T;
   }
 
+  const mediaUrlMatch = pathname.match(/^\/media\/([^/]+)\/url$/);
+  if (mediaUrlMatch && method === 'GET') {
+    const mediaId = decodeURIComponent(mediaUrlMatch[1]);
+    const resolvedUrl = getMockMediaUrl(mediaId);
+    if (!resolvedUrl) {
+      throw new ApiError('Không tìm thấy tệp media', 404);
+    }
+    const referencedByRemovedProfile = db.profiles.some(
+      (p) => p.status === 'REMOVED' && p.portraitMediaId === mediaId,
+    );
+    if (referencedByRemovedProfile) {
+      throw new ApiError('Không tìm thấy tệp media', 404);
+    }
+    const variant = url.searchParams.get('variant');
+    return {
+      url: resolvedUrl,
+      expiresInSeconds: 1800,
+      mimeType: variant === 'thumb' ? 'image/webp' : 'image/png',
+    } as T;
+  }
+
   if (pathname === '/auth/me/avatar' && method === 'PATCH') {
     const account = getCurrentAccount(token);
     const body = parseBody<{ mediaId?: string | null }>(init);

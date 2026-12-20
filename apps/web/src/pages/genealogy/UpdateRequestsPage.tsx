@@ -62,16 +62,21 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
   portraitMediaId: 'Ảnh chân dung',
 };
 
+const PREVIEWABLE_MEDIA_ID_RE =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mock-media-[\w-]+)$/i;
+
 function PortraitDiffPreview({ mediaId }: { mediaId: string | null }) {
+  const validId = mediaId && PREVIEWABLE_MEDIA_ID_RE.test(mediaId) ? mediaId : null;
   const urlQuery = useQuery({
-    queryKey: ['media-thumb', mediaId],
-    queryFn: () => mediaApi.getDownloadUrl(mediaId!, 'thumb'),
-    enabled: Boolean(mediaId),
+    queryKey: ['media-thumb', validId],
+    queryFn: () => mediaApi.getDownloadUrl(validId!, 'thumb'),
+    enabled: Boolean(validId),
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
 
   if (!mediaId) return <span className="muted-text">Chưa có ảnh</span>;
+  if (!validId) return <span className="muted-text">Ảnh đã tải lên</span>;
   if (urlQuery.isLoading) return <span className="muted-text">Đang tải ảnh…</span>;
   if (urlQuery.isError || !urlQuery.data?.url) {
     return <span className="muted-text">Ảnh đã tải lên</span>;
@@ -324,6 +329,7 @@ export function UpdateRequestsPage() {
       void queryClient.invalidateQueries({ queryKey: ['profile-update-request', selectedId] });
     }
     void queryClient.invalidateQueries({ queryKey: ['profiles'] });
+    void queryClient.invalidateQueries({ queryKey: ['profile-detail'] });
     void queryClient.invalidateQueries({ queryKey: ['family-tree'] });
   }
 

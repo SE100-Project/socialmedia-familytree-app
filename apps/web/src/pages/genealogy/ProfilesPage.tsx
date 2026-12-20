@@ -74,6 +74,7 @@ export function ProfilesPage() {
   const [bio, setBio] = useState('');
   const [portraitMediaId, setPortraitMediaId] = useState<string | null | undefined>(undefined);
   const [portraitPreviewUrl, setPortraitPreviewUrl] = useState<string | null>(null);
+  const [existingPortraitUrl, setExistingPortraitUrl] = useState<string | null>(null);
   const [uploadingPortrait, setUploadingPortrait] = useState(false);
   const [proposalReason, setProposalReason] = useState('');
   const portraitInputRef = useRef<HTMLInputElement>(null);
@@ -314,6 +315,7 @@ export function ProfilesPage() {
     setBio('');
     setPortraitMediaId(undefined);
     setPortraitPreviewUrl(null);
+    setExistingPortraitUrl(null);
     setProposalReason('');
     setModalMode('create');
   }
@@ -335,9 +337,29 @@ export function ProfilesPage() {
     setBio(profile.bio ?? '');
     setPortraitMediaId(undefined);
     setPortraitPreviewUrl(null);
+    setExistingPortraitUrl(null);
     setProposalReason('');
     setModalMode('edit');
   }
+
+  useEffect(() => {
+    if (modalMode !== 'edit' || !editingProfile?.portraitMediaId) {
+      setExistingPortraitUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void mediaApi
+      .getDownloadUrl(editingProfile.portraitMediaId, 'thumb')
+      .then((res) => {
+        if (!cancelled) setExistingPortraitUrl(res.url);
+      })
+      .catch(() => {
+        if (!cancelled) setExistingPortraitUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modalMode, editingProfile?.portraitMediaId]);
 
   async function onSelectPortraitFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -902,7 +924,11 @@ export function ProfilesPage() {
           >
             <div className="avatar-upload-row">
               <Avatar
-                src={portraitPreviewUrl}
+                src={
+                  portraitMediaId === null
+                    ? null
+                    : (portraitPreviewUrl ?? existingPortraitUrl)
+                }
                 name={fullName || editingProfile?.fullName || 'Thành viên'}
                 size="lg"
               />
@@ -923,21 +949,40 @@ export function ProfilesPage() {
                   onClick={() => portraitInputRef.current?.click()}
                 >
                   <Upload size={14} aria-hidden="true" />
-                  {portraitPreviewUrl ? 'Chọn ảnh khác' : 'Tải ảnh chân dung'}
+                  {portraitPreviewUrl || (existingPortraitUrl && portraitMediaId !== null)
+                    ? 'Chọn ảnh khác'
+                    : 'Tải ảnh chân dung'}
                 </Button>
-                {modalMode === 'edit' && (
+                {((modalMode === 'edit' &&
+                  Boolean(editingProfile?.portraitMediaId) &&
+                  portraitMediaId !== null) ||
+                  (modalMode === 'create' && Boolean(portraitMediaId))) && (
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
                     disabled={uploadingPortrait}
                     onClick={() => {
-                      setPortraitMediaId(null);
+                      setPortraitMediaId(modalMode === 'edit' ? null : undefined);
                       setPortraitPreviewUrl(null);
                     }}
                   >
                     <Trash2 size={14} aria-hidden="true" />
-                    {portraitMediaId === null ? 'Đã chọn gỡ ảnh' : 'Đề nghị gỡ ảnh'}
+                    {modalMode === 'edit' ? 'Đề nghị gỡ ảnh' : 'Bỏ ảnh đã chọn'}
+                  </Button>
+                )}
+                {modalMode === 'edit' && portraitMediaId !== undefined && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={uploadingPortrait}
+                    onClick={() => {
+                      setPortraitMediaId(undefined);
+                      setPortraitPreviewUrl(null);
+                    }}
+                  >
+                    {portraitMediaId === null ? 'Hoàn tác gỡ ảnh' : 'Giữ ảnh hiện tại'}
                   </Button>
                 )}
               </div>

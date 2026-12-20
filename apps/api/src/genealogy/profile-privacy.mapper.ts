@@ -141,6 +141,7 @@ export interface ProfileListItemDto {
   generation: number | null;
   version: number;
   hasAccount: boolean;
+  portraitMediaId?: string | null;
   contact: ProfileContactDto;
   personalFields: ProfilePersonalFieldsDto;
   createdAt: Date;

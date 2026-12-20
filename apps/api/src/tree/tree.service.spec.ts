@@ -192,7 +192,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
     profiles?: TestProfile[];
     relationships?: TestRelationship[];
     branches?: { id: string; name: string }[];
-    media?: Partial<Pick<MediaService, 'resolveSignedUrls'>>;
+    media?: Partial<Pick<MediaService, 'resolveSignedUrls' | 'resolvePreferredSignedUrl'>>;
   }) {
     const profiles = opts?.profiles ?? [];
     const relationships = (opts?.relationships ?? []).map((r) => ({
@@ -949,7 +949,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
 
   // ───────────────────────── Ảnh chân dung phả hệ (Phase 3) ─────────────────────────
 
-  describe('Ảnh chân dung trên cây gia phả (portraitUrl, BR-13, chịu lỗi storage)', () => {
+  describe('Ảnh chân dung trên cây gia phả (portraitUrl, chịu lỗi storage)', () => {
     const readyPortrait = {
       storageKey: 'clans/c1/portraits/root.jpg',
       thumbnailKey: 'clans/c1/portraits/root.thumb.webp',
@@ -963,7 +963,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
           : p,
       );
 
-    it('gắn portraitUrl (ưu tiên thumbnail) cho hồ sơ READY và ẩn về null với hồ sơ REMOVED (BR-13)', async () => {
+    it('gắn portraitUrl (ưu tiên thumbnail) cho hồ sơ READY và ẩn về null với hồ sơ REMOVED', async () => {
       const resolveSignedUrls = jest
         .fn()
         .mockResolvedValue({
@@ -1006,6 +1006,27 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       const rootMember = res.root?.members.find((m) => m.id === rootId);
       expect(rootMember?.id).toBe(rootId);
       expect(rootMember?.portraitUrl).toBeNull();
+    });
+
+    it('ưu tiên dùng resolvePreferredSignedUrl (1 lần ký thumbnail thay vì 2) khi MediaService hỗ trợ', async () => {
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/root.thumb.webp');
+      const resolveSignedUrls = jest.fn();
+
+      const { service } = createHarness({
+        profiles: profilesWithPortraits(),
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolvePreferredSignedUrl, resolveSignedUrls },
+      });
+
+      const res = await service.getTreeRoot(memberUser, { depth: 2 });
+      const rootMember = res.root?.members.find((m) => m.id === rootId);
+      expect(rootMember?.portraitUrl).toBe('https://signed.local/root.thumb.webp');
+      expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
+      expect(resolvePreferredSignedUrl).toHaveBeenCalledWith(readyPortrait, 'thumb');
+      expect(resolveSignedUrls).not.toHaveBeenCalled();
     });
   });
 });

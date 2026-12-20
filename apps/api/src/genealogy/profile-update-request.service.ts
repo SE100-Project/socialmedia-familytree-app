@@ -11,8 +11,6 @@ import {
   ApprovalDecision,
   CalendarType,
   Gender,
-  MediaKind,
-  MediaStatus,
   MemberProfile,
   MemberStatus,
   Prisma,
@@ -57,6 +55,7 @@ import {
   ListProfileUpdateRequestsQueryDto,
   RejectProfileUpdateRequestDto,
 } from './profile-update-request.dto';
+<<<<<<< HEAD
 import { CreateUnlinkedProfileInput, ProfileService } from './profile.service';
 import {
   ANONYMOUS_PROFILE_NAME,
@@ -66,6 +65,13 @@ import {
   mapPrivacySettingsDto,
   ProfileViewerContext,
 } from './profile-privacy.mapper';
+=======
+import {
+  assertPortraitMediaValidInTx,
+  CreateUnlinkedProfileInput,
+  ProfileService,
+} from './profile.service';
+>>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
 import { RelationshipService } from './relationship.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -257,7 +263,11 @@ export class ProfileUpdateRequestService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+<<<<<<< HEAD
       const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, requester, dto);
+=======
+      const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, requester.id, dto);
+>>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
 
       if (prepared.dedupKey) {
         await acquireTxAdvisoryLock(tx, 'profile_update_request_dedup', prepared.dedupKey);
@@ -884,14 +894,22 @@ export class ProfileUpdateRequestService {
   private async prepareAndValidateCreationInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
+<<<<<<< HEAD
     requester: AuthUser,
+=======
+    requesterId: string,
+>>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
     dto: CreateProfileUpdateRequestDto,
   ): Promise<PreparedRequestData> {
     const raw = dto.proposed ?? {};
 
     switch (dto.type) {
       case ProfileRequestType.EDIT_PROFILE:
+<<<<<<< HEAD
         return this.prepareEditProfileInTx(tx, clanId, requester, dto.subjectId, raw);
+=======
+        return this.prepareEditProfileInTx(tx, clanId, requesterId, dto.subjectId, raw);
+>>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
 
       case ProfileRequestType.REMOVE_PROFILE:
         return this.prepareRemoveProfileInTx(tx, clanId, requester, dto.subjectId, raw);
@@ -903,6 +921,10 @@ export class ProfileUpdateRequestService {
         return this.prepareAddChildOrSpouseInTx(
           tx,
           clanId,
+<<<<<<< HEAD
+=======
+          requesterId,
+>>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
           RelationType.PARENT_CHILD,
           dto.subjectId,
           raw,
@@ -912,13 +934,17 @@ export class ProfileUpdateRequestService {
         return this.prepareAddChildOrSpouseInTx(
           tx,
           clanId,
+<<<<<<< HEAD
+=======
+          requesterId,
+>>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
           RelationType.SPOUSE,
           dto.subjectId,
           raw,
         );
 
       case ProfileRequestType.ADD_RELATIVE:
-        return this.prepareAddRelativeInTx(tx, clanId, dto.subjectId, raw);
+        return this.prepareAddRelativeInTx(tx, clanId, requesterId, dto.subjectId, raw);
 
       default:
         throw new BadRequestException('Loại yêu cầu cập nhật phả hệ không được hỗ trợ');
@@ -928,7 +954,11 @@ export class ProfileUpdateRequestService {
   private async prepareEditProfileInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
+<<<<<<< HEAD
     requester: AuthUser,
+=======
+    requesterId: string,
+>>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
     subjectId: string | undefined,
     raw: Record<string, unknown>,
   ): Promise<PreparedRequestData> {
@@ -984,7 +1014,10 @@ export class ProfileUpdateRequestService {
       await this.assertBranchExistsInClan(tx, clanId, normalized.branchId);
     }
     if (normalized.portraitMediaId) {
-      await this.assertPortraitMediaValidInTx(tx, clanId, normalized.portraitMediaId);
+      await assertPortraitMediaValidInTx(tx, clanId, normalized.portraitMediaId, {
+        uploaderId: requesterId,
+        currentProfileId: subject.id,
+      });
     }
 
     const nextStatus = normalized.status ?? subject.status;
@@ -1178,6 +1211,7 @@ export class ProfileUpdateRequestService {
   private async prepareAddChildOrSpouseInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
+    requesterId: string,
     relationType: RelationType,
     subjectId: string | undefined,
     raw: Record<string, unknown>,
@@ -1204,6 +1238,12 @@ export class ProfileUpdateRequestService {
         profileInput.branchId !== undefined ? profileInput.branchId : subject.branchId;
       if (effectiveBranchId) {
         await this.assertBranchExistsInClan(tx, clanId, effectiveBranchId);
+      }
+      if (profileInput.portraitMediaId) {
+        await assertPortraitMediaValidInTx(tx, clanId, profileInput.portraitMediaId, {
+          uploaderId: requesterId,
+          currentProfileId: null,
+        });
       }
 
       const effectiveGeneration =
@@ -1265,6 +1305,7 @@ export class ProfileUpdateRequestService {
   private async prepareAddRelativeInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
+    requesterId: string,
     subjectId: string | undefined,
     raw: Record<string, unknown>,
   ): Promise<PreparedRequestData> {
@@ -1281,7 +1322,10 @@ export class ProfileUpdateRequestService {
         await this.assertBranchExistsInClan(tx, clanId, effectiveBranchId);
       }
       if (profileInput.portraitMediaId) {
-        await this.assertPortraitMediaValidInTx(tx, clanId, profileInput.portraitMediaId);
+        await assertPortraitMediaValidInTx(tx, clanId, profileInput.portraitMediaId, {
+          uploaderId: requesterId,
+          currentProfileId: null,
+        });
       }
 
       let subject: MemberProfile | null = null;
@@ -1556,6 +1600,7 @@ export class ProfileUpdateRequestService {
           },
           expectedUpdatedAt: baseUpdatedAt,
           existing: subject,
+          portraitUploaderId: req.requesterId,
         });
 
         let deathEventDraft: Omit<MemberDeceasedEvent, 'approvedAt'> | undefined;
@@ -1706,7 +1751,9 @@ export class ProfileUpdateRequestService {
             status: p.status ?? MemberStatus.ALIVE,
             generation: p.generation ?? null,
             bio: p.bio ?? null,
-            ...(p.portraitMediaId !== undefined ? { portraitMediaId: p.portraitMediaId } : {}),
+            ...(p.portraitMediaId !== undefined
+              ? { portraitMediaId: p.portraitMediaId, portraitUploaderId: req.requesterId }
+              : {}),
           });
 
           const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
@@ -1773,7 +1820,9 @@ export class ProfileUpdateRequestService {
             status: p.status ?? MemberStatus.ALIVE,
             generation: p.generation ?? null,
             bio: p.bio ?? null,
-            ...(p.portraitMediaId !== undefined ? { portraitMediaId: p.portraitMediaId } : {}),
+            ...(p.portraitMediaId !== undefined
+              ? { portraitMediaId: p.portraitMediaId, portraitUploaderId: req.requesterId }
+              : {}),
           });
 
           if (subject && typeof proposed.relationType === 'string') {
@@ -2623,23 +2672,6 @@ export class ProfileUpdateRequestService {
       portraitMediaId: profile.portraitMediaId ?? null,
       updatedAt: profile.updatedAt.toISOString(),
     };
-  }
-
-  private async assertPortraitMediaValidInTx(
-    tx: Prisma.TransactionClient,
-    clanId: string,
-    mediaId: string,
-  ): Promise<void> {
-    const asset = await tx.mediaAsset.findUnique({ where: { id: mediaId } });
-    if (!asset || asset.status !== MediaStatus.READY) {
-      throw new BadRequestException('Tệp ảnh chân dung chưa sẵn sàng hoặc không tồn tại');
-    }
-    if (asset.kind !== MediaKind.IMAGE) {
-      throw new BadRequestException('Ảnh chân dung hồ sơ phải là tệp ảnh');
-    }
-    if (asset.clanId && asset.clanId !== clanId) {
-      throw new ForbiddenException('Không thể dùng ảnh thuộc dòng họ khác');
-    }
   }
 
   private readRequiredUuid(value: unknown, fieldName: string): string {

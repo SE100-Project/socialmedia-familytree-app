@@ -13,6 +13,8 @@ import {
   AccountStatus,
   CalendarType,
   Gender,
+  MediaKind,
+  MediaStatus,
   MemberProfile,
   MemberStatus,
   Prisma,
@@ -111,6 +113,8 @@ export interface CreateUnlinkedProfileInput {
   bio?: string | null;
   accountId?: string | null;
   portraitMediaId?: string | null;
+  /** Người tải ảnh lên (dùng kiểm tra quyền sở hữu khi `MediaAsset.clanId === null`). */
+  portraitUploaderId?: string;
 }
 
 export interface ApplyDeathRecordInTxParams {
@@ -128,6 +132,45 @@ export interface ApplyDeathRecordResult {
   profile: MemberProfile;
   lockedAccountId: string | null;
   revokedRoleIds: string[];
+}
+
+/**
+ * Kiểm tra tính hợp lệ của `MediaAsset` khi gắn làm ảnh chân dung hồ sơ phả hệ:
+ * - Tồn tại, `status === READY`, `kind === IMAGE`.
+ * - Đúng phạm vi dòng họ (nếu `clanId === null` thì phải do chính `uploaderId` tải lên).
+ * - Không trùng `MemberProfile.portraitMediaId` (`@unique`) với hồ sơ khác (tránh lỗi 500 P2002).
+ */
+export async function assertPortraitMediaValidInTx(
+  tx: Prisma.TransactionClient,
+  clanId: string,
+  mediaId: string,
+  options?: { uploaderId?: string; currentProfileId?: string | null },
+): Promise<void> {
+  const asset = await tx.mediaAsset.findUnique({
+    where: { id: mediaId },
+    include: { profilePortrait: { select: { id: true } } },
+  });
+  if (!asset || asset.status !== MediaStatus.READY) {
+    throw new BadRequestException('Tệp ảnh chân dung chưa sẵn sàng hoặc không tồn tại');
+  }
+  if (asset.kind !== MediaKind.IMAGE) {
+    throw new BadRequestException('Ảnh chân dung hồ sơ phải là tệp ảnh');
+  }
+  if (asset.clanId !== null) {
+    if (asset.clanId !== clanId) {
+      throw new ForbiddenException('Không thể dùng ảnh thuộc dòng họ khác');
+    }
+  } else if (!options?.uploaderId || asset.uploaderId !== options.uploaderId) {
+    throw new ForbiddenException('Không thể dùng ảnh cá nhân của tài khoản khác');
+  }
+  if (
+    asset.profilePortrait &&
+    asset.profilePortrait.id !== (options?.currentProfileId ?? null)
+  ) {
+    throw new ConflictException(
+      'Ảnh chân dung này đã được gắn cho một hồ sơ thành viên khác',
+    );
+  }
 }
 
 /**
@@ -167,6 +210,12 @@ export class ProfileService {
 
     if (input.branchId) {
       await this.assertBranchBelongsToClan(db, input.clanId, input.branchId);
+    }
+    if (input.portraitMediaId) {
+      await assertPortraitMediaValidInTx(db, input.clanId, input.portraitMediaId, {
+        uploaderId: input.portraitUploaderId,
+        currentProfileId: null,
+      });
     }
 
     return db.memberProfile.create({
@@ -422,8 +471,13 @@ export class ProfileService {
         }
       ).portraitMedia;
       try {
-        const urls = await this.media.resolveSignedUrls(portraitMedia);
-        detail.portraitUrl = urls?.url ?? urls?.thumbnailUrl ?? null;
+        const resolved =
+          typeof this.media.resolvePreferredSignedUrl === 'function'
+            ? await this.media.resolvePreferredSignedUrl(portraitMedia, 'original')
+            : await this.media
+                .resolveSignedUrls(portraitMedia)
+                .then((urls) => urls?.url ?? urls?.thumbnailUrl ?? null);
+        detail.portraitUrl = resolved;
       } catch (err) {
         this.logger.warn(
           `Không thể ký URL ảnh chân dung cho hồ sơ ${profileId}: ${err instanceof Error ? err.message : String(err)}`,
@@ -859,6 +913,8 @@ export class ProfileService {
       dto: UpdateProfileDto;
       expectedUpdatedAt?: Date;
       existing?: MemberProfile;
+      /** Người tải ảnh chân dung (khác actorId khi Trưởng họ/chi duyệt đề nghị của người khác). */
+      portraitUploaderId?: string;
     },
   ): Promise<MemberProfile> {
     const { clanId, profileId, actorId, dto } = params;
@@ -898,6 +954,17 @@ export class ProfileService {
     const branchChanged = dto.branchId !== undefined && dto.branchId !== existing.branchId;
     if (branchChanged && dto.branchId !== null && dto.branchId !== undefined) {
       await this.assertBranchBelongsToClan(tx, clanId, dto.branchId);
+    }
+
+    if (
+      dto.portraitMediaId !== undefined &&
+      dto.portraitMediaId !== null &&
+      dto.portraitMediaId !== existing.portraitMediaId
+    ) {
+      await assertPortraitMediaValidInTx(tx, clanId, dto.portraitMediaId, {
+        uploaderId: params.portraitUploaderId ?? actorId,
+        currentProfileId: profileId,
+      });
     }
 
     const linkedAccountId = branchChanged

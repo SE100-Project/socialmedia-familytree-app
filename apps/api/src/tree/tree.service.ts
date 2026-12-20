@@ -242,15 +242,18 @@ export class TreeService {
         const key = media.thumbnailKey ?? media.storageKey;
         let pending = pendingByKey.get(key);
         if (!pending) {
-          pending = this.media
-            .resolveSignedUrls(media)
-            .then((urls) => urls?.thumbnailUrl ?? urls?.url ?? null)
-            .catch((err) => {
-              this.logger.warn(
-                `Không thể ký URL ảnh chân dung cho hồ sơ ${member.id}: ${err instanceof Error ? err.message : String(err)}`,
-              );
-              return null;
-            });
+          const resolveFn =
+            typeof this.media.resolvePreferredSignedUrl === 'function'
+              ? this.media.resolvePreferredSignedUrl(media, 'thumb')
+              : this.media
+                  .resolveSignedUrls(media)
+                  .then((urls) => urls?.thumbnailUrl ?? urls?.url ?? null);
+          pending = resolveFn.catch((err) => {
+            this.logger.warn(
+              `Không thể ký URL ảnh chân dung cho hồ sơ ${member.id}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            return null;
+          });
           pendingByKey.set(key, pending);
         }
         const memberId = member.id;
