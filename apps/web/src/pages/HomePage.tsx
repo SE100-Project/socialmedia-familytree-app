@@ -91,17 +91,32 @@ function PostCommentsPanel({
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 
-  const comments = useMemo(
-    () => commentsQuery.data?.pages.flatMap((page) => page.items) ?? [],
-    [commentsQuery.data],
-  );
+  const comments = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: FeedCommentView[] = [];
+    for (const page of commentsQuery.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          merged.push(item);
+        }
+      }
+    }
+    return merged;
+  }, [commentsQuery.data]);
 
   const addCommentMutation = useMutation({
     mutationFn: (content: string) => feedApi.createComment(postId, content),
     onSuccess: (created: FeedCommentView) => {
-      queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>>(
-        ['feed', 'comments', postId],
-        (old) => {
+      const current = queryClient.getQueryData<
+        InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
+      >(['feed', 'comments', postId]);
+      const lastPage = current?.pages[current.pages.length - 1];
+
+      if (!current || current.pages.length === 0 || lastPage?.nextCursor === null) {
+        queryClient.setQueryData<
+          InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
+        >(['feed', 'comments', postId], (old) => {
           if (!old || old.pages.length === 0) {
             return {
               pages: [{ items: [created], nextCursor: null }],
@@ -120,8 +135,10 @@ function PostCommentsPanel({
               : page,
           );
           return { ...old, pages: nextPages };
-        },
-      );
+        });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ['feed', 'comments', postId] });
+      }
       setDraft('');
       onCommentAdded();
     },
