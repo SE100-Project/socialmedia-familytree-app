@@ -222,7 +222,18 @@ export function ProfileDetailDrawer({
         <header className="profile-drawer-header">
           <div className="profile-drawer-identity">
             <div className={avatarClass} aria-hidden="true">
-              {detail ? getInitials(detail.displayName, detail.isAnonymous) : '…'}
+              {detail && !detail.isAnonymous && detail.portraitUrl ? (
+                <img
+                  src={detail.portraitUrl}
+                  alt=""
+                  className="ui-avatar-img"
+                  style={{ borderRadius: 'inherit' }}
+                />
+              ) : detail ? (
+                getInitials(detail.displayName, detail.isAnonymous)
+              ) : (
+                '…'
+              )}
             </div>
             <div className="profile-drawer-title-wrap">
               <h2 id="profile-drawer-heading" className="profile-drawer-title">

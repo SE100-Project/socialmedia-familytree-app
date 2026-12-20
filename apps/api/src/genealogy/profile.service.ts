@@ -22,6 +22,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateProfileDto,
@@ -108,6 +109,7 @@ export interface CreateUnlinkedProfileInput {
   generation?: number | null;
   bio?: string | null;
   accountId?: string | null;
+  portraitMediaId?: string | null;
 }
 
 export interface ApplyDeathRecordInTxParams {
@@ -140,6 +142,7 @@ export class ProfileService {
     @Optional()
     @Inject(GENEALOGY_DOMAIN_EVENT_BUS)
     private readonly domainEvents?: GenealogyDomainEventPublisher,
+    @Optional() private readonly media?: MediaService,
   ) {}
 
   /**
@@ -176,6 +179,7 @@ export class ProfileService {
         status,
         generation: input.generation ?? null,
         bio: input.bio?.trim() || null,
+        ...(input.portraitMediaId !== undefined ? { portraitMediaId: input.portraitMediaId } : {}),
       },
     });
   }
@@ -371,7 +375,10 @@ export class ProfileService {
     const [profile, viewer] = await Promise.all([
       this.prisma.memberProfile.findUnique({
         where: { id: profileId },
-        include: PROFILE_PRIVACY_INCLUDE,
+        include: {
+          ...PROFILE_PRIVACY_INCLUDE,
+          portraitMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
+        },
       }),
       this.resolveViewerContext(user, clanId),
     ]);
@@ -404,7 +411,19 @@ export class ProfileService {
    */
   async getProfileDetail(user: AuthUser, profileId: string): Promise<ProfileDetailDto> {
     const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
-    return mapProfileDetail(profile, relationships, viewer);
+    const detail = mapProfileDetail(profile, relationships, viewer);
+    if (!detail.isAnonymous && this.media) {
+      const portraitMedia = (
+        profile as unknown as {
+          portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: 'PENDING' | 'READY' | 'DELETED' } | null;
+        }
+      ).portraitMedia;
+      const urls = await this.media.resolveSignedUrls(portraitMedia);
+      detail.portraitUrl = urls?.url ?? urls?.thumbnailUrl ?? null;
+    } else {
+      detail.portraitUrl = null;
+    }
+    return detail;
   }
 
   /**
@@ -894,6 +913,7 @@ export class ProfileService {
 
     const updateData: Prisma.MemberProfileUncheckedUpdateManyInput = {
       ...(dto.branchId !== undefined ? { branchId: dto.branchId } : {}),
+      ...(dto.portraitMediaId !== undefined ? { portraitMediaId: dto.portraitMediaId } : {}),
       ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
       ...(dto.gender !== undefined ? { gender: dto.gender } : {}),
       ...(parsedBirth !== undefined ? { birthDate: parsedBirth } : {}),

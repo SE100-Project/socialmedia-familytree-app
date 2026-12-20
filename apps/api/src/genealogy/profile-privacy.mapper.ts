@@ -159,6 +159,7 @@ export interface ProfileDetailDto {
   status: MemberStatus;
   isAnonymous: boolean;
   isOwner: boolean;
+  portraitUrl?: string | null;
   gender: Gender | null;
   generation: number | null;
   branchId: string | null;

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { TREE_ANCESTOR_CHECKER } from '../genealogy/tree-ancestor.port';
+import { MediaModule } from '../media/media.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { TreeController } from './tree.controller';
 import { TreeRepository } from './tree.repository';
@@ -13,7 +14,7 @@ import { TreeService } from './tree.service';
  * `GenealogyModule` — từ nay việc chặn vòng quan hệ cha–con dùng truy vấn CTE thật.
  */
 @Module({
-  imports: [PrismaModule, AuthModule],
+  imports: [PrismaModule, AuthModule, MediaModule],
   controllers: [TreeController],
   providers: [
     TreeRepository,

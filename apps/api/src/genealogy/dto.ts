@@ -274,6 +274,12 @@ export class UpdateProfileDto {
   @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
   branchId?: string | null;
 
+  @ApiPropertyOptional({ nullable: true, description: 'ID MediaAsset ảnh chân dung phả hệ' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID('all', { message: 'portraitMediaId phải là UUID hợp lệ' })
+  portraitMediaId?: string | null;
+
   @ApiPropertyOptional({ example: 'Nguyễn Minh Quân' })
   @IsOptional()
   @trimString()

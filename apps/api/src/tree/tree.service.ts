@@ -1,7 +1,8 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { CalendarType, Gender, MemberStatus, RelationType } from '@prisma/client';
+import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { CalendarType, Gender, MediaStatus, MemberStatus, RelationType } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_INITIAL_TREE_DEPTH,
@@ -38,6 +39,11 @@ interface ProfileRow {
   status: MemberStatus;
   generation: number | null;
   createdAt: Date;
+  portraitMedia?: {
+    storageKey: string;
+    thumbnailKey: string | null;
+    status: MediaStatus;
+  } | null;
 }
 
 interface RelationshipRow {
@@ -59,6 +65,13 @@ const PROFILE_SELECT = {
   status: true,
   generation: true,
   createdAt: true,
+  portraitMedia: {
+    select: {
+      storageKey: true,
+      thumbnailKey: true,
+      status: true,
+    },
+  },
 } as const;
 
 function extractYear(date: Date | null): number | null {
@@ -98,6 +111,7 @@ function sanitizeMember(
       deathYear: null,
       deathCalendar: null,
       hasAccount: false,
+      portraitUrl: null,
     };
   }
 
@@ -116,6 +130,7 @@ function sanitizeMember(
     deathYear: extractYear(profile.deathDate),
     deathCalendar: profile.deathCalendar,
     hasAccount: profile.accountId !== null,
+    portraitUrl: null,
   };
 }
 
@@ -192,7 +207,43 @@ export class TreeService {
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
     private readonly treeRepo: TreeRepository,
+    @Optional() private readonly media?: MediaService,
   ) {}
+
+  private async attachPortraitUrls(
+    units: Iterable<TreeFamilyUnitDto>,
+    profileById: ReadonlyMap<string, ProfileRow>,
+  ): Promise<void> {
+    if (!this.media) return;
+    const urlByProfileId = new Map<string, string | null>();
+    const toResolve: Array<{ id: string; media: NonNullable<ProfileRow['portraitMedia']> }> = [];
+
+    for (const unit of units) {
+      for (const member of unit.members) {
+        if (member.isAnonymous || urlByProfileId.has(member.id)) continue;
+        const row = profileById.get(member.id);
+        if (row?.status !== MemberStatus.REMOVED && row?.portraitMedia?.status === MediaStatus.READY) {
+          toResolve.push({ id: member.id, media: row.portraitMedia });
+          urlByProfileId.set(member.id, null);
+        } else {
+          urlByProfileId.set(member.id, null);
+        }
+      }
+    }
+
+    await Promise.all(
+      toResolve.map(async ({ id, media }) => {
+        const urls = await this.media!.resolveSignedUrls(media);
+        urlByProfileId.set(id, urls?.thumbnailUrl ?? urls?.url ?? null);
+      }),
+    );
+
+    for (const unit of units) {
+      for (const member of unit.members) {
+        member.portraitUrl = member.isAnonymous ? null : (urlByProfileId.get(member.id) ?? null);
+      }
+    }
+  }
 
   /**
    * Kiểm tra tài khoản đã liên kết hồ sơ thành viên (`assertMember`) và xác định `clanId` hợp lệ.
@@ -619,6 +670,11 @@ export class TreeService {
     // Tổng số hồ sơ trong dòng họ có ít nhất 1 quan hệ active (gồm cả cụm liên thông độc lập nếu có).
     const connectedProfiles = Math.max(claimed.size, totalProfiles - unconnectedCount);
 
+    await this.attachPortraitUrls(
+      [...(root ? [root] : []), ...Object.values(childrenByFamilyId).flat()],
+      profileById,
+    );
+
     return {
       clanId,
       rootId: root?.id ?? null,
@@ -891,6 +947,8 @@ export class TreeService {
       claimed,
       unitMemberIdSet,
     );
+
+    await this.attachPortraitUrls(children, profileById);
 
     return {
       familyId: profileId,

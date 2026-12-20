@@ -11,6 +11,8 @@ import {
   ApprovalDecision,
   CalendarType,
   Gender,
+  MediaKind,
+  MediaStatus,
   MemberProfile,
   MemberStatus,
   Prisma,
@@ -152,6 +154,7 @@ interface NormalizedProfilePayload {
   status?: MemberStatus;
   generation?: number | null;
   bio?: string | null;
+  portraitMediaId?: string | null;
 }
 
 interface NormalizedEditProfilePayload {
@@ -165,6 +168,7 @@ interface NormalizedEditProfilePayload {
   status?: MemberStatus;
   generation?: number | null;
   bio?: string | null;
+  portraitMediaId?: string | null;
 }
 
 interface PreparedRequestData {
@@ -979,6 +983,9 @@ export class ProfileUpdateRequestService {
     if (normalized.branchId !== undefined && normalized.branchId !== null) {
       await this.assertBranchExistsInClan(tx, clanId, normalized.branchId);
     }
+    if (normalized.portraitMediaId) {
+      await this.assertPortraitMediaValidInTx(tx, clanId, normalized.portraitMediaId);
+    }
 
     const nextStatus = normalized.status ?? subject.status;
     const parsedBirth = parseOptionalDate(normalized.birthDate, 'Ngày sinh');
@@ -1273,6 +1280,9 @@ export class ProfileUpdateRequestService {
       if (effectiveBranchId) {
         await this.assertBranchExistsInClan(tx, clanId, effectiveBranchId);
       }
+      if (profileInput.portraitMediaId) {
+        await this.assertPortraitMediaValidInTx(tx, clanId, profileInput.portraitMediaId);
+      }
 
       let subject: MemberProfile | null = null;
       const affectedBranchIds: Array<string | null> = [effectiveBranchId];
@@ -1540,6 +1550,9 @@ export class ProfileUpdateRequestService {
               ? { generation: proposed.generation as number | null }
               : {}),
             ...(effectiveBio !== undefined ? { bio: effectiveBio } : {}),
+            ...(proposed.portraitMediaId !== undefined
+              ? { portraitMediaId: proposed.portraitMediaId as string | null }
+              : {}),
           },
           expectedUpdatedAt: baseUpdatedAt,
           existing: subject,
@@ -1693,6 +1706,7 @@ export class ProfileUpdateRequestService {
             status: p.status ?? MemberStatus.ALIVE,
             generation: p.generation ?? null,
             bio: p.bio ?? null,
+            ...(p.portraitMediaId !== undefined ? { portraitMediaId: p.portraitMediaId } : {}),
           });
 
           const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
@@ -1759,6 +1773,7 @@ export class ProfileUpdateRequestService {
             status: p.status ?? MemberStatus.ALIVE,
             generation: p.generation ?? null,
             bio: p.bio ?? null,
+            ...(p.portraitMediaId !== undefined ? { portraitMediaId: p.portraitMediaId } : {}),
           });
 
           if (subject && typeof proposed.relationType === 'string') {
@@ -2168,6 +2183,13 @@ export class ProfileUpdateRequestService {
     const deathCalendar = this.readOptionalCalendar(raw.deathCalendar);
     const generation = this.readOptionalGeneration(raw.generation);
     const bio = this.readOptionalBio(raw.bio);
+    let portraitMediaId: string | null | undefined = undefined;
+    if (raw.portraitMediaId !== undefined) {
+      portraitMediaId =
+        raw.portraitMediaId === null
+          ? null
+          : this.readRequiredUuid(raw.portraitMediaId, 'portraitMediaId');
+    }
 
     const parsedBirth = parseOptionalDate(birthDate, 'Ngày sinh') ?? null;
     const parsedDeath = parseOptionalDate(deathDate, 'Ngày mất') ?? null;
@@ -2183,6 +2205,7 @@ export class ProfileUpdateRequestService {
       status,
       ...(generation !== undefined ? { generation } : {}),
       ...(bio !== undefined ? { bio } : {}),
+      ...(portraitMediaId !== undefined ? { portraitMediaId } : {}),
     };
   }
 
@@ -2198,6 +2221,7 @@ export class ProfileUpdateRequestService {
       'status',
       'generation',
       'bio',
+      'portraitMediaId',
     ]);
     for (const key of Object.keys(raw)) {
       if (!allowedKeys.has(key)) {
@@ -2256,6 +2280,13 @@ export class ProfileUpdateRequestService {
     }
     if (raw.bio !== undefined) {
       result.bio = this.readOptionalBio(raw.bio) ?? null;
+      hasMutationField = true;
+    }
+    if (raw.portraitMediaId !== undefined) {
+      result.portraitMediaId =
+        raw.portraitMediaId === null
+          ? null
+          : this.readRequiredUuid(raw.portraitMediaId, 'portraitMediaId');
       hasMutationField = true;
     }
 
@@ -2589,8 +2620,26 @@ export class ProfileUpdateRequestService {
       deathCalendar: profile.deathCalendar,
       status: profile.status,
       generation: profile.generation,
+      portraitMediaId: profile.portraitMediaId ?? null,
       updatedAt: profile.updatedAt.toISOString(),
     };
+  }
+
+  private async assertPortraitMediaValidInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    mediaId: string,
+  ): Promise<void> {
+    const asset = await tx.mediaAsset.findUnique({ where: { id: mediaId } });
+    if (!asset || asset.status !== MediaStatus.READY) {
+      throw new BadRequestException('Tệp ảnh chân dung chưa sẵn sàng hoặc không tồn tại');
+    }
+    if (asset.kind !== MediaKind.IMAGE) {
+      throw new BadRequestException('Ảnh chân dung hồ sơ phải là tệp ảnh');
+    }
+    if (asset.clanId && asset.clanId !== clanId) {
+      throw new ForbiddenException('Không thể dùng ảnh thuộc dòng họ khác');
+    }
   }
 
   private readRequiredUuid(value: unknown, fieldName: string): string {

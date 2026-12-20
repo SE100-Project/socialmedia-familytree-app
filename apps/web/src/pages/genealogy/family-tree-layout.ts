@@ -2,8 +2,8 @@ import dagre from '@dagrejs/dagre';
 import type { Edge, XYPosition } from '@xyflow/react';
 import type { TreeFamilyUnit, TreeMember } from '../../lib/tree-api';
 
-export const MEMBER_WIDTH = 208;
-export const MEMBER_HEIGHT = 122;
+export const MEMBER_WIDTH = 228;
+export const MEMBER_HEIGHT = 132;
 export const SPOUSE_GAP = 28;
 
 export interface PositionedTreeMember {
