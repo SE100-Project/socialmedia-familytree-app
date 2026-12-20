@@ -28,6 +28,49 @@ services:
     networks:
       - app_net
 
+  minio:
+    # minio/minio đã bị gỡ khỏi Docker Hub; dùng bản build cộng đồng pgsty/minio
+    image: pgsty/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_ACCESS_KEY:-giapha-minio}
+      MINIO_ROOT_PASSWORD: ${STORAGE_SECRET_KEY:-giapha-minio-secret}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - app_net
+
+  minio-init:
+    image: pgsty/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mc alias set local http://minio:9000 "$${STORAGE_ACCESS_KEY}" "$${STORAGE_SECRET_KEY}"
+        mc mb --ignore-existing "local/$${STORAGE_BUCKET}"
+        mc anonymous set none "local/$${STORAGE_BUCKET}"
+    environment:
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-giapha-minio}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-giapha-minio-secret}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-giapha-media}
+    restart: "no"
+    networks:
+      - app_net
+
   api:
     build:
       context: .
@@ -47,6 +90,13 @@ services:
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
       SMTP_FROM: Gia phả <no-reply@giapha.local>
+      STORAGE_ENDPOINT: http://minio:9000
+      STORAGE_PUBLIC_ENDPOINT: http://localhost:${MINIO_PORT:-9000}
+      STORAGE_REGION: ${STORAGE_REGION:-us-east-1}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-giapha-media}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-giapha-minio}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-giapha-minio-secret}
+      STORAGE_FORCE_PATH_STYLE: "true"
     ports:
       - "127.0.0.1:${API_PORT:-3000}:3000"
     volumes:
@@ -59,6 +109,8 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      minio:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -103,6 +155,7 @@ networks:
 
 volumes:
   pgdata:
+  minio_data:
   root_node_modules:
   api_node_modules:
   web_node_modules:
