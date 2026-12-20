@@ -252,13 +252,13 @@ export class GoogleLoginDto {
 }
 
 export class UpdateAvatarDto {
-  @ApiPropertyOptional({
+  @ApiProperty({
     format: 'uuid',
     nullable: true,
-    description: 'ID của MediaAsset (IMAGE, READY) làm ảnh đại diện tài khoản; truyền null để gỡ ảnh',
+    description:
+      'ID của MediaAsset (IMAGE, READY) làm ảnh đại diện tài khoản; bắt buộc truyền tường minh null để gỡ ảnh',
   })
-  @IsOptional()
   @ValidateIf((_, value) => value !== null)
-  @IsUUID('all', { message: 'mediaId phải là UUID hợp lệ' })
+  @IsUUID('all', { message: 'mediaId phải là UUID hợp lệ hoặc null để gỡ ảnh' })
   mediaId: string | null;
 }

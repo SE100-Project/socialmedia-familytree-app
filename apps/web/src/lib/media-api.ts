@@ -45,6 +45,16 @@ export function validateImageFile(file: File): string | null {
   return null;
 }
 
+const mockMediaUrlRegistry = new Map<string, string>();
+
+export function getMockMediaUrl(mediaId: string): string | null {
+  return mockMediaUrlRegistry.get(mediaId) ?? null;
+}
+
+export function clearMockMediaRegistry() {
+  mockMediaUrlRegistry.clear();
+}
+
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -99,8 +109,10 @@ export const mediaApi = {
 
     if (isMockMode()) {
       const dataUrl = await readFileAsDataUrl(file);
+      const id = `mock-media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      mockMediaUrlRegistry.set(id, dataUrl);
       return {
-        id: `mock-media-${Date.now()}`,
+        id,
         clanId: null,
         uploaderId: 'mock',
         kind: 'IMAGE',

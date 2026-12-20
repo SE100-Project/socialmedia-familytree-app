@@ -13,6 +13,7 @@ import type {
   RequestStatus,
   UpdateProfilePayload,
 } from '../lib/genealogy-api';
+import { clearMockMediaRegistry, getMockMediaUrl } from '../lib/media-api';
 import { buildProfileDetailView } from '../lib/profile-detail-api';
 import { buildClanTreeIndex, sliceTreeRootFromIndex } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
@@ -66,6 +67,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
   joinDecisions.clear();
   invites.length = 0;
   mockTotpSecrets.clear();
+  clearMockMediaRegistry();
   seedDemoTotp();
   const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
   if (locked) locked.status = 'LOCKED';
@@ -477,6 +479,32 @@ async function executeMockApi<T>(
       success: true,
       message: 'Đã cập nhật thông tin cá nhân',
       data: personal,
+    } as T;
+  }
+
+  if (pathname === '/auth/me/avatar' && method === 'PATCH') {
+    const account = getCurrentAccount(token);
+    const body = parseBody<{ mediaId?: string | null }>(init);
+    if (body.mediaId === undefined) {
+      throw new ApiError('Thiếu trường mediaId (UUID hợp lệ hoặc null để gỡ ảnh)', 400);
+    }
+    if (body.mediaId === null) {
+      account.avatarUrl = null;
+      return {
+        success: true,
+        message: 'Đã gỡ ảnh đại diện tài khoản',
+        data: { avatarMediaId: null, avatarUrl: null },
+      } as T;
+    }
+    const resolvedUrl = getMockMediaUrl(body.mediaId);
+    if (!resolvedUrl) {
+      throw new ApiError('Tệp ảnh chưa sẵn sàng hoặc không tồn tại', 400);
+    }
+    account.avatarUrl = resolvedUrl;
+    return {
+      success: true,
+      message: 'Đã cập nhật ảnh đại diện tài khoản',
+      data: { avatarMediaId: body.mediaId, avatarUrl: resolvedUrl },
     } as T;
   }
 

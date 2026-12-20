@@ -662,23 +662,44 @@ export class AuthService {
     if (!acc) return { avatarUrl: null, portraitUrl: null };
 
     const isRemoved = acc.profile?.status === MemberStatus.REMOVED;
-    const [avatarUrls, portraitUrls] = await Promise.all([
-      !isRemoved ? this.media.resolveSignedUrls(acc.avatarMedia) : Promise.resolve(null),
-      !isRemoved
-        ? this.media.resolveSignedUrls(acc.profile?.portraitMedia)
-        : Promise.resolve(null),
+    if (isRemoved) {
+      return { avatarUrl: null, portraitUrl: null };
+    }
+
+    const safeResolve = async (
+      asset: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null | undefined,
+      label: string,
+    ): Promise<string | null> => {
+      if (!asset) return null;
+      try {
+        const urls = await this.media!.resolveSignedUrls(asset);
+        return urls?.thumbnailUrl ?? urls?.url ?? null;
+      } catch (err) {
+        this.logger.warn(
+          `Không thể ký URL ${label} cho tài khoản ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return null;
+      }
+    };
+
+    const [avatarUrl, portraitUrl] = await Promise.all([
+      safeResolve(acc.avatarMedia, 'ảnh đại diện'),
+      safeResolve(acc.profile?.portraitMedia, 'ảnh chân dung'),
     ]);
 
-    return {
-      avatarUrl: avatarUrls?.thumbnailUrl ?? avatarUrls?.url ?? null,
-      portraitUrl: portraitUrls?.thumbnailUrl ?? portraitUrls?.url ?? null,
-    };
+    return { avatarUrl, portraitUrl };
   }
 
   /**
    * Cập nhật hoặc gỡ ảnh đại diện tài khoản (độc lập với ảnh chân dung trên cây gia phả, không cần qua duyệt).
    */
   async updateAvatar(userId: string, dto: UpdateAvatarDto) {
+    if (dto.mediaId === undefined) {
+      throw new BadRequestException(
+        'Thiếu trường mediaId (truyền UUID hợp lệ để cập nhật hoặc null để gỡ ảnh)',
+      );
+    }
+
     const acc = await this.prisma.account.findUnique({
       where: { id: userId },
       select: { id: true, status: true },
@@ -687,7 +708,7 @@ export class AuthService {
       throw new UnauthorizedException('Tài khoản không hợp lệ hoặc đã bị khóa');
     }
 
-    if (!dto.mediaId) {
+    if (dto.mediaId === null) {
       await this.prisma.account.update({
         where: { id: userId },
         data: { avatarMediaId: null },
@@ -717,13 +738,24 @@ export class AuthService {
       data: { avatarMediaId: asset.id },
     });
 
-    const urls = await this.media?.resolveSignedUrls(asset);
+    let avatarUrl: string | null = null;
+    if (this.media) {
+      try {
+        const urls = await this.media.resolveSignedUrls(asset);
+        avatarUrl = urls?.thumbnailUrl ?? urls?.url ?? null;
+      } catch (err) {
+        this.logger.warn(
+          `Không thể ký URL ảnh đại diện sau khi cập nhật cho tài khoản ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
     return {
       success: true,
       message: 'Đã cập nhật ảnh đại diện tài khoản',
       data: {
         avatarMediaId: asset.id,
-        avatarUrl: urls?.thumbnailUrl ?? urls?.url ?? null,
+        avatarUrl,
       },
     };
   }

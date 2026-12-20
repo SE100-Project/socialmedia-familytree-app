@@ -38,7 +38,7 @@ export function AccountAvatarCard() {
       const uploaded = await mediaApi.uploadImage(file, 'AVATAR');
       const res = await authApi.updateAvatar(uploaded.id);
       await refreshMe();
-      await queryClient?.invalidateQueries({ queryKey: ['feed-posts'] });
+      await queryClient?.invalidateQueries({ queryKey: ['feed'] });
       toast.show('success', res.message || 'Đã cập nhật ảnh đại diện tài khoản.');
     } catch (err) {
       const msg =
@@ -59,7 +59,7 @@ export function AccountAvatarCard() {
     try {
       const res = await authApi.updateAvatar(null);
       await refreshMe();
-      await queryClient?.invalidateQueries({ queryKey: ['feed-posts'] });
+      await queryClient?.invalidateQueries({ queryKey: ['feed'] });
       toast.show('info', res.message || 'Đã gỡ ảnh đại diện tài khoản.');
     } catch (err) {
       const msg =

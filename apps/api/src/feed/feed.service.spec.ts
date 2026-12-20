@@ -1,11 +1,12 @@
 import 'reflect-metadata';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ContentStatus, MemberStatus, RoleType } from '@prisma/client';
+import { ContentStatus, MediaStatus, MemberStatus, RoleType } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreatePostDto,
@@ -31,12 +32,14 @@ interface MockPostRecord {
   author: {
     id: string;
     displayName?: string | null;
+    avatarMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
     profile: {
       id: string;
       fullName: string;
       status: MemberStatus;
       branchId: string | null;
       generation: number | null;
+      portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
     } | null;
   };
   reactions: { accountId: string; kind: string }[];
@@ -126,6 +129,7 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     reactionsAfter?: { accountId: string; kind: string }[];
     storedPosts?: MockPostRecord[];
     branchClanMap?: Record<string, string>;
+    media?: Partial<Pick<MediaService, 'resolveSignedUrls'>>;
   }) {
     const branchClanMap = mocks?.branchClanMap ?? { [branchA]: clanId, [branchB]: clanId };
     const storedPosts = mocks?.storedPosts ?? [];
@@ -284,7 +288,12 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     } as unknown as PrismaService;
 
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-    const service = new FeedService(prisma, new PolicyService(), audit);
+    const service = new FeedService(
+      prisma,
+      new PolicyService(),
+      audit,
+      mocks?.media as MediaService | undefined,
+    );
     const controller = new FeedController(service);
     return { service, controller, prisma, audit };
   }
@@ -730,6 +739,182 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
       expect(toggleOff.prisma.reaction.delete).toHaveBeenCalledTimes(1);
       expect(removed.myReaction).toBeNull();
       expect(removed.reactionCount).toBe(0);
+    });
+  });
+
+  // ───────────────────────── Ảnh đại diện tác giả & cache dedupe ─────────────────────────
+
+  describe('Ảnh đại diện tác giả trên bảng tin (ưu tiên avatar -> fallback portrait -> BR-13 REMOVED)', () => {
+    const avatarAsset = {
+      storageKey: 'clans/c1/avatars/a1.jpg',
+      thumbnailKey: 'clans/c1/avatars/a1.thumb.webp',
+      status: MediaStatus.READY,
+    };
+    const portraitAsset = {
+      storageKey: 'clans/c1/portraits/p1.jpg',
+      thumbnailKey: 'clans/c1/portraits/p1.thumb.webp',
+      status: MediaStatus.READY,
+    };
+
+    const buildPost = (
+      id: string,
+      overrides: Partial<MockPostRecord['author']> & { createdAt?: Date } = {},
+    ): MockPostRecord => ({
+      id,
+      clanId,
+      branchId: null,
+      authorId: overrides.id ?? memberBranchA.id,
+      category: 'CHUNG',
+      content: `Nội dung ${id}`,
+      pinned: false,
+      official: false,
+      status: ContentStatus.PUBLISHED,
+      createdAt: overrides.createdAt ?? new Date('2026-12-16T00:00:00.000Z'),
+      branch: null,
+      author: {
+        id: overrides.id ?? memberBranchA.id,
+        displayName: overrides.displayName ?? 'Nguyễn Văn A',
+        avatarMedia: overrides.avatarMedia ?? null,
+        profile:
+          overrides.profile !== undefined
+            ? overrides.profile
+            : {
+                id: 'prof-a',
+                fullName: 'Nguyễn Văn A',
+                status: MemberStatus.ALIVE,
+                branchId: branchA,
+                generation: 3,
+                portraitMedia: null,
+              },
+      },
+      reactions: [],
+      _count: { comments: 0 },
+    });
+
+    it('ưu tiên Account.avatar, fallback sang MemberProfile.portrait và ẩn về null khi hồ sơ REMOVED (BR-13)', async () => {
+      const resolveSignedUrls = jest.fn().mockImplementation(async (asset: { thumbnailKey: string | null; storageKey: string } | null) => {
+        if (!asset) return null;
+        return {
+          url: `https://signed.local/${asset.storageKey}`,
+          thumbnailUrl: asset.thumbnailKey ? `https://signed.local/${asset.thumbnailKey}` : null,
+          expiresInSeconds: 1800,
+        };
+      });
+
+      const { service } = makeService({
+        media: { resolveSignedUrls },
+        storedPosts: [
+          buildPost('post-has-both', {
+            id: 'acc-1',
+            createdAt: new Date('2026-12-16T03:00:00.000Z'),
+            avatarMedia: avatarAsset,
+            profile: {
+              id: 'prof-1',
+              fullName: 'Người Có Cả Hai',
+              status: MemberStatus.ALIVE,
+              branchId: branchA,
+              generation: 3,
+              portraitMedia: portraitAsset,
+            },
+          }),
+          buildPost('post-fallback-portrait', {
+            id: 'acc-2',
+            createdAt: new Date('2026-12-16T02:00:00.000Z'),
+            avatarMedia: null,
+            profile: {
+              id: 'prof-2',
+              fullName: 'Người Chỉ Có Chân Dung',
+              status: MemberStatus.ALIVE,
+              branchId: branchA,
+              generation: 3,
+              portraitMedia: portraitAsset,
+            },
+          }),
+          buildPost('post-removed-author', {
+            id: 'acc-3',
+            createdAt: new Date('2026-12-16T01:00:00.000Z'),
+            avatarMedia: avatarAsset,
+            profile: {
+              id: 'prof-3',
+              fullName: 'Người Đã Xóa',
+              status: MemberStatus.REMOVED,
+              branchId: branchA,
+              generation: 3,
+              portraitMedia: portraitAsset,
+            },
+          }),
+        ],
+      });
+
+      const res = await service.listPosts(memberBranchA, {});
+      expect(res.items).toHaveLength(3);
+
+      // 1. Có cả avatar và portrait -> ưu tiên avatar
+      expect(res.items[0].id).toBe('post-has-both');
+      expect(res.items[0].author.avatarUrl).toBe(`https://signed.local/${avatarAsset.thumbnailKey}`);
+
+      // 2. Không có avatar -> fallback sang portrait
+      expect(res.items[1].id).toBe('post-fallback-portrait');
+      expect(res.items[1].author.avatarUrl).toBe(
+        `https://signed.local/${portraitAsset.thumbnailKey}`,
+      );
+
+      // 3. Hồ sơ REMOVED -> ẩn cả hai về null (BR-13)
+      expect(res.items[2].id).toBe('post-removed-author');
+      expect(res.items[2].author.isAnonymous).toBe(true);
+      expect(res.items[2].author.avatarUrl).toBeNull();
+    });
+
+    it('khử trùng lặp lời gọi ký URL khi Promise.all xử lý nhiều bài cùng tác giả và không làm sập feed khi storage lỗi', async () => {
+      const resolveSignedUrls = jest.fn().mockImplementation(
+        async (asset: { thumbnailKey: string | null; storageKey: string }) => {
+          await new Promise((r) => setTimeout(r, 10));
+          if (asset.storageKey.includes('broken')) {
+            throw new Error('MinIO timeout');
+          }
+          return {
+            url: `https://signed.local/${asset.storageKey}`,
+            thumbnailUrl: asset.thumbnailKey ? `https://signed.local/${asset.thumbnailKey}` : null,
+            expiresInSeconds: 1800,
+          };
+        },
+      );
+
+      const brokenAsset = {
+        storageKey: 'clans/c1/avatars/broken.jpg',
+        thumbnailKey: 'clans/c1/avatars/broken.thumb.webp',
+        status: MediaStatus.READY,
+      };
+
+      const { service } = makeService({
+        media: { resolveSignedUrls },
+        storedPosts: [
+          buildPost('post-same-1', {
+            id: 'acc-same',
+            createdAt: new Date('2026-12-16T03:00:00.000Z'),
+            avatarMedia: avatarAsset,
+          }),
+          buildPost('post-same-2', {
+            id: 'acc-same',
+            createdAt: new Date('2026-12-16T02:00:00.000Z'),
+            avatarMedia: avatarAsset,
+          }),
+          buildPost('post-broken-storage', {
+            id: 'acc-broken',
+            createdAt: new Date('2026-12-16T01:00:00.000Z'),
+            avatarMedia: brokenAsset,
+          }),
+        ],
+      });
+
+      const res = await service.listPosts(memberBranchA, {});
+      expect(res.items).toHaveLength(3);
+      expect(res.items[0].author.avatarUrl).toBe(`https://signed.local/${avatarAsset.thumbnailKey}`);
+      expect(res.items[1].author.avatarUrl).toBe(`https://signed.local/${avatarAsset.thumbnailKey}`);
+      // Lỗi ký ảnh ở bài 3 không làm sập cả danh sách, trả null an toàn
+      expect(res.items[2].author.avatarUrl).toBeNull();
+      // 2 bài cùng tác giả + 1 bài broken -> chỉ ký tổng cộng 2 lần (đã dedupe Promise.all)
+      expect(resolveSignedUrls).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -408,7 +408,7 @@ describe('AuthService Integration Test', () => {
       } as any),
     ).resolves.toBe(true);
 
-    const unlinkedMe = controller.me(unlinkedReq.user!);
+    const unlinkedMe = await controller.me(unlinkedReq.user!);
     expect(unlinkedMe.id).toBe(unlinkedAcc.id);
     expect(unlinkedMe.accountCode).toBe(unlinkedAcc.accountCode);
     expect(unlinkedMe.phone).toBe(testPhone);
@@ -430,7 +430,7 @@ describe('AuthService Integration Test', () => {
       } as any),
     ).resolves.toBe(true);
 
-    const headMe = controller.me(headReq.user!);
+    const headMe = await controller.me(headReq.user!);
     expect(headMe.id).toBe(headAcc.id);
     expect(headMe.profileId).toBeTruthy();
     expect(headMe.clanId).toBeTruthy();

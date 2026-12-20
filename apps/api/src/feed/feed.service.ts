@@ -156,28 +156,32 @@ export class FeedService {
     return post;
   }
 
-  private async resolveAuthorAvatarUrl(
+  private resolveAuthorAvatarUrl(
     author?: AuthorSource | null,
-    cache?: Map<string, string | null>,
+    cache?: Map<string, Promise<string | null>>,
   ): Promise<string | null> {
-    if (!this.media || !author) return null;
-    if (author.profile?.status === MemberStatus.REMOVED) return null;
+    if (!this.media || !author) return Promise.resolve(null);
+    if (author.profile?.status === MemberStatus.REMOVED) return Promise.resolve(null);
 
     const chosen =
       (author.avatarMedia?.status === MediaStatus.READY ? author.avatarMedia : null) ??
       (author.profile?.portraitMedia?.status === MediaStatus.READY
         ? author.profile.portraitMedia
         : null);
-    if (!chosen) return null;
+    if (!chosen) return Promise.resolve(null);
 
     const cacheKey = chosen.thumbnailKey ?? chosen.storageKey;
-    if (cache?.has(cacheKey)) {
-      return cache.get(cacheKey) ?? null;
+    const cached = cache?.get(cacheKey);
+    if (cached) {
+      return cached;
     }
-    const urls = await this.media.resolveSignedUrls(chosen);
-    const resolved = urls?.thumbnailUrl ?? urls?.url ?? null;
-    cache?.set(cacheKey, resolved);
-    return resolved;
+
+    const pending = this.media
+      .resolveSignedUrls(chosen)
+      .then((urls) => urls?.thumbnailUrl ?? urls?.url ?? null)
+      .catch(() => null);
+    cache?.set(cacheKey, pending);
+    return pending;
   }
 
   private mapSafeAuthor(
@@ -500,7 +504,7 @@ export class FeedService {
       user.id,
     );
 
-    const avatarCache = new Map<string, string | null>();
+    const avatarCache = new Map<string, Promise<string | null>>();
     const items = await Promise.all(
       sliced.map(async (row) => {
         const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);
@@ -529,7 +533,7 @@ export class FeedService {
       },
     });
 
-    const avatarCache = new Map<string, string | null>();
+    const avatarCache = new Map<string, Promise<string | null>>();
     return Promise.all(
       rows.map(async (row) => {
         const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);

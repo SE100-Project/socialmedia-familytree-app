@@ -91,7 +91,8 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Lấy thông tin tài khoản và vai trò đang đăng nhập (hợp đồng FE-1)' })
-  me(@CurrentUser() user: AuthUser) {
+  async me(@CurrentUser() user: AuthUser) {
+    const { avatarUrl, portraitUrl } = await this.auth.getAccountAvatarUrls(user.id);
     return {
       id: user.id,
       accountCode: user.accountCode,
@@ -99,8 +100,8 @@ export class AuthController {
       phone: user.phone,
       email: user.email,
       status: user.status,
-      avatarUrl: user.avatarUrl ?? null,
-      portraitUrl: user.portraitUrl ?? null,
+      avatarUrl,
+      portraitUrl,
       personalInfo: {
         displayName: user.personalInfo?.displayName ?? null,
         gender: user.personalInfo?.gender ?? null,

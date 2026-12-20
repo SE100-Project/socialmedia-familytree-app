@@ -1,15 +1,12 @@
 import {
   CanActivate,
   ExecutionContext,
-  forwardRef,
-  Inject,
   Injectable,
   Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Gender, MemberStatus, RoleType } from '@prisma/client';
-import { MediaService } from '../media/media.service';
+import { Gender, RoleType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TokenRevocationService } from './token-revocation.service';
 
@@ -20,8 +17,6 @@ export interface AuthUser {
   phone?: string;
   email?: string | null;
   status?: string;
-  avatarUrl?: string | null;
-  portraitUrl?: string | null;
   /** Thông tin cá nhân tài khoản tự khai (displayName ở trên ưu tiên tên hồ sơ đã liên kết). */
   personalInfo?: {
     displayName: string | null;
@@ -44,7 +39,6 @@ export class JwtAuthGuard implements CanActivate {
     private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
     @Optional() private readonly tokenRevocation?: TokenRevocationService,
-    @Optional() @Inject(forwardRef(() => MediaService)) private readonly media?: MediaService,
   ) {}
 
   async canActivate(ctx: ExecutionContext) {
@@ -63,16 +57,7 @@ export class JwtAuthGuard implements CanActivate {
     const acc = await this.prisma.account.findUnique({
       where: { id: sub },
       include: {
-        avatarMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
-        profile: {
-          select: {
-            id: true,
-            clanId: true,
-            fullName: true,
-            status: true,
-            portraitMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
-          },
-        },
+        profile: { select: { id: true, clanId: true, fullName: true } },
         accountProfileLinks: { select: { clanId: true, profileId: true } },
         roles: { where: { OR: [{ validTo: null }, { validTo: { gt: new Date() } }] } },
       },
@@ -80,15 +65,6 @@ export class JwtAuthGuard implements CanActivate {
     if (!acc || acc.status !== 'ACTIVE') {
       throw new UnauthorizedException('Tài khoản đã bị khóa hoặc không tồn tại');
     }
-
-    const isRemoved = acc.profile?.status === MemberStatus.REMOVED;
-    const [avatarUrls, portraitUrls] =
-      this.media && !isRemoved
-        ? await Promise.all([
-            this.media.resolveSignedUrls(acc.avatarMedia),
-            this.media.resolveSignedUrls(acc.profile?.portraitMedia),
-          ])
-        : [null, null];
 
     const primaryLink = acc.accountProfileLinks[0];
     const primaryProfileId = acc.profile?.id ?? primaryLink?.profileId ?? null;
@@ -101,8 +77,6 @@ export class JwtAuthGuard implements CanActivate {
       phone: acc.phone,
       email: acc.email,
       status: acc.status,
-      avatarUrl: avatarUrls?.thumbnailUrl ?? avatarUrls?.url ?? null,
-      portraitUrl: portraitUrls?.thumbnailUrl ?? portraitUrls?.url ?? null,
       personalInfo: {
         displayName: acc.displayName ?? null,
         gender: acc.gender ?? null,
