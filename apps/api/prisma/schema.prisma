@@ -17,6 +17,17 @@ enum AccountStatus {
   LOCKED
 }
 
+enum MediaKind {
+  IMAGE
+  VIDEO
+}
+
+enum MediaStatus {
+  PENDING
+  READY
+  DELETED
+}
+
 enum AuthType {
   LOCAL
   GOOGLE
@@ -129,6 +140,7 @@ model Clan {
   electionSessions    ElectionSession[]
   electionVotes       ElectionVote[]
   joinRequests        JoinRequest[]
+  mediaAssets         MediaAsset[]
 }
 
 /// 3.2 Bảng chi
@@ -161,14 +173,16 @@ model MemberProfile {
   birthDate     DateTime?     @db.Date
   deathDate     DateTime?     @db.Date
   deathCalendar CalendarType?
-  status        MemberStatus  @default(ALIVE)
-  generation    Int?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  status          MemberStatus  @default(ALIVE)
+  generation      Int?
+  portraitMediaId String?       @unique
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
   clan                 Clan                @relation(fields: [clanId], references: [id])
   branch               Branch?             @relation(fields: [branchId], references: [id])
   account              Account?            @relation(fields: [accountId], references: [id])
+  portraitMedia        MediaAsset?         @relation("ProfilePortrait", fields: [portraitMediaId], references: [id], onDelete: SetNull)
   privacy              PrivacySetting?
   relationsFrom        Relationship[]      @relation("RelFrom")
   relationsTo          Relationship[]      @relation("RelTo")
@@ -194,10 +208,12 @@ model Account {
   createdAt    DateTime      @default(now())
   /// Thông tin cá nhân người dùng tự khai khi đăng ký (cùng displayName), độc lập với hồ sơ phả hệ
   /// MemberProfile. Người duyệt dùng để đối chiếu/điền sẵn hồ sơ khi duyệt gia nhập.
-  gender       Gender?
-  birthDate    DateTime?     @db.Date
+  gender        Gender?
+  birthDate     DateTime?     @db.Date
+  avatarMediaId String?       @unique
 
   totpCredential TotpCredential?
+  avatarMedia    MediaAsset?   @relation("AccountAvatar", fields: [avatarMediaId], references: [id], onDelete: SetNull)
 
   profile               MemberProfile?
   accountProfileLinks   AccountProfileLink[]
@@ -213,6 +229,7 @@ model Account {
   requestMessages       RequestMessage[]
   confirmedElections    ElectionSession[]      @relation("ConfirmedElection")
   voterVotes            ElectionVote[]         @relation("VoterAccount")
+  uploadedMedia         MediaAsset[]           @relation("MediaUploader")
 }
 
 /// Bảo mật xác thực TOTP (Google Authenticator) - Bảng bảo mật riêng biệt
@@ -418,6 +435,7 @@ model Post {
   attachments Attachment[]
 
   @@index([clanId, branchId, createdAt])
+  @@index([clanId, status, pinned, createdAt, id])
 }
 
 /// 3.16 Bảng tep_dinh_kem
@@ -431,10 +449,42 @@ model Attachment {
   postId                String?
   contributionRequestId String?
   fundTransactionId     String?
+  mediaAssetId          String?
 
   post                Post?                @relation(fields: [postId], references: [id])
   contributionRequest ContributionRequest? @relation(fields: [contributionRequestId], references: [id])
   fundTransaction     FundTransaction?     @relation(fields: [fundTransactionId], references: [id])
+  mediaAsset          MediaAsset?          @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+
+  @@index([mediaAssetId])
+}
+
+/// Lưu trữ tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) với kiểm soát quyền theo dòng họ
+model MediaAsset {
+  id           String      @id @default(uuid())
+  clanId       String?
+  uploaderId   String
+  kind         MediaKind
+  status       MediaStatus @default(PENDING)
+  storageKey   String      @unique
+  thumbnailKey String?
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  width        Int?
+  height       Int?
+  durationSec  Int?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  clan            Clan?          @relation(fields: [clanId], references: [id], onDelete: SetNull)
+  uploader        Account        @relation("MediaUploader", fields: [uploaderId], references: [id], onDelete: Restrict)
+  accountAvatar   Account?       @relation("AccountAvatar")
+  profilePortrait MemberProfile? @relation("ProfilePortrait")
+  attachments     Attachment[]
+
+  @@index([clanId, createdAt])
+  @@index([uploaderId, status])
 }
 
 /// 3.17 Bảng binh_luan

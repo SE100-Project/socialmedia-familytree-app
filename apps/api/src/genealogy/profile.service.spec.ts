@@ -90,6 +90,7 @@ function makeStatefulPrismaMock() {
             deathCalendar: data.deathCalendar ?? null,
             status: data.status ?? MemberStatus.ALIVE,
             generation: data.generation ?? null,
+            portraitMediaId: data.portraitMediaId ?? null,
             createdAt: now,
             updatedAt: now,
           };
@@ -166,7 +167,11 @@ function makeStatefulPrismaMock() {
           if (!current) return { count: 0 };
           if (where.clanId && current.clanId !== where.clanId) return { count: 0 };
           if (where.status !== undefined) {
-            if (typeof where.status === 'object' && where.status !== null && 'not' in where.status) {
+            if (
+              typeof where.status === 'object' &&
+              where.status !== null &&
+              'not' in where.status
+            ) {
               if (current.status === where.status.not) return { count: 0 };
             } else if (current.status !== where.status) {
               return { count: 0 };
@@ -212,6 +217,9 @@ function makeStatefulPrismaMock() {
             ) ?? null
           );
         }),
+      },
+      relationship: {
+        findMany: jest.fn(async () => []),
       },
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: { where: any }) => {

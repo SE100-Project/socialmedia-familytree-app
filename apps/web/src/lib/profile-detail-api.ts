@@ -74,6 +74,7 @@ export interface BuildProfileDetailInput {
   target: MemberProfile;
   viewerProfileId: string | null;
   viewerBranchId: string | null;
+  viewerIsClanHead?: boolean;
   relationships: readonly Relationship[];
   allProfiles: readonly MemberProfile[];
   branches: readonly Pick<BranchView, 'id' | 'name'>[];
@@ -110,6 +111,7 @@ function evaluateSensitiveField(
   rawValue: string | null | undefined,
   scope: VisibilityScope,
   isOwner: boolean,
+  viewerIsClanHead: boolean,
   viewerBranchId: string | null,
   targetBranchId: string | null,
   hasPrivacyOwner: boolean,
@@ -127,8 +129,10 @@ function evaluateSensitiveField(
   }
 
   // Kiểm tra quyền xem TRƯỚC khi kiểm tra rỗng để tránh rò rỉ trạng thái có/không có dữ liệu.
-  let canView = isOwner || scope === 'CLAN';
-  let deniedMessage = 'Đã ẩn theo cài đặt riêng tư (Chỉ chủ hồ sơ mới xem được)';
+  // Đồng bộ ma trận quyền với BE (profile-privacy.mapper.ts): chủ hồ sơ hoặc Trưởng họ xem được cả PRIVATE.
+  const hasFullAccess = isOwner || viewerIsClanHead;
+  let canView = hasFullAccess || scope === 'CLAN';
+  let deniedMessage = 'Đã ẩn theo cài đặt riêng tư (Chỉ chủ hồ sơ hoặc Trưởng họ mới xem được)';
 
   if (!canView && scope === 'BRANCH') {
     canView =
@@ -149,7 +153,7 @@ function evaluateSensitiveField(
     return {
       state: 'NOT_PROVIDED',
       value: null,
-      scope: isOwner ? scope : null,
+      scope: hasFullAccess ? scope : null,
       hiddenMessage: null,
     };
   }
@@ -175,6 +179,7 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     target,
     viewerProfileId,
     viewerBranchId,
+    viewerIsClanHead = false,
     relationships,
     allProfiles,
     branches,
@@ -209,9 +214,15 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
   }
 
   const relations = {
-    parents: Array.from(parentIds).map((id) => toRelationItem(profileById.get(id)!, branchNameById)),
-    spouses: Array.from(spouseIds).map((id) => toRelationItem(profileById.get(id)!, branchNameById)),
-    children: Array.from(childIds).map((id) => toRelationItem(profileById.get(id)!, branchNameById)),
+    parents: Array.from(parentIds).map((id) =>
+      toRelationItem(profileById.get(id)!, branchNameById),
+    ),
+    spouses: Array.from(spouseIds).map((id) =>
+      toRelationItem(profileById.get(id)!, branchNameById),
+    ),
+    children: Array.from(childIds).map((id) =>
+      toRelationItem(profileById.get(id)!, branchNameById),
+    ),
   };
 
   if (target.status === 'REMOVED') {
@@ -245,11 +256,13 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     };
   }
 
-  const hasPrivacyOwner = target.accountId !== null && target.status !== 'DECEASED';
+  const hasLinkedAccount = target.hasAccount ?? Boolean(target.accountId);
+  const hasPrivacyOwner = hasLinkedAccount && target.status !== 'DECEASED';
   const phone = evaluateSensitiveField(
     contact?.phone,
     contact?.phoneScope ?? 'BRANCH',
     isOwner,
+    viewerIsClanHead,
     viewerBranchId,
     target.branchId,
     hasPrivacyOwner,
@@ -258,6 +271,7 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     contact?.address,
     contact?.addressScope ?? 'BRANCH',
     isOwner,
+    viewerIsClanHead,
     viewerBranchId,
     target.branchId,
     hasPrivacyOwner,
@@ -292,7 +306,7 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     deathDate: target.deathDate,
     deathCalendar: target.deathCalendar,
     bio: target.bio,
-    hasAccount: target.accountId !== null,
+    hasAccount: hasLinkedAccount,
     contact: {
       phone,
       address,
@@ -332,6 +346,7 @@ async function fetchAllProfilesForDetailFallback(): Promise<MemberProfile[]> {
 export interface ProfileDetailViewerContext {
   profileId?: string | null;
   branchId?: string | null;
+  isClanHead?: boolean;
 }
 
 export const profileDetailApi = {
@@ -360,6 +375,7 @@ export const profileDetailApi = {
           target,
           viewerProfileId,
           viewerBranchId,
+          viewerIsClanHead: Boolean(viewerContext?.isClanHead),
           relationships,
           allProfiles,
           branches: branchesRes.items,

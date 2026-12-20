@@ -5,7 +5,9 @@ import { mockApi, resetMockDb } from '../mocks/handlers';
 
 const now = '2026-10-25T08:00:00.000Z';
 
-function makeProfile(overrides: Partial<MemberProfile> & { id: string; fullName: string }): MemberProfile {
+function makeProfile(
+  overrides: Partial<MemberProfile> & { id: string; fullName: string },
+): MemberProfile {
   return {
     clanId: 'clan-1',
     branchId: null,
@@ -33,7 +35,14 @@ describe('buildClanTreeIndex & Mock /tree API', () => {
       { id: 'b1', clanId: 'clan-1', name: 'Chi Trưởng', memberCount: 3, branchHead: null },
     ];
     const profiles: MemberProfile[] = [
-      makeProfile({ id: 'p1', fullName: 'Cụ Tổ', generation: 1, status: 'DECEASED', deathDate: '1990-05-05T00:00:00.000Z', deathCalendar: 'LUNAR' }),
+      makeProfile({
+        id: 'p1',
+        fullName: 'Cụ Tổ',
+        generation: 1,
+        status: 'DECEASED',
+        deathDate: '1990-05-05T00:00:00.000Z',
+        deathCalendar: 'LUNAR',
+      }),
       makeProfile({ id: 'p1s', fullName: 'Cụ Bà', gender: 'FEMALE', generation: 1 }),
       makeProfile({
         id: 'p2',
@@ -93,6 +102,48 @@ describe('buildClanTreeIndex & Mock /tree API', () => {
     const index = buildClanTreeIndex(profiles, relationships, [], 'clan-1');
     expect(index.connectedProfiles).toBe(2);
     expect(index.unconnectedCount).toBe(1);
+  });
+
+  it('xác định đúng hasAccount từ ProfileListItemDto khi accountId bị lược bỏ (undefined)', () => {
+    const profiles: MemberProfile[] = [
+      makeProfile({
+        id: 'p-unlinked',
+        fullName: 'Chưa liên kết',
+        accountId: undefined,
+        hasAccount: false,
+      }),
+      makeProfile({
+        id: 'p-linked',
+        fullName: 'Đã liên kết',
+        accountId: undefined,
+        hasAccount: true,
+      }),
+      makeProfile({ id: 'p-no-flag', fullName: 'Không có cả hai cờ', accountId: undefined }),
+    ];
+    const relationships: Relationship[] = [
+      {
+        id: 'r1',
+        type: 'PARENT_CHILD',
+        fromId: 'p-unlinked',
+        toId: 'p-linked',
+        startDate: null,
+        active: true,
+      },
+      {
+        id: 'r2',
+        type: 'PARENT_CHILD',
+        fromId: 'p-unlinked',
+        toId: 'p-no-flag',
+        startDate: null,
+        active: true,
+      },
+    ];
+
+    const index = buildClanTreeIndex(profiles, relationships, [], 'clan-1');
+    const sliced = sliceTreeRootFromIndex(index, undefined, 2);
+    expect(sliced.root?.members[0].hasAccount).toBe(false);
+    expect(sliced.childrenByFamilyId['p-unlinked']?.[0].members[0].hasAccount).toBe(true);
+    expect(sliced.childrenByFamilyId['p-unlinked']?.[1].members[0].hasAccount).toBe(false);
   });
 
   it('trả dữ liệu /tree và /tree/:id/children cho thành viên đã liên kết, từ chối 403 nếu chưa gia nhập', async () => {

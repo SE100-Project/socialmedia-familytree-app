@@ -151,6 +151,54 @@ export class TreeRepository implements TreeAncestorChecker {
     clanId?: string,
   ): Promise<TreeMemberNode[]> {
     const normalizedProfileId = this.assertId(profileId, 'profileId');
+    return this.queryDescendantsByAnchor(
+      Prisma.sql`m."id" = ${normalizedProfileId}`,
+      Prisma.empty,
+      maxDepth,
+      clanId,
+    );
+  }
+
+  /**
+   * Lấy toàn bộ hậu duệ của một tập hồ sơ gốc (`rootIds`, ví dụ cặp vợ/chồng ở hộ gốc)
+   * trong **1 truy vấn PostgreSQL Recursive CTE duy nhất** (`WHERE m."id" = ANY(...::text[])`),
+   * tránh chạy trùng lặp CTE cho từng thành viên cùng hộ.
+   *
+   * Giữ nguyên toàn bộ bất biến của {@link getDescendants}:
+   *   - Chỉ đi theo cạnh `PARENT_CHILD` còn hiệu lực (`active = true`), không đi theo `SPOUSE`.
+   *   - Bảo toàn ranh giới `clanId`, giữ nút `REMOVED` làm cầu nối (BR-13) và che tên thành `'Khuyết danh'`.
+   *   - Khử trùng lặp DAG với độ sâu ngắn nhất (`DISTINCT ON (id) ORDER BY id, depth ASC`) và loại bỏ các nút gốc trong `rootIds`.
+   */
+  async getDescendantsForRoots(
+    rootIds: readonly string[],
+    maxDepth?: number,
+    clanId?: string,
+  ): Promise<TreeMemberNode[]> {
+    if (!Array.isArray(rootIds) || rootIds.length === 0) {
+      return [];
+    }
+
+    const normalizedRootIds = Array.from(
+      new Set(rootIds.map((id) => this.assertId(id, 'rootIds'))),
+    );
+    return this.queryDescendantsByAnchor(
+      Prisma.sql`m."id" = ANY(${normalizedRootIds}::text[])`,
+      Prisma.sql`AND NOT (id = ANY(${normalizedRootIds}::text[]))`,
+      maxDepth,
+      clanId,
+    );
+  }
+
+  /**
+   * Helper dùng chung phần thân Recursive CTE cho {@link getDescendants} và {@link getDescendantsForRoots},
+   * tránh lặp SQL trong khi vẫn giữ nguyên hoàn toàn câu truy vấn & tham số binding của từng phương thức.
+   */
+  private async queryDescendantsByAnchor(
+    anchorFilter: Prisma.Sql,
+    extraUniqueFilter: Prisma.Sql,
+    maxDepth?: number,
+    clanId?: string,
+  ): Promise<TreeMemberNode[]> {
     const normalizedClanId = clanId !== undefined ? this.assertId(clanId, 'clanId') : undefined;
     const depth = this.normalizeDepth(maxDepth);
     const clanFilter =
@@ -166,7 +214,7 @@ export class TreeRepository implements TreeAncestorChecker {
           0::int                AS depth,
           ARRAY[m."id"]::text[] AS path
         FROM "MemberProfile" m
-        WHERE m."id" = ${normalizedProfileId}
+        WHERE ${anchorFilter}
           ${clanFilter}
 
         UNION ALL
@@ -193,6 +241,7 @@ export class TreeRepository implements TreeAncestorChecker {
           depth
         FROM descendants
         WHERE depth >= 1
+          ${extraUniqueFilter}
         ORDER BY id, depth ASC
       )
       SELECT

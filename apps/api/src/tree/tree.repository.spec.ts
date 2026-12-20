@@ -234,6 +234,28 @@ describe('TreeRepository (unit)', () => {
       },
     ]);
   });
+
+  it('getDescendantsForRoots trả mảng rỗng khi rootIds rỗng và chạy 1 truy vấn CTE với ANY(::text[]) khi có nhiều gốc', async () => {
+    const mockPrisma = createMockPrisma();
+    mockPrisma.$queryRaw.mockResolvedValue([]);
+    const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
+
+    await expect(repo.getDescendantsForRoots([], 3, 'clan-1')).resolves.toEqual([]);
+    expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+
+    await expect(repo.getDescendantsForRoots(['root-1', '  '], 3)).rejects.toThrow(
+      'rootIds không được để trống',
+    );
+
+    await repo.getDescendantsForRoots(['  root-1 ', 'root-2', 'root-1'], 2, ' clan-1 ');
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const query = mockPrisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(query.sql).toContain('WITH RECURSIVE');
+    expect(query.sql).toContain('m."id" = ANY(');
+    expect(query.sql).toContain('::text[]');
+    expect(query.sql).toContain('NOT (id = ANY(');
+    expect(query.values).toEqual([['root-1', 'root-2'], 'clan-1', 2, ['root-1', 'root-2']]);
+  });
 });
 
 // ───────────────────────── POSTGRESQL INTEGRATION TESTS ─────────────────────────
@@ -666,6 +688,14 @@ describePg('TreeRepository (PostgreSQL integration — B3-01, UC-16)', () => {
 
     it('hồ sơ không tồn tại trả mảng rỗng', async () => {
       await expect(repo.getDescendants(randomUUID())).resolves.toEqual([]);
+    });
+
+    it('getDescendantsForRoots gộp hậu duệ của cặp vợ chồng gốc trong 1 truy vấn CTE và khử trùng lặp', async () => {
+      const nodes = await repo.getDescendantsForRoots([ids.p1Khang, ids.p1Mo], 2, clanId);
+      expect(nodes).toHaveLength(7);
+      expect(nodes.map((n) => n.depth)).toEqual([1, 1, 1, 2, 2, 2, 2]);
+      expect(nodes.map((n) => n.id)).not.toContain(ids.p1Khang);
+      expect(nodes.map((n) => n.id)).not.toContain(ids.p1Mo);
     });
   });
 
