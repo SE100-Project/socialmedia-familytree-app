@@ -133,6 +133,27 @@ describe('MediaService', () => {
       );
     });
 
+    it('chặn tệp giả mạo ảnh (không phải JPEG/PNG/WebP thật) và tự xóa object trên kho', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-spoof',
+        clanId: 'clan-1',
+        uploaderId: 'acc-1',
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.PENDING,
+        storageKey: 'clans/clan-1/2026-12/media-spoof.jpg',
+        fileName: 'fake.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 32,
+      });
+      storage.headObject.mockResolvedValue({ contentLength: 32, contentType: 'image/jpeg' });
+      storage.getObjectBuffer.mockResolvedValue(Buffer.from('<script>alert(1)</script>'));
+
+      await expect(service.completeUpload(makeUser(), 'media-spoof')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(storage.deleteObject).toHaveBeenCalledWith('clans/clan-1/2026-12/media-spoof.jpg');
+    });
+
     it('sinh thumbnail WebP bằng sharp, đánh dấu READY và trả URL đọc tạm thời', async () => {
       const tinyPng = await sharp({
         create: { width: 40, height: 40, channels: 3, background: { r: 120, g: 80, b: 40 } },

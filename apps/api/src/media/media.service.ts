@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { MediaAsset, MediaKind, MediaStatus, MemberStatus } from '@prisma/client';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -160,15 +160,13 @@ export class MediaService {
     let thumbnailKey: string | null = null;
 
     if (asset.kind === MediaKind.IMAGE) {
-      const processed = await this.generateImageThumbnail(
+      const processed = await this.verifyAndGenerateImageThumbnail(
         asset.storageKey,
         dto.purpose ?? 'POST_MEDIA',
       );
-      if (processed) {
-        width = processed.width ?? width;
-        height = processed.height ?? height;
-        thumbnailKey = processed.thumbnailKey;
-      }
+      width = processed.width ?? width;
+      height = processed.height ?? height;
+      thumbnailKey = processed.thumbnailKey;
     }
 
     const updated = await this.prisma.mediaAsset.update({
@@ -305,18 +303,35 @@ export class MediaService {
     };
   }
 
-  private async generateImageThumbnail(
+  private async verifyAndGenerateImageThumbnail(
     storageKey: string,
     purpose: MediaPurpose,
-  ): Promise<{ width: number | null; height: number | null; thumbnailKey: string | null } | null> {
-    try {
-      const sourceBuffer = await this.storage.getObjectBuffer(storageKey);
-      const image = sharp(sourceBuffer).rotate();
-      const meta = await image.metadata();
+  ): Promise<{ width: number | null; height: number | null; thumbnailKey: string | null }> {
+    const sourceBuffer = await this.storage.getObjectBuffer(storageKey);
 
+    let meta: Metadata;
+    try {
+      meta = await sharp(sourceBuffer).metadata();
+    } catch {
+      await this.storage.deleteObject(storageKey);
+      throw new BadRequestException('Tệp tải lên không phải là ảnh hợp lệ');
+    }
+
+    if (!meta.format || !['jpeg', 'png', 'webp'].includes(meta.format)) {
+      await this.storage.deleteObject(storageKey);
+      throw new BadRequestException(
+        'Nội dung tệp không đúng định dạng ảnh được hỗ trợ (JPEG, PNG, WebP)',
+      );
+    }
+
+    try {
       const isSquare = purpose === 'AVATAR' || purpose === 'PORTRAIT';
+      const image = sharp(sourceBuffer).rotate();
       const thumbBuffer = isSquare
-        ? await image.resize(256, 256, { fit: 'cover', position: 'attention' }).webp({ quality: 82 }).toBuffer()
+        ? await image
+            .resize(256, 256, { fit: 'cover', position: 'attention' })
+            .webp({ quality: 82 })
+            .toBuffer()
         : await image
             .resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
             .webp({ quality: 82 })
@@ -332,9 +347,13 @@ export class MediaService {
       };
     } catch (err) {
       this.logger.warn(
-        `Không tạo được thumbnail cho ${storageKey} (vẫn giữ ảnh gốc): ${(err as Error).message}`,
+        `Không tạo được thumbnail cho ${storageKey} (vẫn giữ ảnh gốc hợp lệ): ${(err as Error).message}`,
       );
-      return null;
+      return {
+        width: meta.width ?? null,
+        height: meta.height ?? null,
+        thumbnailKey: null,
+      };
     }
   }
 }

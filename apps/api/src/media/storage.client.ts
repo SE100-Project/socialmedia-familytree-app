@@ -46,20 +46,24 @@ export class StorageClient {
     }
 
     const credentials = { accessKeyId, secretAccessKey };
-    this.internalClient = new S3Client({
+    const baseOptions = {
       region,
-      endpoint,
       credentials,
       forcePathStyle,
+      // Tránh AWS SDK v3.729+ tự gắn x-amz-checksum-crc32 vào Presigned PUT URL gây lỗi 403/CORS với MinIO & Cloudflare R2
+      requestChecksumCalculation: 'WHEN_REQUIRED' as const,
+      responseChecksumValidation: 'WHEN_REQUIRED' as const,
+    };
+    this.internalClient = new S3Client({
+      ...baseOptions,
+      endpoint,
     });
     this.publicClient =
       publicEndpoint === endpoint
         ? this.internalClient
         : new S3Client({
-            region,
+            ...baseOptions,
             endpoint: publicEndpoint,
-            credentials,
-            forcePathStyle,
           });
   }
 
