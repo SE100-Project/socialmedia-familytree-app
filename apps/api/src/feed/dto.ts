@@ -192,6 +192,21 @@ export class CreateCommentDto {
   content!: string;
 }
 
+export class ListCommentsQueryDto {
+  @ApiPropertyOptional({ description: 'Con trỏ phân trang (UUID bình luận cuối trang trước)' })
+  @IsOptional()
+  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  cursor?: string;
+
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'limit phải là số nguyên' })
+  @Min(1, { message: 'limit tối thiểu là 1' })
+  @Max(50, { message: 'limit tối đa là 50' })
+  limit?: number;
+}
+
 export class PutReactionDto {
   @ApiPropertyOptional({
     enum: REACTION_KINDS,
@@ -310,8 +325,19 @@ export class CommentViewDto {
   @ApiProperty()
   content!: string;
 
+  @ApiProperty({ enum: ['PUBLISHED', 'HIDDEN', 'DELETED'] })
+  status!: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
+}
+
+export class PaginatedCommentsResponseDto {
+  @ApiProperty({ type: () => [CommentViewDto] })
+  items!: CommentViewDto[];
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  nextCursor!: string | null;
 }
 
 export class ReactionResultDto {
