@@ -1,8 +1,11 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
+  forwardRef,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   Logger,
   Optional,
@@ -10,9 +13,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { Account, AuthType, Prisma } from '@prisma/client';
+import { Account, AuthType, MediaKind, MediaStatus, MemberStatus, Prisma } from '@prisma/client';
 import { hash, verify } from '@node-rs/argon2';
 import * as crypto from 'crypto';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
 import { generateAccountCode } from '../common/account-code';
@@ -33,6 +37,7 @@ import {
   PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
+  UpdateAvatarDto,
   VerifyRegisterOtpDto,
   VerifyTotpSetupDto,
 } from './dto';
@@ -62,6 +67,7 @@ export class AuthService {
     private readonly config: ConfigService,
     @Optional() tokenRevocation?: TokenRevocationService,
     @Optional() loginRateLimit?: LoginRateLimitService,
+    @Optional() @Inject(forwardRef(() => MediaService)) private readonly media?: MediaService,
   ) {
     this.totpEncryptionKey =
       this.config.get<string>('TOTP_ENCRYPTION_KEY') ??
@@ -629,6 +635,95 @@ export class AuthService {
         displayName: updated.displayName,
         gender: updated.gender,
         birthDate: updated.birthDate ? updated.birthDate.toISOString().slice(0, 10) : null,
+      },
+    };
+  }
+
+  /**
+   * Trả URL ảnh đại diện tài khoản (Account.avatarMedia) và ảnh chân dung hồ sơ phả hệ (MemberProfile.portraitMedia).
+   * Độc lập nhau: avatar dùng cho mạng xã hội (bảng tin, bình luận, header); portrait dùng cho cây gia phả.
+   */
+  async getAccountAvatarUrls(
+    userId: string,
+  ): Promise<{ avatarUrl: string | null; portraitUrl: string | null }> {
+    if (!this.media) return { avatarUrl: null, portraitUrl: null };
+    const acc = await this.prisma.account.findUnique({
+      where: { id: userId },
+      select: {
+        avatarMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
+        profile: {
+          select: {
+            status: true,
+            portraitMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
+          },
+        },
+      },
+    });
+    if (!acc) return { avatarUrl: null, portraitUrl: null };
+
+    const isRemoved = acc.profile?.status === MemberStatus.REMOVED;
+    const [avatarUrls, portraitUrls] = await Promise.all([
+      !isRemoved ? this.media.resolveSignedUrls(acc.avatarMedia) : Promise.resolve(null),
+      !isRemoved
+        ? this.media.resolveSignedUrls(acc.profile?.portraitMedia)
+        : Promise.resolve(null),
+    ]);
+
+    return {
+      avatarUrl: avatarUrls?.thumbnailUrl ?? avatarUrls?.url ?? null,
+      portraitUrl: portraitUrls?.thumbnailUrl ?? portraitUrls?.url ?? null,
+    };
+  }
+
+  /**
+   * Cập nhật hoặc gỡ ảnh đại diện tài khoản (độc lập với ảnh chân dung trên cây gia phả, không cần qua duyệt).
+   */
+  async updateAvatar(userId: string, dto: UpdateAvatarDto) {
+    const acc = await this.prisma.account.findUnique({
+      where: { id: userId },
+      select: { id: true, status: true },
+    });
+    if (!acc || acc.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Tài khoản không hợp lệ hoặc đã bị khóa');
+    }
+
+    if (!dto.mediaId) {
+      await this.prisma.account.update({
+        where: { id: userId },
+        data: { avatarMediaId: null },
+      });
+      return {
+        success: true,
+        message: 'Đã gỡ ảnh đại diện tài khoản',
+        data: { avatarMediaId: null, avatarUrl: null },
+      };
+    }
+
+    const asset = await this.prisma.mediaAsset.findUnique({
+      where: { id: dto.mediaId },
+    });
+    if (!asset || asset.status !== MediaStatus.READY) {
+      throw new BadRequestException('Tệp ảnh chưa sẵn sàng hoặc không tồn tại');
+    }
+    if (asset.uploaderId !== userId) {
+      throw new ForbiddenException('Bạn chỉ có thể dùng ảnh do chính mình tải lên');
+    }
+    if (asset.kind !== MediaKind.IMAGE) {
+      throw new BadRequestException('Ảnh đại diện tài khoản phải là tệp ảnh');
+    }
+
+    await this.prisma.account.update({
+      where: { id: userId },
+      data: { avatarMediaId: asset.id },
+    });
+
+    const urls = await this.media?.resolveSignedUrls(asset);
+    return {
+      success: true,
+      message: 'Đã cập nhật ảnh đại diện tài khoản',
+      data: {
+        avatarMediaId: asset.id,
+        avatarUrl: urls?.thumbnailUrl ?? urls?.url ?? null,
       },
     };
   }

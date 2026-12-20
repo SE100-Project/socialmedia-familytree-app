@@ -10,6 +10,7 @@ import {
   PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
+  UpdateAvatarDto,
   VerifyRegisterOtpDto,
   VerifyTotpSetupDto,
 } from './dto';
@@ -98,6 +99,8 @@ export class AuthController {
       phone: user.phone,
       email: user.email,
       status: user.status,
+      avatarUrl: user.avatarUrl ?? null,
+      portraitUrl: user.portraitUrl ?? null,
       personalInfo: {
         displayName: user.personalInfo?.displayName ?? null,
         gender: user.personalInfo?.gender ?? null,
@@ -110,6 +113,15 @@ export class AuthController {
       profileLinks: user.profileLinks,
       roles: user.roles,
     };
+  }
+
+  @Patch('me/avatar')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Cập nhật hoặc gỡ ảnh đại diện tài khoản (độc lập với ảnh chân dung phả hệ)' })
+  updateAvatar(@CurrentUser() user: AuthUser, @Body() dto: UpdateAvatarDto) {
+    return this.auth.updateAvatar(user.id, dto);
   }
 
   @Patch('me/personal-info')

@@ -3,12 +3,14 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { ContentStatus, MemberStatus, Prisma, RoleType } from '@prisma/client';
+import { ContentStatus, MediaStatus, MemberStatus, Prisma, RoleType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CommentViewDto,
@@ -33,21 +35,36 @@ export { CommentViewDto, PostAuthorDto, PostViewDto, ReactionResultDto } from '.
 const ANONYMOUS_AUTHOR_NAME = 'Khuyết danh';
 const FALLBACK_AUTHOR_NAME = 'Thành viên gia tộc';
 
+interface MediaRef {
+  storageKey: string;
+  thumbnailKey: string | null;
+  status: MediaStatus;
+}
+
 interface AuthorSource {
   id?: string;
   displayName?: string | null;
+  avatarMedia?: MediaRef | null;
   profile?: {
     id?: string;
     fullName: string;
     status?: MemberStatus;
     branchId?: string | null;
     generation?: number | null;
+    portraitMedia?: MediaRef | null;
   } | null;
 }
+
+const SAFE_MEDIA_SELECT = {
+  storageKey: true,
+  thumbnailKey: true,
+  status: true,
+} as const;
 
 const SAFE_AUTHOR_SELECT = {
   id: true,
   displayName: true,
+  avatarMedia: { select: SAFE_MEDIA_SELECT },
   profile: {
     select: {
       id: true,
@@ -55,6 +72,7 @@ const SAFE_AUTHOR_SELECT = {
       status: true,
       branchId: true,
       generation: true,
+      portraitMedia: { select: SAFE_MEDIA_SELECT },
     },
   },
 } as const;
@@ -74,6 +92,7 @@ export class FeedService {
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
+    @Optional() private readonly media?: MediaService,
   ) {}
 
   private async resolveViewerContext(user: AuthUser) {
@@ -137,7 +156,35 @@ export class FeedService {
     return post;
   }
 
-  private mapSafeAuthor(authorId: string, author?: AuthorSource | null): PostAuthorDto {
+  private async resolveAuthorAvatarUrl(
+    author?: AuthorSource | null,
+    cache?: Map<string, string | null>,
+  ): Promise<string | null> {
+    if (!this.media || !author) return null;
+    if (author.profile?.status === MemberStatus.REMOVED) return null;
+
+    const chosen =
+      (author.avatarMedia?.status === MediaStatus.READY ? author.avatarMedia : null) ??
+      (author.profile?.portraitMedia?.status === MediaStatus.READY
+        ? author.profile.portraitMedia
+        : null);
+    if (!chosen) return null;
+
+    const cacheKey = chosen.thumbnailKey ?? chosen.storageKey;
+    if (cache?.has(cacheKey)) {
+      return cache.get(cacheKey) ?? null;
+    }
+    const urls = await this.media.resolveSignedUrls(chosen);
+    const resolved = urls?.thumbnailUrl ?? urls?.url ?? null;
+    cache?.set(cacheKey, resolved);
+    return resolved;
+  }
+
+  private mapSafeAuthor(
+    authorId: string,
+    author?: AuthorSource | null,
+    avatarUrl: string | null = null,
+  ): PostAuthorDto {
     const profile = author?.profile ?? null;
     if (profile?.status === MemberStatus.REMOVED) {
       return {
@@ -147,6 +194,7 @@ export class FeedService {
         isAnonymous: true,
         branchId: null,
         generation: null,
+        avatarUrl: null,
       };
     }
 
@@ -160,6 +208,7 @@ export class FeedService {
       isAnonymous: false,
       branchId: profile?.branchId ?? null,
       generation: profile?.generation ?? null,
+      avatarUrl,
     };
   }
 
@@ -270,8 +319,9 @@ export class FeedService {
       reactionCounts: Record<string, number>;
       myReaction: ReactionKindDto | null;
     } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
+    authorAvatarUrl: string | null = null,
   ): PostViewDto {
-    const author = this.mapSafeAuthor(post.authorId, post.author);
+    const author = this.mapSafeAuthor(post.authorId, post.author, authorAvatarUrl);
     return {
       id: post.id,
       clanId: post.clanId,
@@ -384,7 +434,8 @@ export class FeedService {
       },
     });
 
-    return this.mapPostView(created);
+    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author);
+    return this.mapPostView(created, undefined, avatarUrl);
   }
 
   /**
@@ -449,8 +500,16 @@ export class FeedService {
       user.id,
     );
 
+    const avatarCache = new Map<string, string | null>();
+    const items = await Promise.all(
+      sliced.map(async (row) => {
+        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);
+        return this.mapPostView(row, reactionSummaries.get(row.id), avatarUrl);
+      }),
+    );
+
     return {
-      items: sliced.map((row) => this.mapPostView(row, reactionSummaries.get(row.id))),
+      items,
       nextCursor,
     };
   }
@@ -470,14 +529,21 @@ export class FeedService {
       },
     });
 
-    return rows.map((row) => ({
-      id: row.id,
-      postId: row.postId,
-      authorId: row.authorId,
-      authorName: this.mapSafeAuthor(row.authorId, row.author).displayName,
-      content: row.content,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    const avatarCache = new Map<string, string | null>();
+    return Promise.all(
+      rows.map(async (row) => {
+        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);
+        return {
+          id: row.id,
+          postId: row.postId,
+          authorId: row.authorId,
+          authorName: this.mapSafeAuthor(row.authorId, row.author, avatarUrl).displayName,
+          authorAvatarUrl: avatarUrl,
+          content: row.content,
+          createdAt: row.createdAt.toISOString(),
+        };
+      }),
+    );
   }
 
   /**
@@ -508,11 +574,13 @@ export class FeedService {
       },
     });
 
+    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author);
     return {
       id: created.id,
       postId: created.postId,
       authorId: created.authorId,
-      authorName: this.mapSafeAuthor(created.authorId, created.author).displayName,
+      authorName: this.mapSafeAuthor(created.authorId, created.author, avatarUrl).displayName,
+      authorAvatarUrl: avatarUrl,
       content: created.content,
       createdAt: created.createdAt.toISOString(),
     };

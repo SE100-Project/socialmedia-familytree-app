@@ -221,6 +221,9 @@ export class PostAuthorDto {
 
   @ApiPropertyOptional({ type: Number, nullable: true })
   generation!: number | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'URL ảnh đại diện tài khoản (hoặc fallback ảnh chân dung)' })
+  avatarUrl?: string | null;
 }
 
 export class PostViewDto {
@@ -306,6 +309,9 @@ export class CommentViewDto {
 
   @ApiProperty({ example: 'Nguyễn Văn An' })
   authorName!: string;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  authorAvatarUrl?: string | null;
 
   @ApiProperty()
   content!: string;

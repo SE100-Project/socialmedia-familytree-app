@@ -1,5 +1,6 @@
 import { Check, Copy, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
+import { AccountAvatarCard } from '../components/auth/AccountAvatarCard';
 import { PasswordInput } from '../components/auth/AuthFormBits';
 import { PersonalInfoCard } from '../components/auth/PersonalInfoCard';
 import { Button, FormField, Input, Modal, useToast } from '../components/ui';
@@ -232,6 +233,8 @@ export function AccountSecurityPage() {
           <span className="stat-hint">Vai trò hiện tại: {formatRoleLabel(user)}</span>
         </div>
       </section>
+
+      <AccountAvatarCard />
 
       <PersonalInfoCard />
 
