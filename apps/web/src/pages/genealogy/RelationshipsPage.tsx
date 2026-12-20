@@ -1,5 +1,5 @@
 import { FileEdit, Link2 } from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
@@ -16,7 +16,9 @@ export function RelationshipsPage() {
   const [toId, setToId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [reason, setReason] = useState('');
+  const [reasonError, setReasonError] = useState<string | undefined>();
   const [formError, setFormError] = useState('');
+  const reasonRef = useRef<HTMLInputElement>(null);
 
   const profilesQuery = useQuery({
     queryKey: ['profiles', 'all'],
@@ -130,9 +132,11 @@ export function RelationshipsPage() {
       return;
     }
     if (!reason.trim()) {
-      setFormError('Vui lòng nhập lý do hoặc minh chứng cho đề nghị thêm quan hệ.');
+      setReasonError('Vui lòng nhập lý do hoặc minh chứng cho đề nghị thêm quan hệ.');
+      reasonRef.current?.focus();
       return;
     }
+    setReasonError(undefined);
     proposeRelationMutation.mutate();
   }
 
@@ -146,7 +150,7 @@ export function RelationshipsPage() {
             vòng lặp tổ tiên) và quan sát cấu trúc các đời trong dòng họ.
           </p>
         </div>
-        <Link to="/update-requests" className="btn btn-secondary">
+        <Link to="/update-requests" className="ui-btn ui-btn--secondary ui-btn--md">
           <FileEdit size={16} aria-hidden="true" />
           Danh sách đề nghị
         </Link>
@@ -176,13 +180,17 @@ export function RelationshipsPage() {
       )}
 
       <section className="card stack-md">
-        <div>
-          <h2 className="card-title" style={{ marginBottom: 4 }}>
-            Đề nghị thêm quan hệ phả hệ mới
-          </h2>
-          <p className="page-subtitle" style={{ margin: 0 }}>
-            Liên kết mới chỉ được áp dụng lên cây gia phả sau khi Trưởng chi / Trưởng họ phê duyệt.
-          </p>
+        <div className="section-head">
+          <span className="section-head-icon" aria-hidden="true">
+            <Link2 size={18} />
+          </span>
+          <div>
+            <h2 className="card-title">Đề nghị thêm quan hệ phả hệ mới</h2>
+            <p className="section-head-desc">
+              Liên kết mới chỉ được áp dụng lên cây gia phả sau khi Trưởng chi / Trưởng họ phê
+              duyệt.
+            </p>
+          </div>
         </div>
         <form onSubmit={handleSubmit} noValidate className="stack-md">
           <div className="grid-2">
@@ -245,15 +253,22 @@ export function RelationshipsPage() {
           <FormField
             label="Lý do & minh chứng"
             htmlFor="rel-reason"
+            errorId="rel-reason-error"
             required
+            error={reasonError}
             hint="Ví dụ: Đối chiếu theo gia phả Chi Trưởng hoặc giấy khai sinh"
           >
             <Input
+              ref={reasonRef}
               id="rel-reason"
               placeholder="Nhập lý do đề nghị thêm quan hệ..."
               value={reason}
+              hasError={Boolean(reasonError)}
+              aria-invalid={Boolean(reasonError)}
+              aria-describedby={reasonError ? 'rel-reason-error' : undefined}
               onChange={(e) => {
                 setReason(e.target.value);
+                if (reasonError) setReasonError(undefined);
                 if (formError) setFormError('');
               }}
             />

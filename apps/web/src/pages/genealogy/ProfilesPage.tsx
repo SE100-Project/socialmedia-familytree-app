@@ -91,6 +91,10 @@ export function ProfilesPage() {
   const [deathRecordError, setDeathRecordError] = useState('');
 
   const fullNameRef = useRef<HTMLInputElement>(null);
+  const proposalReasonRef = useRef<HTMLTextAreaElement>(null);
+  const deathDateRef = useRef<HTMLInputElement>(null);
+  const deathReasonRef = useRef<HTMLTextAreaElement>(null);
+  const removeReasonRef = useRef<HTMLTextAreaElement>(null);
 
   const branchesQuery = useQuery({
     queryKey: ['branches'],
@@ -364,6 +368,7 @@ export function ProfilesPage() {
 
     if (!proposalReason.trim()) {
       setReasonError('Vui lòng nhập lý do hoặc minh chứng cho đề nghị cập nhật.');
+      proposalReasonRef.current?.focus();
       return;
     }
     setReasonError(undefined);
@@ -395,10 +400,12 @@ export function ProfilesPage() {
     setDeathRecordError('');
     if (!deathRecordDate) {
       setDeathRecordError('Vui lòng chọn ngày mất.');
+      deathDateRef.current?.focus();
       return;
     }
     if (!deathRecordReason.trim()) {
       setDeathRecordError('Vui lòng nhập lý do / căn cứ xác nhận qua đời.');
+      deathReasonRef.current?.focus();
       return;
     }
     proposeDeathMutation.mutate();
@@ -410,6 +417,7 @@ export function ProfilesPage() {
     if (!removingProfile) return;
     if (!removeReason.trim()) {
       setRemoveError('Vui lòng nhập lý do đề nghị ẩn hồ sơ.');
+      removeReasonRef.current?.focus();
       return;
     }
     proposeRemoveMutation.mutate({
@@ -430,7 +438,7 @@ export function ProfilesPage() {
         </div>
 
         <div className="row-wrap">
-          <Link to="/update-requests" className="btn btn-secondary">
+          <Link to="/update-requests" className="ui-btn ui-btn--secondary ui-btn--md">
             <FileEdit size={16} aria-hidden="true" />
             Danh sách đề nghị
           </Link>
@@ -577,17 +585,32 @@ export function ProfilesPage() {
                 const canProposeRemove = !(clanHead && p.id === user?.profileId);
                 return (
                   <div className="row-wrap" style={{ gap: 6 }}>
-                    <Button size="sm" variant="ghost" onClick={() => openEdit(p)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Đề nghị sửa hồ sơ ${p.fullName}`}
+                      onClick={() => openEdit(p)}
+                    >
                       Đề nghị sửa
                     </Button>
                     {p.status === 'ALIVE' && (
-                      <Button size="sm" variant="secondary" onClick={() => openDeathModal(p)}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`Ghi nhận qua đời ${p.fullName}`}
+                        onClick={() => openDeathModal(p)}
+                      >
                         <Flower2 size={14} aria-hidden="true" />
                         Ghi nhận qua đời
                       </Button>
                     )}
                     {canProposeRemove && (
-                      <Button size="sm" variant="danger" onClick={() => openRemoveModal(p)}>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Đề nghị ẩn hồ sơ ${p.fullName}`}
+                        onClick={() => openRemoveModal(p)}
+                      >
                         Đề nghị ẩn
                       </Button>
                     )}
@@ -810,6 +833,7 @@ export function ProfilesPage() {
             hint="Ví dụ: Đối chiếu theo gia phả giấy hoặc giấy khai sinh"
           >
             <textarea
+              ref={proposalReasonRef}
               id="profile-proposal-reason"
               className="textarea-input"
               maxLength={1000}
@@ -874,6 +898,7 @@ export function ProfilesPage() {
           <div className="grid-2">
             <FormField label="Ngày mất" htmlFor="profile-mark-death-date" required>
               <Input
+                ref={deathDateRef}
                 id="profile-mark-death-date"
                 type="date"
                 max={new Date().toISOString().slice(0, 10)}
@@ -906,6 +931,7 @@ export function ProfilesPage() {
 
           <FormField label="Lý do / căn cứ xác nhận" htmlFor="profile-mark-death-reason" required>
             <textarea
+              ref={deathReasonRef}
               id="profile-mark-death-reason"
               className="textarea-input"
               placeholder="Gia đình báo tin buồn và cung cấp căn cứ đối chiếu..."
@@ -950,6 +976,7 @@ export function ProfilesPage() {
           </p>
           <FormField label="Lý do đề nghị ẩn hồ sơ" htmlFor="profile-remove-reason" required>
             <textarea
+              ref={removeReasonRef}
               id="profile-remove-reason"
               className="textarea-input"
               placeholder="Nêu rõ lý do cần ẩn thông tin hồ sơ này..."

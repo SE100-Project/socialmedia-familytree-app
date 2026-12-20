@@ -5,13 +5,25 @@ import {
   CheckCircle2,
   FileEdit,
   Flower2,
+  Inbox,
   MessageSquare,
   RefreshCw,
   Send,
   XCircle,
 } from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
-import { Button, FormField, Input, Modal, Spinner, useToast } from '../../components/ui';
+import { FormEvent, useMemo, useRef, useState } from 'react';
+import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
+import {
+  Button,
+  FormField,
+  Input,
+  Modal,
+  Spinner,
+  StatusBadge,
+  Tabs,
+  tabPanelProps,
+  useToast,
+} from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import { genealogyApi, type CalendarType, type MemberProfile } from '../../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
@@ -22,20 +34,16 @@ import {
   type UpdateRequestStatus,
 } from '../../lib/update-requests-api';
 
+type PageTab = 'mine' | 'inbox';
+type ReviewActionMode = 'approve' | 'reject' | 'escalate' | null;
+
 const REQUEST_TYPE_LABELS: Record<ProfileRequestType, string> = {
   EDIT_PROFILE: 'Sửa thông tin hồ sơ',
   MARK_DECEASED: 'Ghi nhận qua đời',
   REMOVE_PROFILE: 'Đề nghị ẩn hồ sơ thành viên',
   ADD_CHILD: 'Thêm con vào cây',
   ADD_SPOUSE: 'Thêm vợ/chồng',
-  ADD_RELATIVE: 'Thêm người thân',
-};
-
-const STATUS_BADGE: Record<UpdateRequestStatus, { label: string; className: string }> = {
-  PENDING: { label: 'Chờ duyệt', className: 'badge-accent' },
-  APPROVED: { label: 'Đã duyệt', className: 'badge-success' },
-  REJECTED: { label: 'Từ chối', className: 'badge-danger' },
-  CANCELLED: { label: 'Đã hủy', className: 'badge-muted' },
+  ADD_RELATIVE: 'Thêm hồ sơ / quan hệ phả hệ',
 };
 
 const DIFF_FIELD_LABELS: Record<string, string> = {
@@ -61,8 +69,15 @@ function formatApiError(err: unknown): string {
   return err instanceof Error && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
 }
 
-function formatDiffValue(key: string, value: unknown): string {
+function formatDiffValue(
+  key: string,
+  value: unknown,
+  branchNameById: Map<string, string>,
+): string {
   if (value === null || value === undefined || value === '') return '—';
+  if (key === 'branchId' && typeof value === 'string') {
+    return branchNameById.get(value) ?? value;
+  }
   if (key === 'gender') {
     if (value === 'MALE') return 'Nam';
     if (value === 'FEMALE') return 'Nữ';
@@ -85,7 +100,8 @@ function formatDiffValue(key: string, value: unknown): string {
 function getDiffRows(
   req: ProfileUpdateRequestView,
   profileById: Map<string, MemberProfile>,
-): { field: string; label: string; beforeVal: string; afterVal: string }[] {
+  branchNameById: Map<string, string>,
+): { field: string; label: string; beforeVal: string; afterVal: string; changed: boolean }[] {
   const { before, proposed, type } = req;
 
   if (type === 'REMOVE_PROFILE') {
@@ -93,8 +109,9 @@ function getDiffRows(
       {
         field: 'status',
         label: 'Tình trạng hồ sơ',
-        beforeVal: formatDiffValue('status', before?.status ?? 'ALIVE'),
+        beforeVal: formatDiffValue('status', before?.status ?? 'ALIVE', branchNameById),
         afterVal: 'Khuyết danh (ẩn thông tin, giữ liên kết cây)',
+        changed: true,
       },
     ];
   }
@@ -105,12 +122,19 @@ function getDiffRows(
         ? (proposed.profile as Record<string, unknown>)
         : proposed;
     return Object.keys(profileObj)
-      .filter((k) => k !== 'operation' && profileObj[k] !== undefined && profileObj[k] !== null && profileObj[k] !== '')
+      .filter(
+        (k) =>
+          k !== 'operation' &&
+          profileObj[k] !== undefined &&
+          profileObj[k] !== null &&
+          profileObj[k] !== '',
+      )
       .map((key) => ({
         field: key,
         label: DIFF_FIELD_LABELS[key] ?? key,
         beforeVal: '— (Tạo mới)',
-        afterVal: formatDiffValue(key, profileObj[key]),
+        afterVal: formatDiffValue(key, profileObj[key], branchNameById),
+        changed: true,
       }));
   }
 
@@ -129,18 +153,21 @@ function getDiffRows(
         label: 'Loại quan hệ',
         beforeVal: '—',
         afterVal: rel.type === 'PARENT_CHILD' ? 'Cha/Mẹ → Con' : 'Vợ ↔ Chồng',
+        changed: true,
       },
       {
         field: 'fromId',
         label: rel.type === 'PARENT_CHILD' ? 'Cha / Mẹ' : 'Người thứ nhất',
         beforeVal: '—',
         afterVal: profileById.get(fromId)?.fullName ?? fromId,
+        changed: true,
       },
       {
         field: 'toId',
         label: rel.type === 'PARENT_CHILD' ? 'Con' : 'Người thứ hai',
         beforeVal: '—',
         afterVal: profileById.get(toId)?.fullName ?? toId,
+        changed: true,
       },
     ];
     if (typeof rel.startDate === 'string' && rel.startDate) {
@@ -149,18 +176,24 @@ function getDiffRows(
         label: 'Ngày bắt đầu',
         beforeVal: '—',
         afterVal: rel.startDate,
+        changed: true,
       });
     }
     return rows;
   }
 
   const keys = Object.keys(proposed).filter((k) => k !== 'expectedUpdatedAt');
-  return keys.map((key) => ({
-    field: key,
-    label: DIFF_FIELD_LABELS[key] ?? key,
-    beforeVal: formatDiffValue(key, before?.[key]),
-    afterVal: formatDiffValue(key, proposed[key]),
-  }));
+  return keys.map((key) => {
+    const beforeVal = formatDiffValue(key, before?.[key], branchNameById);
+    const afterVal = formatDiffValue(key, proposed[key], branchNameById);
+    return {
+      field: key,
+      label: DIFF_FIELD_LABELS[key] ?? key,
+      beforeVal,
+      afterVal,
+      changed: beforeVal !== afterVal,
+    };
+  });
 }
 
 export function UpdateRequestsPage() {
@@ -170,7 +203,7 @@ export function UpdateRequestsPage() {
   const clanHead = isClanHead(user);
   const canApprove = clanHead || getManagedBranchIds(user).length > 0;
 
-  const [activeTab, setActiveTab] = useState<'mine' | 'inbox'>(canApprove ? 'inbox' : 'mine');
+  const [activeTab, setActiveTab] = useState<PageTab>(canApprove ? 'inbox' : 'mine');
   const [statusFilter, setStatusFilter] = useState<UpdateRequestStatus | ''>('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -182,6 +215,7 @@ export function UpdateRequestsPage() {
   const [editBio, setEditBio] = useState('');
   const [editReason, setEditReason] = useState('');
   const [editError, setEditError] = useState('');
+  const editReasonRef = useRef<HTMLTextAreaElement>(null);
 
   // Death record proposal modal state (UC-14)
   const [deathModalOpen, setDeathModalOpen] = useState(false);
@@ -191,8 +225,12 @@ export function UpdateRequestsPage() {
   const [burialPlace, setBurialPlace] = useState('');
   const [deathReason, setDeathReason] = useState('');
   const [deathError, setDeathError] = useState('');
+  const deathDateRef = useRef<HTMLInputElement>(null);
+  const deathReasonRef = useRef<HTMLTextAreaElement>(null);
 
-  // Review action state
+  // Review action state (progressive disclosure)
+  const [reviewMode, setReviewMode] = useState<ReviewActionMode>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [approveNote, setApproveNote] = useState('');
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState('');
@@ -202,9 +240,17 @@ export function UpdateRequestsPage() {
   const [messageText, setMessageText] = useState('');
   const [requestMoreInfo, setRequestMoreInfo] = useState(false);
 
+  const rejectReasonRef = useRef<HTMLInputElement>(null);
+  const escalateReasonRef = useRef<HTMLInputElement>(null);
+
   const profilesQuery = useQuery({
     queryKey: ['profiles', 'all'],
     queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
+  });
+
+  const branchesQuery = useQuery({
+    queryKey: ['branches'],
+    queryFn: () => genealogyApi.listBranches(50),
   });
 
   const requestsQuery = useQuery({
@@ -228,10 +274,29 @@ export function UpdateRequestsPage() {
     () => new Map<string, MemberProfile>(allProfiles.map((p) => [p.id, p])),
     [allProfiles],
   );
+  const branchNameById = useMemo(
+    () => new Map((branchesQuery.data?.items ?? []).map((b) => [b.id, b.name])),
+    [branchesQuery.data],
+  );
+  const editableProfiles = useMemo(
+    () => allProfiles.filter((p) => p.status !== 'REMOVED'),
+    [allProfiles],
+  );
   const aliveProfiles = useMemo(
     () => allProfiles.filter((p) => p.status === 'ALIVE'),
     [allProfiles],
   );
+
+  function resetReviewState() {
+    setReviewMode(null);
+    setConfirmCancel(false);
+    setRejectError('');
+    setRejectReason('');
+    setEscalateError('');
+    setEscalateReason('');
+    setReviewError('');
+    setApproveNote('');
+  }
 
   function invalidateAll() {
     void queryClient.invalidateQueries({ queryKey: ['profile-update-requests'] });
@@ -313,8 +378,7 @@ export function UpdateRequestsPage() {
     mutationFn: (id: string) => updateRequestsApi.approveRequest(id, approveNote),
     onSuccess: () => {
       toast.show('success', 'Đã phê duyệt và áp dụng thay đổi vào cây gia phả.');
-      setApproveNote('');
-      setReviewError('');
+      resetReviewState();
       invalidateAll();
     },
     onError: (err) => {
@@ -329,9 +393,7 @@ export function UpdateRequestsPage() {
       updateRequestsApi.rejectRequest(id, reason),
     onSuccess: () => {
       toast.show('info', 'Đã từ chối đề nghị; dữ liệu cây gia phả giữ nguyên.');
-      setRejectReason('');
-      setRejectError('');
-      setReviewError('');
+      resetReviewState();
       invalidateAll();
     },
     onError: (err) => {
@@ -346,9 +408,7 @@ export function UpdateRequestsPage() {
       updateRequestsApi.escalateRequest(id, reason),
     onSuccess: () => {
       toast.show('info', 'Đã chuyển cấp đề nghị lên Trưởng họ xem xét.');
-      setEscalateReason('');
-      setEscalateError('');
-      setReviewError('');
+      resetReviewState();
       invalidateAll();
     },
     onError: (err) => {
@@ -362,7 +422,7 @@ export function UpdateRequestsPage() {
     mutationFn: (id: string) => updateRequestsApi.cancelRequest(id),
     onSuccess: () => {
       toast.show('info', 'Đã hủy yêu cầu đang chờ duyệt.');
-      setReviewError('');
+      resetReviewState();
       invalidateAll();
     },
     onError: (err) => {
@@ -399,10 +459,12 @@ export function UpdateRequestsPage() {
     setEditError('');
     if (!editProfileId) {
       setEditError('Vui lòng chọn hồ sơ thành viên.');
+      document.getElementById('edit-req-profile')?.focus();
       return;
     }
     if (!editReason.trim()) {
       setEditError('Vui lòng nhập lý do hoặc minh chứng đề nghị cập nhật.');
+      editReasonRef.current?.focus();
       return;
     }
     submitEditMutation.mutate();
@@ -413,18 +475,27 @@ export function UpdateRequestsPage() {
     setDeathError('');
     if (!deathProfileId) {
       setDeathError('Vui lòng chọn hồ sơ thành viên.');
+      document.getElementById('death-req-profile')?.focus();
       return;
     }
     if (!deathDate) {
       setDeathError('Vui lòng chọn ngày mất.');
+      deathDateRef.current?.focus();
       return;
     }
     if (!deathReason.trim()) {
       setDeathError('Vui lòng nhập lý do / căn cứ ghi nhận qua đời.');
+      deathReasonRef.current?.focus();
       return;
     }
     submitDeathMutation.mutate();
   }
+
+  const requestItems = requestsQuery.data?.items ?? [];
+  const pendingInboxCount =
+    activeTab === 'inbox' && requestsQuery.isSuccess
+      ? requestItems.filter((item) => item.status === 'PENDING').length
+      : null;
 
   const activeRequest: ProfileUpdateRequestView | null = detailQuery.data ?? null;
   const isSelfRequest = Boolean(activeRequest && user && activeRequest.requesterId === user.id);
@@ -437,6 +508,24 @@ export function UpdateRequestsPage() {
       !isSelfRequest &&
       activeRequest.branchId,
   );
+
+  const tabItems = [
+    ...(canApprove
+      ? [
+          {
+            id: 'inbox' as const,
+            label: 'Hộp duyệt phả hệ',
+            icon: <Inbox size={16} aria-hidden="true" />,
+            badge: pendingInboxCount,
+          },
+        ]
+      : []),
+    {
+      id: 'mine' as const,
+      label: 'Đề nghị của tôi',
+      icon: <FileEdit size={16} aria-hidden="true" />,
+    },
+  ];
 
   return (
     <div className="stack-md">
@@ -472,394 +561,545 @@ export function UpdateRequestsPage() {
         </div>
       </div>
 
-      {/* Scope tabs & status filter */}
-      <div className="card row-wrap" style={{ justifyContent: 'space-between', padding: 14 }}>
-        <div className="feed-filter-tabs" role="tablist" aria-label="Phạm vi yêu cầu phả hệ">
-          {canApprove && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'inbox'}
-              className={`feed-filter-pill${activeTab === 'inbox' ? ' active' : ''}`}
-              onClick={() => {
-                setActiveTab('inbox');
-                setSelectedId(null);
-              }}
-            >
-              Hộp duyệt phả hệ
-            </button>
-          )}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'mine'}
-            className={`feed-filter-pill${activeTab === 'mine' ? ' active' : ''}`}
-            onClick={() => {
-              setActiveTab('mine');
-              setSelectedId(null);
-            }}
-          >
-            Đề nghị của tôi
-          </button>
-        </div>
+      <Tabs<PageTab>
+        idPrefix="update-req"
+        label="Phạm vi đề nghị cập nhật phả hệ"
+        value={activeTab}
+        onChange={(next) => {
+          setActiveTab(next);
+          setSelectedId(null);
+          resetReviewState();
+        }}
+        tabs={tabItems}
+      />
 
-        <select
-          aria-label="Lọc trạng thái đề nghị"
-          className="select-input"
-          style={{ width: 'auto', minWidth: 170 }}
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as UpdateRequestStatus | '')}
-        >
-          <option value="">Tất cả trạng thái</option>
-          <option value="PENDING">Chờ duyệt</option>
-          <option value="APPROVED">Đã duyệt</option>
-          <option value="REJECTED">Từ chối</option>
-          <option value="CANCELLED">Đã hủy</option>
-        </select>
-      </div>
-
-      {/* List + Detail Split */}
-      <div className="grid-2" style={{ alignItems: 'start' }}>
-        <section className="stack-sm" aria-label="Danh sách đề nghị">
-          {requestsQuery.isLoading ? (
-            <Spinner />
-          ) : requestsQuery.isError ? (
-            <div role="alert" className="alert alert-error">
-              {formatApiError(requestsQuery.error)}
-            </div>
-          ) : (requestsQuery.data?.items.length ?? 0) === 0 ? (
-            <div className="card" style={{ color: 'var(--text-secondary)', textAlign: 'center' }}>
-              Chưa có đề nghị cập nhật nào trong mục này.
-            </div>
-          ) : (
-            requestsQuery.data!.items.map((req) => {
-              const subject = req.subjectId ? profileById.get(req.subjectId) : null;
-              const badge = STATUS_BADGE[req.status];
-              const isSelected = selectedId === req.id;
-              return (
-                <button
-                  key={req.id}
-                  type="button"
-                  className="card stack-sm"
-                  style={{
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    borderColor: isSelected ? 'var(--brand-primary)' : undefined,
-                    boxShadow: isSelected ? '0 0 0 2px var(--brand-primary-ring)' : undefined,
-                  }}
-                  onClick={() => {
-                    setSelectedId(req.id);
-                    setRejectError('');
-                    setRejectReason('');
-                    setEscalateError('');
-                    setEscalateReason('');
-                    setReviewError('');
-                    setApproveNote('');
+      <div {...tabPanelProps('update-req', activeTab)} className="stack-md">
+        <div className="review-layout">
+          {/* Cột trái: Bộ lọc + danh sách đề nghị */}
+          <section className="card stack-md" aria-label="Danh sách đề nghị">
+            <div className="toolbar">
+              <FormField label="Trạng thái" htmlFor="update-req-status-filter">
+                <select
+                  id="update-req-status-filter"
+                  className="select-input"
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value as UpdateRequestStatus | '');
+                    setSelectedId(null);
+                    resetReviewState();
                   }}
                 >
-                  <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                    <strong>{REQUEST_TYPE_LABELS[req.type]}</strong>
-                    <span className={`badge ${badge.className}`}>{badge.label}</span>
-                  </div>
-                  <div style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>
-                    Hồ sơ: <strong>{subject?.fullName ?? req.subjectId ?? 'Hồ sơ mới'}</strong>
-                  </div>
-                  {req.reason && (
-                    <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                      Lý do: {req.reason}
-                    </p>
-                  )}
-                  <small style={{ color: 'var(--text-muted)' }}>
-                    Gửi lúc {new Date(req.createdAt).toLocaleString('vi-VN')}
-                  </small>
-                </button>
-              );
-            })
-          )}
-        </section>
-
-        {/* Detail & Before/After Comparison Panel */}
-        <section className="card stack-md" aria-label="Chi tiết và phê duyệt đề nghị">
-          {!selectedId ? (
-            <p style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '24px 0' }}>
-              Chọn một đề nghị bên trái để xem đối chiếu trước/sau và xử lý.
-            </p>
-          ) : detailQuery.isLoading ? (
-            <Spinner />
-          ) : detailQuery.isError ? (
-            <div role="alert" className="alert alert-error">
-              {formatApiError(detailQuery.error)}
+                  <option value="">Tất cả trạng thái</option>
+                  <option value="PENDING">Chờ duyệt</option>
+                  <option value="APPROVED">Đã duyệt</option>
+                  <option value="REJECTED">Từ chối</option>
+                  <option value="CANCELLED">Đã hủy</option>
+                </select>
+              </FormField>
+              <button
+                type="button"
+                className="icon-btn toolbar-refresh"
+                aria-label="Làm mới danh sách đề nghị"
+                title="Làm mới"
+                disabled={requestsQuery.isFetching}
+                onClick={() => void requestsQuery.refetch()}
+              >
+                <RefreshCw
+                  size={16}
+                  aria-hidden="true"
+                  className={requestsQuery.isFetching ? 'spin' : undefined}
+                />
+              </button>
             </div>
-          ) : activeRequest ? (
-            <>
-              <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                <div>
-                  <h2 className="card-title" style={{ marginBottom: 2 }}>
-                    {REQUEST_TYPE_LABELS[activeRequest.type]}
-                  </h2>
-                  <small style={{ color: 'var(--text-secondary)' }}>
-                    Đối tượng:{' '}
-                    <strong>
+
+            {requestsQuery.isLoading ? (
+              <Spinner />
+            ) : requestsQuery.isError ? (
+              <div role="alert" className="alert alert-error">
+                {formatApiError(requestsQuery.error)}
+              </div>
+            ) : requestItems.length === 0 ? (
+              <div className="empty-state-box">
+                <strong>Chưa có đề nghị cập nhật nào</strong>
+                <p>
+                  {activeTab === 'inbox'
+                    ? 'Hiện chưa có đề nghị nào cần xét duyệt trong phạm vi quản lý của bạn.'
+                    : 'Bạn chưa gửi đề nghị cập nhật nào. Bạn có thể đề nghị sửa hồ sơ hoặc ghi nhận qua đời ngay phía trên.'}
+                </p>
+              </div>
+            ) : (
+              <div className="stack-sm">
+                {requestItems.map((req) => {
+                  const subject = req.subjectId ? profileById.get(req.subjectId) : null;
+                  const isSelected = selectedId === req.id;
+                  return (
+                    <button
+                      key={req.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      className={`req-list-card${isSelected ? ' is-selected' : ''}`}
+                      onClick={() => {
+                        setSelectedId(req.id);
+                        resetReviewState();
+                      }}
+                    >
+                      <div className="row-wrap" style={{ justifyContent: 'space-between', width: '100%' }}>
+                        <strong>{REQUEST_TYPE_LABELS[req.type]}</strong>
+                        <StatusBadge status={req.status} />
+                      </div>
+                      <div className="req-list-card-subject">
+                        Hồ sơ: <strong>{subject?.fullName ?? req.subjectId ?? 'Hồ sơ mới'}</strong>
+                      </div>
+                      {req.reason && <p className="req-list-card-reason">{req.reason}</p>}
+                      <span className="list-row-meta">
+                        Gửi lúc {new Date(req.createdAt).toLocaleString('vi-VN')}
+                        {req.branchId ? ` · ${branchNameById.get(req.branchId) ?? 'Chi'}` : ' · Toàn họ'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Cột phải: Chi tiết, đối chiếu Trước/Sau và hộp duyệt */}
+          <section className="card stack-md review-detail" aria-label="Chi tiết và phê duyệt đề nghị">
+            {!selectedId ? (
+              <div className="empty-state-box">
+                <strong>Chọn một đề nghị để xem chi tiết</strong>
+                <p>
+                  Nhấn vào một đề nghị ở danh sách bên trái để xem bảng đối chiếu Trước / Sau, trao
+                  đổi minh chứng và thực hiện phê duyệt.
+                </p>
+              </div>
+            ) : detailQuery.isLoading ? (
+              <Spinner />
+            ) : detailQuery.isError ? (
+              <div role="alert" className="alert alert-error">
+                {formatApiError(detailQuery.error)}
+              </div>
+            ) : activeRequest ? (
+              <>
+                <div className="section-head">
+                  <span
+                    className={`section-head-icon${
+                      activeRequest.type === 'MARK_DECEASED' ? ' section-head-icon--accent' : ''
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {activeRequest.type === 'MARK_DECEASED' ? (
+                      <Flower2 size={18} />
+                    ) : (
+                      <FileEdit size={18} />
+                    )}
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <h2 className="card-title">{REQUEST_TYPE_LABELS[activeRequest.type]}</h2>
+                    <p className="section-head-desc">
+                      Gửi lúc {new Date(activeRequest.createdAt).toLocaleString('vi-VN')}
+                    </p>
+                  </div>
+                  <StatusBadge status={activeRequest.status} />
+                </div>
+
+                <dl className="detail-grid">
+                  <div>
+                    <dt>Hồ sơ đối tượng</dt>
+                    <dd>
                       {(activeRequest.subjectId &&
                         profileById.get(activeRequest.subjectId)?.fullName) ||
                         activeRequest.subjectId ||
                         'Hồ sơ mới'}
-                    </strong>
-                  </small>
-                </div>
-                <span className={`badge ${STATUS_BADGE[activeRequest.status].className}`}>
-                  {STATUS_BADGE[activeRequest.status].label}
-                </span>
-              </div>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Phạm vi xử lý</dt>
+                    <dd>
+                      {activeRequest.branchId
+                        ? (branchNameById.get(activeRequest.branchId) ?? 'Cấp Chi')
+                        : 'Toàn họ (Trưởng họ)'}
+                    </dd>
+                  </div>
+                </dl>
 
-              {activeRequest.reason && (
-                <div className="alert alert-info">
-                  <strong>Lý do / minh chứng:</strong> {activeRequest.reason}
-                </div>
-              )}
+                {activeRequest.reason && (
+                  <div className="alert alert-info">
+                    <strong>Lý do / minh chứng:</strong> {activeRequest.reason}
+                  </div>
+                )}
 
-              {/* Before / After Diff Table */}
-              <div className="stack-sm">
-                <h3 style={{ fontSize: '0.92rem', fontWeight: 700 }}>Đối chiếu Trước / Sau</h3>
-                <div className="ui-table-wrap">
-                  <table className="ui-table" style={{ minWidth: 320 }}>
-                    <thead>
-                      <tr>
-                        <th>Trường thông tin</th>
-                        <th>Hiện tại (Trước)</th>
-                        <th>Đề nghị (Sau)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {getDiffRows(activeRequest, profileById).map((row) => (
-                        <tr key={row.field}>
-                          <td>
-                            <strong>{row.label}</strong>
-                          </td>
-                          <td style={{ color: 'var(--text-secondary)' }}>{row.beforeVal}</td>
-                          <td style={{ color: 'var(--brand-primary)', fontWeight: 600 }}>
-                            {row.afterVal}
-                          </td>
+                {/* Bảng đối chiếu Trước / Sau */}
+                <div className="stack-sm">
+                  <h3 className="detail-group-title">Đối chiếu Trước / Sau</h3>
+                  <div className="ui-table-wrap">
+                    <table className="compare-table" aria-label="Đối chiếu trước và sau">
+                      <thead>
+                        <tr>
+                          <th scope="col">Trường thông tin</th>
+                          <th scope="col">Hiện tại (Trước)</th>
+                          <th scope="col">Đề nghị (Sau)</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {activeRequest.decision && (
-                <div
-                  className={`alert ${activeRequest.decision.approved ? 'alert-success' : 'alert-error'}`}
-                >
-                  <strong>
-                    {activeRequest.decision.approved ? 'Đã phê duyệt' : 'Đã từ chối'}
-                  </strong>
-                  {activeRequest.decision.reason ? ` · ${activeRequest.decision.reason}` : ''}
-                </div>
-              )}
-
-              {/* Actions when PENDING */}
-              {activeRequest.status === 'PENDING' && (
-                <div className="stack-md" style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-                  {reviewError && (
-                    <div role="alert" className="alert alert-error stack-sm">
-                      <span>{reviewError}</span>
-                      <div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            setReviewError('');
-                            invalidateAll();
-                          }}
-                        >
-                          <RefreshCw size={14} aria-hidden="true" />
-                          Tải lại đề nghị
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-
-                  {canApprove && activeTab === 'inbox' && (
-                    isSelfRequest ? (
-                      <div role="status" className="alert alert-info row-wrap">
-                        <AlertTriangle size={16} aria-hidden="true" />
-                        <span>
-                          Bạn là người tạo đề nghị này nên không thể tự phê duyệt hoặc từ chối.
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="stack-sm">
-                        <FormField label="Ghi chú duyệt (tùy chọn)" htmlFor="approve-note">
-                          <Input
-                            id="approve-note"
-                            placeholder="Đã đối chiếu gia phả..."
-                            value={approveNote}
-                            onChange={(e) => setApproveNote(e.target.value)}
-                          />
-                        </FormField>
-                        <Button
-                          onClick={() => approveMutation.mutate(activeRequest.id)}
-                          isLoading={approveMutation.isPending}
-                        >
-                          <CheckCircle2 size={16} aria-hidden="true" />
-                          Phê duyệt &amp; Áp dụng vào cây
-                        </Button>
-
-                        <FormField
-                          label="Lý do từ chối"
-                          htmlFor="reject-reason"
-                          required
-                          error={rejectError}
-                        >
-                          <Input
-                            id="reject-reason"
-                            placeholder="Nhập lý do từ chối bắt buộc..."
-                            value={rejectReason}
-                            hasError={Boolean(rejectError)}
-                            onChange={(e) => {
-                              setRejectReason(e.target.value);
-                              if (rejectError) setRejectError('');
-                            }}
-                          />
-                        </FormField>
-                        <Button
-                          variant="danger"
-                          isLoading={rejectMutation.isPending}
-                          onClick={() => {
-                            if (!rejectReason.trim()) {
-                              setRejectError('Vui lòng nhập lý do từ chối trước khi xác nhận.');
-                              return;
-                            }
-                            rejectMutation.mutate({
-                              id: activeRequest.id,
-                              reason: rejectReason.trim(),
-                            });
-                          }}
-                        >
-                          <XCircle size={16} aria-hidden="true" />
-                          Từ chối đề nghị
-                        </Button>
-
-                        {canEscalate && (
-                          <div
-                            className="stack-sm"
-                            style={{ borderTop: '1px dashed var(--border)', paddingTop: 10 }}
-                          >
-                            <FormField
-                              label="Chuyển cấp lên Trưởng họ (tùy chọn)"
-                              htmlFor="escalate-reason"
-                              error={escalateError}
-                            >
-                              <Input
-                                id="escalate-reason"
-                                placeholder="Lý do chuyển cấp lên Trưởng họ..."
-                                value={escalateReason}
-                                hasError={Boolean(escalateError)}
-                                onChange={(e) => {
-                                  setEscalateReason(e.target.value);
-                                  if (escalateError) setEscalateError('');
-                                }}
-                              />
-                            </FormField>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              isLoading={escalateMutation.isPending}
-                              onClick={() => {
-                                if (!escalateReason.trim()) {
-                                  setEscalateError('Vui lòng nhập lý do chuyển cấp lên Trưởng họ.');
-                                  return;
-                                }
-                                escalateMutation.mutate({
-                                  id: activeRequest.id,
-                                  reason: escalateReason.trim(),
-                                });
-                              }}
-                            >
-                              <ArrowUpRight size={15} aria-hidden="true" />
-                              Chuyển cấp lên Trưởng họ
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  )}
-
-                  {isSelfRequest && (
-                    <Button
-                      variant="ghost"
-                      isLoading={cancelMutation.isPending}
-                      onClick={() => cancelMutation.mutate(activeRequest.id)}
-                    >
-                      Hủy đề nghị của tôi
-                    </Button>
-                  )}
-
-                  {/* Request Messages */}
-                  <div className="stack-sm">
-                    <div className="row-wrap" style={{ gap: 6 }}>
-                      <MessageSquare size={15} aria-hidden="true" />
-                      <strong style={{ fontSize: '0.9rem' }}>Trao đổi / Bổ sung minh chứng</strong>
-                    </div>
-                    {(activeRequest.messages ?? []).map((m) => (
-                      <div key={m.id} className="feed-comment-bubble">
-                        <div>{m.content}</div>
-                        <small style={{ color: 'var(--text-muted)' }}>
-                          {m.author?.accountCode ? `${m.author.accountCode} · ` : ''}
-                          {new Date(m.createdAt).toLocaleString('vi-VN')}
-                        </small>
-                      </div>
-                    ))}
-                    <form
-                      className="stack-sm"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!messageText.trim()) return;
-                        messageMutation.mutate({
-                          id: activeRequest.id,
-                          content: messageText.trim(),
-                          askMore: requestMoreInfo,
-                        });
-                      }}
-                    >
-                      <div className="feed-comment-form">
-                        <Input
-                          placeholder="Gửi trao đổi hoặc bổ sung minh chứng..."
-                          value={messageText}
-                          onChange={(e) => setMessageText(e.target.value)}
-                        />
-                        <Button
-                          type="submit"
-                          size="sm"
-                          isLoading={messageMutation.isPending}
-                          disabled={!messageText.trim()}
-                        >
-                          <Send size={14} aria-hidden="true" />
-                          Gửi
-                        </Button>
-                      </div>
-                      {canApprove && !isSelfRequest && (
-                        <label
-                          className="row-wrap"
-                          style={{ gap: 6, fontSize: '0.84rem', color: 'var(--text-secondary)' }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={requestMoreInfo}
-                            onChange={(e) => setRequestMoreInfo(e.target.checked)}
-                          />
-                          Đánh dấu là yêu cầu người gửi bổ sung minh chứng
-                        </label>
-                      )}
-                    </form>
+                      </thead>
+                      <tbody>
+                        {getDiffRows(activeRequest, profileById, branchNameById).map((row) => (
+                          <tr key={row.field} className={row.changed ? 'is-diff' : undefined}>
+                            <th scope="row">{row.label}</th>
+                            <td className="muted-text">{row.beforeVal}</td>
+                            <td style={{ color: 'var(--brand-primary)', fontWeight: 600 }}>
+                              {row.afterVal}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
-              )}
-            </>
-          ) : null}
-        </section>
+
+                {activeRequest.decision && (
+                  <div
+                    role="status"
+                    className={`alert ${activeRequest.decision.approved ? 'alert-success' : 'alert-error'}`}
+                  >
+                    <strong>
+                      {activeRequest.decision.approved ? 'Đã phê duyệt' : 'Đã từ chối'}
+                    </strong>
+                    {activeRequest.decision.reason ? ` · ${activeRequest.decision.reason}` : ''}
+                  </div>
+                )}
+
+                {/* Khu vực hành động khi PENDING */}
+                {activeRequest.status === 'PENDING' && (
+                  <div className="stack-md review-actions-section">
+                    {reviewError && (
+                      <div role="alert" className="alert alert-error stack-sm">
+                        <span>{reviewError}</span>
+                        <div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              setReviewError('');
+                              invalidateAll();
+                            }}
+                          >
+                            <RefreshCw size={14} aria-hidden="true" />
+                            Tải lại đề nghị
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {canApprove && activeTab === 'inbox' && (
+                      isSelfRequest ? (
+                        <div role="status" className="alert alert-info row-wrap">
+                          <AlertTriangle size={16} aria-hidden="true" />
+                          <span>
+                            Bạn là người tạo đề nghị này nên không thể tự phê duyệt hoặc từ chối.
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="stack-sm">
+                          <div className="row-wrap" role="group" aria-label="Hành động xét duyệt">
+                            <Button
+                              type="button"
+                              variant={reviewMode === 'approve' ? 'primary' : 'primary'}
+                              onClick={() => {
+                                setReviewMode((prev) => (prev === 'approve' ? null : 'approve'));
+                                setRejectError('');
+                                setEscalateError('');
+                              }}
+                            >
+                              <CheckCircle2 size={16} aria-hidden="true" />
+                              Phê duyệt
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="danger"
+                              onClick={() => {
+                                setReviewMode((prev) => (prev === 'reject' ? null : 'reject'));
+                                setRejectError('');
+                                setEscalateError('');
+                                window.setTimeout(() => rejectReasonRef.current?.focus(), 0);
+                              }}
+                            >
+                              <XCircle size={16} aria-hidden="true" />
+                              Từ chối
+                            </Button>
+                            {canEscalate && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={() => {
+                                  setReviewMode((prev) => (prev === 'escalate' ? null : 'escalate'));
+                                  setRejectError('');
+                                  setEscalateError('');
+                                  window.setTimeout(() => escalateReasonRef.current?.focus(), 0);
+                                }}
+                              >
+                                <ArrowUpRight size={15} aria-hidden="true" />
+                                Chuyển cấp lên Trưởng họ
+                              </Button>
+                            )}
+                          </div>
+
+                          {reviewMode === 'approve' && (
+                            <div className="review-action-panel stack-sm">
+                              <FormField label="Ghi chú duyệt (tùy chọn)" htmlFor="approve-note">
+                                <Input
+                                  id="approve-note"
+                                  placeholder="Đã đối chiếu gia phả..."
+                                  value={approveNote}
+                                  onChange={(e) => setApproveNote(e.target.value)}
+                                />
+                              </FormField>
+                              <div className="form-actions form-actions--plain">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setReviewMode(null)}
+                                >
+                                  Đóng
+                                </Button>
+                                <Button
+                                  type="button"
+                                  isLoading={approveMutation.isPending}
+                                  onClick={() => approveMutation.mutate(activeRequest.id)}
+                                >
+                                  <CheckCircle2 size={16} aria-hidden="true" />
+                                  Phê duyệt &amp; Áp dụng vào cây
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+
+                          {reviewMode === 'reject' && (
+                            <div className="review-action-panel stack-sm">
+                              <FormField
+                                label="Lý do từ chối"
+                                htmlFor="reject-reason"
+                                errorId="reject-reason-error"
+                                required
+                                error={rejectError}
+                              >
+                                <Input
+                                  ref={rejectReasonRef}
+                                  id="reject-reason"
+                                  placeholder="Nhập lý do từ chối bắt buộc..."
+                                  value={rejectReason}
+                                  hasError={Boolean(rejectError)}
+                                  aria-invalid={Boolean(rejectError)}
+                                  aria-describedby={rejectError ? 'reject-reason-error' : undefined}
+                                  onChange={(e) => {
+                                    setRejectReason(e.target.value);
+                                    if (rejectError) setRejectError('');
+                                  }}
+                                />
+                              </FormField>
+                              <div className="form-actions form-actions--plain">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setReviewMode(null)}
+                                >
+                                  Đóng
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="danger"
+                                  isLoading={rejectMutation.isPending}
+                                  onClick={() => {
+                                    if (!rejectReason.trim()) {
+                                      setRejectError(
+                                        'Vui lòng nhập lý do từ chối trước khi xác nhận.',
+                                      );
+                                      rejectReasonRef.current?.focus();
+                                      return;
+                                    }
+                                    rejectMutation.mutate({
+                                      id: activeRequest.id,
+                                      reason: rejectReason.trim(),
+                                    });
+                                  }}
+                                >
+                                  <XCircle size={16} aria-hidden="true" />
+                                  Xác nhận từ chối
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+
+                          {reviewMode === 'escalate' && canEscalate && (
+                            <div className="review-action-panel stack-sm">
+                              <FormField
+                                label="Lý do chuyển cấp lên Trưởng họ"
+                                htmlFor="escalate-reason"
+                                errorId="escalate-reason-error"
+                                required
+                                error={escalateError}
+                              >
+                                <Input
+                                  ref={escalateReasonRef}
+                                  id="escalate-reason"
+                                  placeholder="Ví dụ: Thay đổi liên quan đến nhiều chi..."
+                                  value={escalateReason}
+                                  hasError={Boolean(escalateError)}
+                                  aria-invalid={Boolean(escalateError)}
+                                  aria-describedby={
+                                    escalateError ? 'escalate-reason-error' : undefined
+                                  }
+                                  onChange={(e) => {
+                                    setEscalateReason(e.target.value);
+                                    if (escalateError) setEscalateError('');
+                                  }}
+                                />
+                              </FormField>
+                              <div className="form-actions form-actions--plain">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setReviewMode(null)}
+                                >
+                                  Đóng
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  isLoading={escalateMutation.isPending}
+                                  onClick={() => {
+                                    if (!escalateReason.trim()) {
+                                      setEscalateError(
+                                        'Vui lòng nhập lý do chuyển cấp lên Trưởng họ.',
+                                      );
+                                      escalateReasonRef.current?.focus();
+                                      return;
+                                    }
+                                    escalateMutation.mutate({
+                                      id: activeRequest.id,
+                                      reason: escalateReason.trim(),
+                                    });
+                                  }}
+                                >
+                                  <ArrowUpRight size={15} aria-hidden="true" />
+                                  Xác nhận chuyển cấp
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    )}
+
+                    {isSelfRequest && (
+                      confirmCancel ? (
+                        <div className="review-action-panel row-wrap" style={{ justifyContent: 'space-between' }}>
+                          <span style={{ fontSize: '0.88rem' }}>
+                            Bạn chắc chắn muốn hủy đề nghị đang chờ duyệt này?
+                          </span>
+                          <div className="row-wrap">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setConfirmCancel(false)}
+                            >
+                              Giữ lại
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="danger"
+                              isLoading={cancelMutation.isPending}
+                              onClick={() => cancelMutation.mutate(activeRequest.id)}
+                            >
+                              Xác nhận hủy
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setConfirmCancel(true)}
+                          >
+                            Hủy đề nghị của tôi
+                          </Button>
+                        </div>
+                      )
+                    )}
+
+                    {/* Trao đổi / Bổ sung minh chứng */}
+                    <div className="stack-sm">
+                      <div className="row-wrap" style={{ gap: 6 }}>
+                        <MessageSquare size={15} aria-hidden="true" />
+                        <h3 className="detail-group-title">Trao đổi / Bổ sung minh chứng</h3>
+                      </div>
+                      {(activeRequest.messages ?? []).length === 0 && (
+                        <p className="muted-text" style={{ margin: 0, fontSize: '0.85rem' }}>
+                          Chưa có trao đổi nào trên đề nghị này.
+                        </p>
+                      )}
+                      {(activeRequest.messages ?? []).map((m) => (
+                        <div key={m.id} className="feed-comment-bubble">
+                          <div>{m.content}</div>
+                          <small className="list-row-meta">
+                            {m.author?.accountCode ? `${m.author.accountCode} · ` : ''}
+                            {new Date(m.createdAt).toLocaleString('vi-VN')}
+                          </small>
+                        </div>
+                      ))}
+                      <form
+                        className="stack-sm"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!messageText.trim()) return;
+                          messageMutation.mutate({
+                            id: activeRequest.id,
+                            content: messageText.trim(),
+                            askMore: requestMoreInfo,
+                          });
+                        }}
+                      >
+                        <div className="feed-comment-form">
+                          <Input
+                            aria-label="Nội dung trao đổi hoặc bổ sung minh chứng"
+                            placeholder="Gửi trao đổi hoặc bổ sung minh chứng..."
+                            value={messageText}
+                            onChange={(e) => setMessageText(e.target.value)}
+                          />
+                          <Button
+                            type="submit"
+                            size="sm"
+                            isLoading={messageMutation.isPending}
+                            disabled={!messageText.trim()}
+                          >
+                            <Send size={14} aria-hidden="true" />
+                            Gửi
+                          </Button>
+                        </div>
+                        {canApprove && !isSelfRequest && (
+                          <label className="row-wrap muted-text" style={{ gap: 6, fontSize: '0.84rem' }}>
+                            <input
+                              type="checkbox"
+                              checked={requestMoreInfo}
+                              onChange={(e) => setRequestMoreInfo(e.target.checked)}
+                            />
+                            Đánh dấu là yêu cầu người gửi bổ sung minh chứng
+                          </label>
+                        )}
+                      </form>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : null}
+          </section>
+        </div>
       </div>
 
       {/* Modal 1: Đề nghị sửa hồ sơ (UC-10, UC-12) */}
@@ -867,25 +1107,36 @@ export function UpdateRequestsPage() {
         isOpen={editModalOpen}
         onClose={() => setEditModalOpen(false)}
         title="Gửi đề nghị cập nhật hồ sơ"
-      >
-        <form onSubmit={onSubmitEdit} className="stack-md" noValidate>
-          <FormField label="Chọn hồ sơ thành viên" htmlFor="edit-req-profile" required>
-            <select
-              id="edit-req-profile"
-              className="select-input"
-              value={editProfileId}
-              onChange={(e) => onSelectEditProfile(e.target.value)}
+        footer={
+          <div className="form-actions form-actions--plain">
+            <Button type="button" variant="secondary" onClick={() => setEditModalOpen(false)}>
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              form="update-req-edit-form"
+              isLoading={submitEditMutation.isPending}
             >
-              <option value="">-- Chọn hồ sơ --</option>
-              {allProfiles
-                .filter((p) => p.status !== 'REMOVED')
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.fullName} (Đời {p.generation ?? '?'})
-                  </option>
-                ))}
-            </select>
-          </FormField>
+              Gửi đề nghị duyệt
+            </Button>
+          </div>
+        }
+      >
+        <form id="update-req-edit-form" onSubmit={onSubmitEdit} className="stack-md" noValidate>
+          <div className="alert alert-info">
+            Đề nghị sẽ được gửi tới Trưởng chi / Trưởng họ. Dữ liệu trên cây{' '}
+            <strong>chưa thay đổi</strong> khi đang chờ duyệt.
+          </div>
+
+          <ProfilePicker
+            id="edit-req-profile"
+            label="Chọn hồ sơ thành viên"
+            required
+            profiles={editableProfiles}
+            branchNameById={branchNameById}
+            value={editProfileId}
+            onChange={onSelectEditProfile}
+          />
 
           <FormField label="Họ và tên đề nghị" htmlFor="edit-req-fullname">
             <Input
@@ -920,6 +1171,7 @@ export function UpdateRequestsPage() {
             hint="Ví dụ: Đối chiếu theo gia phả giấy Chi Trưởng hoặc giấy khai sinh"
           >
             <textarea
+              ref={editReasonRef}
               id="edit-req-reason"
               className="textarea-input"
               value={editReason}
@@ -932,15 +1184,6 @@ export function UpdateRequestsPage() {
               {editError}
             </div>
           )}
-
-          <div className="form-actions">
-            <Button type="button" variant="ghost" onClick={() => setEditModalOpen(false)}>
-              Hủy
-            </Button>
-            <Button type="submit" isLoading={submitEditMutation.isPending}>
-              Gửi đề nghị duyệt
-            </Button>
-          </div>
         </form>
       </Modal>
 
@@ -949,32 +1192,44 @@ export function UpdateRequestsPage() {
         isOpen={deathModalOpen}
         onClose={() => setDeathModalOpen(false)}
         title="Gửi đề nghị ghi nhận qua đời"
+        footer={
+          <div className="form-actions form-actions--plain">
+            <Button type="button" variant="secondary" onClick={() => setDeathModalOpen(false)}>
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              form="update-req-death-form"
+              isLoading={submitDeathMutation.isPending}
+            >
+              Gửi đề nghị ghi nhận
+            </Button>
+          </div>
+        }
       >
-        <form onSubmit={onSubmitDeath} className="stack-md" noValidate>
+        <form id="update-req-death-form" onSubmit={onSubmitDeath} className="stack-md" noValidate>
           <div className="alert alert-info">
             Đề nghị sẽ đi qua quy trình phê duyệt. Tài khoản và hồ sơ trên cây{' '}
             <strong>chưa thay đổi</strong> cho đến khi được duyệt.
           </div>
 
-          <FormField label="Thành viên cần ghi nhận" htmlFor="death-req-profile" required>
-            <select
-              id="death-req-profile"
-              className="select-input"
-              value={deathProfileId}
-              onChange={(e) => setDeathProfileId(e.target.value)}
-            >
-              <option value="">-- Chọn thành viên còn sống --</option>
-              {aliveProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.fullName} (Đời {p.generation ?? '?'})
-                </option>
-              ))}
-            </select>
-          </FormField>
+          <ProfilePicker
+            id="death-req-profile"
+            label="Thành viên cần ghi nhận"
+            required
+            profiles={aliveProfiles}
+            branchNameById={branchNameById}
+            value={deathProfileId}
+            onChange={(val) => {
+              setDeathProfileId(val);
+              if (deathError) setDeathError('');
+            }}
+          />
 
           <div className="grid-2">
             <FormField label="Ngày mất" htmlFor="death-req-date" required>
               <Input
+                ref={deathDateRef}
                 id="death-req-date"
                 type="date"
                 max={new Date().toISOString().slice(0, 10)}
@@ -1007,6 +1262,7 @@ export function UpdateRequestsPage() {
 
           <FormField label="Lý do / căn cứ xác nhận" htmlFor="death-req-reason" required>
             <textarea
+              ref={deathReasonRef}
               id="death-req-reason"
               className="textarea-input"
               placeholder="Gia đình báo tin buồn và cung cấp thông tin đối chiếu..."
@@ -1020,15 +1276,6 @@ export function UpdateRequestsPage() {
               {deathError}
             </div>
           )}
-
-          <div className="form-actions">
-            <Button type="button" variant="ghost" onClick={() => setDeathModalOpen(false)}>
-              Hủy
-            </Button>
-            <Button type="submit" isLoading={submitDeathMutation.isPending}>
-              Gửi đề nghị ghi nhận
-            </Button>
-          </div>
         </form>
       </Modal>
     </div>

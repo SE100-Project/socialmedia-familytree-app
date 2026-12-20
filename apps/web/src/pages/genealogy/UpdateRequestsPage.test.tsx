@@ -116,7 +116,7 @@ describe('F1-11: Luồng gửi và duyệt cập nhật phả hệ, ghi nhận q
     await screen.findByText('Nguyễn Văn An');
 
     // 1. Đề nghị sửa hồ sơ
-    fireEvent.click(screen.getByRole('button', { name: 'Đề nghị sửa' }));
+    fireEvent.click(screen.getByRole('button', { name: /Đề nghị sửa hồ sơ Nguyễn Văn An/i }));
     fireEvent.change(document.getElementById('profile-full-name')!, {
       target: { value: 'Nguyễn Văn An (Mới)' },
     });
@@ -247,20 +247,23 @@ describe('F1-11: Luồng gửi và duyệt cập nhật phả hệ, ghi nhận q
     expect(screen.getByText('Tiểu sử mới')).toBeTruthy();
 
     // Từ chối khi chưa nhập lý do phải báo lỗi
-    fireEvent.click(screen.getByRole('button', { name: /Từ chối đề nghị/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Từ chối$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận từ chối/i }));
     expect(screen.getByText(/Vui lòng nhập lý do từ chối/i)).toBeTruthy();
 
     // Duyệt gặp xung đột 409 hiển thị rõ + có nút Tải lại đề nghị
+    fireEvent.click(screen.getByRole('button', { name: /^Phê duyệt$/i }));
     fireEvent.click(screen.getByRole('button', { name: /Phê duyệt & Áp dụng/i }));
     const conflictAlerts = await screen.findAllByText(/Dữ liệu đã có thay đổi mới/i);
     expect(conflictAlerts.length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Tải lại đề nghị/i })).toBeTruthy();
 
     // Trưởng chi có thể chuyển cấp lên Trưởng họ
+    fireEvent.click(screen.getByRole('button', { name: /Chuyển cấp lên Trưởng họ/i }));
     fireEvent.change(document.getElementById('escalate-reason')!, {
       target: { value: 'Liên quan đến nhiều chi, nhờ Trưởng họ xem xét' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Chuyển cấp lên Trưởng họ/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận chuyển cấp/i }));
     await waitFor(() =>
       expect(escalateSpy).toHaveBeenCalledWith(
         'req-2',
