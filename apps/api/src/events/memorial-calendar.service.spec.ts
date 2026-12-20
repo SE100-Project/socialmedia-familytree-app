@@ -47,7 +47,24 @@ function makeInMemoryPrisma() {
     [BRANCH_B_ID, { id: BRANCH_B_ID, clanId: CLAN_ID, name: 'Chi Thứ' }],
   ]);
   const events: Event[] = [];
-  const profiles: MemberProfile[] = [];
+  type MockProfileRow = Pick<
+    MemberProfile,
+    | 'id'
+    | 'clanId'
+    | 'branchId'
+    | 'accountId'
+    | 'fullName'
+    | 'gender'
+    | 'bio'
+    | 'birthDate'
+    | 'deathDate'
+    | 'deathCalendar'
+    | 'status'
+    | 'generation'
+    | 'createdAt'
+    | 'updatedAt'
+  >;
+  const profiles: MockProfileRow[] = [];
   const auditLogs: Array<Record<string, unknown>> = [];
 
   const txClient: any = {

@@ -15,7 +15,6 @@ import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
 import {
   acquireTxAdvisoryLock,
-  AUDIT_ENTITY_TYPES,
   getTodayVietnamDateKey,
   parseStrictIsoDate,
   resolveMemberClanId,
@@ -38,6 +37,7 @@ import {
 } from './event-schedule.contract';
 import {
   ClanEventDomainEvent,
+  EVENT_AUDIT_ENTITY_TYPE,
   EVENT_CANCELLED,
   EVENT_CREATED,
   EVENT_DOMAIN_EVENT_BUS,
@@ -189,7 +189,7 @@ export class EventService implements EventScheduleProvider {
       await this.audit.log({
         actorId: user.id,
         action: 'CREATE_EVENT',
-        entityType: AUDIT_ENTITY_TYPES.EVENT,
+        entityType: EVENT_AUDIT_ENTITY_TYPE,
         entityId: row.id,
         before: null,
         after: {
@@ -333,7 +333,7 @@ export class EventService implements EventScheduleProvider {
       await this.audit.log({
         actorId: user.id,
         action: 'UPDATE_EVENT',
-        entityType: AUDIT_ENTITY_TYPES.EVENT,
+        entityType: EVENT_AUDIT_ENTITY_TYPE,
         entityId: row.id,
         before: {
           ...existing,
@@ -445,7 +445,7 @@ export class EventService implements EventScheduleProvider {
       await this.audit.log({
         actorId: user.id,
         action: 'CANCEL_EVENT',
-        entityType: AUDIT_ENTITY_TYPES.EVENT,
+        entityType: EVENT_AUDIT_ENTITY_TYPE,
         entityId: row.id,
         before: { ...existing, solarDate: solarKey },
         after: { ...row, solarDate: solarKey },

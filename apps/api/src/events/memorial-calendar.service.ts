@@ -20,7 +20,6 @@ import {
 } from '../genealogy/death-record.events';
 import {
   acquireTxAdvisoryLock,
-  AUDIT_ENTITY_TYPES,
   getTodayVietnamDateKey,
   parseStrictIsoDate,
   resolveMemberClanId,
@@ -30,6 +29,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SyncMemorialEventsDto } from './dto';
 import {
   ClanEventDomainEvent,
+  EVENT_AUDIT_ENTITY_TYPE,
   EVENT_DOMAIN_EVENT_BUS,
   EVENT_MEMORIAL_GENERATED,
   EVENT_MEMORIAL_UPDATED,
@@ -223,7 +223,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
         await this.audit.log({
           actorId: input.actorId,
           action: 'GENERATE_MEMORIAL_EVENT',
-          entityType: AUDIT_ENTITY_TYPES.EVENT,
+          entityType: EVENT_AUDIT_ENTITY_TYPE,
           entityId: created.id,
           before: null,
           after: {
@@ -305,7 +305,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
       await this.audit.log({
         actorId: input.actorId,
         action: 'UPDATE_MEMORIAL_EVENT',
-        entityType: AUDIT_ENTITY_TYPES.EVENT,
+        entityType: EVENT_AUDIT_ENTITY_TYPE,
         entityId: updated.id,
         before: {
           ...existing,

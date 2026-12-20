@@ -9,6 +9,7 @@ import { GenealogyModule } from './genealogy/genealogy.module';
 import { InvitationsModule } from './invitations/invitations.module';
 import { TreeModule } from './tree/tree.module';
 import { FeedModule } from './feed/feed.module';
+import { MediaModule } from './media/media.module';
 import { EventsModule } from './events/events.module';
 
 // Modular monolith: mỗi nhóm use case là một module (xem docs/architecture.md).
@@ -23,6 +24,7 @@ import { EventsModule } from './events/events.module';
     GenealogyModule,
     TreeModule,
     FeedModule,
+    MediaModule,
     EventsModule,
     InvitationsModule,
   ],

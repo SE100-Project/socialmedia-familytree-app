@@ -123,9 +123,10 @@ export interface MemberProfile {
   id: string;
   clanId: string;
   branchId: string | null;
-  accountId: string | null;
+  accountId?: string | null;
+  hasAccount?: boolean;
   fullName: string;
-  gender: Gender;
+  gender: Gender | null;
   bio: string | null;
   birthDate: string | null;
   deathDate: string | null;
@@ -320,9 +321,7 @@ export const genealogyApi = {
       if (params.cursor) qs.set('cursor', params.cursor);
     }
     const query = qs.toString();
-    return api<PaginatedResult<JoinRequestInboxItem>>(
-      `/join-requests${query ? `?${query}` : ''}`,
-    );
+    return api<PaginatedResult<JoinRequestInboxItem>>(`/join-requests${query ? `?${query}` : ''}`);
   },
 
   approveJoinRequest: (id: string, payload: ApproveJoinRequestPayload) =>

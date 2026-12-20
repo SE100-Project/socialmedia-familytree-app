@@ -531,4 +531,37 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     });
     expect(login.accessToken).toBeTruthy();
   });
+
+  it('phân trang bình luận bài viết GET /posts/:id/comments trả { items, nextCursor } đồng bộ hợp đồng API (UC-21 / B3-05)', async () => {
+    const loginHead = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+    });
+    const token = loginHead.accessToken;
+
+    await mockApi(
+      '/posts/mock-post-1/comments',
+      { method: 'POST', body: JSON.stringify({ content: 'Bình luận thêm trang 2' }) },
+      token,
+    );
+
+    const page1 = await mockApi<{
+      items: Array<{ id: string; content: string }>;
+      nextCursor: string | null;
+    }>('/posts/mock-post-1/comments?limit=1', {}, token);
+    expect(page1.items).toHaveLength(1);
+    expect(page1.nextCursor).toBe(page1.items[0]?.id);
+
+    const page2 = await mockApi<{
+      items: Array<{ id: string; content: string }>;
+      nextCursor: string | null;
+    }>(
+      `/posts/mock-post-1/comments?limit=1&cursor=${encodeURIComponent(page1.nextCursor!)}`,
+      {},
+      token,
+    );
+    expect(page2.items).toHaveLength(1);
+    expect(page2.items[0]?.content).toBe('Bình luận thêm trang 2');
+    expect(page2.nextCursor).toBeNull();
+  });
 });

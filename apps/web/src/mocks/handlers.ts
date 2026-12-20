@@ -278,11 +278,7 @@ async function executeMockApi<T>(
       throw new ApiError('Mật khẩu không được chỉ chứa khoảng trắng', 400);
     }
     const email = body.email?.trim().toLowerCase() || null;
-    if (
-      db.accounts.some(
-        (a) => a.phone === phone || (email && a.email?.toLowerCase() === email),
-      )
-    ) {
+    if (db.accounts.some((a) => a.phone === phone || (email && a.email?.toLowerCase() === email))) {
       throw new ApiError('Số điện thoại hoặc email đã được đăng ký', 409);
     }
     return {
@@ -1071,7 +1067,10 @@ async function executeMockApi<T>(
         entityId: db.clan?.id ?? 'clan-1',
         action: 'INIT_CLAN',
         before: null,
-        after: { name: db.clan?.name ?? 'Dòng họ Nguyễn Tộc Đặng Giang', clanCode: 'CLAN-NGUYEN-DG' },
+        after: {
+          name: db.clan?.name ?? 'Dòng họ Nguyễn Tộc Đặng Giang',
+          clanCode: 'CLAN-NGUYEN-DG',
+        },
         actorId: 'acc-truong-ho',
         actor: { id: 'acc-truong-ho', accountCode: 'ACC00001' },
         reason: 'Khởi tạo không gian gia phả dòng họ',
@@ -1109,7 +1108,10 @@ async function executeMockApi<T>(
         throw new ApiError('Kỹ thuật viên không có quyền lọc theo chi phái nội bộ', 403);
       }
       if (entityType && !techAllowed.has(entityType)) {
-        throw new ApiError('Kỹ thuật viên chỉ được xem nhật ký hệ thống, tài khoản và phân quyền', 403);
+        throw new ApiError(
+          'Kỹ thuật viên chỉ được xem nhật ký hệ thống, tài khoản và phân quyền',
+          403,
+        );
       }
     }
     const filtered = sampleLogs.filter((log) => {
@@ -1757,7 +1759,8 @@ async function executeMockApi<T>(
     let targetBranchName: string | null = null;
 
     if (scope === 'TRONG_CHI') {
-      targetBranchId = body.branchId ?? myProfile?.branchId ?? Array.from(allowedBranches)[0] ?? null;
+      targetBranchId =
+        body.branchId ?? myProfile?.branchId ?? Array.from(allowedBranches)[0] ?? null;
       if (!targetBranchId) {
         throw new ApiError('Bạn chưa thuộc chi phái nào để đăng bài phạm vi Trong chi', 400);
       }
@@ -1797,15 +1800,26 @@ async function executeMockApi<T>(
     const postId = decodeURIComponent(postCommentsMatch[1]);
     const target = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
     if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
-    if (target.status !== 'PUBLISHED') {
-      throw new ApiError('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác', 400);
-    }
     const allowedBranches = getAllowedFeedBranchIds();
     if (!isFeedClanHead && target.branchId && !allowedBranches.has(target.branchId)) {
       throw new ApiError('Bạn không có quyền xem hoặc tương tác với bài viết của chi khác', 403);
     }
+    if (target.status !== 'PUBLISHED') {
+      throw new ApiError('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác', 400);
+    }
     if (method === 'GET') {
-      return target.comments as T;
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 50);
+      const cursor = url.searchParams.get('cursor');
+      let startIdx = 0;
+      if (cursor) {
+        const foundIdx = target.comments.findIndex((c) => c.id === cursor);
+        startIdx = foundIdx >= 0 ? foundIdx + 1 : target.comments.length;
+      }
+      const sliced = target.comments.slice(startIdx, startIdx + limit + 1);
+      const hasMore = sliced.length > limit;
+      const items = hasMore ? sliced.slice(0, limit) : sliced;
+      const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+      return { items, nextCursor } as T;
     }
     if (method === 'POST') {
       const body = parseBody<{ content?: string }>(init);
@@ -2023,7 +2037,7 @@ async function executeMockApi<T>(
   }
 
   const updateReqActionMatch = pathname.match(
-    /^\/profile-update-requests\/([^/]+)\/(approve|reject|cancel|messages)$/,
+    /^\/profile-update-requests\/([^/]+)\/(approve|reject|cancel|escalate|messages)$/,
   );
   if (updateReqActionMatch && method === 'POST') {
     const id = decodeURIComponent(updateReqActionMatch[1]);
@@ -2035,13 +2049,15 @@ async function executeMockApi<T>(
       if (found.status !== 'PENDING') {
         throw new ApiError('Yêu cầu không còn ở trạng thái chờ duyệt', 400);
       }
-      const body = parseBody<{ content?: string }>(init);
+      const body = parseBody<{ content?: string; requestAdditionalInfo?: boolean }>(init);
       if (!body.content?.trim()) throw new ApiError('Nội dung trao đổi không được trống', 400);
       const msg = {
         id: nextUuid(),
         requestId: found.id,
         accountId: user.id,
-        content: body.content.trim(),
+        content: body.requestAdditionalInfo
+          ? `[Yêu cầu bổ sung] ${body.content.trim()}`
+          : body.content.trim(),
         createdAt: new Date().toISOString(),
       };
       found.messages.push(msg);
@@ -2072,6 +2088,14 @@ async function executeMockApi<T>(
       throw new ApiError('Bạn không có quyền phê duyệt đề nghị ngoài phạm vi quản lý', 403);
     }
 
+    if (action === 'escalate') {
+      const body = parseBody<{ reason?: string }>(init);
+      if (!body.reason?.trim()) throw new ApiError('Vui lòng nhập lý do chuyển cấp', 400);
+      if (!found.branchId) throw new ApiError('Yêu cầu đã ở cấp Trưởng họ', 400);
+      found.branchId = null;
+      return { data: found, message: 'Đã chuyển cấp lên Trưởng họ' } as T;
+    }
+
     if (action === 'reject') {
       const body = parseBody<{ reason?: string }>(init);
       if (!body.reason?.trim()) throw new ApiError('Vui lòng nhập lý do từ chối', 400);
@@ -2088,7 +2112,39 @@ async function executeMockApi<T>(
 
     // approve
     const body = parseBody<{ reason?: string }>(init);
-    if (found.subjectId) {
+    if (found.type === 'ADD_RELATIVE' && found.proposed.operation === 'CREATE_PROFILE') {
+      const prof = (found.proposed.profile ?? {}) as Record<string, unknown>;
+      const now = new Date().toISOString();
+      db.profiles.push({
+        id: nextUuid(),
+        clanId: user.clanId,
+        branchId: typeof prof.branchId === 'string' ? prof.branchId : null,
+        accountId: null,
+        fullName: String(prof.fullName ?? 'Thành viên mới'),
+        gender: (prof.gender as 'MALE' | 'FEMALE' | 'OTHER') ?? 'MALE',
+        birthDate: typeof prof.birthDate === 'string' ? `${prof.birthDate}T00:00:00.000Z` : null,
+        deathDate: typeof prof.deathDate === 'string' ? `${prof.deathDate}T00:00:00.000Z` : null,
+        deathCalendar: (prof.deathCalendar as 'LUNAR' | 'SOLAR' | null) ?? null,
+        status: (prof.status as 'ALIVE' | 'DECEASED') ?? 'ALIVE',
+        generation: typeof prof.generation === 'number' ? prof.generation : null,
+        bio: typeof prof.bio === 'string' ? prof.bio : null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } else if (
+      found.type === 'ADD_RELATIVE' &&
+      found.proposed.operation === 'CREATE_RELATIONSHIP'
+    ) {
+      const rel = (found.proposed.relationship ?? {}) as Record<string, unknown>;
+      db.relationships.push({
+        id: nextUuid(),
+        type: (rel.type as 'PARENT_CHILD' | 'SPOUSE') ?? 'PARENT_CHILD',
+        fromId: String(rel.fromId ?? ''),
+        toId: String(rel.toId ?? ''),
+        active: true,
+        startDate: typeof rel.startDate === 'string' ? `${rel.startDate}T00:00:00.000Z` : null,
+      });
+    } else if (found.subjectId) {
       const target = db.profiles.find((p) => p.id === found.subjectId);
       if (target) {
         if (
@@ -2098,13 +2154,16 @@ async function executeMockApi<T>(
           throw new ApiError('Hồ sơ đã bị thay đổi bởi người khác trước khi duyệt', 409);
         }
         if (found.type === 'EDIT_PROFILE') {
-          if (typeof found.proposed.fullName === 'string') target.fullName = found.proposed.fullName;
+          if (typeof found.proposed.fullName === 'string')
+            target.fullName = found.proposed.fullName;
           if (typeof found.proposed.birthDate === 'string') {
             target.birthDate = `${found.proposed.birthDate}T00:00:00.000Z`;
           }
           if (found.proposed.bio !== undefined) {
             target.bio = (found.proposed.bio as string | null) ?? null;
           }
+        } else if (found.type === 'REMOVE_PROFILE') {
+          target.status = 'REMOVED';
         } else if (found.type === 'MARK_DECEASED') {
           target.status = 'DECEASED';
           if (typeof found.proposed.deathDate === 'string') {

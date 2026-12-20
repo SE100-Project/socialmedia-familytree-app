@@ -4,6 +4,12 @@ import { CalendarFallbackRule, LunarDateInfo } from './lunar-calendar';
 
 export const EVENT_DOMAIN_EVENT_BUS = Symbol('EVENT_DOMAIN_EVENT_BUS');
 
+/**
+ * Tên loại đối tượng ghi vào AuditLog của phân hệ Sự kiện (tách riêng khỏi `genealogy.helpers.ts`
+ * để tránh xung đột với các nhánh chỉnh sửa module Genealogy).
+ */
+export const EVENT_AUDIT_ENTITY_TYPE = 'EVENT' as const;
+
 export const EVENT_MEMORIAL_GENERATED = 'events.memorial.generated' as const;
 export const EVENT_MEMORIAL_UPDATED = 'events.memorial.updated' as const;
 export const EVENT_CREATED = 'events.event.created' as const;
