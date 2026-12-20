@@ -448,6 +448,8 @@ model Comment {
 
   post   Post    @relation(fields: [postId], references: [id])
   author Account @relation(fields: [authorId], references: [id])
+
+  @@index([postId, status, createdAt, id])
 }
 
 /// 3.18 Bảng cam_xuc

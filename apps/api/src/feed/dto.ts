@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsIn,
   IsInt,
@@ -76,6 +76,7 @@ export class ListPostsQueryDto {
 
 export class CreateCommentDto {
   @ApiProperty({ description: 'Nội dung bình luận (tối đa 2000 ký tự)' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString({ message: 'Nội dung bình luận phải là chuỗi ký tự' })
   @MinLength(1, { message: 'Vui lòng nhập nội dung bình luận' })
   @MaxLength(2000, { message: 'Nội dung bình luận tối đa 2000 ký tự' })

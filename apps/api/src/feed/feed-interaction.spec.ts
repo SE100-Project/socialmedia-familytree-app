@@ -1,9 +1,13 @@
+import 'reflect-metadata';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ContentStatus, MemberStatus, RoleType } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { CreateCommentDto } from './dto';
 import { FeedService } from './feed.service';
 
 describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)', () => {
@@ -55,6 +59,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       status: ContentStatus;
       createdAt: Date;
       author?: {
+        id?: string;
         displayName?: string | null;
         accountCode?: string | null;
         profile?: { fullName: string; status?: MemberStatus } | null;
@@ -68,7 +73,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       reactionStore.set(`${r.postId}:${r.accountId}`, { ...r });
     }
 
-    const prisma = {
+    const prismaObj: Record<string, unknown> = {
       memberProfile: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'prof-a',
@@ -90,8 +95,8 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
             status: data.status ?? ContentStatus.PUBLISHED,
             createdAt: new Date('2026-12-19T12:00:00.000Z'),
             author: {
+              id: String(data.authorId),
               displayName: 'Nguyễn Văn A',
-              accountCode: 'ACC03',
               profile: { fullName: 'Nguyễn Văn A', status: MemberStatus.ALIVE },
             },
           })),
@@ -131,39 +136,44 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
               return record;
             },
           ),
-        delete: jest
+        deleteMany: jest
           .fn()
           .mockImplementation(
-            async ({
-              where,
-            }: {
-              where: { postId_accountId: { postId: string; accountId: string } };
-            }) => {
-              const key = `${where.postId_accountId.postId}:${where.postId_accountId.accountId}`;
+            async ({ where }: { where: { postId: string; accountId: string; kind?: string } }) => {
+              const key = `${where.postId}:${where.accountId}`;
               const existing = reactionStore.get(key);
-              if (!existing) {
-                const err = new Error('Record not found') as Error & { code?: string };
-                err.code = 'P2025';
-                throw err;
+              if (!existing || (where.kind !== undefined && existing.kind !== where.kind)) {
+                return { count: 0 };
               }
               reactionStore.delete(key);
-              return existing;
+              return { count: 1 };
             },
           ),
-        findMany: jest.fn().mockImplementation(async ({ where }: { where: { postId: string } }) =>
-          Array.from(reactionStore.values())
-            .filter((r) => r.postId === where.postId)
-            .map(({ accountId, kind }) => ({ accountId, kind })),
-        ),
+        groupBy: jest.fn().mockImplementation(async ({ where }: { where: { postId: string } }) => {
+          const counts = new Map<string, number>();
+          for (const r of reactionStore.values()) {
+            if (r.postId !== where.postId) continue;
+            counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
+          }
+          return Array.from(counts.entries()).map(([kind, count]) => ({
+            kind,
+            _count: { _all: count },
+          }));
+        }),
+        findMany: jest.fn(),
       },
-    } as unknown as PrismaService;
+    };
+    prismaObj.$transaction = jest.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+      cb(prismaObj),
+    );
+    const prisma = prismaObj as unknown as PrismaService;
 
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
     const service = new FeedService(prisma, new PolicyService(), audit);
     return { service, prisma, audit, reactionStore };
   }
 
-  describe('Kiểm tra quyền truy cập bài viết (assertMember, clanId, phạm vi chi, trạng thái PUBLISHED)', () => {
+  describe('Kiểm tra quyền truy cập bài viết (assertMember, clanId, phạm vi chi trước trạng thái PUBLISHED)', () => {
     it('chặn tài khoản chưa liên kết hồ sơ thành viên (403) khi bình luận, xem bình luận và thả cảm xúc', async () => {
       const { service } = createHarness({
         postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
@@ -212,15 +222,15 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       );
     });
 
-    it('chặn thành viên chi A bình luận/xem bình luận/thả cảm xúc vào bài viết của chi B (403)', async () => {
+    it('kiểm tra phạm vi chi TRƯỚC trạng thái bài viết: bài HIDDEN/DELETED của chi B vẫn trả 403 (không lộ trạng thái bài chi khác)', async () => {
       const { service, prisma } = createHarness({
         profileBranchId: branchA,
-        postRecord: { id: postId, clanId, branchId: branchB, status: ContentStatus.PUBLISHED },
+        postRecord: { id: postId, clanId, branchId: branchB, status: ContentStatus.HIDDEN },
       });
 
       await expect(service.listComments(memberBranchA, postId)).rejects.toThrow(ForbiddenException);
       await expect(
-        service.createComment(memberBranchA, postId, { content: 'Xem trộm chi B' }),
+        service.createComment(memberBranchA, postId, { content: 'Dò trạng thái bài chi B' }),
       ).rejects.toThrow(ForbiddenException);
       await expect(service.putReaction(memberBranchA, postId, { kind: 'LIKE' })).rejects.toThrow(
         ForbiddenException,
@@ -265,18 +275,24 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
   });
 
   describe('POST & GET /api/posts/:id/comments', () => {
-    it('từ chối bình luận rỗng / toàn khoảng trắng (400)', async () => {
+    it('CreateCommentDto tự trim khoảng trắng và từ chối bình luận rỗng (400)', async () => {
+      const validDto = plainToInstance(CreateCommentDto, { content: '   Xin chào gia tộc!   ' });
+      expect(await validate(validDto)).toHaveLength(0);
+      expect(validDto.content).toBe('Xin chào gia tộc!');
+
+      const emptyDto = plainToInstance(CreateCommentDto, { content: '   \n\t  ' });
+      expect((await validate(emptyDto)).length).toBeGreaterThan(0);
+
       const { service, prisma } = createHarness({
         postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
       });
-
       await expect(
         service.createComment(memberBranchA, postId, { content: '    \n\t  ' }),
       ).rejects.toThrow(BadRequestException);
       expect(prisma.comment.create).not.toHaveBeenCalled();
     });
 
-    it('tạo bình luận PUBLISHED thành công, trả về thông tin người bình luận và ghi audit', async () => {
+    it('tạo bình luận PUBLISHED trong cùng transaction, ghi audit với entityType=COMMENT', async () => {
       const { service, prisma, audit } = createHarness({
         postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
       });
@@ -285,7 +301,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
         content: '  Chúc mừng gia đình mình!  ',
       });
 
-      expect(prisma.post.findUnique).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.comment.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -310,14 +326,14 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
         expect.objectContaining({
           actorId: memberBranchA.id,
           action: 'COMMENT_CREATED',
-          entityType: 'Comment',
+          entityType: 'COMMENT',
           entityId: commentId1,
           after: { postId, status: ContentStatus.PUBLISHED },
         }),
       );
     });
 
-    it('listComments chỉ lấy bình luận PUBLISHED, hỗ trợ phân trang cursor và che tên hồ sơ REMOVED', async () => {
+    it('listComments kẹp trần limit phòng thủ, phân trang cursor, che REMOVED và không lộ accountCode hay trả chuỗi rỗng', async () => {
       const { service, prisma } = createHarness({
         postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
         commentsInDb: [
@@ -337,14 +353,14 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
           {
             id: commentId2,
             postId,
-            authorId: memberBranchA.id,
-            content: 'Bình luận thứ 2',
+            authorId: 'acc-blank-name',
+            content: 'Bình luận tên rỗng',
             status: ContentStatus.PUBLISHED,
             createdAt: new Date('2026-12-19T12:01:00.000Z'),
             author: {
-              displayName: 'Nguyễn Văn A',
-              accountCode: 'ACC03',
-              profile: { fullName: 'Nguyễn Văn A', status: MemberStatus.ALIVE },
+              displayName: '   ',
+              accountCode: 'ACC-SECRET-CODE',
+              profile: { fullName: '', status: MemberStatus.ALIVE },
             },
           },
         ],
@@ -360,10 +376,18 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       expect(findManyArg.take).toBe(2);
       expect(findManyArg.cursor).toEqual({ id: commentId1 });
       expect(findManyArg.skip).toBe(1);
+      expect(findManyArg.include.author.select.accountCode).toBeUndefined();
 
       expect(page.items).toHaveLength(1);
       expect(page.items[0].authorName).toBe('Khuyết danh');
       expect(page.nextCursor).toBe(commentId1);
+
+      // Kiểm tra kẹp limit quá lớn về 50 (take = 51) và fallback chuỗi rỗng về 'Thành viên gia tộc' (không lộ accountCode)
+      const fullPage = await service.listComments(memberBranchA, postId, { limit: 999 });
+      const secondArg = (prisma.comment.findMany as jest.Mock).mock.calls[1][0];
+      expect(secondArg.take).toBe(51);
+      expect(fullPage.items[1].authorName).toBe('Thành viên gia tộc');
+      expect(JSON.stringify(fullPage)).not.toContain('ACC-SECRET-CODE');
     });
   });
 
@@ -379,10 +403,22 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       expect(prisma.reaction.upsert).not.toHaveBeenCalled();
     });
 
-    it('đổi cảm xúc trên cùng 1 bài viết không tạo trùng bản ghi (mỗi tài khoản tối đa 1 cảm xúc)', async () => {
+    it('dùng reaction.groupBy, không tạo trùng khi đổi cảm xúc và không ghi rác audit khi gỡ no-op', async () => {
       const { service, prisma, audit, reactionStore } = createHarness({
         postRecord: { id: postId, clanId, branchId: null, status: ContentStatus.PUBLISHED },
       });
+
+      // No-op: gửi kind: null khi chưa từng thả cảm xúc -> không ghi DB, không ghi rác AuditLog
+      const noop = await service.putReaction(memberBranchA, postId, { kind: null });
+      expect(noop).toEqual({
+        postId,
+        myReaction: null,
+        reactionCount: 0,
+        reactionCounts: {},
+      });
+      expect(prisma.reaction.upsert).not.toHaveBeenCalled();
+      expect(prisma.reaction.deleteMany).not.toHaveBeenCalled();
+      expect(audit.log).not.toHaveBeenCalled();
 
       // Lần 1: thả LIKE
       const first = await service.putReaction(memberBranchA, postId, { kind: 'LIKE' });
@@ -393,6 +429,8 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
         reactionCounts: { LIKE: 1 },
       });
       expect(reactionStore.size).toBe(1);
+      expect(prisma.reaction.groupBy).toHaveBeenCalled();
+      expect(prisma.reaction.findMany).not.toHaveBeenCalled();
 
       // Lần 2: đổi từ LIKE sang LOVE -> cập nhật cùng 1 bản ghi, không tạo trùng
       const switched = await service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
@@ -405,7 +443,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       expect(reactionStore.size).toBe(1);
       expect(prisma.reaction.upsert).toHaveBeenCalledTimes(2);
 
-      // Lần 3: bấm lặp LOVE -> gỡ cảm xúc (toggle off)
+      // Lần 3: bấm lặp LOVE -> gỡ cảm xúc nguyên tử bằng deleteMany
       const toggledOff = await service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
       expect(toggledOff).toEqual({
         postId,
@@ -427,7 +465,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
         expect.objectContaining({
           actorId: memberBranchA.id,
           action: 'POST_REACTION_UPDATED',
-          entityType: 'Post',
+          entityType: 'POST',
           entityId: postId,
         }),
       );

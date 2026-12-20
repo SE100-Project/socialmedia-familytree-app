@@ -69,8 +69,16 @@ export const feedApi = {
     });
   },
 
-  listComments(postId: string) {
-    return api<FeedCommentView[]>(`/posts/${encodeURIComponent(postId)}/comments`);
+  listComments(postId: string, params?: { cursor?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.cursor) qs.set('cursor', params.cursor);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const query = qs.toString();
+    return api<PaginatedResult<FeedCommentView> | FeedCommentView[]>(
+      `/posts/${encodeURIComponent(postId)}/comments${query ? `?${query}` : ''}`,
+    ).then((res): PaginatedResult<FeedCommentView> =>
+      Array.isArray(res) ? { items: res, nextCursor: null } : res,
+    );
   },
 
   createComment(postId: string, content: string) {

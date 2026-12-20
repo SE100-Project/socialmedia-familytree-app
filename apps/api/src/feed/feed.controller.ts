@@ -55,7 +55,9 @@ export class FeedController {
     description: 'Danh sách bình luận đang hiển thị của bài viết',
   })
   @ApiResponse({ status: 400, description: 'Bài viết đã ẩn hoặc đã xóa' })
+  @ApiResponse({ status: 401, description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiResponse({ status: 403, description: 'Không có quyền xem bài viết của chi khác' })
+  @ApiResponse({ status: 404, description: 'Không tìm thấy bài viết' })
   listComments(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
@@ -68,7 +70,9 @@ export class FeedController {
   @ApiOperation({ summary: 'Thêm bình luận vào bài viết (UC-21, B3-05)' })
   @ApiResponse({ status: 201, type: CommentViewDto, description: 'Bình luận đã được lưu' })
   @ApiResponse({ status: 400, description: 'Nội dung rỗng hoặc bài viết đã ẩn/đã xóa' })
+  @ApiResponse({ status: 401, description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiResponse({ status: 403, description: 'Không có quyền tương tác với bài viết của chi khác' })
+  @ApiResponse({ status: 404, description: 'Không tìm thấy bài viết' })
   createComment(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
@@ -85,7 +89,9 @@ export class FeedController {
     description: 'Cập nhật cảm xúc thành công',
   })
   @ApiResponse({ status: 400, description: 'Loại cảm xúc không hợp lệ hoặc bài viết đã ẩn/đã xóa' })
+  @ApiResponse({ status: 401, description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
   @ApiResponse({ status: 403, description: 'Không có quyền tương tác với bài viết của chi khác' })
+  @ApiResponse({ status: 404, description: 'Không tìm thấy bài viết' })
   putReaction(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,

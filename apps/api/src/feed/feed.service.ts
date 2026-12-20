@@ -45,10 +45,18 @@ export interface PostViewDto {
 }
 
 type AuthorRelation = {
+  id?: string;
   displayName?: string | null;
-  accountCode?: string | null;
   profile?: { fullName: string; status?: MemberStatus } | null;
 } | null;
+
+type DbClient = PrismaService | Prisma.TransactionClient;
+
+const SAFE_AUTHOR_SELECT = {
+  id: true,
+  displayName: true,
+  profile: { select: { fullName: true, status: true } },
+} as const;
 
 @Injectable()
 export class FeedService {
@@ -58,33 +66,23 @@ export class FeedService {
     private readonly audit: AuditService,
   ) {}
 
-  private readonly safeAuthorSelect = {
-    displayName: true,
-    accountCode: true,
-    profile: { select: { fullName: true, status: true } },
-  } as const;
-
   private resolveAuthorName(author?: AuthorRelation): string {
     if (author?.profile?.status === MemberStatus.REMOVED) {
       return 'Khuyết danh';
     }
-    return (
-      author?.profile?.fullName ??
-      author?.displayName ??
-      author?.accountCode ??
-      'Thành viên gia tộc'
-    );
+    return author?.profile?.fullName?.trim() || author?.displayName?.trim() || 'Thành viên gia tộc';
   }
 
   private async resolveViewerContext(user: AuthUser) {
     const clanId = user.clanId ?? user.profileLinks?.[0]?.clanId ?? null;
     if (!clanId) {
+      this.policy.assertMember(user);
       throw new ForbiddenException('Tài khoản chưa liên kết hồ sơ thành viên trong dòng họ');
     }
     this.policy.assertMember(user, clanId);
 
     const profileId =
-      user.profileId ?? user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? null;
+      user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? user.profileId ?? null;
     const profile = profileId
       ? await this.prisma.memberProfile.findUnique({
           where: { id: profileId },
@@ -119,24 +117,27 @@ export class FeedService {
   }
 
   /**
-   * Helper dùng chung (UC-21 / B3-05): kiểm tra thành viên thuộc dòng họ,
-   * bài viết tồn tại trong cùng clanId, thuộc phạm vi được phép xem và đang ở trạng thái PUBLISHED.
+   * Helper dùng chung (UC-21 / B3-05):
+   * - Kiểm tra bài viết tồn tại trong cùng `clanId` (404).
+   * - Kiểm tra quyền phạm vi chi phái (`assertCanViewPostScope`, 403) TRƯỚC khi kiểm tra trạng thái
+   *   `PUBLISHED` (400) để không rò rỉ trạng thái ẩn/xóa của bài viết thuộc chi khác.
    */
   private async assertPostInteractable(
     postId: string,
     viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+    db: DbClient = this.prisma,
   ) {
-    const post = await this.prisma.post.findUnique({
+    const post = await db.post.findUnique({
       where: { id: postId },
       select: { id: true, clanId: true, branchId: true, status: true },
     });
     if (!post || post.clanId !== viewer.clanId) {
       throw new NotFoundException('Không tìm thấy bài viết');
     }
+    this.assertCanViewPostScope(post, viewer);
     if (post.status !== ContentStatus.PUBLISHED) {
       throw new BadRequestException('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác');
     }
-    this.assertCanViewPostScope(post, viewer);
     return post;
   }
 
@@ -266,7 +267,7 @@ export class FeedService {
       },
       include: {
         branch: { select: { name: true } },
-        author: { select: this.safeAuthorSelect },
+        author: { select: SAFE_AUTHOR_SELECT },
         reactions: { select: { accountId: true, kind: true } },
         _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
       },
@@ -275,7 +276,7 @@ export class FeedService {
     await this.audit.log({
       actorId: user.id,
       action: 'POST_CREATED',
-      entityType: 'Post',
+      entityType: 'POST',
       entityId: created.id,
       after: { clanId: viewer.clanId, branchId: targetBranchId, category },
     });
@@ -288,7 +289,8 @@ export class FeedService {
    */
   async listPosts(user: AuthUser, query: ListPostsQueryDto): Promise<PaginatedResult<PostViewDto>> {
     const viewer = await this.resolveViewerContext(user);
-    const limit = query.limit ?? 20;
+    const rawLimit = query.limit ?? 20;
+    const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 20, 1), 50);
 
     const where: Prisma.PostWhereInput = {
       clanId: viewer.clanId,
@@ -322,7 +324,7 @@ export class FeedService {
       orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       include: {
         branch: { select: { name: true } },
-        author: { select: this.safeAuthorSelect },
+        author: { select: SAFE_AUTHOR_SELECT },
         reactions: { select: { accountId: true, kind: true } },
         _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
       },
@@ -349,14 +351,16 @@ export class FeedService {
     const viewer = await this.resolveViewerContext(user);
     await this.assertPostInteractable(postId, viewer);
 
-    const limit = query.limit ?? 20;
+    const rawLimit = query.limit ?? 20;
+    const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 20, 1), 50);
+
     const rows = await this.prisma.comment.findMany({
       where: { postId, status: ContentStatus.PUBLISHED },
       take: limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: {
-        author: { select: this.safeAuthorSelect },
+        author: { select: SAFE_AUTHOR_SELECT },
       },
     });
 
@@ -371,8 +375,8 @@ export class FeedService {
   }
 
   /**
-   * UC-21 (B3-05): Thêm bình luận vào bài viết (kiểm lại trạng thái PUBLISHED & phạm vi ngay trước khi lưu)
-   * và ghi nhận audit log.
+   * UC-21 (B3-05): Thêm bình luận vào bài viết trong cùng transaction với bước kiểm tra trạng thái PUBLISHED
+   * (tránh TOCTOU khi bài viết bị ẩn/xóa song song) và ghi nhận audit log (`entityType = 'COMMENT'`).
    */
   async createComment(
     user: AuthUser,
@@ -385,34 +389,42 @@ export class FeedService {
     }
 
     const viewer = await this.resolveViewerContext(user);
-    await this.assertPostInteractable(postId, viewer);
 
-    const created = await this.prisma.comment.create({
-      data: {
-        postId,
-        authorId: user.id,
-        content,
-        status: ContentStatus.PUBLISHED,
-      },
-      include: {
-        author: { select: this.safeAuthorSelect },
-      },
-    });
+    const created = await this.prisma.$transaction(async (tx) => {
+      await this.assertPostInteractable(postId, viewer, tx);
 
-    await this.audit.log({
-      actorId: user.id,
-      action: 'COMMENT_CREATED',
-      entityType: 'Comment',
-      entityId: created.id,
-      after: { postId, status: ContentStatus.PUBLISHED },
+      const row = await tx.comment.create({
+        data: {
+          postId,
+          authorId: user.id,
+          content,
+          status: ContentStatus.PUBLISHED,
+        },
+        include: {
+          author: { select: SAFE_AUTHOR_SELECT },
+        },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'COMMENT_CREATED',
+        entityType: 'COMMENT',
+        entityId: row.id,
+        after: { postId, status: ContentStatus.PUBLISHED },
+        tx,
+      });
+
+      return row;
     });
 
     return this.mapCommentView(created);
   }
 
   /**
-   * UC-21 (B3-05): Thả / đổi / gỡ cảm xúc trên bài viết.
-   * Ràng buộc mỗi tài khoản tối đa 1 cảm xúc cho mỗi bài viết (upsert theo postId_accountId hoặc xóa khi hủy).
+   * UC-21 (B3-05): Thả / đổi / gỡ cảm xúc trên bài viết trong transaction nguyên tử.
+   * - Ràng buộc tối đa 1 cảm xúc / tài khoản / bài viết (`upsert` theo `postId_accountId` hoặc `deleteMany` có điều kiện).
+   * - Đếm tổng hợp bằng `reaction.groupBy` ở PostgreSQL thay vì kéo toàn bộ `Reaction` về Node.js.
+   * - Bỏ qua ghi DB và bỏ qua `AuditLog` khi thao tác là no-op (gỡ cảm xúc khi chưa thả).
    */
   async putReaction(
     user: AuthUser,
@@ -425,47 +437,77 @@ export class FeedService {
     }
 
     const viewer = await this.resolveViewerContext(user);
-    await this.assertPostInteractable(postId, viewer);
 
-    const existing = await this.prisma.reaction.findUnique({
-      where: { postId_accountId: { postId, accountId: user.id } },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertPostInteractable(postId, viewer, tx);
 
-    if (!desiredKind || (existing && existing.kind === desiredKind)) {
-      if (existing) {
-        await this.prisma.reaction
-          .delete({ where: { postId_accountId: { postId, accountId: user.id } } })
-          .catch((err: { code?: string }) => {
-            if (err?.code !== 'P2025') throw err;
-          });
-      }
-    } else {
-      await this.prisma.reaction.upsert({
+      const existing = await tx.reaction.findUnique({
         where: { postId_accountId: { postId, accountId: user.id } },
-        create: { postId, accountId: user.id, kind: desiredKind },
-        update: { kind: desiredKind },
       });
-    }
 
-    const allReactions = await this.prisma.reaction.findMany({
-      where: { postId },
-      select: { accountId: true, kind: true },
+      let myReaction: ReactionKindDto | null = (existing?.kind as ReactionKindDto) ?? null;
+      let mutated = false;
+
+      if (!desiredKind) {
+        if (existing) {
+          const deleted = await tx.reaction.deleteMany({
+            where: { postId, accountId: user.id },
+          });
+          if (deleted.count > 0) {
+            mutated = true;
+          }
+          myReaction = null;
+        }
+      } else if (existing && existing.kind === desiredKind) {
+        const deleted = await tx.reaction.deleteMany({
+          where: { postId, accountId: user.id, kind: desiredKind },
+        });
+        if (deleted.count > 0) {
+          mutated = true;
+        }
+        myReaction = null;
+      } else {
+        await tx.reaction.upsert({
+          where: { postId_accountId: { postId, accountId: user.id } },
+          create: { postId, accountId: user.id, kind: desiredKind },
+          update: { kind: desiredKind },
+        });
+        myReaction = desiredKind;
+        mutated = true;
+      }
+
+      const grouped = await tx.reaction.groupBy({
+        by: ['kind'],
+        where: { postId },
+        _count: { _all: true },
+      });
+
+      const reactionCounts: Record<string, number> = {};
+      let reactionCount = 0;
+      for (const row of grouped) {
+        const count = row._count._all;
+        reactionCounts[row.kind] = count;
+        reactionCount += count;
+      }
+
+      if (mutated) {
+        await this.audit.log({
+          actorId: user.id,
+          action: 'POST_REACTION_UPDATED',
+          entityType: 'POST',
+          entityId: postId,
+          before: { kind: existing?.kind ?? null },
+          after: { kind: myReaction },
+          tx,
+        });
+      }
+
+      return {
+        postId,
+        myReaction,
+        reactionCount,
+        reactionCounts,
+      };
     });
-
-    const summary = this.buildReactionSummary(allReactions, user.id);
-
-    await this.audit.log({
-      actorId: user.id,
-      action: 'POST_REACTION_UPDATED',
-      entityType: 'Post',
-      entityId: postId,
-      before: { kind: existing?.kind ?? null },
-      after: { kind: summary.myReaction },
-    });
-
-    return {
-      postId,
-      ...summary,
-    };
   }
 }

@@ -42,48 +42,75 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
         })),
       },
       post: {
-        create: jest.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-          id: postId,
-          clanId: data.clanId,
-          branchId: data.branchId ?? null,
-          authorId: data.authorId,
-          category: data.category,
-          content: data.content,
-          pinned: false,
-          official: false,
-          status: ContentStatus.PUBLISHED,
-          createdAt: new Date('2026-12-16T00:00:00.000Z'),
-          branch: data.branchId ? { name: 'Chi Trưởng' } : null,
-          author: { phone: '0901000003', accountCode: 'ACC03', profile: { fullName: 'Nguyễn Văn A' } },
-          reactions: [],
-          _count: { comments: 0 },
-        })),
+        create: jest
+          .fn()
+          .mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+            id: postId,
+            clanId: data.clanId,
+            branchId: data.branchId ?? null,
+            authorId: data.authorId,
+            category: data.category,
+            content: data.content,
+            pinned: false,
+            official: false,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-16T00:00:00.000Z'),
+            branch: data.branchId ? { name: 'Chi Trưởng' } : null,
+            author: {
+              phone: '0901000003',
+              accountCode: 'ACC03',
+              profile: { fullName: 'Nguyễn Văn A' },
+            },
+            reactions: [],
+            _count: { comments: 0 },
+          })),
         findMany: jest.fn().mockResolvedValue(mocks?.listPostsRows ?? []),
         findUnique: jest.fn().mockResolvedValue(mocks?.postRecord ?? null),
       },
       comment: {
-        create: jest.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-          id: 'comment-1',
-          postId: data.postId,
-          authorId: data.authorId,
-          content: data.content,
-          status: ContentStatus.PUBLISHED,
-          createdAt: new Date('2026-12-16T00:05:00.000Z'),
-          author: { phone: '0901000003', accountCode: 'ACC03', profile: { fullName: 'Nguyễn Văn A' } },
-        })),
+        create: jest
+          .fn()
+          .mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+            id: 'comment-1',
+            postId: data.postId,
+            authorId: data.authorId,
+            content: data.content,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-16T00:05:00.000Z'),
+            author: {
+              phone: '0901000003',
+              accountCode: 'ACC03',
+              profile: { fullName: 'Nguyễn Văn A' },
+            },
+          })),
         findMany: jest.fn().mockResolvedValue([]),
       },
       reaction: {
         findUnique: jest.fn().mockResolvedValue(mocks?.existingReaction ?? null),
         upsert: jest.fn().mockResolvedValue({}),
         delete: jest.fn().mockResolvedValue({}),
+        deleteMany: jest.fn().mockResolvedValue({ count: mocks?.existingReaction ? 1 : 0 }),
+        groupBy: jest.fn().mockImplementation(async () => {
+          const counts = new Map<string, number>();
+          for (const r of mocks?.reactionsAfter ?? []) {
+            counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
+          }
+          return Array.from(counts.entries()).map(([kind, count]) => ({
+            kind,
+            _count: { _all: count },
+          }));
+        }),
         findMany: jest.fn().mockResolvedValue(mocks?.reactionsAfter ?? []),
       },
-    } as unknown as PrismaService;
+    };
+    (prisma as Record<string, unknown>).$transaction = jest.fn(
+      async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma),
+    );
+    const typedPrisma = prisma as unknown as PrismaService;
 
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-    const service = new FeedService(prisma, new PolicyService(), audit);
-    return { service, prisma, audit };
+    const service = new FeedService(typedPrisma, new PolicyService(), audit);
+    return { service, prisma: typedPrisma, audit };
   }
 
   it('đăng bài toàn họ xuất bản ngay (BR-07) và ghi audit', async () => {
@@ -96,7 +123,7 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
     expect(created.scope).toBe('TOAN_HO');
     expect(created.branchId).toBeNull();
     expect(audit.log).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'POST_CREATED', entityType: 'Post' }),
+      expect.objectContaining({ action: 'POST_CREATED', entityType: 'POST' }),
     );
   });
 
@@ -159,7 +186,7 @@ describe('FeedService (B3-04 & B3-05 / UC-19, 20, 21)', () => {
       reactionsAfter: [],
     });
     const removed = await toggleOff.service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
-    expect(toggleOff.prisma.reaction.delete).toHaveBeenCalledTimes(1);
+    expect(toggleOff.prisma.reaction.deleteMany).toHaveBeenCalledTimes(1);
     expect(removed.myReaction).toBeNull();
     expect(removed.reactionCount).toBe(0);
   });
