@@ -77,10 +77,9 @@ export class FeedService {
   ) {}
 
   private async resolveViewerContext(user: AuthUser) {
-    this.policy.assertMember(user);
-
     const clanId = user.clanId ?? user.profileLinks?.[0]?.clanId ?? null;
     if (!clanId) {
+      this.policy.assertMember(user);
       throw new ForbiddenException('Tài khoản chưa liên kết hồ sơ thành viên trong dòng họ');
     }
     this.policy.assertMember(user, clanId);
@@ -131,10 +130,10 @@ export class FeedService {
     if (!post || post.clanId !== viewer.clanId) {
       throw new NotFoundException('Không tìm thấy bài viết');
     }
+    this.assertCanViewPostScope(post, viewer);
     if (post.status !== ContentStatus.PUBLISHED) {
       throw new BadRequestException('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác');
     }
-    this.assertCanViewPostScope(post, viewer);
     return post;
   }
 
@@ -143,11 +142,11 @@ export class FeedService {
     if (profile?.status === MemberStatus.REMOVED) {
       return {
         id: authorId,
-        profileId: profile.id ?? null,
+        profileId: null,
         displayName: ANONYMOUS_AUTHOR_NAME,
         isAnonymous: true,
-        branchId: profile.branchId ?? null,
-        generation: profile.generation ?? null,
+        branchId: null,
+        generation: null,
       };
     }
 
@@ -187,6 +186,69 @@ export class FeedService {
     };
   }
 
+  private async aggregateReactionsForPosts(
+    postIds: readonly string[],
+    viewerId: string,
+  ): Promise<
+    Map<
+      string,
+      {
+        reactionCount: number;
+        reactionCounts: Record<string, number>;
+        myReaction: ReactionKindDto | null;
+      }
+    >
+  > {
+    const summaryByPostId = new Map<
+      string,
+      {
+        reactionCount: number;
+        reactionCounts: Record<string, number>;
+        myReaction: ReactionKindDto | null;
+      }
+    >();
+    if (postIds.length === 0) {
+      return summaryByPostId;
+    }
+
+    const ids = [...postIds];
+    const [grouped, viewerReactions] = await Promise.all([
+      this.prisma.reaction.groupBy({
+        by: ['postId', 'kind'],
+        where: { postId: { in: ids } },
+        _count: { _all: true },
+      }),
+      this.prisma.reaction.findMany({
+        where: { postId: { in: ids }, accountId: viewerId },
+        select: { postId: true, kind: true },
+      }),
+    ]);
+
+    for (const id of ids) {
+      summaryByPostId.set(id, {
+        reactionCount: 0,
+        reactionCounts: {},
+        myReaction: null,
+      });
+    }
+
+    for (const row of grouped) {
+      const entry = summaryByPostId.get(row.postId);
+      if (!entry) continue;
+      const count = row._count._all;
+      entry.reactionCounts[row.kind] = (entry.reactionCounts[row.kind] ?? 0) + count;
+      entry.reactionCount += count;
+    }
+
+    for (const row of viewerReactions) {
+      const entry = summaryByPostId.get(row.postId);
+      if (!entry) continue;
+      entry.myReaction = row.kind as ReactionKindDto;
+    }
+
+    return summaryByPostId;
+  }
+
   private mapPostView(
     post: {
       id: string;
@@ -201,13 +263,15 @@ export class FeedService {
       createdAt: Date;
       branch?: { name: string } | null;
       author?: AuthorSource | null;
-      reactions?: { accountId: string; kind: string }[];
       _count?: { comments: number };
     },
-    viewerId: string,
+    reactionSummary: {
+      reactionCount: number;
+      reactionCounts: Record<string, number>;
+      myReaction: ReactionKindDto | null;
+    } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
   ): PostViewDto {
     const author = this.mapSafeAuthor(post.authorId, post.author);
-    const summary = this.buildReactionSummary(post.reactions ?? [], viewerId);
     return {
       id: post.id,
       clanId: post.clanId,
@@ -224,9 +288,9 @@ export class FeedService {
       pinned: post.pinned,
       official: post.official,
       createdAt: post.createdAt.toISOString(),
-      reactionCount: summary.reactionCount,
-      reactionCounts: summary.reactionCounts,
-      myReaction: summary.myReaction,
+      reactionCount: reactionSummary.reactionCount,
+      reactionCounts: reactionSummary.reactionCounts,
+      myReaction: reactionSummary.myReaction,
       commentCount: post._count?.comments ?? 0,
     };
   }
@@ -260,6 +324,12 @@ export class FeedService {
     }
 
     const scope: PostScopeDto = dto.scope ?? 'TOAN_HO';
+    if (scope === 'TOAN_HO' && dto.branchId !== undefined) {
+      throw new BadRequestException(
+        'Không được truyền branchId khi đăng bài ở phạm vi Toàn họ (TOAN_HO)',
+      );
+    }
+
     const category = this.resolveValidatedCategory(dto.category);
     let targetBranchId: string | null = null;
 
@@ -296,7 +366,6 @@ export class FeedService {
       include: {
         branch: { select: { name: true } },
         author: { select: SAFE_AUTHOR_SELECT },
-        reactions: { select: { accountId: true, kind: true } },
         _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
       },
     });
@@ -315,7 +384,7 @@ export class FeedService {
       },
     });
 
-    return this.mapPostView(created, user.id);
+    return this.mapPostView(created);
   }
 
   /**
@@ -323,6 +392,10 @@ export class FeedService {
    * - Chỉ lấy bài `PUBLISHED` (loại `HIDDEN`, `DELETED`).
    * - Thành viên chỉ thấy bài `TOAN_HO` của dòng họ mình và bài `TRONG_CHI` thuộc chi của mình;
    *   Trưởng họ thấy bài của tất cả các chi trong dòng họ.
+   * - Tổng hợp cảm xúc bằng `reaction.groupBy` ở PostgreSQL thay vì kéo toàn bộ danh sách `Reaction` về Node.js.
+   * - Hạn chế đã biết của Prisma `{ id }` cursor với `orderBy: [pinned desc, createdAt desc, id desc]`:
+   *   nếu bài viết tại vị trí `cursor` vừa bị ẩn/xóa hoặc đổi trạng thái `pinned` trong lúc đang cuộn,
+   *   trang kế tiếp có thể kết thúc sớm hoặc lệch vị trí (hướng nâng cấp dài hạn: tách bài ghim hoặc dùng keyset cursor `(pinned, createdAt, id)`).
    */
   async listPosts(user: AuthUser, query: ListPostsQueryDto): Promise<PaginatedResult<PostViewDto>> {
     const viewer = await this.resolveViewerContext(user);
@@ -364,7 +437,6 @@ export class FeedService {
       include: {
         branch: { select: { name: true } },
         author: { select: SAFE_AUTHOR_SELECT },
-        reactions: { select: { accountId: true, kind: true } },
         _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
       },
     });
@@ -372,9 +444,13 @@ export class FeedService {
     const hasMore = rows.length > limit;
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+    const reactionSummaries = await this.aggregateReactionsForPosts(
+      sliced.map((row) => row.id),
+      user.id,
+    );
 
     return {
-      items: sliced.map((row) => this.mapPostView(row, user.id)),
+      items: sliced.map((row) => this.mapPostView(row, reactionSummaries.get(row.id))),
       nextCursor,
     };
   }

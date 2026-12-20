@@ -418,6 +418,7 @@ model Post {
   attachments Attachment[]
 
   @@index([clanId, branchId, createdAt])
+  @@index([clanId, status, pinned, createdAt, id])
 }
 
 /// 3.16 Bảng tep_dinh_kem

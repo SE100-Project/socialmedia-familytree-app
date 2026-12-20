@@ -7,7 +7,12 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreatePostDto, ListPostsQueryDto, POST_CATEGORIES } from './dto';
+import {
+  CreatePostDto,
+  ListPostsQueryDto,
+  normalizePostCategoryInput,
+  POST_CATEGORIES,
+} from './dto';
 import { FeedController } from './feed.controller';
 import { FeedService } from './feed.service';
 
@@ -226,7 +231,55 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
         findUnique: jest.fn().mockResolvedValue(mocks?.existingReaction ?? null),
         upsert: jest.fn().mockResolvedValue({}),
         delete: jest.fn().mockResolvedValue({}),
-        findMany: jest.fn().mockResolvedValue(mocks?.reactionsAfter ?? []),
+        groupBy: jest
+          .fn()
+          .mockImplementation(async (args?: { where?: { postId?: { in?: string[] } } }) => {
+            const targetIds = new Set(args?.where?.postId?.in ?? []);
+            const counts = new Map<string, { postId: string; kind: string; count: number }>();
+            for (const post of storedPosts) {
+              if (!targetIds.has(post.id)) continue;
+              for (const r of post.reactions) {
+                const key = `${post.id}:${r.kind}`;
+                const existing = counts.get(key);
+                if (existing) {
+                  existing.count += 1;
+                } else {
+                  counts.set(key, { postId: post.id, kind: r.kind, count: 1 });
+                }
+              }
+            }
+            return Array.from(counts.values()).map((row) => ({
+              postId: row.postId,
+              kind: row.kind,
+              _count: { _all: row.count },
+            }));
+          }),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            async (args?: {
+              where?: { postId?: string | { in?: string[] }; accountId?: string };
+            }) => {
+              if (mocks?.reactionsAfter !== undefined) {
+                return mocks.reactionsAfter;
+              }
+              const postFilter = args?.where?.postId;
+              const targetIds =
+                typeof postFilter === 'string'
+                  ? new Set([postFilter])
+                  : new Set(postFilter?.in ?? []);
+              const accountFilter = args?.where?.accountId;
+              const results: { postId: string; accountId: string; kind: string }[] = [];
+              for (const post of storedPosts) {
+                if (targetIds.size > 0 && !targetIds.has(post.id)) continue;
+                for (const r of post.reactions) {
+                  if (accountFilter && r.accountId !== accountFilter) continue;
+                  results.push({ postId: post.id, accountId: r.accountId, kind: r.kind });
+                }
+              }
+              return results;
+            },
+          ),
       },
     } as unknown as PrismaService;
 
@@ -303,6 +356,21 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
         service.createPost(memberBranchA, {
           content: 'Bài viết hợp lệ',
           category: 'CHUYEN_MUC_LA' as never,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Chặn truyền branchId khi scope = TOAN_HO (tránh lộ nhầm bài nội bộ chi ra toàn họ)
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Chọn chi nhưng quên đổi scope sang TRONG_CHI',
+          scope: 'TOAN_HO',
+          branchId: branchA,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Truyền branchId nhưng bỏ trống scope (mặc định TOAN_HO)',
+          branchId: branchA,
         }),
       ).rejects.toThrow(BadRequestException);
     });
@@ -504,18 +572,36 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
         myReaction: 'LOVE',
       });
 
-      // Bài 2: tác giả có hồ sơ REMOVED phải hiển thị "Khuyết danh"
+      // Bài 2: tác giả có hồ sơ REMOVED phải hiển thị "Khuyết danh" và không lộ profileId/branchId/generation
       expect(res.items[1]).toMatchObject({
         scope: 'TRONG_CHI',
         branchId: branchA,
         authorName: 'Khuyết danh',
-        author: expect.objectContaining({
+        author: {
+          id: removedAuthor.id,
+          profileId: null,
           displayName: 'Khuyết danh',
           isAnonymous: true,
-        }),
+          branchId: null,
+          generation: null,
+        },
       });
       expect(JSON.stringify(res)).not.toContain('Tên Thật Không Được Lộ');
+      expect(JSON.stringify(res)).not.toContain('prof-removed');
       expect(JSON.stringify(res)).not.toContain('Bài nội bộ Chi B');
+    });
+
+    it('listPosts dùng reaction.groupBy thay vì kéo toàn bộ danh sách reactions về Node.js', async () => {
+      const { service, prisma } = makeService({
+        profileBranchId: branchA,
+        storedPosts: feedDataset,
+      });
+
+      await service.listPosts(memberBranchA, { limit: 10 });
+
+      const postFindArg = (prisma.post.findMany as jest.Mock).mock.calls[0][0];
+      expect(postFindArg.include.reactions).toBeUndefined();
+      expect(prisma.reaction.groupBy).toHaveBeenCalledTimes(1);
     });
 
     it('Trưởng họ xem được bài PUBLISHED của tất cả các chi (kể cả Chi A và Chi B) trong dòng họ mình', async () => {
@@ -574,6 +660,15 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
       expect(await validate(validQuery)).toHaveLength(0);
       expect(validQuery.category).toBe('BAO_HY');
       expect(validQuery.limit).toBe(15);
+
+      // Chuẩn hóa Unicode NFD (macOS/iOS) và các biến thể gạch ngang / khoảng trắng thừa
+      expect(normalizePostCategoryInput('Báo  hỷ'.normalize('NFD'))).toBe('BAO_HY');
+      expect(normalizePostCategoryInput('Khuyến học — Thành tích'.normalize('NFD'))).toBe(
+        'KHUYEN_HOC_THANH_TICH',
+      );
+      expect(normalizePostCategoryInput('Góc   hoài   niệm'.normalize('NFD'))).toBe(
+        'GOC_HOAI_NIEM',
+      );
     });
 
     it('FeedController ủy quyền đúng cho FeedService', async () => {

@@ -53,27 +53,46 @@ const CATEGORY_ALIAS_MAP: Record<string, PostCategoryDto> = {
   ky_niem_gia_dinh: 'KY_NIEM_GIA_DINH',
   'kỷ niệm gia đình': 'KY_NIEM_GIA_DINH',
   khuyen_hoc_thanh_tich: 'KHUYEN_HOC_THANH_TICH',
-  'khuyến học–thành tích': 'KHUYEN_HOC_THANH_TICH',
-  'khuyến học - thành tích': 'KHUYEN_HOC_THANH_TICH',
   'khuyến học-thành tích': 'KHUYEN_HOC_THANH_TICH',
   goc_hoai_niem: 'GOC_HOAI_NIEM',
   'góc hoài niệm': 'GOC_HOAI_NIEM',
+};
+
+const LEGACY_CATEGORY_LABELS: Record<string, string> = {
+  THONG_BAO: 'Thông báo',
+  CHUNG: POST_CATEGORY_LABELS.KY_NIEM_GIA_DINH,
 };
 
 export function normalizePostCategoryInput(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  const key = trimmed.toLowerCase();
-  return CATEGORY_ALIAS_MAP[key] ?? trimmed;
+  const nfc = trimmed.normalize('NFC');
+  const key = nfc
+    .replace(/\s+/g, ' ')
+    .replace(/\s*[–—-]\s*/g, '-')
+    .toLowerCase();
+  if (key in CATEGORY_ALIAS_MAP) {
+    return CATEGORY_ALIAS_MAP[key];
+  }
+  const upperCode = nfc.replace(/\s+/g, '_').toUpperCase();
+  if ((POST_CATEGORIES as readonly string[]).includes(upperCode)) {
+    return upperCode;
+  }
+  return nfc;
 }
 
 export function resolveCategoryLabel(category: string): string {
   const normalized = normalizePostCategoryInput(category);
-  if (typeof normalized === 'string' && normalized in POST_CATEGORY_LABELS) {
-    return POST_CATEGORY_LABELS[normalized as PostCategoryDto];
+  if (typeof normalized === 'string') {
+    if (normalized in POST_CATEGORY_LABELS) {
+      return POST_CATEGORY_LABELS[normalized as PostCategoryDto];
+    }
+    if (normalized in LEGACY_CATEGORY_LABELS) {
+      return LEGACY_CATEGORY_LABELS[normalized];
+    }
   }
-  return category;
+  return LEGACY_CATEGORY_LABELS[category] ?? category;
 }
 
 export const REACTION_KINDS = ['LOVE', 'LIKE', 'CARE', 'JOY'] as const;
@@ -148,7 +167,8 @@ export class ListPostsQueryDto {
 
   @ApiPropertyOptional({
     format: 'uuid',
-    description: 'Con trỏ phân trang (UUID bài viết cuối trang trước)',
+    description:
+      'Con trỏ phân trang (UUID bài viết cuối trang trước). Lưu ý: nếu bài viết tại cursor vừa bị ẩn/xóa hoặc đổi trạng thái ghim (pinned) trong lúc người dùng đang cuộn, trang kế tiếp có thể kết thúc sớm hoặc lệch vị trí.',
   })
   @IsOptional()
   @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
