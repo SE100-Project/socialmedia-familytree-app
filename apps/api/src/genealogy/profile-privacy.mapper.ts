@@ -124,7 +124,6 @@ export interface ProfileListItemDto {
   clanId: string;
   branchId: string | null;
   branchName: string | null;
-  accountId: string | null;
   fullName: string;
   displayName: string;
   gender: Gender | null;
@@ -211,7 +210,6 @@ export interface ProfilePrivacySource {
   createdAt?: Date;
   updatedAt?: Date;
   branch?: { name: string } | null;
-  account?: { id?: string; phone?: string | null; email?: string | null } | null;
   privacy?: PrivacySettingSource | null;
 }
 
@@ -252,9 +250,11 @@ export function isProfileOwner(
   profile: Pick<ProfilePrivacySource, 'id' | 'accountId'>,
   user: AuthUser,
 ): boolean {
+  const ownsViaLinks = user.profileLinks?.some((link) => link.profileId === profile.id) ?? false;
   return (
     (profile.accountId !== null && profile.accountId === user.id) ||
-    (user.profileId !== null && user.profileId === profile.id)
+    (user.profileId !== null && user.profileId === profile.id) ||
+    ownsViaLinks
   );
 }
 
@@ -399,8 +399,10 @@ export function buildPersonalFields(
   const hasPrivacyOwner = profile.accountId !== null || profile.privacy != null;
   const scopes = mapPrivacySettingsDto(profile.id, profile.privacy);
 
-  const rawPhone = profile.phone ?? profile.account?.phone ?? null;
-  const rawEmail = profile.email ?? profile.account?.email ?? null;
+  // Chỉ hiển thị thông tin liên hệ người dùng chủ động khai trên hồ sơ (MemberProfile.phone / email),
+  // tuyệt đối không fallback sang Account.phone / Account.email (thông tin đăng nhập).
+  const rawPhone = profile.phone ?? null;
+  const rawEmail = profile.email ?? null;
   const rawBirthDate = profile.birthDate ? profile.birthDate.toISOString().slice(0, 10) : null;
 
   return {
@@ -559,7 +561,6 @@ export function mapProfileListItem(
       clanId: profile.clanId,
       branchId: profile.branchId,
       branchName,
-      accountId: null,
       fullName: ANONYMOUS_PROFILE_NAME,
       displayName: ANONYMOUS_PROFILE_NAME,
       gender: null,
@@ -596,7 +597,6 @@ export function mapProfileListItem(
     clanId: profile.clanId,
     branchId: profile.branchId,
     branchName,
-    accountId: profile.accountId,
     fullName: profile.fullName,
     displayName: profile.fullName,
     gender: profile.gender,

@@ -157,6 +157,8 @@ model MemberProfile {
   accountId     String?       @unique
   fullName      String
   gender        Gender
+  /// Thông tin liên hệ hiển thị trên hồ sơ phả hệ (thành viên tự khai qua UC-11), tách biệt hoàn toàn
+  /// với thông tin định danh đăng nhập `Account.phone` / `Account.email` để không lộ tài khoản đăng nhập.
   phone         String?
   email         String?
   address       String?
@@ -168,6 +170,7 @@ model MemberProfile {
   deathCalendar CalendarType?
   status        MemberStatus  @default(ALIVE)
   generation    Int?
+  /// Khóa lạc quan số nguyên cho UC-11 (`expectedVersion`), luôn tăng đồng bộ cùng `updatedAt` ở mọi luồng ghi hồ sơ.
   version       Int           @default(1)
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt

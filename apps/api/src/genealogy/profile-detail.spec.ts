@@ -87,9 +87,9 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       accountId: 'acc-owner',
       fullName: 'Nguyễn Văn An',
       gender: Gender.MALE,
-      phone: '0909123456',
-      email: 'an.nguyen@giapha.vn',
-      address: '123 Lê Lợi, Q.1, TP.HCM',
+      phone: '0909123456' as string | null,
+      email: 'an.nguyen@giapha.vn' as string | null,
+      address: '123 Lê Lợi, Q.1, TP.HCM' as string | null,
       hometown: 'Đặng Giang, Hải Phòng',
       avatarUrl: 'https://cdn.giapha.vn/avatars/an.jpg',
       bio: 'Kỹ sư phần mềm',
@@ -155,7 +155,23 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
               if (where.version !== undefined && targetState.version !== where.version) {
                 return { count: 0 };
               }
-              if (where.status && targetState.status !== where.status) return { count: 0 };
+              if (
+                where.updatedAt &&
+                targetState.updatedAt.getTime() !== new Date(where.updatedAt).getTime()
+              ) {
+                return { count: 0 };
+              }
+              if (where.status !== undefined) {
+                if (
+                  typeof where.status === 'object' &&
+                  where.status !== null &&
+                  'not' in where.status
+                ) {
+                  if (targetState.status === where.status.not) return { count: 0 };
+                } else if (targetState.status !== where.status) {
+                  return { count: 0 };
+                }
+              }
               const nextVersion =
                 data.version && typeof data.version === 'object' && 'increment' in data.version
                   ? targetState.version + Number(data.version.increment)
@@ -552,6 +568,102 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       await expect(service.getProfileDetail(clanHeadUser, targetId)).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('không lộ email/SĐT đăng nhập (Account) khi thành viên chưa tự khai phone/email trên hồ sơ (Review PR #40)', async () => {
+      const { service } = makeStatefulService({
+        targetOverrides: {
+          phone: null,
+          email: null,
+          account: {
+            id: 'acc-owner',
+            phone: '0988777666',
+            email: 'secret-login@giapha.vn',
+          },
+        },
+        viewerBranchId: branchA,
+      });
+
+      for (const viewer of [sameBranchUser, branchHeadAUser, clanHeadUser, ownerUser]) {
+        const byId = await service.getProfileById(viewer, targetId);
+        expect(byId.phone).toBeNull();
+        expect(byId.email).toBeNull();
+        expect(byId.contact.phone).toMatchObject({ state: 'NOT_PROVIDED', value: null });
+        expect(byId.contact.email).toMatchObject({ state: 'NOT_PROVIDED', value: null });
+        const raw = JSON.stringify(byId);
+        expect(raw).not.toContain('0988777666');
+        expect(raw).not.toContain('secret-login@giapha.vn');
+      }
+    });
+
+    it('Trưởng chi sửa hồ sơ có birthDate/bio đặt PRIVATE không làm mất giá trị thật trong DB và không được ghi đè trái phép (Review PR #40)', async () => {
+      const privateBirthAndBio = {
+        ...custom7FieldPrivacy,
+        birthDateScope: VisibilityScope.PRIVATE,
+        bioScope: VisibilityScope.PRIVATE,
+      };
+      const { service, getTargetState } = makeStatefulService({
+        targetOverrides: { privacy: privateBirthAndBio },
+        viewerBranchId: branchA,
+      });
+
+      // Trưởng chi tải danh sách: birthDate và bio đều bị che thành null (isPrivate = true)
+      const listed = (await service.listProfiles(branchHeadAUser, {})).items[0];
+      expect(listed.birthDate).toBeNull();
+      expect(listed.bio).toBeNull();
+      expect(listed.personalFields.birthDate.isPrivate).toBe(true);
+      expect(listed.personalFields.bio.isPrivate).toBe(true);
+      expect('accountId' in listed).toBe(false);
+
+      // Form quản trị gửi kèm birthDate: null và bio: null từ dữ liệu đã che khi sửa generation
+      await service.updateProfile(branchHeadAUser, targetId, {
+        expectedUpdatedAt: listed.updatedAt.toISOString(),
+        fullName: 'Nguyễn Văn An (Cập nhật đời)',
+        generation: 4,
+        birthDate: null,
+        bio: null,
+      });
+
+      // Giá trị thật của birthDate và bio trong DB được bảo toàn nguyên vẹn!
+      const afterInDb = getTargetState()!;
+      expect(afterInDb.fullName).toBe('Nguyễn Văn An (Cập nhật đời)');
+      expect(afterInDb.generation).toBe(4);
+      expect(afterInDb.birthDate).toEqual(new Date('1988-05-10T00:00:00.000Z'));
+      expect(afterInDb.bio).toBe('Kỹ sư phần mềm');
+
+      // Nếu Trưởng chi cố tình gửi giá trị mới khác rỗng lên trường PRIVATE -> chặn 403
+      await expect(
+        service.updateProfile(branchHeadAUser, targetId, {
+          expectedUpdatedAt: afterInDb.updatedAt.toISOString(),
+          birthDate: '1990-01-01',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('chặn tìm kiếm theo tên trên hồ sơ REMOVED (status=REMOVED + search -> 400) và đồng nhất profileLinks cho chủ hồ sơ (Review PR #40)', async () => {
+      const { service, prisma } = makeStatefulService({ viewerBranchId: branchA });
+
+      await expect(
+        service.listProfiles(clanHeadUser, {
+          status: MemberStatus.REMOVED,
+          search: 'Nguyễn',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.memberProfile.findMany).not.toHaveBeenCalled();
+
+      // Chủ hồ sơ liên kết đa họ qua profileLinks (user.profileId trỏ sang hồ sơ họ khác) vẫn nhận diện đúng profileId theo clanId
+      const multiClanOwner: AuthUser = {
+        id: 'acc-multi-clan-owner',
+        profileId: 'prof-in-other-clan',
+        clanId,
+        profileLinks: [
+          { clanId: '99999999-9999-4999-8999-999999999999', profileId: 'prof-in-other-clan' },
+          { clanId, profileId: targetId },
+        ],
+        roles: [],
+      };
+      const detail = await service.getProfileDetail(multiClanOwner, targetId);
+      expect(detail.isOwner).toBe(true);
     });
   });
 });

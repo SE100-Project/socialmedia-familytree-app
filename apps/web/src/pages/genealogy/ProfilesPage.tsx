@@ -143,6 +143,11 @@ export function ProfilesPage() {
     onError: (err: Error) => setFormError(err.message),
   });
 
+  const isBirthDatePrivateOnEdit =
+    modalMode === 'edit' && Boolean(editingProfile?.personalFields?.birthDate?.isPrivate);
+  const isBioPrivateOnEdit =
+    modalMode === 'edit' && Boolean(editingProfile?.personalFields?.bio?.isPrivate);
+
   const updateMutation = useMutation({
     mutationFn: () => {
       if (!editingProfile) throw new Error('Thiếu hồ sơ đang sửa');
@@ -153,10 +158,10 @@ export function ProfilesPage() {
         branchId: branchId || null,
         generation: generation ? Number(generation) : null,
         status,
-        birthDate: birthDate || null,
+        ...(isBirthDatePrivateOnEdit ? {} : { birthDate: birthDate || null }),
         deathDate: status === 'DECEASED' && deathDate ? deathDate : null,
         deathCalendar: status === 'DECEASED' ? deathCalendar : null,
-        bio: bio.trim() || null,
+        ...(isBioPrivateOnEdit ? {} : { bio: bio.trim() || null }),
       });
     },
     onSuccess: async () => {
@@ -550,8 +555,20 @@ export function ProfilesPage() {
           </div>
 
           <div className="grid-2">
-            <FormField label="Ngày sinh">
-              <Input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
+            <FormField
+              label="Ngày sinh"
+              hint={
+                isBirthDatePrivateOnEdit
+                  ? 'Đang ẩn theo cài đặt riêng tư (Chỉ tôi) của thành viên — giữ nguyên khi lưu'
+                  : undefined
+              }
+            >
+              <Input
+                type="date"
+                value={birthDate}
+                disabled={isBirthDatePrivateOnEdit}
+                onChange={(e) => setBirthDate(e.target.value)}
+              />
             </FormField>
 
             {status === 'DECEASED' && (
@@ -578,11 +595,23 @@ export function ProfilesPage() {
             </FormField>
           )}
 
-          <FormField label="Tiểu sử ngắn">
+          <FormField
+            label="Tiểu sử ngắn"
+            hint={
+              isBioPrivateOnEdit
+                ? 'Đang ẩn theo cài đặt riêng tư (Chỉ tôi) của thành viên — giữ nguyên khi lưu'
+                : undefined
+            }
+          >
             <textarea
               className="textarea-input"
               maxLength={1000}
-              placeholder="Ghi chú ngắn về vai vế, quê quán..."
+              disabled={isBioPrivateOnEdit}
+              placeholder={
+                isBioPrivateOnEdit
+                  ? 'Đã ẩn theo cài đặt riêng tư của thành viên'
+                  : 'Ghi chú ngắn về vai vế, quê quán...'
+              }
               value={bio}
               onChange={(e) => setBio(e.target.value)}
             />

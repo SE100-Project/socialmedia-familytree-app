@@ -231,6 +231,9 @@ function makeStatefulPrismaMock() {
           );
         }),
       },
+      relationship: {
+        findMany: jest.fn(async () => []),
+      },
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: { where: any }) => {
           return (

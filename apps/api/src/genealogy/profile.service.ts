@@ -48,6 +48,7 @@ import {
 } from './genealogy.helpers';
 import {
   DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
   mapPrivacySettingsDto,
   mapProfileById,
   mapProfileDetail,
@@ -82,7 +83,6 @@ export {
 
 const PROFILE_PRIVACY_INCLUDE = {
   branch: { select: { name: true } },
-  account: { select: { id: true, phone: true, email: true } },
   privacy: true,
 } as const;
 
@@ -182,15 +182,25 @@ export class ProfileService {
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
     const search = query.search?.trim();
 
+    if (search && query.status === MemberStatus.REMOVED) {
+      throw new BadRequestException(
+        'Không thể tìm kiếm theo tên trên hồ sơ đã xóa mềm (Khuyết danh)',
+      );
+    }
+
     const where: Prisma.MemberProfileWhereInput = {
       clanId,
       ...(query.branchId !== undefined ? { branchId: query.branchId } : {}),
       ...(query.generation !== undefined ? { generation: query.generation } : {}),
-      ...(query.status !== undefined
-        ? { status: query.status }
-        : query.unlinkedOnly || search
-          ? { status: { not: MemberStatus.REMOVED } }
-          : {}),
+      ...(search
+        ? {
+            status: query.status !== undefined ? query.status : { not: MemberStatus.REMOVED },
+          }
+        : query.status !== undefined
+          ? { status: query.status }
+          : query.unlinkedOnly
+            ? { status: { not: MemberStatus.REMOVED } }
+            : {}),
       ...(query.unlinkedOnly ? { accountId: null, accountProfileLink: null } : {}),
       ...(search
         ? {
@@ -283,10 +293,13 @@ export class ProfileService {
     return [...exactMatches, ...otherMatches];
   }
 
+  private resolveUserProfileIdInClan(user: AuthUser, clanId: string): string | null {
+    return user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? user.profileId ?? null;
+  }
+
   private resolveOwnProfileScope(user: AuthUser): { clanId: string; profileId: string } {
     const clanId = resolveMemberClanId(this.policy, user);
-    const profileId =
-      user.profileId ?? user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? null;
+    const profileId = this.resolveUserProfileIdInClan(user, clanId);
     if (!profileId) {
       throw new ForbiddenException('Tài khoản chưa liên kết hồ sơ thành viên trong dòng họ');
     }
@@ -297,13 +310,13 @@ export class ProfileService {
     user: AuthUser,
     clanId: string,
   ): Promise<ProfileViewerContext> {
-    const viewerProfile =
-      user.profileId && this.prisma.memberProfile?.findUnique
-        ? await this.prisma.memberProfile.findUnique({
-            where: { id: user.profileId },
-            select: { id: true, branchId: true },
-          })
-        : null;
+    const viewerProfileId = this.resolveUserProfileIdInClan(user, clanId);
+    const viewerProfile = viewerProfileId
+      ? await this.prisma.memberProfile.findUnique({
+          where: { id: viewerProfileId },
+          select: { id: true, branchId: true },
+        })
+      : null;
 
     return {
       user,
@@ -317,9 +330,6 @@ export class ProfileService {
     clanId: string,
     profileId: string,
   ): Promise<ProfileRelationshipSource[]> {
-    if (!this.prisma.relationship?.findMany) {
-      return [];
-    }
     const rows = await this.prisma.relationship.findMany({
       where: {
         active: true,
@@ -689,10 +699,15 @@ export class ProfileService {
     const { before, after } = await this.prisma.$transaction(async (tx) => {
       await acquireProfileLifecycleLocks(tx, [profileId]);
 
-      const existing = await tx.memberProfile.findUnique({ where: { id: profileId } });
-      if (!existing || existing.clanId !== clanId) {
+      const existingWithPrivacy = await tx.memberProfile.findUnique({
+        where: { id: profileId },
+        include: { privacy: true },
+      });
+      if (!existingWithPrivacy || existingWithPrivacy.clanId !== clanId) {
         throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
       }
+
+      const { privacy: existingPrivacy, ...existing } = existingWithPrivacy;
 
       // Check branch scope before disclosing profile lifecycle state (prevents leaking REMOVED status).
       this.policy.assertCanManageMember(user, existing.clanId, existing.branchId);
@@ -701,11 +716,44 @@ export class ProfileService {
         this.policy.assertCanManageMember(user, clanId, dto.branchId);
       }
 
+      // Chặn mất dữ liệu birthDate / bio khi Trưởng chi lưu form lấy từ danh sách đã che trường PRIVATE (CHI_TOI).
+      const canSeePrivateFields =
+        isProfileOwner(existing, user) || this.policy.isClanHead(user, clanId);
+      let effectiveDto = dto;
+      if (!canSeePrivateFields && existingPrivacy) {
+        const isBirthDatePrivate = existingPrivacy.birthDateScope === VisibilityScope.PRIVATE;
+        const isBioPrivate = existingPrivacy.bioScope === VisibilityScope.PRIVATE;
+
+        if (isBirthDatePrivate && dto.birthDate !== undefined && dto.birthDate !== null) {
+          throw new ForbiddenException(
+            'Không thể chỉnh sửa ngày sinh đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          );
+        }
+        if (isBioPrivate && dto.bio !== undefined && dto.bio !== null && dto.bio.trim() !== '') {
+          throw new ForbiddenException(
+            'Không thể chỉnh sửa tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          );
+        }
+
+        if (
+          (isBirthDatePrivate && dto.birthDate === null) ||
+          (isBioPrivate && (dto.bio === null || dto.bio?.trim() === ''))
+        ) {
+          effectiveDto = {
+            ...dto,
+            ...(isBirthDatePrivate && dto.birthDate === null ? { birthDate: undefined } : {}),
+            ...(isBioPrivate && (dto.bio === null || dto.bio?.trim() === '')
+              ? { bio: undefined }
+              : {}),
+          };
+        }
+      }
+
       const updated = await this.applyProfileUpdateInTx(tx, {
         clanId,
         profileId,
         actorId: user.id,
-        dto,
+        dto: effectiveDto,
         expectedUpdatedAt,
         existing,
       });
