@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import {
   CalendarType,
   Gender,
@@ -11,6 +11,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { evaluateSensitiveField } from './profile-privacy.mapper';
 import { ProfileService } from './profile.service';
 
 describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
@@ -92,7 +93,6 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
     updatedAt: now,
     branch: { name: 'Chi Trưởng' },
     account: { id: 'acc-owner', phone: '0909123456' },
-    address: '123 Lê Lợi, Q.1',
     privacy: {
       phoneScope: VisibilityScope.BRANCH,
       addressScope: VisibilityScope.PRIVATE,
@@ -140,16 +140,18 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
         isPrivate: false,
       });
       expect(profile.contact.address).toMatchObject({
-        state: 'VISIBLE',
-        value: '123 Lê Lợi, Q.1',
+        state: 'NOT_PROVIDED',
+        value: null,
         isPrivate: false,
       });
+      expect('accountId' in profile).toBe(false);
+      expect(profile.hasAccount).toBe(true);
       expect(profile.updatedAt).toEqual(now);
 
       const detail = await service.getProfileDetail(ownerUser, targetId);
       expect(detail.isOwner).toBe(true);
       expect(detail.contact.phone.value).toBe('0909123456');
-      expect(detail.contact.address.value).toBe('123 Lê Lợi, Q.1');
+      expect(detail.contact.address.state).toBe('NOT_PROVIDED');
     });
 
     it('Trưởng họ (isClanHead) dù ở chi khác vẫn xem được đầy đủ cả trường PRIVATE và BRANCH', async () => {
@@ -163,14 +165,14 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
         isPrivate: false,
       });
       expect(profile.contact.address).toMatchObject({
-        state: 'VISIBLE',
-        value: '123 Lê Lợi, Q.1',
+        state: 'NOT_PROVIDED',
+        value: null,
         isPrivate: false,
       });
 
       const detail = await service.getProfileDetail(clanHeadUser, targetId);
       expect(detail.contact.phone.value).toBe('0909123456');
-      expect(detail.contact.address.value).toBe('123 Lê Lợi, Q.1');
+      expect(detail.contact.address.state).toBe('NOT_PROVIDED');
     });
 
     it('Trưởng chi của chi đó xem được BRANCH và CLAN nhưng bị che trường PRIVATE (không rò rỉ giá trị thật)', async () => {
@@ -365,7 +367,7 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
       expect(res.birthDate).toBeNull();
       expect(res.deathDate).toBeNull();
       expect(res.deathCalendar).toBeNull();
-      expect(res.accountId).toBeNull();
+      expect('accountId' in res).toBe(false);
       expect(res.hasAccount).toBe(false);
       expect(res.contact.phone.value).toBeNull();
       expect(res.contact.address.value).toBeNull();
@@ -455,24 +457,27 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
         isAnonymous: true,
         gender: null,
         bio: null,
-        accountId: null,
+        hasAccount: false,
       });
+      expect('accountId' in otherBranchRes.items[0]).toBe(false);
+      expect('accountId' in otherBranchRes.items[1]).toBe(false);
 
       const serialized = JSON.stringify(otherBranchRes);
       expect(serialized).not.toContain('0909123456');
       expect(serialized).not.toContain('0999888777');
       expect(serialized).not.toContain('Tên Bí Mật Đã Xóa');
       expect(serialized).not.toContain('Tiểu sử bí mật');
+      expect(serialized).not.toContain('acc-owner');
 
-      // Trưởng họ: xem được SĐT/địa chỉ của hồ sơ bình thường, nhưng hồ sơ REMOVED vẫn ẩn danh
+      // Trưởng họ: xem được SĐT của hồ sơ bình thường, nhưng hồ sơ REMOVED vẫn ẩn danh
       const clanHeadRes = await service.listProfiles(clanHeadUser, { limit: 20 });
       expect(clanHeadRes.items[0].contact.phone.value).toBe('0909123456');
-      expect(clanHeadRes.items[0].contact.address.value).toBe('123 Lê Lợi, Q.1');
+      expect(clanHeadRes.items[0].contact.address.state).toBe('NOT_PROVIDED');
       expect(clanHeadRes.items[1].fullName).toBe('Khuyết danh');
       expect(clanHeadRes.items[1].contact.phone.value).toBeNull();
     });
 
-    it('loại trừ hồ sơ REMOVED khỏi truy vấn tìm theo tên (search) để không dò được tên thật của nút Khuyết danh', async () => {
+    it('loại trừ hồ sơ REMOVED khỏi truy vấn tìm theo tên (search) và chặn status=REMOVED đi kèm search để không dò được tên thật', async () => {
       const { service, findManyMock } = makeService({
         listRows: [baseTarget],
         viewerBranchId: branchA,
@@ -495,6 +500,51 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
           }),
         }),
       );
+
+      findManyMock.mockClear();
+      await expect(
+        service.listProfiles(clanHeadUser, {
+          status: MemberStatus.REMOVED,
+          search: 'Tên Bí Mật',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(findManyMock).not.toHaveBeenCalled();
+
+      // Vẫn cho phép lọc status=ALIVE kết hợp search bình thường
+      await service.listProfiles(sameBranchUser, {
+        status: MemberStatus.ALIVE,
+        search: 'Nguyễn',
+      });
+      expect(findManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            status: MemberStatus.ALIVE,
+            fullName: { contains: 'Nguyễn', mode: 'insensitive' },
+          }),
+        }),
+      );
+    });
+
+    it('evaluateSensitiveField luôn kiểm tra quyền xem trước khi kiểm tra giá trị rỗng', () => {
+      const viewerCtx = {
+        user: otherBranchUser,
+        clanId,
+        viewerBranchId: branchB,
+        policy: new PolicyService(),
+      };
+      const hidden = evaluateSensitiveField(
+        null,
+        VisibilityScope.PRIVATE,
+        branchA,
+        false,
+        true,
+        viewerCtx,
+      );
+      expect(hidden).toMatchObject({
+        state: 'HIDDEN_BY_PRIVACY',
+        value: null,
+        isPrivate: true,
+      });
     });
   });
 });

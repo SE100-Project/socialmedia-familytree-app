@@ -209,9 +209,15 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
   }
 
   const relations = {
-    parents: Array.from(parentIds).map((id) => toRelationItem(profileById.get(id)!, branchNameById)),
-    spouses: Array.from(spouseIds).map((id) => toRelationItem(profileById.get(id)!, branchNameById)),
-    children: Array.from(childIds).map((id) => toRelationItem(profileById.get(id)!, branchNameById)),
+    parents: Array.from(parentIds).map((id) =>
+      toRelationItem(profileById.get(id)!, branchNameById),
+    ),
+    spouses: Array.from(spouseIds).map((id) =>
+      toRelationItem(profileById.get(id)!, branchNameById),
+    ),
+    children: Array.from(childIds).map((id) =>
+      toRelationItem(profileById.get(id)!, branchNameById),
+    ),
   };
 
   if (target.status === 'REMOVED') {
@@ -245,7 +251,8 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     };
   }
 
-  const hasPrivacyOwner = target.accountId !== null && target.status !== 'DECEASED';
+  const hasLinkedAccount = target.hasAccount ?? Boolean(target.accountId);
+  const hasPrivacyOwner = hasLinkedAccount && target.status !== 'DECEASED';
   const phone = evaluateSensitiveField(
     contact?.phone,
     contact?.phoneScope ?? 'BRANCH',
@@ -292,7 +299,7 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     deathDate: target.deathDate,
     deathCalendar: target.deathCalendar,
     bio: target.bio,
-    hasAccount: target.accountId !== null,
+    hasAccount: hasLinkedAccount,
     contact: {
       phone,
       address,

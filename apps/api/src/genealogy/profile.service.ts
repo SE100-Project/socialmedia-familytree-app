@@ -163,15 +163,25 @@ export class ProfileService {
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
     const search = query.search?.trim();
 
+    if (search && query.status === MemberStatus.REMOVED) {
+      throw new BadRequestException(
+        'Không thể tìm kiếm theo tên trên hồ sơ đã xóa mềm (Khuyết danh)',
+      );
+    }
+
     const where: Prisma.MemberProfileWhereInput = {
       clanId,
       ...(query.branchId !== undefined ? { branchId: query.branchId } : {}),
       ...(query.generation !== undefined ? { generation: query.generation } : {}),
-      ...(query.status !== undefined
-        ? { status: query.status }
-        : query.unlinkedOnly || search
-          ? { status: { not: MemberStatus.REMOVED } }
-          : {}),
+      ...(search
+        ? {
+            status: query.status !== undefined ? query.status : { not: MemberStatus.REMOVED },
+          }
+        : query.status !== undefined
+          ? { status: query.status }
+          : query.unlinkedOnly
+            ? { status: { not: MemberStatus.REMOVED } }
+            : {}),
       ...(query.unlinkedOnly ? { accountId: null, accountProfileLink: null } : {}),
       ...(search
         ? {
@@ -272,13 +282,16 @@ export class ProfileService {
     user: AuthUser,
     clanId: string,
   ): Promise<ProfileViewerContext> {
-    const viewerProfile =
-      user.profileId && this.prisma.memberProfile?.findUnique
-        ? await this.prisma.memberProfile.findUnique({
-            where: { id: user.profileId },
-            select: { id: true, branchId: true },
-          })
-        : null;
+    const viewerProfileId =
+      user.profileId ??
+      user.profileLinks?.find((link) => link.clanId === clanId)?.profileId ??
+      null;
+    const viewerProfile = viewerProfileId
+      ? await this.prisma.memberProfile.findUnique({
+          where: { id: viewerProfileId },
+          select: { id: true, branchId: true },
+        })
+      : null;
 
     return {
       user,
@@ -314,20 +327,18 @@ export class ProfileService {
       throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
     }
 
-    const relationships = this.prisma.relationship?.findMany
-      ? await this.prisma.relationship.findMany({
-          where: {
-            active: true,
-            OR: [{ fromId: profile.id }, { toId: profile.id }],
-            from: { clanId },
-            to: { clanId },
-          },
-          include: {
-            from: { include: { branch: { select: { name: true } } } },
-            to: { include: { branch: { select: { name: true } } } },
-          },
-        })
-      : [];
+    const relationships = await this.prisma.relationship.findMany({
+      where: {
+        active: true,
+        OR: [{ fromId: profile.id }, { toId: profile.id }],
+        from: { clanId },
+        to: { clanId },
+      },
+      include: {
+        from: { include: { branch: { select: { name: true } } } },
+        to: { include: { branch: { select: { name: true } } } },
+      },
+    });
 
     return {
       profile: profile as ProfilePrivacySource,

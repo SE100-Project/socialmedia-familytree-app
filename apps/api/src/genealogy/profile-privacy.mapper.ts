@@ -49,7 +49,6 @@ export interface ProfileListItemDto {
   clanId: string;
   branchId: string | null;
   branchName: string | null;
-  accountId: string | null;
   fullName: string;
   displayName: string;
   gender: Gender | null;
@@ -113,7 +112,6 @@ export interface ProfilePrivacySource {
     phoneScope: VisibilityScope;
     addressScope: VisibilityScope;
   } | null;
-  address?: string | null;
 }
 
 export interface ProfileRelationNodeSource {
@@ -153,9 +151,11 @@ export function isProfileOwner(
   profile: Pick<ProfilePrivacySource, 'id' | 'accountId'>,
   user: AuthUser,
 ): boolean {
+  const ownsViaLinks = user.profileLinks?.some((link) => link.profileId === profile.id) ?? false;
   return (
     (profile.accountId !== null && profile.accountId === user.id) ||
-    (user.profileId !== null && user.profileId === profile.id)
+    (user.profileId !== null && user.profileId === profile.id) ||
+    ownsViaLinks
   );
 }
 
@@ -272,8 +272,9 @@ export function buildProfileContact(
       hasPrivacyOwner,
       viewer,
     ),
+    // MemberProfile hiện chưa có cột address trong schema ở phạm vi B3-03; vẫn đánh giá addressScope để che quyền xem nhất quán.
     address: evaluateSensitiveField(
-      profile.address ?? null,
+      null,
       addressScope,
       profile.branchId,
       isOwner,
@@ -376,7 +377,6 @@ export function mapProfileListItem(
       clanId: profile.clanId,
       branchId: profile.branchId,
       branchName,
-      accountId: null,
       fullName: ANONYMOUS_PROFILE_NAME,
       displayName: ANONYMOUS_PROFILE_NAME,
       gender: null,
@@ -401,7 +401,6 @@ export function mapProfileListItem(
     clanId: profile.clanId,
     branchId: profile.branchId,
     branchName,
-    accountId: profile.accountId,
     fullName: profile.fullName,
     displayName: profile.fullName,
     gender: profile.gender,
