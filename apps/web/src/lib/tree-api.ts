@@ -112,7 +112,7 @@ function sanitizeTreeMember(
     birthYear: extractYear(profile.birthDate),
     deathYear: extractYear(profile.deathDate),
     deathCalendar: profile.deathCalendar,
-    hasAccount: profile.accountId !== null,
+    hasAccount: profile.hasAccount ?? Boolean(profile.accountId),
   };
 }
 
@@ -205,17 +205,13 @@ export function buildClanTreeIndex(
 
   const descendantCountById = new Map<string, number>();
   for (const candidate of rootCandidates) {
-    descendantCountById.set(
-      candidate.id,
-      countDescendants(candidate.id, childrenMap, spousesMap),
-    );
+    descendantCountById.set(candidate.id, countDescendants(candidate.id, childrenMap, spousesMap));
   }
 
   const sortedCandidates = [...rootCandidates].sort((a, b) => {
     const genDiff = (a.generation ?? 999) - (b.generation ?? 999);
     if (genDiff !== 0) return genDiff;
-    const descDiff =
-      (descendantCountById.get(b.id) ?? 0) - (descendantCountById.get(a.id) ?? 0);
+    const descDiff = (descendantCountById.get(b.id) ?? 0) - (descendantCountById.get(a.id) ?? 0);
     if (descDiff !== 0) return descDiff;
     return a.createdAt.localeCompare(b.createdAt);
   });
@@ -224,7 +220,9 @@ export function buildClanTreeIndex(
   const unitsById: Record<string, TreeFamilyUnit> = {};
   const childrenByFamilyId: Record<string, TreeFamilyUnit[]> = {};
   const placedProfileIds = new Set<string>();
-  const bfsQueue: Array<{ primaryId: string; depth: number }> = [{ primaryId: primaryRootId, depth: 1 }];
+  const bfsQueue: Array<{ primaryId: string; depth: number }> = [
+    { primaryId: primaryRootId, depth: 1 },
+  ];
 
   const buildUnit = (primaryId: string, fallbackGeneration: number): TreeFamilyUnit | null => {
     const primary = profileById.get(primaryId);
@@ -417,7 +415,9 @@ function isMissingEndpoint404(error: unknown): boolean {
 }
 
 export const treeApi = {
-  async getTreeRoot(params: { rootId?: string; depth?: number; refresh?: boolean } = {}): Promise<TreeRootResponse> {
+  async getTreeRoot(
+    params: { rootId?: string; depth?: number; refresh?: boolean } = {},
+  ): Promise<TreeRootResponse> {
     const depth = params.depth ?? 2;
     const qs = new URLSearchParams();
     if (params.rootId) qs.set('rootId', params.rootId);
@@ -436,7 +436,9 @@ export const treeApi = {
 
   async getTreeChildren(familyId: string): Promise<TreeBranchChildrenResponse> {
     try {
-      return await api<TreeBranchChildrenResponse>(`/tree/${encodeURIComponent(familyId)}/children`);
+      return await api<TreeBranchChildrenResponse>(
+        `/tree/${encodeURIComponent(familyId)}/children`,
+      );
     } catch (error) {
       if (isMissingEndpoint404(error)) {
         const index = await getOrBuildFallbackIndex();

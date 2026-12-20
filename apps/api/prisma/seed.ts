@@ -575,7 +575,7 @@ async function main() {
     data: {
       clanId: clan.id,
       authorId: accTruongHo.id,
-      category: 'THONG_BAO',
+      category: 'KY_NIEM_GIA_DINH',
       content:
         'Chào mừng toàn thể con cháu dòng họ Nguyễn Tộc Đặng Giang đến với Cổng thông tin Gia phả số!',
       status: ContentStatus.PUBLISHED,

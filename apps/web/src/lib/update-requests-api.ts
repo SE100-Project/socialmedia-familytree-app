@@ -18,6 +18,7 @@ export interface RequestMessageItem {
   accountId: string;
   content: string;
   createdAt: string;
+  author?: { id: string; accountCode: string };
 }
 
 export interface ApprovalDecisionView {
@@ -26,6 +27,14 @@ export interface ApprovalDecisionView {
   approved: boolean;
   reason: string | null;
   decidedAt: string;
+}
+
+export interface ProfileUpdateRequestRouting {
+  clanId: string;
+  branchId: string | null;
+  routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD';
+  escalated: boolean;
+  escalationReason: string | null;
 }
 
 export interface ProfileUpdateRequestView {
@@ -42,6 +51,7 @@ export interface ProfileUpdateRequestView {
   createdAt: string;
   decision?: ApprovalDecisionView | null;
   messages?: RequestMessageItem[];
+  routing?: ProfileUpdateRequestRouting;
 }
 
 export const updateRequestsApi = {

@@ -96,6 +96,7 @@ function makeStatefulPrismaMock() {
             status: data.status ?? MemberStatus.ALIVE,
             generation: data.generation ?? null,
             version: data.version ?? 1,
+            portraitMediaId: data.portraitMediaId ?? null,
             createdAt: now,
             updatedAt: now,
           };

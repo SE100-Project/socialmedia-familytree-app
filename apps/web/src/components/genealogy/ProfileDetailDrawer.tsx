@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type { CalendarType, Gender } from '../../lib/genealogy-api';
-import { useMe } from '../../lib/me';
+import { isClanHead, useMe } from '../../lib/me';
 import {
   profileDetailApi,
   type ProfileRelationItem,
@@ -103,11 +103,7 @@ function RelationGroup({
               {item.generation !== null ? ` · Đời ${item.generation}` : ''}
             </span>
             <span className="profile-drawer-muted">
-              {item.isAnonymous
-                ? 'Khuyết danh'
-                : item.status === 'DECEASED'
-                  ? 'Đã mất'
-                  : 'Xem →'}
+              {item.isAnonymous ? 'Khuyết danh' : item.status === 'DECEASED' ? 'Đã mất' : 'Xem →'}
             </span>
           </button>
         ))}
@@ -186,6 +182,7 @@ export function ProfileDetailDrawer({
     queryFn: () =>
       profileDetailApi.getProfileDetail(profileId!, {
         profileId: user?.profileId ?? null,
+        isClanHead: isClanHead(user),
       }),
     enabled: Boolean(profileId),
   });

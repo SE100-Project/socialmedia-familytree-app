@@ -108,9 +108,16 @@ export class ProfilesController {
   @Get()
   @ApiOperation({
     summary:
-      'Tìm kiếm & liệt kê hồ sơ thành viên trong dòng họ (UC-17), đã qua bộ lọc 7 trường riêng tư và ẩn danh',
+      'Tìm kiếm & liệt kê hồ sơ thành viên trong dòng họ (UC-17 / UI-12), đã qua bộ lọc 7 trường riêng tư và ẩn danh',
   })
-  @ApiResponse({ status: 200, description: 'Danh sách hồ sơ phân trang cursor đã lọc riêng tư' })
+  @ApiResponse({
+    status: 200,
+    description: 'Danh sách hồ sơ phân trang cursor đã qua bộ lọc 7 trường riêng tư',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Tham số lọc không hợp lệ (ví dụ status=REMOVED đi kèm search theo tên)',
+  })
   @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })
   listProfiles(@CurrentUser() user: AuthUser, @Query() query: ListProfilesQueryDto) {
     return this.profileService.listProfiles(user, query);
@@ -179,7 +186,7 @@ export class ProfilesController {
     summary:
       'Get member profile detail with relations and 7-field PrivacySetting masking (B3-03, B3-06 / UC-17, UC-18)',
   })
-  @ApiResponse({ status: 200, description: 'Chi tiết hồ sơ đã lọc 7 trường riêng tư' })
+  @ApiResponse({ status: 200, description: 'Chi tiết hồ sơ đã lọc 7 trường riêng tư cho ngăn kéo UI-10' })
   @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })
   @ApiResponse({ status: 404, description: 'Không tìm thấy hồ sơ trong dòng họ' })
   getProfileDetail(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
