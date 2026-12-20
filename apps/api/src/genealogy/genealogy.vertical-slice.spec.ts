@@ -176,6 +176,7 @@ function createVerticalSliceDb() {
           deathCalendar: data.deathCalendar ?? null,
           status: data.status ?? MemberStatus.ALIVE,
           generation: data.generation ?? null,
+          portraitMediaId: data.portraitMediaId ?? null,
           createdAt: now,
           updatedAt: now,
         };

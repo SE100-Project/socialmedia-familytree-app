@@ -149,6 +149,7 @@ function makeGenealogyMockDb() {
           deathCalendar: data.deathCalendar ?? null,
           status: data.status ?? MemberStatus.ALIVE,
           generation: data.generation ?? null,
+          portraitMediaId: data.portraitMediaId ?? null,
           createdAt: now,
           updatedAt: now,
         };
@@ -1102,6 +1103,7 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         deathCalendar: null,
         status: MemberStatus.ALIVE,
         generation: 1,
+        portraitMediaId: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });

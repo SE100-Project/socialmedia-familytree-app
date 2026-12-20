@@ -1,0 +1,340 @@
+import { randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { MediaAsset, MediaKind, MediaStatus, MemberStatus } from '@prisma/client';
+import sharp from 'sharp';
+import { AuthUser } from '../auth/auth.guard';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  ALLOWED_IMAGE_MIMES,
+  CompleteUploadDto,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  MediaPurpose,
+  PresignUploadDto,
+} from './dto';
+import { StorageClient } from './storage.client';
+
+const UPLOAD_URL_TTL_SECONDS = 300; // 5 phút
+const DOWNLOAD_URL_TTL_SECONDS = 1800; // 30 phút
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+};
+
+export interface MediaAssetUrls {
+  url: string;
+  thumbnailUrl: string | null;
+  expiresInSeconds: number;
+}
+
+export interface MediaAssetView {
+  id: string;
+  clanId: string | null;
+  uploaderId: string;
+  kind: MediaKind;
+  status: MediaStatus;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  durationSec: number | null;
+  createdAt: Date;
+  url: string;
+  thumbnailUrl: string | null;
+  expiresInSeconds: number;
+}
+
+@Injectable()
+export class MediaService {
+  private readonly logger = new Logger(MediaService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageClient,
+  ) {}
+
+  async presignUpload(user: AuthUser, dto: PresignUploadDto) {
+    const isImage = (ALLOWED_IMAGE_MIMES as readonly string[]).includes(dto.mimeType);
+    const kind: MediaKind = isImage ? MediaKind.IMAGE : MediaKind.VIDEO;
+    const purpose: MediaPurpose = dto.purpose ?? 'POST_MEDIA';
+
+    if (!isImage && (purpose === 'AVATAR' || purpose === 'PORTRAIT')) {
+      throw new BadRequestException(
+        'Ảnh đại diện và ảnh chân dung chỉ chấp nhận định dạng ảnh (JPEG, PNG, WebP)',
+      );
+    }
+
+    const maxBytes = isImage ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+    if (dto.sizeBytes > maxBytes) {
+      const maxMb = Math.round(maxBytes / (1024 * 1024));
+      throw new BadRequestException(
+        `Dung lượng tệp vượt quá giới hạn tối đa ${maxMb}MB cho ${isImage ? 'ảnh' : 'video'}`,
+      );
+    }
+
+    const ext = MIME_TO_EXT[dto.mimeType];
+    if (!ext) {
+      throw new BadRequestException('Định dạng tệp không được hỗ trợ');
+    }
+
+    const id = randomUUID();
+    const ym = new Date().toISOString().slice(0, 7);
+    const scopeFolder = user.clanId ? `clans/${user.clanId}` : `personal/${user.id}`;
+    const storageKey = `${scopeFolder}/${ym}/${id}.${ext}`;
+
+    const uploadUrl = await this.storage.presignPutObject({
+      key: storageKey,
+      contentType: dto.mimeType,
+      contentLength: dto.sizeBytes,
+      expiresInSeconds: UPLOAD_URL_TTL_SECONDS,
+    });
+
+    const asset = await this.prisma.mediaAsset.create({
+      data: {
+        id,
+        clanId: user.clanId ?? null,
+        uploaderId: user.id,
+        kind,
+        status: MediaStatus.PENDING,
+        storageKey,
+        fileName: dto.fileName,
+        mimeType: dto.mimeType,
+        sizeBytes: dto.sizeBytes,
+      },
+    });
+
+    return {
+      mediaId: asset.id,
+      kind: asset.kind,
+      storageKey: asset.storageKey,
+      uploadUrl,
+      expiresInSeconds: UPLOAD_URL_TTL_SECONDS,
+      maxBytes,
+    };
+  }
+
+  async completeUpload(
+    user: AuthUser,
+    mediaId: string,
+    dto: CompleteUploadDto = {},
+  ): Promise<MediaAssetView> {
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id: mediaId } });
+    if (!asset || asset.status === MediaStatus.DELETED) {
+      throw new NotFoundException('Không tìm thấy tệp media');
+    }
+    if (asset.uploaderId !== user.id) {
+      throw new ForbiddenException('Bạn không có quyền xác nhận tệp media này');
+    }
+
+    if (asset.status === MediaStatus.READY) {
+      return this.toMediaAssetView(asset);
+    }
+
+    const head = await this.storage.headObject(asset.storageKey);
+    if (!head) {
+      throw new BadRequestException(
+        'Chưa nhận được tệp tải lên trên kho lưu trữ. Vui lòng thử tải lại.',
+      );
+    }
+
+    const actualSize = head.contentLength ?? asset.sizeBytes;
+    const maxBytes = asset.kind === MediaKind.IMAGE ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+    if (actualSize <= 0 || actualSize > maxBytes) {
+      await this.storage.deleteObject(asset.storageKey);
+      throw new BadRequestException('Dung lượng tệp thực tế không hợp lệ hoặc vượt quá giới hạn');
+    }
+
+    let width = dto.width ?? null;
+    let height = dto.height ?? null;
+    let thumbnailKey: string | null = null;
+
+    if (asset.kind === MediaKind.IMAGE) {
+      const processed = await this.generateImageThumbnail(
+        asset.storageKey,
+        dto.purpose ?? 'POST_MEDIA',
+      );
+      if (processed) {
+        width = processed.width ?? width;
+        height = processed.height ?? height;
+        thumbnailKey = processed.thumbnailKey;
+      }
+    }
+
+    const updated = await this.prisma.mediaAsset.update({
+      where: { id: asset.id },
+      data: {
+        status: MediaStatus.READY,
+        sizeBytes: actualSize,
+        width,
+        height,
+        durationSec: asset.kind === MediaKind.VIDEO ? (dto.durationSec ?? null) : null,
+        thumbnailKey,
+      },
+    });
+
+    return this.toMediaAssetView(updated);
+  }
+
+  async getSignedDownloadUrl(
+    user: AuthUser,
+    mediaId: string,
+    variant: 'original' | 'thumb' = 'original',
+  ): Promise<{ url: string; expiresInSeconds: number; mimeType: string }> {
+    const asset = await this.prisma.mediaAsset.findUnique({
+      where: { id: mediaId },
+      include: {
+        profilePortrait: { select: { id: true, status: true } },
+        accountAvatar: {
+          select: {
+            id: true,
+            profile: { select: { status: true } },
+          },
+        },
+      },
+    });
+
+    if (!asset || asset.status !== MediaStatus.READY) {
+      throw new NotFoundException('Không tìm thấy tệp media');
+    }
+
+    // Kiểm soát phạm vi truy cập theo dòng họ (nội bộ gia tộc, không công khai)
+    if (asset.clanId) {
+      if (user.clanId !== asset.clanId && asset.uploaderId !== user.id) {
+        throw new ForbiddenException('Bạn không có quyền truy cập tệp thuộc dòng họ khác');
+      }
+    } else if (asset.uploaderId !== user.id) {
+      throw new ForbiddenException('Bạn không có quyền truy cập tệp cá nhân này');
+    }
+
+    // BR-13: Hồ sơ đã xóa mềm (REMOVED) không bao giờ trả URL ảnh
+    if (
+      asset.profilePortrait?.status === MemberStatus.REMOVED ||
+      asset.accountAvatar?.profile?.status === MemberStatus.REMOVED
+    ) {
+      throw new NotFoundException('Không tìm thấy tệp media');
+    }
+
+    const useThumb = variant === 'thumb' && Boolean(asset.thumbnailKey);
+    const key = useThumb ? asset.thumbnailKey! : asset.storageKey;
+    const url = await this.storage.presignGetObject({
+      key,
+      expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
+    });
+
+    return {
+      url,
+      expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
+      mimeType: useThumb ? 'image/webp' : asset.mimeType,
+    };
+  }
+
+  async deleteMedia(user: AuthUser, mediaId: string): Promise<{ success: true; message: string }> {
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id: mediaId } });
+    if (!asset || asset.status === MediaStatus.DELETED) {
+      throw new NotFoundException('Không tìm thấy tệp media');
+    }
+    if (asset.uploaderId !== user.id) {
+      throw new ForbiddenException('Bạn chỉ có thể xóa tệp do chính mình tải lên');
+    }
+
+    await this.prisma.mediaAsset.update({
+      where: { id: asset.id },
+      data: { status: MediaStatus.DELETED },
+    });
+
+    await this.storage.deleteObject(asset.storageKey);
+    if (asset.thumbnailKey) {
+      await this.storage.deleteObject(asset.thumbnailKey);
+    }
+
+    return { success: true, message: 'Đã xóa tệp media' };
+  }
+
+  /**
+   * Helper dùng chung cho các module khác (Auth, Tree, Genealogy, Feed)
+   * để lấy Presigned GET URL ngắn hạn cho 1 MediaAsset đã READY.
+   */
+  async resolveSignedUrls(
+    asset: Pick<MediaAsset, 'storageKey' | 'thumbnailKey' | 'status'> | null | undefined,
+  ): Promise<MediaAssetUrls | null> {
+    if (!asset || asset.status !== MediaStatus.READY) return null;
+    const [url, thumbnailUrl] = await Promise.all([
+      this.storage.presignGetObject({
+        key: asset.storageKey,
+        expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
+      }),
+      asset.thumbnailKey
+        ? this.storage.presignGetObject({
+            key: asset.thumbnailKey,
+            expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
+          })
+        : Promise.resolve(null),
+    ]);
+    return { url, thumbnailUrl, expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS };
+  }
+
+  private async toMediaAssetView(asset: MediaAsset): Promise<MediaAssetView> {
+    const urls = await this.resolveSignedUrls(asset);
+    return {
+      id: asset.id,
+      clanId: asset.clanId,
+      uploaderId: asset.uploaderId,
+      kind: asset.kind,
+      status: asset.status,
+      fileName: asset.fileName,
+      mimeType: asset.mimeType,
+      sizeBytes: asset.sizeBytes,
+      width: asset.width,
+      height: asset.height,
+      durationSec: asset.durationSec,
+      createdAt: asset.createdAt,
+      url: urls?.url ?? '',
+      thumbnailUrl: urls?.thumbnailUrl ?? null,
+      expiresInSeconds: urls?.expiresInSeconds ?? DOWNLOAD_URL_TTL_SECONDS,
+    };
+  }
+
+  private async generateImageThumbnail(
+    storageKey: string,
+    purpose: MediaPurpose,
+  ): Promise<{ width: number | null; height: number | null; thumbnailKey: string | null } | null> {
+    try {
+      const sourceBuffer = await this.storage.getObjectBuffer(storageKey);
+      const image = sharp(sourceBuffer).rotate();
+      const meta = await image.metadata();
+
+      const isSquare = purpose === 'AVATAR' || purpose === 'PORTRAIT';
+      const thumbBuffer = isSquare
+        ? await image.resize(256, 256, { fit: 'cover', position: 'attention' }).webp({ quality: 82 }).toBuffer()
+        : await image
+            .resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 82 })
+            .toBuffer();
+
+      const thumbnailKey = storageKey.replace(/\.[^.]+$/, '.thumb.webp');
+      await this.storage.putObjectBuffer(thumbnailKey, thumbBuffer, 'image/webp');
+
+      return {
+        width: meta.width ?? null,
+        height: meta.height ?? null,
+        thumbnailKey,
+      };
+    } catch (err) {
+      this.logger.warn(
+        `Không tạo được thumbnail cho ${storageKey} (vẫn giữ ảnh gốc): ${(err as Error).message}`,
+      );
+      return null;
+    }
+  }
+}
