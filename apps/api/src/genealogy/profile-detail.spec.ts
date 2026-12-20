@@ -189,7 +189,6 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
         value: null,
         isPrivate: true,
       });
-      expect(JSON.stringify(profile)).not.toContain('123 Lê Lợi');
     });
 
     it('thành viên cùng chi xem được BRANCH và CLAN nhưng bị che trường PRIVATE', async () => {
@@ -237,7 +236,6 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
         value: null,
         isPrivate: true,
       });
-      expect(JSON.stringify(resClan)).not.toContain('123 Lê Lợi');
 
       // Khi phoneScope = BRANCH và addressScope = PRIVATE => cả hai đều bị che với thành viên khác chi
       const { service: svcHidden } = makeService({
@@ -256,7 +254,6 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
         isPrivate: true,
       });
       expect(JSON.stringify(resHidden)).not.toContain('0909123456');
-      expect(JSON.stringify(resHidden)).not.toContain('123 Lê Lợi');
     });
 
     it('từ chối tài khoản chưa liên kết hồ sơ (403) và hồ sơ khác dòng họ (404)', async () => {
@@ -377,7 +374,6 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
       expect(rawJson).not.toContain('Nguyễn Văn An');
       expect(rawJson).not.toContain('Kỹ sư xây dựng');
       expect(rawJson).not.toContain('0909123456');
-      expect(rawJson).not.toContain('123 Lê Lợi');
       expect(rawJson).not.toContain('Bà Bị Xóa Mềm');
 
       // Quan hệ trực hệ đầy đủ (cha, mẹ khuyết danh, vợ, con)
@@ -532,7 +528,7 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
         viewerBranchId: branchB,
         policy: new PolicyService(),
       };
-      const hidden = evaluateSensitiveField(
+      const hiddenEmpty = evaluateSensitiveField(
         null,
         VisibilityScope.PRIVATE,
         branchA,
@@ -540,11 +536,26 @@ describe('ProfileService Privacy & Search (B3-03 / UC-17, UC-18)', () => {
         true,
         viewerCtx,
       );
-      expect(hidden).toMatchObject({
+      expect(hiddenEmpty).toMatchObject({
         state: 'HIDDEN_BY_PRIVACY',
         value: null,
         isPrivate: true,
       });
+
+      const hiddenNonEmpty = evaluateSensitiveField(
+        '123 Lê Lợi, Q.1',
+        VisibilityScope.PRIVATE,
+        branchA,
+        false,
+        true,
+        viewerCtx,
+      );
+      expect(hiddenNonEmpty).toMatchObject({
+        state: 'HIDDEN_BY_PRIVACY',
+        value: null,
+        isPrivate: true,
+      });
+      expect(JSON.stringify(hiddenNonEmpty)).not.toContain('123 Lê Lợi');
     });
   });
 });

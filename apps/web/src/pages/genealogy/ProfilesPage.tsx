@@ -18,7 +18,8 @@ function formatDateInput(iso: string | null): string {
   return iso.slice(0, 10);
 }
 
-function genderLabel(gender: Gender): string {
+function genderLabel(gender: Gender | null): string {
+  if (gender === null) return '—';
   if (gender === 'MALE') return 'Nam';
   if (gender === 'FEMALE') return 'Nữ';
   return 'Khác';
@@ -221,7 +222,7 @@ export function ProfilesPage() {
     setConflictDetected(false);
     setEditingProfile(profile);
     setFullName(profile.fullName);
-    setGender(profile.gender);
+    setGender(profile.gender ?? 'MALE');
     setBranchId(profile.branchId ?? '');
     setGeneration(profile.generation ? String(profile.generation) : '');
     setStatus(profile.status === 'DECEASED' ? 'DECEASED' : 'ALIVE');

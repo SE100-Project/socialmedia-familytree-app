@@ -67,6 +67,16 @@ export {
   SensitiveFieldState,
 } from './profile-privacy.mapper';
 
+const RELATION_NODE_SELECT = {
+  id: true,
+  fullName: true,
+  status: true,
+  gender: true,
+  generation: true,
+  branchId: true,
+  branch: { select: { name: true } },
+} as const;
+
 export interface CreateUnlinkedProfileInput {
   clanId: string;
   branchId?: string | null;
@@ -334,9 +344,12 @@ export class ProfileService {
         from: { clanId },
         to: { clanId },
       },
-      include: {
-        from: { include: { branch: { select: { name: true } } } },
-        to: { include: { branch: { select: { name: true } } } },
+      select: {
+        type: true,
+        fromId: true,
+        toId: true,
+        from: { select: RELATION_NODE_SELECT },
+        to: { select: RELATION_NODE_SELECT },
       },
     });
 

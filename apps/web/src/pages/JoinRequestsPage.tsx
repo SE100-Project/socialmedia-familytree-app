@@ -698,7 +698,7 @@ export function JoinRequestsPage() {
                           a: decisionRequest.requester.gender
                             ? GENDER_LABEL[decisionRequest.requester.gender]
                             : '—',
-                          b: GENDER_LABEL[chosenProfile.gender],
+                          b: chosenProfile.gender ? GENDER_LABEL[chosenProfile.gender] : '—',
                           same: decisionRequest.requester.gender === chosenProfile.gender,
                         },
                         {

@@ -111,6 +111,10 @@ export class ProfilesController {
     status: 200,
     description: 'Danh sách hồ sơ phân trang cursor đã qua bộ lọc riêng tư',
   })
+  @ApiResponse({
+    status: 400,
+    description: 'Tham số lọc không hợp lệ (ví dụ status=REMOVED đi kèm search theo tên)',
+  })
   @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })
   listProfiles(@CurrentUser() user: AuthUser, @Query() query: ListProfilesQueryDto) {
     return this.profileService.listProfiles(user, query);

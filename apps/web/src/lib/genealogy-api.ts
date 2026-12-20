@@ -126,7 +126,7 @@ export interface MemberProfile {
   accountId?: string | null;
   hasAccount?: boolean;
   fullName: string;
-  gender: Gender;
+  gender: Gender | null;
   bio: string | null;
   birthDate: string | null;
   deathDate: string | null;
