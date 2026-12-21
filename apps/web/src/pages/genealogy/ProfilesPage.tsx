@@ -711,6 +711,7 @@ export function ProfilesPage() {
             <Button
               type="submit"
               form="profile-proposal-form"
+              disabled={uploadingPortrait}
               isLoading={proposeCreateMutation.isPending || proposeEditMutation.isPending}
             >
               Gửi đề nghị duyệt
@@ -982,7 +983,11 @@ export function ProfilesPage() {
                       setPortraitPreviewUrl(null);
                     }}
                   >
-                    {portraitMediaId === null ? 'Hoàn tác gỡ ảnh' : 'Giữ ảnh hiện tại'}
+                    {portraitMediaId === null
+                      ? 'Hoàn tác gỡ ảnh'
+                      : editingProfile?.portraitMediaId
+                        ? 'Giữ ảnh hiện tại'
+                        : 'Bỏ ảnh đã chọn'}
                   </Button>
                 )}
               </div>

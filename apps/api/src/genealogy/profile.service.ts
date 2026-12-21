@@ -43,8 +43,10 @@ import {
 } from './death-record.events';
 import {
   acquireProfileLifecycleLocks,
+  acquireTxAdvisoryLock,
   assertDateNotFutureVietnam,
   AUDIT_ENTITY_TYPES,
+  isPrismaUniqueError,
   parseOptionalDate,
   parseStrictIsoDate,
   resolveMemberClanId,
@@ -136,8 +138,10 @@ export interface ApplyDeathRecordResult {
 
 /**
  * Kiểm tra tính hợp lệ của `MediaAsset` khi gắn làm ảnh chân dung hồ sơ phả hệ:
+ * - Khóa advisory lock theo `mediaId` trong transaction để tránh race condition `@unique` (`P2002`).
  * - Tồn tại, `status === READY`, `kind === IMAGE`.
- * - Đúng phạm vi dòng họ (nếu `clanId === null` thì phải do chính `uploaderId` tải lên).
+ * - Không đang được dùng làm ảnh đại diện tài khoản (`Account.avatarMediaId`).
+ * - Đúng phạm vi dòng họ (nếu `clanId === null` thì phải do chính `uploaderId` tải lên và tự động gắn `clanId` để người duyệt/thành viên xem được preview).
  * - Không trùng `MemberProfile.portraitMediaId` (`@unique`) với hồ sơ khác (tránh lỗi 500 P2002).
  */
 export async function assertPortraitMediaValidInTx(
@@ -146,9 +150,14 @@ export async function assertPortraitMediaValidInTx(
   mediaId: string,
   options?: { uploaderId?: string; currentProfileId?: string | null },
 ): Promise<void> {
+  await acquireTxAdvisoryLock(tx, 'portrait_media', mediaId);
+
   const asset = await tx.mediaAsset.findUnique({
     where: { id: mediaId },
-    include: { profilePortrait: { select: { id: true } } },
+    include: {
+      profilePortrait: { select: { id: true } },
+      accountAvatar: { select: { id: true } },
+    },
   });
   if (!asset || asset.status !== MediaStatus.READY) {
     throw new BadRequestException('Tệp ảnh chân dung chưa sẵn sàng hoặc không tồn tại');
@@ -156,12 +165,25 @@ export async function assertPortraitMediaValidInTx(
   if (asset.kind !== MediaKind.IMAGE) {
     throw new BadRequestException('Ảnh chân dung hồ sơ phải là tệp ảnh');
   }
+  if (asset.accountAvatar) {
+    throw new ConflictException(
+      'Tệp ảnh này đang được dùng làm ảnh đại diện tài khoản, vui lòng tải ảnh chân dung riêng',
+    );
+  }
   if (asset.clanId !== null) {
     if (asset.clanId !== clanId) {
       throw new ForbiddenException('Không thể dùng ảnh thuộc dòng họ khác');
     }
-  } else if (!options?.uploaderId || asset.uploaderId !== options.uploaderId) {
-    throw new ForbiddenException('Không thể dùng ảnh cá nhân của tài khoản khác');
+  } else {
+    if (!options?.uploaderId || asset.uploaderId !== options.uploaderId) {
+      throw new ForbiddenException('Không thể dùng ảnh cá nhân của tài khoản khác');
+    }
+    if (typeof tx.mediaAsset.update === 'function') {
+      await tx.mediaAsset.update({
+        where: { id: mediaId },
+        data: { clanId },
+      });
+    }
   }
   if (
     asset.profilePortrait &&
@@ -218,22 +240,35 @@ export class ProfileService {
       });
     }
 
-    return db.memberProfile.create({
-      data: {
-        clanId: input.clanId,
-        branchId: input.branchId ?? null,
-        accountId: input.accountId ?? null,
-        fullName: input.fullName.trim(),
-        gender: input.gender,
-        birthDate,
-        deathDate,
-        deathCalendar: status === MemberStatus.DECEASED ? (input.deathCalendar ?? null) : null,
-        status,
-        generation: input.generation ?? null,
-        bio: input.bio?.trim() || null,
-        ...(input.portraitMediaId !== undefined ? { portraitMediaId: input.portraitMediaId } : {}),
-      },
-    });
+    try {
+      return await db.memberProfile.create({
+        data: {
+          clanId: input.clanId,
+          branchId: input.branchId ?? null,
+          accountId: input.accountId ?? null,
+          fullName: input.fullName.trim(),
+          gender: input.gender,
+          birthDate,
+          deathDate,
+          deathCalendar: status === MemberStatus.DECEASED ? (input.deathCalendar ?? null) : null,
+          status,
+          generation: input.generation ?? null,
+          bio: input.bio?.trim() || null,
+          ...(input.portraitMediaId !== undefined ? { portraitMediaId: input.portraitMediaId } : {}),
+        },
+      });
+    } catch (err) {
+      if (isPrismaUniqueError(err) && input.portraitMediaId) {
+        const target = (err as Prisma.PrismaClientKnownRequestError).meta?.target;
+        const targetText = Array.isArray(target) ? target.join(',') : String(target ?? '');
+        if (!targetText || targetText.includes('portrait')) {
+          throw new ConflictException(
+            'Ảnh chân dung này đã được gắn cho một hồ sơ thành viên khác',
+          );
+        }
+      }
+      throw err;
+    }
   }
 
   /**
@@ -1006,15 +1041,25 @@ export class ProfileService {
       version: { increment: 1 },
     };
 
-    const result = await tx.memberProfile.updateMany({
-      where: {
-        id: profileId,
-        clanId,
-        updatedAt: expectedUpdatedAt,
-        status: { not: MemberStatus.REMOVED },
-      },
-      data: updateData,
-    });
+    let result: Prisma.BatchPayload;
+    try {
+      result = await tx.memberProfile.updateMany({
+        where: {
+          id: profileId,
+          clanId,
+          updatedAt: expectedUpdatedAt,
+          status: { not: MemberStatus.REMOVED },
+        },
+        data: updateData,
+      });
+    } catch (err) {
+      if (isPrismaUniqueError(err)) {
+        throw new ConflictException(
+          'Ảnh chân dung này đã được gắn cho một hồ sơ thành viên khác',
+        );
+      }
+      throw err;
+    }
 
     if (result.count === 0) {
       throw new ConflictException(

@@ -55,8 +55,11 @@ import {
   ListProfileUpdateRequestsQueryDto,
   RejectProfileUpdateRequestDto,
 } from './profile-update-request.dto';
-<<<<<<< HEAD
-import { CreateUnlinkedProfileInput, ProfileService } from './profile.service';
+import {
+  assertPortraitMediaValidInTx,
+  CreateUnlinkedProfileInput,
+  ProfileService,
+} from './profile.service';
 import {
   ANONYMOUS_PROFILE_NAME,
   buildPersonalFields,
@@ -65,13 +68,6 @@ import {
   mapPrivacySettingsDto,
   ProfileViewerContext,
 } from './profile-privacy.mapper';
-=======
-import {
-  assertPortraitMediaValidInTx,
-  CreateUnlinkedProfileInput,
-  ProfileService,
-} from './profile.service';
->>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
 import { RelationshipService } from './relationship.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -263,11 +259,7 @@ export class ProfileUpdateRequestService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-<<<<<<< HEAD
       const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, requester, dto);
-=======
-      const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, requester.id, dto);
->>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
 
       if (prepared.dedupKey) {
         await acquireTxAdvisoryLock(tx, 'profile_update_request_dedup', prepared.dedupKey);
@@ -894,22 +886,14 @@ export class ProfileUpdateRequestService {
   private async prepareAndValidateCreationInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
-<<<<<<< HEAD
     requester: AuthUser,
-=======
-    requesterId: string,
->>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
     dto: CreateProfileUpdateRequestDto,
   ): Promise<PreparedRequestData> {
     const raw = dto.proposed ?? {};
 
     switch (dto.type) {
       case ProfileRequestType.EDIT_PROFILE:
-<<<<<<< HEAD
         return this.prepareEditProfileInTx(tx, clanId, requester, dto.subjectId, raw);
-=======
-        return this.prepareEditProfileInTx(tx, clanId, requesterId, dto.subjectId, raw);
->>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
 
       case ProfileRequestType.REMOVE_PROFILE:
         return this.prepareRemoveProfileInTx(tx, clanId, requester, dto.subjectId, raw);
@@ -921,10 +905,7 @@ export class ProfileUpdateRequestService {
         return this.prepareAddChildOrSpouseInTx(
           tx,
           clanId,
-<<<<<<< HEAD
-=======
-          requesterId,
->>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
+          requester.id,
           RelationType.PARENT_CHILD,
           dto.subjectId,
           raw,
@@ -934,17 +915,14 @@ export class ProfileUpdateRequestService {
         return this.prepareAddChildOrSpouseInTx(
           tx,
           clanId,
-<<<<<<< HEAD
-=======
-          requesterId,
->>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
+          requester.id,
           RelationType.SPOUSE,
           dto.subjectId,
           raw,
         );
 
       case ProfileRequestType.ADD_RELATIVE:
-        return this.prepareAddRelativeInTx(tx, clanId, requesterId, dto.subjectId, raw);
+        return this.prepareAddRelativeInTx(tx, clanId, requester.id, dto.subjectId, raw);
 
       default:
         throw new BadRequestException('Loại yêu cầu cập nhật phả hệ không được hỗ trợ');
@@ -954,11 +932,7 @@ export class ProfileUpdateRequestService {
   private async prepareEditProfileInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
-<<<<<<< HEAD
     requester: AuthUser,
-=======
-    requesterId: string,
->>>>>>> d088b9e (fix(genealogy,tree,media,web): harden portraitMediaId validation, optimize URL signing, and polish UI)
     subjectId: string | undefined,
     raw: Record<string, unknown>,
   ): Promise<PreparedRequestData> {
@@ -1015,7 +989,7 @@ export class ProfileUpdateRequestService {
     }
     if (normalized.portraitMediaId) {
       await assertPortraitMediaValidInTx(tx, clanId, normalized.portraitMediaId, {
-        uploaderId: requesterId,
+        uploaderId: requester.id,
         currentProfileId: subject.id,
       });
     }

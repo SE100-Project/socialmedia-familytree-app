@@ -982,14 +982,50 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       const res = await service.getTreeRoot(memberUser, { depth: 3 });
       const rootMember = res.root?.members.find((m) => m.id === rootId);
       expect(rootMember?.portraitUrl).toBe('https://signed.local/root.thumb.webp');
+      const rootNode = res.nodes.find((n) => n.id === rootId);
+      expect(rootNode?.data.portraitUrl).toBe('https://signed.local/root.thumb.webp');
 
       const removedMember = res.childrenByFamilyId[res.root!.id]?.[0]?.members.find(
         (m) => m.id === childRemovedId,
       );
       expect(removedMember?.isAnonymous).toBe(true);
       expect(removedMember?.portraitUrl).toBeNull();
+      const removedNode = res.nodes.find((n) => n.id === childRemovedId);
+      expect(removedNode?.data.isAnonymous).toBe(true);
+      expect(removedNode?.data.portraitUrl).toBeNull();
       // Chỉ ký 1 lần cho root (hồ sơ REMOVED bị bỏ qua hoàn toàn)
       expect(resolveSignedUrls).toHaveBeenCalledTimes(1);
+    });
+
+    it('gắn portraitUrl đồng nhất vào cả children[].members và nodes[].data khi gọi getTreeChildren', async () => {
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/child-spouse.thumb.webp');
+
+      const profilesWithChildPortrait = sampleProfiles.map((p) =>
+        p.id === childSpouseId || p.id === childRemovedId
+          ? { ...p, portraitMedia: readyPortrait }
+          : p,
+      );
+
+      const { service } = createHarness({
+        profiles: profilesWithChildPortrait,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolvePreferredSignedUrl },
+      });
+
+      const res = await service.getTreeChildren(memberUser, rootId);
+      const childSpouseMember = res.children
+        .flatMap((u) => u.members)
+        .find((m) => m.id === childSpouseId);
+      const childSpouseNode = res.nodes.find((n) => n.id === childSpouseId);
+      const removedNode = res.nodes.find((n) => n.id === childRemovedId);
+
+      expect(childSpouseMember?.portraitUrl).toBe('https://signed.local/child-spouse.thumb.webp');
+      expect(childSpouseNode?.data.portraitUrl).toBe('https://signed.local/child-spouse.thumb.webp');
+      expect(removedNode?.data.portraitUrl).toBeNull();
+      expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
     });
 
     it('không làm sập GET /tree khi Storage/MinIO lỗi ký URL, trả portraitUrl = null an toàn', async () => {

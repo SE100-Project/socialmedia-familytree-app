@@ -670,6 +670,11 @@ export class TreeService {
       childrenByFamilyId[unit.id] = childUnits;
     }
 
+    await this.attachPortraitUrls(
+      [...(root ? [root] : []), ...Object.values(childrenByFamilyId).flat()],
+      profileById,
+    );
+
     // 5. Dựng cấu trúc { nodes, edges } chuẩn hóa cho React Flow + dagre.
     const nodes: TreeGraphNodeDto[] = [];
     for (const unitId of orderedUnitIds) {
@@ -698,11 +703,6 @@ export class TreeService {
 
     // Tổng số hồ sơ trong dòng họ có ít nhất 1 quan hệ active (gồm cả cụm liên thông độc lập nếu có).
     const connectedProfiles = Math.max(claimed.size, totalProfiles - unconnectedCount);
-
-    await this.attachPortraitUrls(
-      [...(root ? [root] : []), ...Object.values(childrenByFamilyId).flat()],
-      profileById,
-    );
 
     return {
       clanId,
@@ -950,8 +950,12 @@ export class TreeService {
         parentMemberIds: Array.from(parentsByChild.get(cid) ?? []),
       };
       children.push(unit);
+    }
 
-      // Dùng spousesMap 2 chiều để tránh gán nhầm 2 vợ/chồng tái hôn của cùng 1 người thành vợ/chồng của nhau.
+    await this.attachPortraitUrls(children, profileById);
+
+    // Dùng spousesMap 2 chiều để tránh gán nhầm 2 vợ/chồng tái hôn của cùng 1 người thành vợ/chồng của nhau.
+    for (const unit of children) {
       for (const member of unit.members) {
         const partnerIds = Array.from(spousesMap.get(member.id) ?? []).filter(
           (sid) => claimed.has(sid) && sid !== member.id,
@@ -976,8 +980,6 @@ export class TreeService {
       claimed,
       unitMemberIdSet,
     );
-
-    await this.attachPortraitUrls(children, profileById);
 
     return {
       familyId: profileId,

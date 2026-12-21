@@ -13,8 +13,10 @@ describe('assertPortraitMediaValidInTx (Phase 3 security & uniqueness)', () => {
 
   function makeTx(asset: Record<string, unknown> | null) {
     return {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       mediaAsset: {
         findUnique: jest.fn().mockResolvedValue(asset),
+        update: jest.fn().mockResolvedValue(asset),
       },
     } as unknown as Prisma.TransactionClient;
   }
@@ -115,7 +117,7 @@ describe('assertPortraitMediaValidInTx (Phase 3 security & uniqueness)', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 
-  it('chặn 403 khi dùng ảnh cá nhân chưa gắn dòng họ (clanId = null) của tài khoản khác', async () => {
+  it('chặn 403 khi dùng ảnh cá nhân chưa gắn dòng họ (clanId = null) của tài khoản khác và tự gắn clanId cho chủ ảnh', async () => {
     const tx = makeTx({
       id: mediaId,
       clanId: null,
@@ -123,16 +125,42 @@ describe('assertPortraitMediaValidInTx (Phase 3 security & uniqueness)', () => {
       kind: MediaKind.IMAGE,
       status: MediaStatus.READY,
       profilePortrait: null,
+      accountAvatar: null,
     });
 
     await expect(
       assertPortraitMediaValidInTx(tx, clanId, mediaId, { uploaderId }),
     ).rejects.toThrow(ForbiddenException);
+    expect(tx.mediaAsset.update).not.toHaveBeenCalled();
 
-    // Cho phép nếu chính người tải ảnh sử dụng
+    // Cho phép nếu chính người tải ảnh sử dụng và gắn clanId để người duyệt xem được preview
     await expect(
       assertPortraitMediaValidInTx(tx, clanId, mediaId, { uploaderId: otherUserId }),
     ).resolves.toBeUndefined();
+    expect(tx.$executeRaw).toHaveBeenCalled();
+    expect(tx.mediaAsset.update).toHaveBeenCalledWith({
+      where: { id: mediaId },
+      data: { clanId },
+    });
+  });
+
+  it('chặn 409 Conflict khi ảnh đang được dùng làm ảnh đại diện tài khoản (Account.avatarMediaId)', async () => {
+    const tx = makeTx({
+      id: mediaId,
+      clanId,
+      uploaderId,
+      kind: MediaKind.IMAGE,
+      status: MediaStatus.READY,
+      profilePortrait: null,
+      accountAvatar: { id: 'acc-someone' },
+    });
+
+    await expect(
+      assertPortraitMediaValidInTx(tx, clanId, mediaId, {
+        uploaderId,
+        currentProfileId: profileId,
+      }),
+    ).rejects.toThrow(ConflictException);
   });
 
   it('chặn 409 Conflict khi ảnh đã gắn cho một hồ sơ khác (tránh lỗi 500 P2002)', async () => {
@@ -143,6 +171,7 @@ describe('assertPortraitMediaValidInTx (Phase 3 security & uniqueness)', () => {
       kind: MediaKind.IMAGE,
       status: MediaStatus.READY,
       profilePortrait: { id: otherProfileId },
+      accountAvatar: null,
     });
 
     await expect(
