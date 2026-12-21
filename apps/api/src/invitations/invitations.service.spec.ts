@@ -16,6 +16,7 @@ import {
 } from '@prisma/client';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { withAppendOnlyPurge } from '../prisma/testing/append-only-purge';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuthUser } from '../auth/auth.guard';
@@ -217,24 +218,28 @@ describe('InvitationsService Integration Test (UC-06: Mời gia nhập & liên k
     );
 
     if (allInvIds.length > 0 || allJoinIds.length > 0) {
-      await prisma.auditLog.deleteMany({
-        where: {
-          OR: [
-            ...(allInvIds.length > 0
-              ? [{ entityType: 'INVITATION', entityId: { in: allInvIds } }]
-              : []),
-            ...(allJoinIds.length > 0
-              ? [{ entityType: 'JOIN_REQUEST', entityId: { in: allJoinIds } }]
-              : []),
-          ],
-        },
+      await withAppendOnlyPurge(prisma, async (tx) => {
+        await tx.auditLog.deleteMany({
+          where: {
+            OR: [
+              ...(allInvIds.length > 0
+                ? [{ entityType: 'INVITATION', entityId: { in: allInvIds } }]
+                : []),
+              ...(allJoinIds.length > 0
+                ? [{ entityType: 'JOIN_REQUEST', entityId: { in: allJoinIds } }]
+                : []),
+            ],
+          },
+        });
+        if (allJoinIds.length > 0) {
+          await tx.approvalDecision.deleteMany({
+            where: { joinRequestId: { in: allJoinIds } },
+          });
+        }
       });
     }
 
     if (allJoinIds.length > 0) {
-      await prisma.approvalDecision.deleteMany({
-        where: { joinRequestId: { in: allJoinIds } },
-      });
       await prisma.joinRequest.deleteMany({
         where: { id: { in: allJoinIds } },
       });
