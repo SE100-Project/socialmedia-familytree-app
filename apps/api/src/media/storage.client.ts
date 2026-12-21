@@ -102,10 +102,7 @@ export class StorageClient {
     });
   }
 
-  async presignGetObject(params: {
-    key: string;
-    expiresInSeconds: number;
-  }): Promise<string> {
+  async presignGetObject(params: { key: string; expiresInSeconds: number }): Promise<string> {
     const cmd = new GetObjectCommand({
       Bucket: this.bucket,
       Key: params.key,
@@ -143,6 +140,21 @@ export class StorageClient {
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
+      }),
+    );
+    if (!res.Body) {
+      throw new Error('Không đọc được nội dung tệp từ Object Storage');
+    }
+    const bytes = await res.Body.transformToByteArray();
+    return Buffer.from(bytes);
+  }
+
+  async getObjectRange(key: string, start: number, endInclusive: number): Promise<Buffer> {
+    const res = await this.requireInternal().send(
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Range: `bytes=${start}-${endInclusive}`,
       }),
     );
     if (!res.Body) {

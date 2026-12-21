@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -18,6 +19,7 @@ import {
   MediaPurpose,
   PresignUploadDto,
 } from './dto';
+import { pendingProfileRequestMediaWhere } from './media-lock';
 import { StorageClient } from './storage.client';
 
 const UPLOAD_URL_TTL_SECONDS = 300; // 5 phút
@@ -167,6 +169,8 @@ export class MediaService {
       width = processed.width ?? width;
       height = processed.height ?? height;
       thumbnailKey = processed.thumbnailKey;
+    } else if (asset.kind === MediaKind.VIDEO) {
+      await this.verifyVideoSignature(asset.storageKey, asset.mimeType, actualSize);
     }
 
     const updated = await this.prisma.mediaAsset.update({
@@ -238,22 +242,72 @@ export class MediaService {
   }
 
   async deleteMedia(user: AuthUser, mediaId: string): Promise<{ success: true; message: string }> {
-    const asset = await this.prisma.mediaAsset.findUnique({ where: { id: mediaId } });
-    if (!asset || asset.status === MediaStatus.DELETED) {
-      throw new NotFoundException('Không tìm thấy tệp media');
-    }
-    if (asset.uploaderId !== user.id) {
-      throw new ForbiddenException('Bạn chỉ có thể xóa tệp do chính mình tải lên');
-    }
+    const deletedAsset = await this.prisma.$transaction(async (tx) => {
+      const lockedRows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          uploaderId: string;
+          status: MediaStatus;
+          storageKey: string;
+          thumbnailKey: string | null;
+        }>
+      >`
+        SELECT "id", "uploaderId", "status", "storageKey", "thumbnailKey"
+        FROM "MediaAsset"
+        WHERE "id" = ${mediaId}
+        FOR UPDATE
+      `;
+      const asset = lockedRows[0];
+      if (!asset || asset.status === MediaStatus.DELETED) {
+        throw new NotFoundException('Không tìm thấy tệp media');
+      }
+      if (asset.uploaderId !== user.id) {
+        throw new ForbiddenException('Bạn chỉ có thể xóa tệp do chính mình tải lên');
+      }
 
-    await this.prisma.mediaAsset.update({
-      where: { id: asset.id },
-      data: { status: MediaStatus.DELETED },
+      const usageInfo = await tx.mediaAsset.findUnique({
+        where: { id: asset.id },
+        select: {
+          accountAvatar: { select: { id: true } },
+          profilePortrait: { select: { id: true } },
+          _count: { select: { attachments: true } },
+        },
+      });
+
+      const pendingProfileRequestCount = await tx.profileUpdateRequest.count({
+        where: pendingProfileRequestMediaWhere(asset.id),
+      });
+
+      const usages: string[] = [];
+      if (usageInfo?.accountAvatar) {
+        usages.push('ảnh đại diện');
+      }
+      if (usageInfo?.profilePortrait) {
+        usages.push('ảnh chân dung');
+      }
+      if ((usageInfo?._count?.attachments ?? 0) > 0) {
+        usages.push('bài viết hoặc chứng từ');
+      }
+      if (pendingProfileRequestCount > 0) {
+        usages.push('yêu cầu cập nhật hồ sơ đang chờ duyệt');
+      }
+      if (usages.length > 0) {
+        throw new ConflictException(
+          `Không thể xóa tệp media đang được sử dụng (${usages.join(', ')}). Vui lòng gỡ tệp khỏi nơi sử dụng trước khi xóa.`,
+        );
+      }
+
+      await tx.mediaAsset.update({
+        where: { id: asset.id },
+        data: { status: MediaStatus.DELETED },
+      });
+
+      return asset;
     });
 
-    await this.storage.deleteObject(asset.storageKey);
-    if (asset.thumbnailKey) {
-      await this.storage.deleteObject(asset.thumbnailKey);
+    await this.storage.deleteObject(deletedAsset.storageKey);
+    if (deletedAsset.thumbnailKey) {
+      await this.storage.deleteObject(deletedAsset.thumbnailKey);
     }
 
     return { success: true, message: 'Đã xóa tệp media' };
@@ -354,6 +408,42 @@ export class MediaService {
         height: meta.height ?? null,
         thumbnailKey: null,
       };
+    }
+  }
+
+  private async verifyVideoSignature(
+    storageKey: string,
+    mimeType: string,
+    actualSize: number,
+  ): Promise<void> {
+    const minBytes = mimeType === 'video/mp4' ? 8 : mimeType === 'video/webm' ? 4 : null;
+    if (minBytes === null || actualSize < minBytes) {
+      await this.storage.deleteObject(storageKey);
+      throw new BadRequestException(
+        'Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)',
+      );
+    }
+
+    const endInclusive = Math.min(15, actualSize - 1);
+    const header = await this.storage.getObjectRange(storageKey, 0, endInclusive);
+    let isValid = false;
+
+    if (mimeType === 'video/mp4') {
+      isValid = header.length >= 8 && header.subarray(4, 8).toString('ascii') === 'ftyp';
+    } else if (mimeType === 'video/webm') {
+      isValid =
+        header.length >= 4 &&
+        header[0] === 0x1a &&
+        header[1] === 0x45 &&
+        header[2] === 0xdf &&
+        header[3] === 0xa3;
+    }
+
+    if (!isValid) {
+      await this.storage.deleteObject(storageKey);
+      throw new BadRequestException(
+        'Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)',
+      );
     }
   }
 }
