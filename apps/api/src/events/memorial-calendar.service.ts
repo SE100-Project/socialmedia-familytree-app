@@ -269,13 +269,13 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
       const existingSolarKey = existing.solarDate ? toUtcDateKey(existing.solarDate) : null;
       const nextLocation =
         input.burialPlace !== undefined ? input.burialPlace?.trim() || null : existing.location;
+      const nextTitle = existing.title.startsWith('Ngày giỗ ') ? generatedTitle : existing.title;
 
       const hasChanged =
-        existing.title !== generatedTitle ||
+        existing.title !== nextTitle ||
         existing.originalDate !== parsed.canonical ||
         existing.calendar !== deathCalendar ||
         existingSolarKey !== occurrence.solarDate ||
-        existing.branchId !== input.branchId ||
         existing.location !== nextLocation ||
         !existing.recurringYearly;
 
@@ -286,8 +286,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
       const updated = await tx.event.update({
         where: { id: existing.id },
         data: {
-          branchId: input.branchId,
-          title: generatedTitle,
+          title: nextTitle,
           calendar: deathCalendar,
           originalDate: parsed.canonical,
           solarDate: solarDateObj,
@@ -318,43 +317,45 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
         tx,
       });
 
-      postCommitEvent = {
-        eventType: EVENT_MEMORIAL_UPDATED,
-        eventId: input.sourceEventId
-          ? `memorial:upd:${input.profileId}:${input.sourceEventId}`
-          : `memorial:upd:${updated.id}:${occurrence.solarDate}`,
-        entityId: updated.id,
-        clanId: updated.clanId,
-        branchId: updated.branchId,
-        scope: updated.branchId ? 'TRONG_CHI' : 'TOAN_HO',
-        kind: 'LICH_GIO',
-        title: updated.title,
-        description: updated.description,
-        location: updated.location,
-        calendar: updated.calendar,
-        originalDate: updated.originalDate,
-        solarDate: occurrence.solarDate,
-        lunarDate: occurrence.lunarDate,
-        recurringYearly: true,
-        sourceProfileId: updated.sourceProfileId,
-        cancelled: updated.cancelled,
-        fallbackRule: occurrence.fallbackRule,
-        actorId: input.actorId,
-        reason: input.reason ?? null,
-        occurredAt: new Date().toISOString(),
-        previous: {
-          branchId: existing.branchId,
-          scope: existing.branchId ? 'TRONG_CHI' : 'TOAN_HO',
-          title: existing.title,
-          description: existing.description,
-          location: existing.location,
-          calendar: existing.calendar,
-          originalDate: existing.originalDate,
-          solarDate: existingSolarKey,
-          recurringYearly: existing.recurringYearly,
-          cancelled: existing.cancelled,
-        },
-      };
+      if (!updated.cancelled) {
+        postCommitEvent = {
+          eventType: EVENT_MEMORIAL_UPDATED,
+          eventId: input.sourceEventId
+            ? `memorial:upd:${input.profileId}:${input.sourceEventId}`
+            : `memorial:upd:${updated.id}:${occurrence.solarDate}`,
+          entityId: updated.id,
+          clanId: updated.clanId,
+          branchId: updated.branchId,
+          scope: updated.branchId ? 'TRONG_CHI' : 'TOAN_HO',
+          kind: 'LICH_GIO',
+          title: updated.title,
+          description: updated.description,
+          location: updated.location,
+          calendar: updated.calendar,
+          originalDate: updated.originalDate,
+          solarDate: occurrence.solarDate,
+          lunarDate: occurrence.lunarDate,
+          recurringYearly: true,
+          sourceProfileId: updated.sourceProfileId,
+          cancelled: updated.cancelled,
+          fallbackRule: occurrence.fallbackRule,
+          actorId: input.actorId,
+          reason: input.reason ?? null,
+          occurredAt: new Date().toISOString(),
+          previous: {
+            branchId: existing.branchId,
+            scope: existing.branchId ? 'TRONG_CHI' : 'TOAN_HO',
+            title: existing.title,
+            description: existing.description,
+            location: existing.location,
+            calendar: existing.calendar,
+            originalDate: existing.originalDate,
+            solarDate: existingSolarKey,
+            recurringYearly: existing.recurringYearly,
+            cancelled: existing.cancelled,
+          },
+        };
+      }
 
       return { action: 'UPDATED' as const, event: updated, occurrence };
     });
@@ -411,6 +412,20 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
       orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }],
     });
 
+    const profileIds = deceasedProfiles.map((p) => p.id);
+    const existingEvents = profileIds.length
+      ? await this.prisma.event.findMany({
+          where: { clanId, sourceProfileId: { in: profileIds } },
+          orderBy: { id: 'asc' },
+        })
+      : [];
+    const existingByProfileId = new Map<string, Event>();
+    for (const ev of existingEvents) {
+      if (ev.sourceProfileId && !existingByProfileId.has(ev.sourceProfileId)) {
+        existingByProfileId.set(ev.sourceProfileId, ev);
+      }
+    }
+
     let createdCount = 0;
     let updatedCount = 0;
     let skippedCount = 0;
@@ -420,6 +435,46 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
       if (!profile.deathDate) continue;
       const deathDateKey = toUtcDateKey(profile.deathDate);
       const deathCalendar = profile.deathCalendar ?? CalendarType.SOLAR;
+      const existing = existingByProfileId.get(profile.id);
+      if (existing) {
+        const parsed = parseAndValidateOriginalDate(deathCalendar, deathDateKey, {
+          strictMonthLength: false,
+          fieldLabel: 'Ngày mất',
+        });
+        const occurrence = this.resolveMemorialOccurrence(
+          parsed.calendar,
+          parsed.canonical,
+          dto.targetYear,
+        );
+        const generatedTitle = `Ngày giỗ ${profile.fullName.trim()}`;
+        const nextTitle = existing.title.startsWith('Ngày giỗ ')
+          ? generatedTitle
+          : existing.title;
+        const existingSolarKey = existing.solarDate ? toUtcDateKey(existing.solarDate) : null;
+
+        if (
+          existing.cancelled ||
+          (existing.title === nextTitle &&
+            existing.originalDate === parsed.canonical &&
+            existing.calendar === deathCalendar &&
+            existingSolarKey === occurrence.solarDate &&
+            existing.recurringYearly)
+        ) {
+          skippedCount++;
+          events.push({
+            id: existing.id,
+            sourceProfileId: existing.sourceProfileId,
+            title: existing.title,
+            calendar: existing.calendar,
+            originalDate: existing.originalDate,
+            solarDate: existingSolarKey,
+            action: 'SKIPPED',
+            fallbackRule: occurrence.fallbackRule,
+          });
+          continue;
+        }
+      }
+
       const res = await this.upsertMemorialForProfile({
         clanId,
         branchId: profile.branchId,

@@ -75,6 +75,25 @@ function makeInMemoryPrisma() {
           ) ?? null
         );
       }),
+      findMany: jest.fn(async ({ where }: { where: any }) => {
+        return events
+          .filter((e) => {
+            if (where?.clanId && e.clanId !== where.clanId) return false;
+            if (where?.sourceProfileId !== undefined) {
+              if (
+                typeof where.sourceProfileId === 'object' &&
+                where.sourceProfileId !== null &&
+                'in' in where.sourceProfileId
+              ) {
+                if (!where.sourceProfileId.in.includes(e.sourceProfileId)) return false;
+              } else if (e.sourceProfileId !== where.sourceProfileId) {
+                return false;
+              }
+            }
+            return true;
+          })
+          .sort((a, b) => a.id.localeCompare(b.id));
+      }),
       create: jest.fn(async ({ data }: { data: any }) => {
         const row: Event = {
           id: randomUUID(),
@@ -426,11 +445,128 @@ describe('MemorialCalendarService (B2-09 / UC-15)', () => {
     });
     expect(state.events).toHaveLength(2);
 
-    // Chạy lại lần nữa -> 100% SKIPPED, không tạo trùng
+    // Chạy lại lần nữa -> 100% SKIPPED, không tạo trùng và KHÔNG mở transaction nhờ prefetch
+    state.prisma.$transaction.mockClear();
     const rerun = await service.syncMemorialEvents(clanHead, { targetYear: 2026 });
     expect(rerun.createdCount).toBe(0);
     expect(rerun.updatedCount).toBe(0);
     expect(rerun.skippedCount).toBe(2);
     expect(state.events).toHaveLength(2);
+    expect(state.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('giữ nguyên title tùy chỉnh và branchId khi đồng bộ lại lịch giỗ', async () => {
+    const now = new Date();
+    state.profiles.push({
+      id: 'prof-custom',
+      clanId: CLAN_ID,
+      branchId: BRANCH_A_ID,
+      accountId: null,
+      fullName: 'Cụ Nguyễn Văn Cũ',
+      gender: Gender.MALE,
+      bio: null,
+      birthDate: new Date('1930-01-01'),
+      deathDate: new Date('2015-05-10'),
+      deathCalendar: CalendarType.LUNAR,
+      status: MemberStatus.DECEASED,
+      generation: 1,
+      portraitMediaId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    // Giả lập lịch giỗ đã được Trưởng họ đổi title tùy chỉnh & nâng lên Toàn họ (branchId = null)
+    state.events.push({
+      id: randomUUID(),
+      clanId: CLAN_ID,
+      branchId: null,
+      title: 'Đại lễ giỗ Tổ Đời 1',
+      description: 'Mô tả do quản lý viết',
+      location: 'Từ đường lớn',
+      calendar: CalendarType.LUNAR,
+      originalDate: '2015-05-10',
+      solarDate: new Date('2026-06-24T00:00:00.000Z'),
+      recurringYearly: true,
+      sourceProfileId: 'prof-custom',
+      cancelled: false,
+    });
+
+    // Đổi tên hồ sơ và cập nhật ngày mất -> giữ nguyên title tùy chỉnh & branchId = null
+    const updated = await service.upsertMemorialForProfile({
+      clanId: CLAN_ID,
+      branchId: BRANCH_A_ID,
+      profileId: 'prof-custom',
+      fullName: 'Cụ Nguyễn Văn Mới',
+      deathDate: '2015-05-11',
+      deathCalendar: CalendarType.LUNAR,
+      actorId: 'acc-clan-head',
+    });
+    expect(updated.action).toBe('UPDATED');
+    expect(state.events[0]).toMatchObject({
+      title: 'Đại lễ giỗ Tổ Đời 1',
+      branchId: null,
+      originalDate: '2015-05-11',
+    });
+  });
+
+  it('cập nhật thầm lặng khi lịch giỗ đã hủy nhận death_date_updated mà không phát EVENT_MEMORIAL_UPDATED', async () => {
+    const published: ClanEventDomainEvent[] = [];
+    const unsub = eventBus.onEvent((ev) => {
+      published.push(ev);
+    });
+
+    try {
+      await service.handleMemberDeceasedEvent({
+        eventType: GENEALOGY_MEMBER_DECEASED_EVENT,
+        eventId: 'req-death-cancelled',
+        clanId: CLAN_ID,
+        branchId: BRANCH_A_ID,
+        profileId: 'prof-cancelled',
+        fullName: 'Cụ Đã Hủy Lịch',
+        deathDate: '2000-03-10',
+        deathCalendar: CalendarType.SOLAR,
+        burialPlace: 'Nhà thờ',
+        previousDeathDate: null,
+        previousDeathCalendar: null,
+        requestId: 'req-death-cancelled',
+        approverId: 'acc-clan-head',
+        approvedAt: new Date().toISOString(),
+        lockedAccountId: null,
+        revokedRoleIds: [],
+      });
+
+      // Quản lý hủy lịch giỗ
+      state.events[0].cancelled = true;
+      published.length = 0;
+      const auditCountBefore = state.auditLogs.length;
+
+      const updated = await service.handleMemberDeceasedEvent({
+        eventType: GENEALOGY_DEATH_DATE_UPDATED_EVENT,
+        eventId: 'req-edit-cancelled',
+        clanId: CLAN_ID,
+        branchId: BRANCH_A_ID,
+        profileId: 'prof-cancelled',
+        fullName: 'Cụ Đã Hủy Lịch',
+        deathDate: '2000-03-12',
+        deathCalendar: CalendarType.SOLAR,
+        previousDeathDate: '2000-03-10',
+        previousDeathCalendar: CalendarType.SOLAR,
+        requestId: 'req-edit-cancelled',
+        approverId: 'acc-clan-head',
+        approvedAt: new Date().toISOString(),
+        lockedAccountId: null,
+        revokedRoleIds: [],
+      });
+
+      expect(updated.action).toBe('UPDATED');
+      expect(state.events[0]).toMatchObject({
+        originalDate: '2000-03-12',
+        cancelled: true,
+      });
+      expect(state.auditLogs.length).toBe(auditCountBefore + 1);
+      expect(published).toHaveLength(0);
+    } finally {
+      unsub();
+    }
   });
 });

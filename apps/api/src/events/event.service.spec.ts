@@ -17,7 +17,7 @@ import {
   EVENT_UPDATED,
   EventDomainEventBus,
 } from './event.events';
-import { EventService } from './event.service';
+import { EventService, MAX_EVENT_QUERY_RANGE_DAYS } from './event.service';
 
 const CLAN_ID = '11111111-1111-4111-8111-111111111111';
 const BRANCH_A_ID = '22222222-2222-4222-8222-222222222221';
@@ -63,6 +63,10 @@ function makeInMemoryEventPrisma() {
     [
       'prof-ancestor',
       { id: 'prof-ancestor', clanId: CLAN_ID, branchId: BRANCH_A_ID, fullName: 'Cụ Nguyễn Phúc Khang', status: MemberStatus.DECEASED },
+    ],
+    [
+      'prof-removed',
+      { id: 'prof-removed', clanId: CLAN_ID, branchId: BRANCH_A_ID, fullName: 'Nguyễn Văn Ẩn', status: MemberStatus.REMOVED },
     ],
   ]);
 
@@ -585,5 +589,126 @@ describe('EventService (B2-10 / UC-25, UC-26 & Scheduler Contract B1-12)', () =>
       solarDate: '2026-07-28',
       fallbackRule: 'LUNAR_LEAP_MONTH_TO_REGULAR',
     });
+  });
+
+  it('giới hạn biên độ truy vấn [from, to] tối đa MAX_EVENT_QUERY_RANGE_DAYS (731 ngày)', async () => {
+    await expect(
+      service.listEvents(clanHead, { from: '1900-01-01', to: '2200-12-31' }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.getScheduledOccurrences({
+        clanId: CLAN_ID,
+        fromDate: '2026-01-01',
+        toDate: '2028-01-03', // 732 ngày
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Đúng 731 ngày (2026-01-01 -> 2028-01-02) vẫn được chấp nhận
+    expect(MAX_EVENT_QUERY_RANGE_DAYS).toBe(731);
+    const valid = await service.listEvents(clanHead, { from: '2026-01-01', to: '2028-01-02' });
+    expect(valid.items).toEqual([]);
+  });
+
+  it('che tên thật và mô tả tự động khi hồ sơ nguồn đã bị xóa mềm (REMOVED / BR-13)', async () => {
+    const memorialId = randomUUID();
+    state.events.push({
+      id: memorialId,
+      clanId: CLAN_ID,
+      branchId: BRANCH_A_ID,
+      title: 'Ngày giỗ Nguyễn Văn Ẩn',
+      description: 'Lịch giỗ tự động của Nguyễn Văn Ẩn (15/08 Âm lịch)',
+      location: 'Nghĩa trang Gia tộc',
+      calendar: CalendarType.LUNAR,
+      originalDate: '1985-08-15',
+      solarDate: new Date('2026-09-25T00:00:00.000Z'),
+      recurringYearly: true,
+      sourceProfileId: 'prof-removed',
+      cancelled: false,
+    });
+
+    const listRes = await service.listEvents(memberA, { year: 2026, month: 9 });
+    expect(listRes.items[0]).toMatchObject({
+      title: 'Ngày giỗ (Khuyết danh)',
+      description: null,
+      sourceProfileName: 'Khuyết danh',
+    });
+
+    const detailRes = await service.getEventById(memberA, memorialId);
+    expect(detailRes).toMatchObject({
+      title: 'Ngày giỗ (Khuyết danh)',
+      description: null,
+      sourceProfileName: 'Khuyết danh',
+    });
+
+    const upcomingRes = await service.listUpcomingEvents(memberA, { from: '2026-09-20', days: 10 });
+    expect(upcomingRes.items[0]).toMatchObject({
+      title: 'Ngày giỗ (Khuyết danh)',
+      description: null,
+      sourceProfileName: 'Khuyết danh',
+    });
+
+    const scheduledRes = await service.getScheduledOccurrences({
+      clanId: CLAN_ID,
+      fromDate: '2026-09-20',
+      toDate: '2026-09-30',
+    });
+    expect(scheduledRes[0]).toMatchObject({
+      title: 'Ngày giỗ (Khuyết danh)',
+      description: null,
+      sourceProfileName: 'Khuyết danh',
+    });
+  });
+
+  it('chuẩn hóa hậu tố tháng nhuận -l/-L khi sửa metadata lịch giỗ và bỏ mã nội bộ trong lỗi API', async () => {
+    const memorialId = randomUUID();
+    state.events.push({
+      id: memorialId,
+      clanId: CLAN_ID,
+      branchId: BRANCH_A_ID,
+      title: 'Ngày giỗ Cụ Nguyễn Phúc Khang',
+      description: 'Lịch giỗ tự động',
+      location: 'Từ đường cũ',
+      calendar: CalendarType.LUNAR,
+      originalDate: '1985-08-15-L',
+      solarDate: new Date('2026-09-25T00:00:00.000Z'),
+      recurringYearly: true,
+      sourceProfileId: 'prof-ancestor',
+      cancelled: false,
+    });
+
+    // Gửi lại đúng ngày gốc nhưng chữ thường -l -> vẫn cho phép cập nhật location
+    const ok = await service.updateEvent(branchHeadA, memorialId, {
+      originalDate: '1985-08-15-l',
+      location: 'Từ đường mới',
+    });
+    expect(ok.location).toBe('Từ đường mới');
+    expect(ok.originalDate).toBe('1985-08-15-L');
+
+    // Gửi khác ngày -> 400 và không chứa mã (UC-12/13)
+    const diffDateErr = await service
+      .updateEvent(branchHeadA, memorialId, { originalDate: '1985-08-16-l' })
+      .catch((err: unknown) => err);
+    expect(diffDateErr).toBeInstanceOf(BadRequestException);
+    expect((diffDateErr as BadRequestException).message).not.toContain('UC-12/13');
+
+    // Xem chi khác -> 403 và không chứa mã (NFR-01)
+    const branchBEv = await service.createEvent(clanHead, {
+      title: 'Sự kiện Chi B',
+      branchId: BRANCH_B_ID,
+      calendar: CalendarType.SOLAR,
+      originalDate: '2026-10-15',
+    });
+    const getOtherBranchErr = await service
+      .getEventById(memberA, branchBEv.id)
+      .catch((err: unknown) => err);
+    expect(getOtherBranchErr).toBeInstanceOf(ForbiddenException);
+    expect((getOtherBranchErr as ForbiddenException).message).not.toContain('NFR-01');
+
+    const listOtherBranchErr = await service
+      .listEvents(memberA, { branchId: BRANCH_B_ID })
+      .catch((err: unknown) => err);
+    expect(listOtherBranchErr).toBeInstanceOf(ForbiddenException);
+    expect((listOtherBranchErr as ForbiddenException).message).not.toContain('NFR-01');
   });
 });

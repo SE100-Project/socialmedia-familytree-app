@@ -64,6 +64,13 @@ import {
 
 type EventWithBranch = Event & { branch?: { name: string } | null };
 
+export const MAX_EVENT_QUERY_RANGE_DAYS = 731;
+
+interface SourceProfileSummary {
+  displayName: string;
+  isRemoved: boolean;
+}
+
 export interface EventViewDto {
   id: string;
   clanId: string;
@@ -263,13 +270,16 @@ export class EventService implements EventScheduleProvider {
 
       const isMemorial = existing.sourceProfileId !== null;
       if (isMemorial) {
+        const normalizedInputOriginalDate =
+          dto.originalDate !== undefined ? dto.originalDate.trim().toUpperCase() : undefined;
         if (
-          (dto.originalDate !== undefined && dto.originalDate.trim() !== existing.originalDate) ||
+          (normalizedInputOriginalDate !== undefined &&
+            normalizedInputOriginalDate !== existing.originalDate.trim().toUpperCase()) ||
           (dto.calendar !== undefined && dto.calendar !== existing.calendar) ||
           dto.recurringYearly === false
         ) {
           throw new BadRequestException(
-            'Ngày giỗ và loại lịch được đồng bộ tự động từ hồ sơ thành viên; vui lòng cập nhật ngày mất qua luồng phê duyệt phả hệ (UC-12/13)',
+            'Ngày giỗ và loại lịch được đồng bộ tự động từ hồ sơ thành viên; vui lòng cập nhật ngày mất qua luồng phê duyệt phả hệ',
           );
         }
       }
@@ -304,9 +314,10 @@ export class EventService implements EventScheduleProvider {
       const rawNextOriginalDate = dto.originalDate ?? existing.originalDate;
 
       const scheduleChanged =
-        dto.calendar !== undefined ||
-        dto.originalDate !== undefined ||
-        dto.recurringYearly !== undefined;
+        !isMemorial &&
+        (dto.calendar !== undefined ||
+          dto.originalDate !== undefined ||
+          dto.recurringYearly !== undefined);
 
       const resolved = scheduleChanged
         ? this.resolveEventDateForStorage(nextCalendar, rawNextOriginalDate, nextRecurring)
@@ -390,7 +401,7 @@ export class EventService implements EventScheduleProvider {
       this.eventBus?.publishEvent(postCommitEvent);
     }
 
-    const profileMap = await this.loadSourceProfileNames([updated.sourceProfileId]);
+    const profileMap = await this.loadSourceProfiles([updated.sourceProfileId]);
     return this.toEventView(updated, user, profileMap, occurrence);
   }
 
@@ -496,7 +507,7 @@ export class EventService implements EventScheduleProvider {
       this.eventBus?.publishEvent(postCommitEvent);
     }
 
-    const profileMap = await this.loadSourceProfileNames([cancelledEvent.sourceProfileId]);
+    const profileMap = await this.loadSourceProfiles([cancelledEvent.sourceProfileId]);
     return {
       success: true,
       message: 'Đã hủy sự kiện thành công',
@@ -535,7 +546,7 @@ export class EventService implements EventScheduleProvider {
 
       const hasMore = rows.length > limit;
       const sliced = hasMore ? rows.slice(0, limit) : rows;
-      const profileMap = await this.loadSourceProfileNames(sliced.map((r) => r.sourceProfileId));
+      const profileMap = await this.loadSourceProfiles(sliced.map((r) => r.sourceProfileId));
       const items = sliced.map((row) => this.toEventView(row, user, profileMap));
       const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
       return { items, nextCursor, total };
@@ -600,7 +611,7 @@ export class EventService implements EventScheduleProvider {
 
     const pageEntries = projected.slice(startIndex, startIndex + limit);
     const hasMore = startIndex + limit < projected.length;
-    const profileMap = await this.loadSourceProfileNames(
+    const profileMap = await this.loadSourceProfiles(
       pageEntries.map((e) => e.row.sourceProfileId),
     );
     const items = pageEntries.map((entry) =>
@@ -628,7 +639,7 @@ export class EventService implements EventScheduleProvider {
 
     this.assertCanViewEventScope(row, viewer);
 
-    const profileMap = await this.loadSourceProfileNames([row.sourceProfileId]);
+    const profileMap = await this.loadSourceProfiles([row.sourceProfileId]);
     const base = this.toEventView(row, user, profileMap);
     const today = getTodayVietnamDateKey();
 
@@ -747,6 +758,11 @@ export class EventService implements EventScheduleProvider {
     if (fromDate > toDate) {
       throw new BadRequestException('Ngày bắt đầu (fromDate) không được lớn hơn ngày kết thúc (toDate)');
     }
+    if (diffDaysBetweenDateKeys(toDate, fromDate) > MAX_EVENT_QUERY_RANGE_DAYS) {
+      throw new BadRequestException(
+        `Khoảng thời gian truy vấn không được vượt quá ${MAX_EVENT_QUERY_RANGE_DAYS} ngày`,
+      );
+    }
     const referenceDate = params.referenceDate
       ? toUtcDateKey(parseStrictIsoDate(params.referenceDate, 'referenceDate'))
       : getTodayVietnamDateKey();
@@ -796,10 +812,11 @@ export class EventService implements EventScheduleProvider {
       orderBy: [{ solarDate: 'asc' }, { id: 'asc' }],
     });
 
-    const profileMap = await this.loadSourceProfileNames(rows.map((r) => r.sourceProfileId));
+    const profileMap = await this.loadSourceProfiles(rows.map((r) => r.sourceProfileId));
     const results: ScheduledEventOccurrence[] = [];
 
     for (const row of rows) {
+      const display = this.resolveDisplayFields(row, profileMap);
       const occurrences = projectOccurrencesInRange({
         calendar: row.calendar,
         originalDate: row.originalDate,
@@ -819,8 +836,8 @@ export class EventService implements EventScheduleProvider {
           branchName: row.branch?.name ?? null,
           scope: row.branchId ? 'TRONG_CHI' : 'TOAN_HO',
           kind: row.sourceProfileId ? 'LICH_GIO' : 'SU_KIEN_THUONG',
-          title: row.title,
-          description: row.description,
+          title: display.title,
+          description: display.description,
           location: row.location,
           calendar: row.calendar,
           originalDate: row.originalDate,
@@ -833,7 +850,7 @@ export class EventService implements EventScheduleProvider {
           lunarDate: occ.lunarDate,
           recurringYearly: row.recurringYearly,
           sourceProfileId: row.sourceProfileId,
-          sourceProfileName: row.sourceProfileId ? (profileMap.get(row.sourceProfileId) ?? null) : null,
+          sourceProfileName: display.sourceProfileName,
           cancelled: false,
           daysUntil,
           reminderWindow: this.classifyReminderWindow(daysUntil),
@@ -958,13 +975,13 @@ export class EventService implements EventScheduleProvider {
       throw new NotFoundException('Không tìm thấy sự kiện');
     }
     if (event.branchId && !viewer.isClanHead && !viewer.allowedBranchIds.includes(event.branchId)) {
-      throw new ForbiddenException('Bạn không có quyền xem sự kiện thuộc chi khác (NFR-01)');
+      throw new ForbiddenException('Bạn không có quyền xem sự kiện thuộc chi khác');
     }
   }
 
   private assertCanViewBranchFilter(viewer: ViewerContext, branchId: string): void {
     if (!viewer.isClanHead && !viewer.allowedBranchIds.includes(branchId)) {
-      throw new ForbiddenException('Bạn không có quyền xem sự kiện thuộc chi khác (NFR-01)');
+      throw new ForbiddenException('Bạn không có quyền xem sự kiện thuộc chi khác');
     }
   }
 
@@ -1040,6 +1057,11 @@ export class EventService implements EventScheduleProvider {
           'Ngày bắt đầu (from) không được lớn hơn ngày kết thúc (to)',
         );
       }
+      if (diffDaysBetweenDateKeys(to, from) > MAX_EVENT_QUERY_RANGE_DAYS) {
+        throw new BadRequestException(
+          `Khoảng thời gian truy vấn không được vượt quá ${MAX_EVENT_QUERY_RANGE_DAYS} ngày`,
+        );
+      }
       return { from, to };
     }
 
@@ -1104,9 +1126,9 @@ export class EventService implements EventScheduleProvider {
     return 'OTHER';
   }
 
-  private async loadSourceProfileNames(
+  private async loadSourceProfiles(
     sourceProfileIds: Array<string | null>,
-  ): Promise<Map<string, string>> {
+  ): Promise<Map<string, SourceProfileSummary>> {
     const uniqueIds = Array.from(
       new Set(sourceProfileIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
     );
@@ -1120,14 +1142,43 @@ export class EventService implements EventScheduleProvider {
     });
 
     return new Map(
-      profiles.map((p) => [p.id, p.status === MemberStatus.REMOVED ? 'Khuyết danh' : p.fullName]),
+      profiles.map((p) => {
+        const isRemoved = p.status === MemberStatus.REMOVED;
+        return [
+          p.id,
+          {
+            displayName: isRemoved ? 'Khuyết danh' : p.fullName,
+            isRemoved,
+          },
+        ];
+      }),
     );
+  }
+
+  private resolveDisplayFields(
+    row: Event,
+    sourceProfiles: Map<string, SourceProfileSummary>,
+  ): { title: string; description: string | null; sourceProfileName: string | null } {
+    const profile = row.sourceProfileId ? sourceProfiles.get(row.sourceProfileId) : undefined;
+    if (row.sourceProfileId && profile?.isRemoved) {
+      return {
+        title: 'Ngày giỗ (Khuyết danh)',
+        description: null,
+        sourceProfileName: 'Khuyết danh',
+      };
+    }
+
+    return {
+      title: row.title,
+      description: row.description,
+      sourceProfileName: row.sourceProfileId ? (profile?.displayName ?? null) : null,
+    };
   }
 
   private toEventView(
     row: EventWithBranch,
     user: AuthUser,
-    sourceProfileNames: Map<string, string>,
+    sourceProfiles: Map<string, SourceProfileSummary>,
     projectedOccurrence?: ResolvedOccurrence,
   ): EventViewDto {
     const storedSolarKey = row.solarDate ? toUtcDateKey(row.solarDate) : null;
@@ -1135,6 +1186,7 @@ export class EventService implements EventScheduleProvider {
     const lunarDate =
       projectedOccurrence?.lunarDate ??
       (effectiveSolarKey ? solarKeyToLunar(effectiveSolarKey) : null);
+    const display = this.resolveDisplayFields(row, sourceProfiles);
 
     return {
       id: row.id,
@@ -1143,8 +1195,8 @@ export class EventService implements EventScheduleProvider {
       branchName: row.branch?.name ?? null,
       scope: row.branchId ? 'TRONG_CHI' : 'TOAN_HO',
       kind: row.sourceProfileId ? 'LICH_GIO' : 'SU_KIEN_THUONG',
-      title: row.title,
-      description: row.description,
+      title: display.title,
+      description: display.description,
       location: row.location,
       calendar: row.calendar,
       originalDate: row.originalDate,
@@ -1158,9 +1210,7 @@ export class EventService implements EventScheduleProvider {
       lunarDate,
       recurringYearly: row.recurringYearly,
       sourceProfileId: row.sourceProfileId,
-      sourceProfileName: row.sourceProfileId
-        ? (sourceProfileNames.get(row.sourceProfileId) ?? null)
-        : null,
+      sourceProfileName: display.sourceProfileName,
       cancelled: row.cancelled,
       fallbackRule: projectedOccurrence?.fallbackRule ?? null,
       reminderEligible: !row.cancelled && effectiveSolarKey !== null,
