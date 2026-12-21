@@ -40,10 +40,11 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
 - Nếu tệp hỏng hoặc định dạng thực tế (`metadata.format`) không nằm trong `jpeg`, `png`, `webp` → server tự xóa object khỏi Object Storage và trả `400 Bad Request`.
 
 ### Kiểm tra chữ ký video (`MediaKind.VIDEO`)
-- Để tránh tải toàn bộ tệp video dung lượng lớn vào bộ nhớ API, server chỉ đọc **16 byte đầu tiên** qua `GetObjectCommand` với header `Range: bytes=0-15` (`StorageClient.getObjectRange`):
+- Để tránh tải toàn bộ tệp video dung lượng lớn vào bộ nhớ API, server kiểm tra độ dài tối thiểu trước (`< 8` byte đối với `video/mp4`, `< 4` byte đối với `video/webm` → xóa object và trả `400 Bad Request` ngay mà không gọi `getObjectRange`), sau đó đọc tối đa **16 byte đầu tiên** qua `GetObjectCommand` với header `Range: bytes=0-<endInclusive>` (`endInclusive = Math.min(15, actualSize - 1)` qua `StorageClient.getObjectRange`):
   - `video/mp4`: byte 4–7 phải là chuỗi ASCII **`ftyp`**.
   - `video/webm`: byte 0–3 phải là chữ ký EBML **`0x1A 0x45 0xDF 0xA3`**.
 - Nếu sai chữ ký → server xóa object khỏi Object Storage và trả `400 Bad Request` với thông báo: *"Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)"*.
+- **Lưu ý giới hạn kiểm tra**: chữ ký `0x1A 0x45 0xDF 0xA3` là header **EBML** dùng chung cho cả WebM lẫn Matroska (MKV); mức kiểm tra 16 byte đầu chỉ nhằm chặn tệp giả mạo đổi đuôi (spoofing), **không** xác thực đầy đủ cấu trúc container hay codec bên trong tệp video.
 
 ### Sinh ảnh thu nhỏ (Thumbnail)
 - Áp dụng tự động cho ảnh hợp lệ trong bước `completeUpload`, xuất định dạng **`image/webp`** (`quality: 82`), tự động xoay theo hướng EXIF (`.rotate()`), lưu cùng đường dẫn với hậu tố `.thumb.webp`:
@@ -74,23 +75,42 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
    - Kiểm soát truy cập media đính kèm theo phạm vi bài viết / chi nhánh (không để thành viên chi khác đọc tệp của bài viết nội bộ chi hoặc bài viết đã ẩn/xóa) và giới hạn tối đa **10 ảnh/bài viết** được bổ sung bởi **PR #46** *(áp dụng đầy đủ khi PR #46 được merge vào `develop`)*.
 4. **Chặn xóa tệp đang được sử dụng (`DELETE /api/media/:id`)**:
    - Chỉ chính người tải lên (`uploaderId === user.id`) mới được xóa (`403 Forbidden` nếu là người khác).
-   - Nếu tệp đang được tham chiếu ở ít nhất một nơi — **ảnh đại diện** (`Account.avatarMediaId`), **ảnh chân dung** (`MemberProfile.portraitMediaId`), **bài viết / chứng từ** (`Attachment.mediaAssetId`), hoặc **yêu cầu cập nhật hồ sơ đang chờ duyệt** (`ProfileUpdateRequest` trạng thái `PENDING` có `proposed->>'portraitMediaId'` trỏ tới tệp) — API trả về **`409 Conflict`** kèm thông báo tiếng Việt nêu rõ nơi tệp đang được dùng và hướng dẫn gỡ tệp khỏi nơi sử dụng trước khi xóa. Trạng thái bản ghi và object trên kho lưu trữ được giữ nguyên.
-   - Tệp không còn tham chiếu ở đâu: chuyển trạng thái sang `DELETED` và xóa cả tệp gốc lẫn thumbnail (nếu có) trên Object Storage.
+   - Thực thi trong `prisma.$transaction`: khóa dòng `MediaAsset` bằng `SELECT ... FOR UPDATE`, sau đó kiểm tra các nơi tham chiếu — **ảnh đại diện** (`Account.avatarMediaId`), **ảnh chân dung** (`MemberProfile.portraitMediaId`), **bài viết / chứng từ** (`Attachment.mediaAssetId`), hoặc **yêu cầu cập nhật hồ sơ đang chờ duyệt** (`ProfileUpdateRequest` trạng thái `PENDING` ở cả hai đường dẫn JSON `proposed->>'portraitMediaId'` và `proposed->'profile'->>'portraitMediaId'`).
+   - Nếu đang được sử dụng ở ít nhất một nơi → API trả về **`409 Conflict`** kèm thông báo tiếng Việt nêu rõ nơi tệp đang được dùng và hướng dẫn gỡ tệp khỏi nơi sử dụng trước khi xóa. Trạng thái bản ghi và object trên kho lưu trữ được giữ nguyên.
+   - Tệp không còn tham chiếu ở đâu: chuyển trạng thái sang `DELETED` trong cùng transaction, và chỉ sau khi transaction commit mới xóa cả tệp gốc lẫn thumbnail (nếu có) trên Object Storage.
 
 ---
 
-## 6. Chính sách dọn tệp mồ côi (`MediaCleanupService`)
+## 6. Quy ước khi gắn media
+
+Để đóng race condition giữa luồng gắn tham chiếu và luồng xóa/dọn tệp mồ côi (`MediaService.deleteMedia` và `MediaCleanupService`), module `apps/api/src/media/media-lock.ts` cung cấp helper `lockMediaForAttach(tx, mediaId)`:
+
+- **Bắt buộc gọi trong cùng transaction với lệnh ghi tham chiếu**: mọi luồng gắn một `MediaAsset` vào bản ghi nghiệp vụ (ảnh đại diện, ảnh chân dung, tệp đính kèm bài viết, yêu cầu cập nhật hồ sơ) phải gọi `lockMediaForAttach(tx, mediaId)` (`SELECT ... FROM "MediaAsset" WHERE "id" = $1 FOR SHARE`), sau đó kiểm tra `status === READY` (cùng quyền sở hữu / `kind`) trên dòng vừa khóa rồi mới ghi tham chiếu vào bảng đích. Chỉ ký Presigned URL (`resolveSignedUrls`) sau khi transaction commit.
+- **Cơ chế tuần tự hóa**:
+  - Luồng gắn giữ khóa dòng `FOR SHARE`.
+  - `MediaService.deleteMedia` lấy khóa `FOR UPDATE` nên sẽ chờ luồng gắn commit rồi mới đếm tham chiếu (hoặc ngược lại, luồng gắn chờ xóa commit và thấy trạng thái `DELETED`).
+  - `MediaCleanupService.markOrphansDeleted` lấy khóa `FOR UPDATE SKIP LOCKED` nên bỏ qua các tệp đang trong quá trình gắn tham chiếu, tránh dọn nhầm tệp vừa được gắn.
+- **Tình trạng áp dụng**:
+  - Đã áp dụng cho `AuthService.updateAvatar` (`apps/api/src/auth/auth.service.ts`).
+  - Các luồng gắn media ở module `feed` (**PR #46** — đính kèm bài viết) và `genealogy` (**PR #48** — ảnh chân dung hồ sơ và yêu cầu cập nhật hồ sơ) chưa chỉnh sửa trong PR này và **cần gọi `lockMediaForAttach`** trong transaction gắn tham chiếu khi tích hợp.
+
+---
+
+## 7. Chính sách dọn tệp mồ côi (`MediaCleanupService`)
 
 Hệ thống tích hợp bộ dọn dẹp tự động `MediaCleanupService` (không dùng thư viện scheduler ngoài, dùng timer native có `.unref()` để không cản trở tiến trình tắt máy chủ):
 
 - **Thời gian ân hạn (`MEDIA_ORPHAN_GRACE_HOURS`)**: **24 giờ** tính từ `createdAt`.
 - **Kích thước mỗi lô (`MEDIA_CLEANUP_BATCH`)**: tối đa **100 tệp/lượt** cho mỗi nhóm:
   1. **Nhóm `PENDING` hết hạn**: tệp đã xin presign nhưng không hoàn tất tải lên sau hơn 24 giờ (`status = PENDING`, `createdAt < now - 24h`) và không có tham chiếu đang hoạt động.
-  2. **Nhóm `READY` không còn tham chiếu**: tệp đã tải lên hơn 24 giờ nhưng không gắn với `Account.avatarMediaId`, `MemberProfile.portraitMediaId`, bất kỳ `Attachment.mediaAssetId` nào, và không nằm trong `ProfileUpdateRequest` ở trạng thái `PENDING` (`proposed->>'portraitMediaId'`) — bảo vệ ảnh chân dung đề xuất trong yêu cầu đang chờ duyệt khỏi bị dọn nhầm sau 24 giờ (tệp chỉ được dọn sau khi yêu cầu bị từ chối/hủy và không còn nơi nào khác tham chiếu).
+  2. **Nhóm `READY` không còn tham chiếu**: tệp đã tải lên hơn 24 giờ nhưng không gắn với `Account.avatarMediaId`, `MemberProfile.portraitMediaId`, bất kỳ `Attachment.mediaAssetId` nào, và không nằm trong `ProfileUpdateRequest` ở trạng thái `PENDING` ở cả hai đường dẫn JSON (`proposed->>'portraitMediaId'` và `proposed->'profile'->>'portraitMediaId'`) — bảo vệ ảnh chân dung đề xuất trong yêu cầu đang chờ duyệt khỏi bị dọn nhầm sau 24 giờ (tệp chỉ được dọn sau khi yêu cầu bị từ chối/hủy và không còn nơi nào khác tham chiếu).
 - **Chống xóa nhầm khi có thao tác đồng thời**:
+  - Điều kiện SQL kiểm tra không còn tham chiếu được gom vào một hàm dùng chung `unreferencedMediaSql()` tại `apps/api/src/media/media-lock.ts` để bước lọc ứng viên và bước đánh dấu xóa không lệch nhau.
   - Bước chọn ứng viên loại sẵn các tệp đang tham chiếu (kể cả yêu cầu cập nhật hồ sơ `PENDING`) để không chiếm chỗ trong lô 100.
-  - Bước cập nhật sang `DELETED` thực thi một câu lệnh SQL nguyên tử `UPDATE "MediaAsset" ... SET "status" = 'DELETED', "updatedAt" = now() ... RETURNING m."id", m."storageKey", m."thumbnailKey"` lặp lại đầy đủ điều kiện trạng thái cũ, mốc 24 giờ và toàn bộ điều kiện `NOT EXISTS` (`Account`, `MemberProfile`, `Attachment`, `ProfileUpdateRequest` `PENDING`) cho cả hai nhóm `PENDING` và `READY`. Nếu tệp vừa được gắn vào hồ sơ, bài viết hoặc yêu cầu chờ duyệt giữa hai truy vấn, bản ghi sẽ không bị chuyển sang `DELETED`.
-  - Chỉ các dòng trả về từ `RETURNING` mới bị xóa object gốc và thumbnail khỏi Object Storage, đồng thời dùng trực tiếp cho số đếm và danh sách `ids` trong nhật ký kiểm toán. Lỗi khi xóa object chỉ ghi cảnh báo (`logger.warn`), không làm gián đoạn lô dọn dẹp.
+  - Bước cập nhật sang `DELETED` chạy trong `prisma.$transaction`: trước tiên khóa các dòng ứng viên bằng `SELECT m."id" FROM "MediaAsset" m WHERE ... FOR UPDATE SKIP LOCKED` (bỏ qua dòng đang bị luồng gắn media giữ khóa `FOR SHARE` hoặc đang được lượt dọn khác xử lý), sau đó chạy `UPDATE "MediaAsset" m SET "status" = 'DELETED', "updatedAt" = now() WHERE m."id" = ANY(<lockedIds>) ... AND <unreferencedMediaSql()> RETURNING m."id", m."storageKey", m."thumbnailKey"`.
+  - Chỉ sau khi transaction commit, các dòng trả về từ `RETURNING` mới bị xóa object gốc và thumbnail khỏi Object Storage, đồng thời dùng trực tiếp cho số đếm và danh sách `ids` trong nhật ký kiểm toán. Lỗi khi xóa object chỉ ghi cảnh báo (`logger.warn`), không làm gián đoạn lô dọn dẹp.
+- **Lưu ý hiệu năng**:
+  - Subquery kiểm tra `ProfileUpdateRequest` ở trạng thái `PENDING` hiện chưa có index riêng theo cột `status` (bảng hiện chỉ có `@@index([branchId, status])`). Khi lượng bản ghi `ProfileUpdateRequest` tăng lớn, đề xuất bổ sung partial index theo `status = 'PENDING'` (ví dụ `CREATE INDEX ... ON "ProfileUpdateRequest" ("createdAt") WHERE "status" = 'PENDING'`) ở một migration sau (không thay đổi schema/migration trong PR này).
 - **Cấu hình chu kỳ (`MEDIA_CLEANUP_INTERVAL_MINUTES`)**:
   - Mặc định **`60` phút**. Đặt **`0`** để tắt lịch chạy nền; lịch cũng tự động không khởi chạy khi `NODE_ENV=test`.
   - Có cờ chống chạy chồng hai lượt nếu lượt trước chưa kết thúc và bắt mọi ngoại lệ ở mức `logger.warn` để không làm sập ứng dụng.
@@ -104,7 +124,7 @@ Hệ thống tích hợp bộ dọn dẹp tự động `MediaCleanupService` (kh
 
 ---
 
-## 7. Chưa làm (Phạm vi chuyển tiếp)
+## 8. Chưa làm (Phạm vi chuyển tiếp)
 
 - **Chứng từ tài chính (`FinancialVoucher` — chuyển sang `B1-15`)**:
   - Hiện bảng `FinancialVoucher` lưu cột `storageUrl` độc lập và module Quỹ dòng họ / Đóng góp / Chứng từ chưa được triển khai trong đợt này.

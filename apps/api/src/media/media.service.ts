@@ -7,7 +7,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { MediaAsset, MediaKind, MediaStatus, MemberStatus, RequestStatus } from '@prisma/client';
+import { MediaAsset, MediaKind, MediaStatus, MemberStatus } from '@prisma/client';
 import sharp, { type Metadata } from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,6 +19,7 @@ import {
   MediaPurpose,
   PresignUploadDto,
 } from './dto';
+import { pendingProfileRequestMediaWhere } from './media-lock';
 import { StorageClient } from './storage.client';
 
 const UPLOAD_URL_TTL_SECONDS = 300; // 5 phút
@@ -169,7 +170,7 @@ export class MediaService {
       height = processed.height ?? height;
       thumbnailKey = processed.thumbnailKey;
     } else if (asset.kind === MediaKind.VIDEO) {
-      await this.verifyVideoSignature(asset.storageKey, asset.mimeType);
+      await this.verifyVideoSignature(asset.storageKey, asset.mimeType, actualSize);
     }
 
     const updated = await this.prisma.mediaAsset.update({
@@ -241,58 +242,72 @@ export class MediaService {
   }
 
   async deleteMedia(user: AuthUser, mediaId: string): Promise<{ success: true; message: string }> {
-    const asset = await this.prisma.mediaAsset.findUnique({
-      where: { id: mediaId },
-      include: {
-        accountAvatar: { select: { id: true } },
-        profilePortrait: { select: { id: true } },
-        _count: { select: { attachments: true } },
-      },
-    });
-    if (!asset || asset.status === MediaStatus.DELETED) {
-      throw new NotFoundException('Không tìm thấy tệp media');
-    }
-    if (asset.uploaderId !== user.id) {
-      throw new ForbiddenException('Bạn chỉ có thể xóa tệp do chính mình tải lên');
-    }
+    const deletedAsset = await this.prisma.$transaction(async (tx) => {
+      const lockedRows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          uploaderId: string;
+          status: MediaStatus;
+          storageKey: string;
+          thumbnailKey: string | null;
+        }>
+      >`
+        SELECT "id", "uploaderId", "status", "storageKey", "thumbnailKey"
+        FROM "MediaAsset"
+        WHERE "id" = ${mediaId}
+        FOR UPDATE
+      `;
+      const asset = lockedRows[0];
+      if (!asset || asset.status === MediaStatus.DELETED) {
+        throw new NotFoundException('Không tìm thấy tệp media');
+      }
+      if (asset.uploaderId !== user.id) {
+        throw new ForbiddenException('Bạn chỉ có thể xóa tệp do chính mình tải lên');
+      }
 
-    const pendingProfileRequestCount = await this.prisma.profileUpdateRequest.count({
-      where: {
-        status: RequestStatus.PENDING,
-        proposed: {
-          path: ['portraitMediaId'],
-          equals: asset.id,
+      const usageInfo = await tx.mediaAsset.findUnique({
+        where: { id: asset.id },
+        select: {
+          accountAvatar: { select: { id: true } },
+          profilePortrait: { select: { id: true } },
+          _count: { select: { attachments: true } },
         },
-      },
+      });
+
+      const pendingProfileRequestCount = await tx.profileUpdateRequest.count({
+        where: pendingProfileRequestMediaWhere(asset.id),
+      });
+
+      const usages: string[] = [];
+      if (usageInfo?.accountAvatar) {
+        usages.push('ảnh đại diện');
+      }
+      if (usageInfo?.profilePortrait) {
+        usages.push('ảnh chân dung');
+      }
+      if ((usageInfo?._count?.attachments ?? 0) > 0) {
+        usages.push('bài viết hoặc chứng từ');
+      }
+      if (pendingProfileRequestCount > 0) {
+        usages.push('yêu cầu cập nhật hồ sơ đang chờ duyệt');
+      }
+      if (usages.length > 0) {
+        throw new ConflictException(
+          `Không thể xóa tệp media đang được sử dụng (${usages.join(', ')}). Vui lòng gỡ tệp khỏi nơi sử dụng trước khi xóa.`,
+        );
+      }
+
+      await tx.mediaAsset.update({
+        where: { id: asset.id },
+        data: { status: MediaStatus.DELETED },
+      });
+
+      return asset;
     });
 
-    const usages: string[] = [];
-    if (asset.accountAvatar) {
-      usages.push('ảnh đại diện');
-    }
-    if (asset.profilePortrait) {
-      usages.push('ảnh chân dung');
-    }
-    if ((asset._count?.attachments ?? 0) > 0) {
-      usages.push('bài viết hoặc chứng từ');
-    }
-    if (pendingProfileRequestCount > 0) {
-      usages.push('yêu cầu cập nhật hồ sơ đang chờ duyệt');
-    }
-    if (usages.length > 0) {
-      throw new ConflictException(
-        `Không thể xóa tệp media đang được sử dụng (${usages.join(', ')}). Vui lòng gỡ tệp khỏi nơi sử dụng trước khi xóa.`,
-      );
-    }
-
-    await this.prisma.mediaAsset.update({
-      where: { id: asset.id },
-      data: { status: MediaStatus.DELETED },
-    });
-
-    await this.storage.deleteObject(asset.storageKey);
-    if (asset.thumbnailKey) {
-      await this.storage.deleteObject(asset.thumbnailKey);
+    await this.storage.deleteObject(deletedAsset.storageKey);
+    if (deletedAsset.thumbnailKey) {
+      await this.storage.deleteObject(deletedAsset.thumbnailKey);
     }
 
     return { success: true, message: 'Đã xóa tệp media' };
@@ -396,8 +411,21 @@ export class MediaService {
     }
   }
 
-  private async verifyVideoSignature(storageKey: string, mimeType: string): Promise<void> {
-    const header = await this.storage.getObjectRange(storageKey, 0, 15);
+  private async verifyVideoSignature(
+    storageKey: string,
+    mimeType: string,
+    actualSize: number,
+  ): Promise<void> {
+    const minBytes = mimeType === 'video/mp4' ? 8 : mimeType === 'video/webm' ? 4 : null;
+    if (minBytes === null || actualSize < minBytes) {
+      await this.storage.deleteObject(storageKey);
+      throw new BadRequestException(
+        'Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)',
+      );
+    }
+
+    const endInclusive = Math.min(15, actualSize - 1);
+    const header = await this.storage.getObjectRange(storageKey, 0, endInclusive);
     let isValid = false;
 
     if (mimeType === 'video/mp4') {

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { MediaStatus } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { unreferencedMediaSql } from './media-lock';
 import { StorageClient } from './storage.client';
 
 export const MEDIA_ORPHAN_GRACE_HOURS = 24;
@@ -115,9 +116,9 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
    * loại sẵn các tệp đang được tham chiếu để không chiếm chỗ trong lô 100.
    *
    * Phải loại cả các tệp nằm trong ProfileUpdateRequest ở trạng thái PENDING
-   * (proposed->>'portraitMediaId'): khi yêu cầu cập nhật hồ sơ chưa được duyệt,
-   * ảnh chân dung đề xuất chưa gắn vào MemberProfile.portraitMediaId nên nếu dọn
-   * sau 24 giờ sẽ làm hỏng yêu cầu đang chờ duyệt.
+   * (cả proposed->>'portraitMediaId' lẫn proposed->'profile'->>'portraitMediaId'):
+   * khi yêu cầu cập nhật hồ sơ chưa được duyệt, ảnh chân dung đề xuất chưa gắn vào
+   * MemberProfile.portraitMediaId nên nếu dọn sau 24 giờ sẽ làm hỏng yêu cầu đang chờ duyệt.
    */
   private async findOrphanCandidateIds(status: MediaStatus, cutoff: Date): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<CandidateIdRow[]>`
@@ -125,15 +126,7 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
       FROM "MediaAsset" m
       WHERE m."status" = ${status}::"MediaStatus"
         AND m."createdAt" < ${cutoff}
-        AND NOT EXISTS (SELECT 1 FROM "Account" a WHERE a."avatarMediaId" = m."id")
-        AND NOT EXISTS (SELECT 1 FROM "MemberProfile" p WHERE p."portraitMediaId" = m."id")
-        AND NOT EXISTS (SELECT 1 FROM "Attachment" t WHERE t."mediaAssetId" = m."id")
-        AND NOT EXISTS (
-          SELECT 1
-          FROM "ProfileUpdateRequest" r
-          WHERE r."status" = 'PENDING'::"RequestStatus"
-            AND r."proposed"->>'portraitMediaId' = m."id"
-        )
+        AND ${unreferencedMediaSql()}
       ORDER BY m."createdAt" ASC
       LIMIT ${MEDIA_CLEANUP_BATCH}
     `;
@@ -142,9 +135,10 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Đánh dấu DELETED nguyên tử bằng UPDATE ... RETURNING với đầy đủ điều kiện NOT EXISTS
-   * (bao gồm cả yêu cầu cập nhật hồ sơ PENDING lưu portraitMediaId trong JSON) để chống
-   * race condition nếu tệp vừa được gắn tham chiếu hoặc bị xóa đồng thời.
+   * Đánh dấu DELETED nguyên tử trong transaction: khóa dòng ứng viên bằng
+   * `FOR UPDATE SKIP LOCKED` (bỏ qua các dòng đang được luồng gắn media giữ khóa `FOR SHARE`),
+   * sau đó `UPDATE ... RETURNING` với đầy đủ điều kiện `unreferencedMediaSql()` để chống
+   * race condition xóa nhầm tệp vừa được gắn tham chiếu hoặc bị xóa đồng thời.
    */
   private async markOrphansDeleted(
     candidateIds: string[],
@@ -155,23 +149,32 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
       return [];
     }
 
-    return this.prisma.$queryRaw<DeletedMediaAssetRow[]>`
-      UPDATE "MediaAsset" m
-      SET "status" = 'DELETED'::"MediaStatus", "updatedAt" = now()
-      WHERE m."id" = ANY(${candidateIds}::text[])
-        AND m."status" = ${expectedStatus}::"MediaStatus"
-        AND m."createdAt" < ${cutoff}
-        AND NOT EXISTS (SELECT 1 FROM "Account" a WHERE a."avatarMediaId" = m."id")
-        AND NOT EXISTS (SELECT 1 FROM "MemberProfile" p WHERE p."portraitMediaId" = m."id")
-        AND NOT EXISTS (SELECT 1 FROM "Attachment" t WHERE t."mediaAssetId" = m."id")
-        AND NOT EXISTS (
-          SELECT 1
-          FROM "ProfileUpdateRequest" r
-          WHERE r."status" = 'PENDING'::"RequestStatus"
-            AND r."proposed"->>'portraitMediaId' = m."id"
-        )
-      RETURNING m."id", m."storageKey", m."thumbnailKey"
-    `;
+    return this.prisma.$transaction(async (tx) => {
+      const lockedRows = await tx.$queryRaw<CandidateIdRow[]>`
+        SELECT m."id"
+        FROM "MediaAsset" m
+        WHERE m."id" = ANY(${candidateIds}::text[])
+          AND m."status" = ${expectedStatus}::"MediaStatus"
+          AND m."createdAt" < ${cutoff}
+        ORDER BY m."id" ASC
+        FOR UPDATE SKIP LOCKED
+      `;
+
+      const lockedIds = lockedRows.map((row) => row.id);
+      if (lockedIds.length === 0) {
+        return [];
+      }
+
+      return tx.$queryRaw<DeletedMediaAssetRow[]>`
+        UPDATE "MediaAsset" m
+        SET "status" = 'DELETED'::"MediaStatus", "updatedAt" = now()
+        WHERE m."id" = ANY(${lockedIds}::text[])
+          AND m."status" = ${expectedStatus}::"MediaStatus"
+          AND m."createdAt" < ${cutoff}
+          AND ${unreferencedMediaSql()}
+        RETURNING m."id", m."storageKey", m."thumbnailKey"
+      `;
+    });
   }
 
   private async runScheduledCleanup(): Promise<void> {
