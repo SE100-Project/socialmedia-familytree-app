@@ -22,6 +22,15 @@ async function main() {
 
   // 1. Dọn sạch dữ liệu cũ theo thứ tự quan hệ ngược
   console.log('1. Xóa dữ liệu cũ...');
+  // AuditLog và ApprovalDecision là bảng chỉ-thêm (trigger fn_append_only, migration 20261221000000):
+  // chỉ seed được bật lối thoát app.allow_append_only_purge trong một transaction để dọn dữ liệu.
+  // Xóa trước ContributionRequest / ProfileUpdateRequest / JoinRequest để tránh ON DELETE SET NULL
+  // kích hoạt UPDATE trên ApprovalDecision.
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('app.allow_append_only_purge', 'on', true)`;
+    await tx.auditLog.deleteMany({});
+    await tx.approvalDecision.deleteMany({});
+  });
   await prisma.financialVoucher.deleteMany({});
   await prisma.fundTransaction.deleteMany({});
   await prisma.contributionRequest.deleteMany({});
@@ -35,8 +44,6 @@ async function main() {
   await prisma.comment.deleteMany({});
   await prisma.attachment.deleteMany({});
   await prisma.post.deleteMany({});
-  await prisma.auditLog.deleteMany({});
-  await prisma.approvalDecision.deleteMany({});
   await prisma.requestMessage.deleteMany({});
   await prisma.profileUpdateRequest.deleteMany({});
   await prisma.invitation.deleteMany({});
@@ -50,6 +57,7 @@ async function main() {
   await prisma.totpCredential.deleteMany({});
   await prisma.passwordResetRequest.deleteMany({});
   await prisma.memberProfile.deleteMany({});
+  await prisma.mediaAsset.deleteMany({});
   await prisma.branch.deleteMany({});
   await prisma.clan.deleteMany({});
   await prisma.account.deleteMany({});

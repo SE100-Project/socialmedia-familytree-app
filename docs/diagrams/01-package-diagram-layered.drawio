@@ -47,10 +47,10 @@
         <mxCell id="114" parent="1" value="«layer» Storage Tier - In-Database Logic (PostgreSQL 16 Engine)" style="swimlane;html=1;startSize=30;horizontal=1;container=1;collapsible=0;rounded=1;arcSize=6;strokeWidth=1.5;fontSize=14;fontStyle=1;align=left;spacingLeft=15;fillColor=#fbe9e7;strokeColor=#d84315;fontColor=#bf360c;" vertex="1">
           <mxGeometry x="50" y="720" width="750" height="140" as="geometry" />
         </mxCell>
-        <mxCell id="115" parent="114" value="DatabaseLogic (schema: gia_pha)" style="shape=folder;fontStyle=1;tabWidth=90;tabHeight=24;tabPosition=left;html=1;boundedLbl=1;labelInHeader=1;container=1;collapsible=0;rounded=0;strokeWidth=1.5;fillColor=#ffffff;strokeColor=#23445d;fontSize=12;align=left;spacingLeft=10;fillColor=#ffffff;strokeColor=#d84315;" vertex="1">
+        <mxCell id="115" parent="114" value="DatabaseLogic (schema: public – Prisma Migrations)" style="shape=folder;fontStyle=1;tabWidth=90;tabHeight=24;tabPosition=left;html=1;boundedLbl=1;labelInHeader=1;container=1;collapsible=0;rounded=0;strokeWidth=1.5;fillColor=#ffffff;strokeColor=#23445d;fontSize=12;align=left;spacingLeft=10;fillColor=#ffffff;strokeColor=#d84315;" vertex="1">
           <mxGeometry x="30" y="40" width="690" height="85" as="geometry" />
         </mxCell>
-        <mxCell id="116" parent="115" value="• Stored Triggers: trg_qh_chan_vong (Cycle prevention), trg_ycgn/yccn_chuyen_trang_thai, trg_qdd_nguoi_duyet (Anti-self approval), trg_ho_so_qua_doi (Auto-lock account on death), trg_qdd/nhat_ky_chi_them (Append-only immutability)&#10;• Database Views: v_so_du_quy (Dynamic balance = opening + sum(in) - sum(out)), v_tuong_tac_bai_viet (Social engagement aggregate)&#10;• Schema Integrity: 29 Tables, 28 ENUMs, Composite Foreign Keys (dong_ho_id scoping), Partial Unique Indexes" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=11;fontColor=#333333;" vertex="1">
+        <mxCell id="116" parent="115" value="• Triggers: trg_relationship_no_cycle, trg_approval_no_self, 3× *_status_transition (contribution/join/profile_update), 2× *_append_only (audit/approval)&#10;• Partial Unique Indexes: uq_account_email_ci, uq_role_clan_head_active, uq_role_branch_head_active, JoinRequest/Invitation pending&#10;• Integrity: 32 Prisma models, 19 enums, clanId scoping, CHECK; no DB views (computed in services)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=8;spacingRight=8;spacingTop=6;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontSize=11;fontColor=#333333;" vertex="1">
           <mxGeometry x="10" y="25" width="670" height="55" as="geometry" />
         </mxCell>
         <mxCell id="117" parent="1" value="«layer» Infrastructure Layer (External Adapters &amp; Drivers)" style="swimlane;html=1;startSize=30;horizontal=1;container=1;collapsible=0;rounded=1;arcSize=6;strokeWidth=1.5;fontSize=14;fontStyle=1;align=left;spacingLeft=15;fillColor=#eceff1;strokeColor=#455a64;fontColor=#263238;" vertex="1">
@@ -122,7 +122,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="135" parent="1" value="«use» (SQL / Triggers / Views)" style="dashed=1;endArrow=open;endSize=8;strokeColor=#1a5276;strokeWidth=1.4;fontSize=10;fontColor=#1a5276;" edge="1" source="112" target="115">
+        <mxCell id="135" parent="1" value="«use» (Prisma Client / $queryRaw / Triggers)" style="dashed=1;endArrow=open;endSize=8;strokeColor=#1a5276;strokeWidth=1.4;fontSize=10;fontColor=#1a5276;" edge="1" source="112" target="115">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="400" y="680" />

@@ -10,15 +10,16 @@ Web (React)  ──REST/JSON──▶  Controller  ▶  Service (nghiệp vụ, 
 ## Ánh xạ use case → module (`apps/api/src/<module>`)
 | Module | Use case | Trạng thái |
 |---|---|---|
-| `auth` | UC-01, 02 (đã có khung); UC-03, 41 | khung |
-| `join` (yêu cầu/lời mời gia nhập, liên kết hồ sơ) | UC-04, 05, 06 | chưa |
-| `genealogy` (dòng họ, chi, hồ sơ, quan hệ, yêu cầu cập nhật, qua đời, chuyển quyền) | UC-07–15 | chưa |
-| `tree` (đọc cây, tra cứu, chi tiết hồ sơ; CTE) | UC-16, 17, 18, 37 | chưa |
-| `feed` (bài, bình luận, cảm xúc, ghim, kiểm duyệt) | UC-19–24, 38 | chưa |
+| `auth` | UC-01, 02, 03, 41 | đã có: đăng ký (kèm `displayName`, `gender`, `birthDate`), đăng nhập (SĐT/email, Google), đăng xuất thu hồi token, đổi mật khẩu, TOTP, khôi phục mật khẩu |
+| `join` + `invitations` (yêu cầu/lời mời gia nhập, liên kết hồ sơ) | UC-04, 05, 06 | đã có: yêu cầu gia nhập & duyệt/liên kết hồ sơ (UC-04, 05) và lời mời gia nhập (`invitations`, UC-06) |
+| `genealogy` (dòng họ, chi, hồ sơ, quan hệ, yêu cầu cập nhật, qua đời, chuyển quyền) | UC-07–15 | đã có: dòng họ, chi, hồ sơ, quan hệ, yêu cầu cập nhật phả hệ & ghi nhận qua đời (UC-07, 08, 10–14); chưa có kế nhiệm Trưởng họ (UC-09) và sinh giỗ tự động (UC-15) |
+| `tree` (đọc cây, tra cứu, chi tiết hồ sơ; CTE) | UC-16, 17, 18, 37 | đã có: API đọc cây (Recursive CTE), tìm kiếm và chi tiết hồ sơ theo phạm vi (UC-16, 17, 18) |
+| `feed` (bài, bình luận, cảm xúc, ghim, kiểm duyệt) | UC-19–24, 38 | đã có nền tảng bài viết, bình luận, cảm xúc (`FeedService`) |
+| `media` (tải lên & quản lý ảnh/video nội bộ) | NFR-08 (dùng chung) | đã có nền tảng media/ảnh (`MediaAsset`, avatar, chân dung, đính kèm — PR #44, #45) |
 | `events` + `notifications` | UC-25, 26, 27 (+ UC-15 sinh giỗ) | chưa |
 | `funds` | UC-28–33 | chưa |
 | `reports` | UC-34, 35, 36 | chưa |
-| `audit` + `support` | UC-39, 40 | chưa |
+| `audit` + `support` | UC-39, 40 | đã có `AuditService` ghi nhật ký chỉ-thêm và API tra cứu nhật ký (`AuditQueryService`, UC-40 — PR #23); chưa có luồng hỗ trợ xử lý lỗi dữ liệu theo yêu cầu hỗ trợ (UC-39) |
 
 Thứ tự gợi ý (theo mức ưu tiên "Bắt buộc" ở P2_05): **auth → genealogy + join + tree + audit → feed + events/notifications → funds + reports**.
 Lát cắt dọc đầu tiên nên là *UC-07 Khởi tạo phả hệ → UC-08 → UC-10 → UC-16 xem cây*: chạm đủ DB, phân quyền, audit và UI cây, giúp lộ rủi ro sớm.

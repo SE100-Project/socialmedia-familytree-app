@@ -6,6 +6,7 @@ import {
   Gender,
   JoinRequestKind,
   MemberStatus,
+  Prisma,
   ProfileRequestType,
   RelationType,
   RequestStatus,
@@ -13,6 +14,7 @@ import {
 } from '@prisma/client';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { withAppendOnlyPurge } from '../prisma/testing/append-only-purge';
 import { AuthModule } from '../auth/auth.module';
 import { AuthUser } from '../auth/auth.guard';
 import { AuditModule } from './audit.module';
@@ -275,6 +277,30 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
       reason?: string | null;
       at?: Date;
     }) => {
+      if (data.at) {
+        // Tạo trực tiếp với cột `at` cố định ngay lúc INSERT để không vi phạm trigger chỉ-thêm trên AuditLog
+        const row = await prisma.auditLog.create({
+          data: {
+            actorId: data.actorId ?? null,
+            action: data.action,
+            entityType: data.entityType,
+            entityId: data.entityId,
+            before:
+              data.before !== undefined && data.before !== null
+                ? (JSON.parse(JSON.stringify(data.before)) as Prisma.InputJsonValue)
+                : Prisma.DbNull,
+            after:
+              data.after !== undefined && data.after !== null
+                ? (JSON.parse(JSON.stringify(data.after)) as Prisma.InputJsonValue)
+                : Prisma.DbNull,
+            ...(data.reason !== undefined ? { reason: data.reason } : {}),
+            at: data.at,
+          },
+        });
+        createdAuditIds.push(row.id);
+        return row.id;
+      }
+
       await auditService.log({
         actorId: data.actorId,
         action: data.action,
@@ -292,9 +318,6 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
         },
         orderBy: { at: 'desc' },
       });
-      if (data.at) {
-        await prisma.auditLog.update({ where: { id: row.id }, data: { at: data.at } });
-      }
       createdAuditIds.push(row.id);
       return row.id;
     };
@@ -430,7 +453,9 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
 
   afterAll(async () => {
     if (createdAuditIds.length > 0) {
-      await prisma.auditLog.deleteMany({ where: { id: { in: createdAuditIds } } });
+      await withAppendOnlyPurge(prisma, (tx) =>
+        tx.auditLog.deleteMany({ where: { id: { in: createdAuditIds } } }),
+      );
     }
     if (createdInvitationIds.length > 0) {
       await prisma.invitation.deleteMany({ where: { id: { in: createdInvitationIds } } });

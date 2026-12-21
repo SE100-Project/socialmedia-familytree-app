@@ -1,3 +1,6 @@
+-- THAM KHẢO — KHÔNG PHẢI NGUỒN CHUẨN. Schema gia_pha chỉ để đối chiếu thiết kế Báo cáo CSDL v1.2;
+-- ứng dụng dùng schema public do apps/api/prisma/schema.prisma + migrations tạo ra (docs/adr/0002, docs/database.md).
+
 -- PostgreSQL 16 - schema v1.2: 28 bang nghiep vu + 1 bang bao mat xac_thuc_totp theo muc 6.2 Bao cao
 -- Chay tren mot database rong. Script tao schema gia_pha, khong DROP/XOA du lieu.
 -- Gia dinh thiet ke: mot tai khoan co the tham gia nhieu dong ho, nhung moi ho so

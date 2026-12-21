@@ -4,6 +4,31 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-21] - Ràng buộc toàn vẹn CSDL & đồng bộ tài liệu theo Prisma
+
+### CSDL
+
+- Migration `20261221000000_integrity_constraints`:
+  - Kiểm tra dữ liệu vai trò hiện có (`DO $$ ... $$`) trước khi tạo index: dừng và báo rõ `clanId`/`branchId` nếu tồn tại >1 `CLAN_HEAD` hoặc >1 `BRANCH_HEAD` đang hiệu lực (`validTo IS NULL`), không tự sửa dữ liệu.
+  - Partial unique index `uq_role_clan_head_active`, `uq_role_branch_head_active`: tối đa 1 Trưởng họ hiệu lực / dòng họ và 1 Trưởng chi hiệu lực / chi.
+  - Đã **bỏ** index trùng `uq_join_request_pending` vì ràng buộc "mỗi tài khoản tối đa 1 yêu cầu gia nhập `PENDING`" đã có ở `JoinRequest_one_pending_per_requester` (migration `20261214000000_join_request_backfill_unique_and_clan`).
+  - Trigger `trg_join_request_status_transition`, `trg_profile_update_request_status_transition`: chỉ cho phép chuyển `PENDING → APPROVED/REJECTED/CANCELLED`.
+  - Trigger chỉ-thêm `trg_audit_log_append_only`, `trg_approval_decision_append_only` cho `AuditLog` và `ApprovalDecision` (lối thoát `app.allow_append_only_purge` dùng `set_config(..., true)` chỉ dành cho seed/test).
+
+### API & Kiểm thử
+
+- Cập nhật `apps/api/prisma/seed.ts` dọn bảng chỉ-thêm trong transaction có bật lối thoát trước khi xóa các bảng tham chiếu FK.
+- Thêm helper test `apps/api/src/prisma/testing/append-only-purge.ts` (`withAppendOnlyPurge`) và cập nhật các spec tích hợp (`audit-query.service.spec.ts`, `invitations.service.spec.ts`, `join.service.spec.ts`) dọn dữ liệu bảng chỉ-thêm qua helper này.
+- Thêm `apps/api/src/prisma/integrity-constraints.spec.ts` kiểm thử toàn bộ ràng buộc toàn vẹn tầng DB.
+
+### Tài liệu & Quản trị repo
+
+- Viết lại `docs/database.md` theo Prisma (nguồn chuẩn ADR-0002, 32 model, 19 enum, 11 migration, đầy đủ partial index/trigger thực tế).
+- Cập nhật trạng thái module trong `docs/architecture.md`; đồng bộ các sơ đồ `docs/diagrams/*.drawio`; thêm ghi chú lưu trữ cho `docs/db-review.md` và hai script SQL `gia_pha`.
+- Cập nhật nguồn bảng phân công chính thức (`Phân công Project.xlsx`) trong `docs/project-resources.md`, `.agents/rules/project-resources.md` và cập nhật handle GitHub trong `.github/CODEOWNERS`.
+
+---
+
 ## [2026-10-29] - Hoàn thiện Module Xác thực (Auth) & Hệ thống Phân quyền (Authorization)
 
 ### 1. Đồng bộ CSDL & Dữ liệu mẫu (Dev Seed)

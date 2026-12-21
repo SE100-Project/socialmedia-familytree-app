@@ -1,5 +1,7 @@
 # Báo cáo Rà soát CSDL — Gia phả dòng họ v1.2
 
+> **Ghi chú 2026-12-21:** Báo cáo này rà soát schema tham khảo `gia_pha`. Theo [ADR-0002](./adr/0002-account-profile-link-and-roles.md), nguồn chuẩn hiện là Prisma (schema `public`, xem [database.md](./database.md)); các mục chỉ nói về `gia_pha` được giữ để lưu trữ. Migration `20261214000000_join_request_backfill_unique_and_clan` đã thêm ràng buộc một yêu cầu gia nhập `PENDING` / tài khoản (`JoinRequest_one_pending_per_requester`), và migration `20261221000000_integrity_constraints` bổ sung cho `public` các quy tắc v1.2 còn thiếu: một Trưởng họ / Trưởng chi hiệu lực, chuyển trạng thái `JoinRequest` / `ProfileUpdateRequest`, và `AuditLog` / `ApprovalDecision` chỉ-thêm.
+
 **Ngày rà soát:** 2026-10-25  
 **Phiên bản SQL nguồn:** `scripts/khoi_tao_database.sql` (schema `gia_pha`, 29 bảng, 28 enum, 2 view, 27 trigger)  
 **Phiên bản tài liệu này:** 1.0 (Giai đoạn 1 — chỉ đọc)  
