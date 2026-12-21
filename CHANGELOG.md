@@ -4,6 +4,29 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-21] - Tăng cường bảo mật và dọn dẹp tệp Media (B1-13)
+
+### 1. Kiểm tra chữ ký nội dung video khi xác nhận tải lên
+* Bổ sung `StorageClient.getObjectRange(key, start, endInclusive)` đọc dải byte đầu tệp từ Object Storage qua `GetObjectCommand` (`Range: bytes=start-end`).
+* Cập nhật `MediaService.completeUpload` cho `MediaKind.VIDEO`: đọc 16 byte đầu để kiểm tra chữ ký định dạng (`ftyp` tại byte 4–7 đối với `video/mp4`; `0x1A 0x45 0xDF 0xA3` tại byte 0–3 đối với `video/webm`). Tệp giả mạo bị xóa ngay khỏi Object Storage và trả `400 Bad Request`.
+
+### 2. Chặn xóa tệp media đang được sử dụng
+* Cập nhật `MediaService.deleteMedia`: kiểm tra tham chiếu tới `accountAvatar`, `profilePortrait` và `attachments` trước khi xóa.
+* Nếu tệp đang được dùng làm ảnh đại diện, ảnh chân dung hoặc đính kèm bài viết/chứng từ, trả `409 Conflict` kèm thông báo hướng dẫn gỡ liên kết trước khi xóa; không đổi trạng thái và không xóa object.
+
+### 3. Dọn dẹp tệp media mồ côi tự động (`MediaCleanupService`)
+* Triển khai `MediaCleanupService` dọn tệp `PENDING` quá 24 giờ và tệp `READY` quá 24 giờ không còn tham chiếu theo lô tối đa 100 tệp/nhóm, lặp lại đầy đủ điều kiện ở `updateMany` để tránh xóa nhầm khi có thao tác đồng thời.
+* Bảo vệ ảnh chân dung đề xuất trong `ProfileUpdateRequest` ở trạng thái `PENDING` (`proposed->>'portraitMediaId'`): chặn xóa `409 Conflict` ở `MediaService.deleteMedia` và loại trừ bằng câu lệnh SQL nguyên tử `UPDATE ... RETURNING` ở `MediaCleanupService`.
+* Ghi nhật ký kiểm toán `MEDIA_CLEANUP` (`entityType: 'MEDIA_ASSET'`, `entityId: 'batch'`) qua `AuditService` mỗi lượt có tệp bị dọn.
+* Cấu hình chu kỳ dọn định kỳ qua biến môi trường `MEDIA_CLEANUP_INTERVAL_MINUTES` (mặc định 60 phút, đặt 0 để tắt, tự tắt ở `NODE_ENV=test`, timer dùng `.unref()` và có cờ chống chạy chồng lượt).
+
+### 4. Kiểm thử & Tài liệu
+* Mở rộng unit test `apps/api/src/media/media.service.spec.ts` (kiểm chữ ký MP4/WebM hợp lệ & giả mạo, chặn xóa 409 cho avatar/portrait/attachment).
+* Bổ sung integration test trên PostgreSQL thật `apps/api/src/media/media-cleanup.service.spec.ts`.
+* Tạo tài liệu kỹ thuật lưu trữ media tại `docs/media-storage.md` và cập nhật `.env.example`.
+
+---
+
 ## [2026-10-29] - Hoàn thiện Module Xác thực (Auth) & Hệ thống Phân quyền (Authorization)
 
 ### 1. Đồng bộ CSDL & Dữ liệu mẫu (Dev Seed)

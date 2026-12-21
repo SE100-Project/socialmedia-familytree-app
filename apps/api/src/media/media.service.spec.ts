@@ -1,5 +1,10 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { MediaKind, MediaStatus, MemberStatus } from '@prisma/client';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { MediaKind, MediaStatus, MemberStatus, RequestStatus } from '@prisma/client';
 import sharp from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
@@ -31,12 +36,16 @@ describe('MediaService', () => {
       findUnique: jest.Mock;
       update: jest.Mock;
     };
+    profileUpdateRequest: {
+      count: jest.Mock;
+    };
   };
   let storage: {
     presignPutObject: jest.Mock;
     presignGetObject: jest.Mock;
     headObject: jest.Mock;
     getObjectBuffer: jest.Mock;
+    getObjectRange: jest.Mock;
     putObjectBuffer: jest.Mock;
     deleteObject: jest.Mock;
   };
@@ -48,14 +57,20 @@ describe('MediaService', () => {
         findUnique: jest.fn(),
         update: jest.fn(),
       },
+      profileUpdateRequest: {
+        count: jest.fn().mockResolvedValue(0),
+      },
     };
     storage = {
       presignPutObject: jest.fn().mockResolvedValue('http://localhost:9000/signed-put'),
-      presignGetObject: jest.fn().mockImplementation(({ key }: { key: string }) =>
-        Promise.resolve(`http://localhost:9000/signed-get/${key}`),
-      ),
+      presignGetObject: jest
+        .fn()
+        .mockImplementation(({ key }: { key: string }) =>
+          Promise.resolve(`http://localhost:9000/signed-get/${key}`),
+        ),
       headObject: jest.fn(),
       getObjectBuffer: jest.fn(),
+      getObjectRange: jest.fn(),
       putObjectBuffer: jest.fn().mockResolvedValue(undefined),
       deleteObject: jest.fn().mockResolvedValue(undefined),
     };
@@ -199,6 +214,138 @@ describe('MediaService', () => {
       );
       expect(res.thumbnailUrl).toContain('media-2.thumb.webp');
     });
+
+    it('chấp nhận video MP4 có chữ ký ftyp hợp lệ và chuyển trạng thái sang READY', async () => {
+      const mp4Header = Buffer.from([
+        0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02,
+        0x00,
+      ]);
+      const pendingVideo = {
+        id: 'media-mp4-ok',
+        clanId: 'clan-1',
+        uploaderId: 'acc-1',
+        kind: MediaKind.VIDEO,
+        status: MediaStatus.PENDING,
+        storageKey: 'clans/clan-1/2026-12/media-mp4-ok.mp4',
+        thumbnailKey: null,
+        fileName: 'le-gio.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: 2048000,
+        width: null,
+        height: null,
+        durationSec: null,
+        createdAt: new Date(),
+      };
+      prisma.mediaAsset.findUnique.mockResolvedValue(pendingVideo);
+      storage.headObject.mockResolvedValue({
+        contentLength: 2048000,
+        contentType: 'video/mp4',
+      });
+      storage.getObjectRange.mockResolvedValue(mp4Header);
+      prisma.mediaAsset.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...pendingVideo, ...data }),
+      );
+
+      const res = await service.completeUpload(makeUser(), 'media-mp4-ok', { durationSec: 30 });
+
+      expect(storage.getObjectRange).toHaveBeenCalledWith(
+        'clans/clan-1/2026-12/media-mp4-ok.mp4',
+        0,
+        15,
+      );
+      expect(storage.deleteObject).not.toHaveBeenCalled();
+      expect(res.status).toBe(MediaStatus.READY);
+      expect(res.durationSec).toBe(30);
+    });
+
+    it('chặn video MP4 giả mạo (không có chữ ký ftyp), trả 400 và xóa object trên kho', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-mp4-fake',
+        clanId: 'clan-1',
+        uploaderId: 'acc-1',
+        kind: MediaKind.VIDEO,
+        status: MediaStatus.PENDING,
+        storageKey: 'clans/clan-1/2026-12/media-mp4-fake.mp4',
+        fileName: 'fake.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: 1024,
+      });
+      storage.headObject.mockResolvedValue({ contentLength: 1024, contentType: 'video/mp4' });
+      storage.getObjectRange.mockResolvedValue(Buffer.from('0123456789abcdef'));
+
+      await expect(service.completeUpload(makeUser(), 'media-mp4-fake')).rejects.toThrow(
+        new BadRequestException('Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)'),
+      );
+      expect(storage.deleteObject).toHaveBeenCalledWith('clans/clan-1/2026-12/media-mp4-fake.mp4');
+      expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+    });
+
+    it('chấp nhận video WebM có chữ ký EBML hợp lệ và chuyển trạng thái sang READY', async () => {
+      const webmHeader = Buffer.from([
+        0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01, 0x42, 0xf2,
+        0x81,
+      ]);
+      const pendingVideo = {
+        id: 'media-webm-ok',
+        clanId: 'clan-1',
+        uploaderId: 'acc-1',
+        kind: MediaKind.VIDEO,
+        status: MediaStatus.PENDING,
+        storageKey: 'clans/clan-1/2026-12/media-webm-ok.webm',
+        thumbnailKey: null,
+        fileName: 'hop-ho.webm',
+        mimeType: 'video/webm',
+        sizeBytes: 4096000,
+        width: null,
+        height: null,
+        durationSec: null,
+        createdAt: new Date(),
+      };
+      prisma.mediaAsset.findUnique.mockResolvedValue(pendingVideo);
+      storage.headObject.mockResolvedValue({
+        contentLength: 4096000,
+        contentType: 'video/webm',
+      });
+      storage.getObjectRange.mockResolvedValue(webmHeader);
+      prisma.mediaAsset.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...pendingVideo, ...data }),
+      );
+
+      const res = await service.completeUpload(makeUser(), 'media-webm-ok', { durationSec: 45 });
+
+      expect(storage.getObjectRange).toHaveBeenCalledWith(
+        'clans/clan-1/2026-12/media-webm-ok.webm',
+        0,
+        15,
+      );
+      expect(storage.deleteObject).not.toHaveBeenCalled();
+      expect(res.status).toBe(MediaStatus.READY);
+      expect(res.durationSec).toBe(45);
+    });
+
+    it('chặn video WebM giả mạo (sai chữ ký EBML), trả 400 và xóa object trên kho', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-webm-fake',
+        clanId: 'clan-1',
+        uploaderId: 'acc-1',
+        kind: MediaKind.VIDEO,
+        status: MediaStatus.PENDING,
+        storageKey: 'clans/clan-1/2026-12/media-webm-fake.webm',
+        fileName: 'fake.webm',
+        mimeType: 'video/webm',
+        sizeBytes: 2048,
+      });
+      storage.headObject.mockResolvedValue({ contentLength: 2048, contentType: 'video/webm' });
+      storage.getObjectRange.mockResolvedValue(Buffer.from('not-a-webm-video'));
+
+      await expect(service.completeUpload(makeUser(), 'media-webm-fake')).rejects.toThrow(
+        new BadRequestException('Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)'),
+      );
+      expect(storage.deleteObject).toHaveBeenCalledWith(
+        'clans/clan-1/2026-12/media-webm-fake.webm',
+      );
+      expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+    });
   });
 
   describe('getSignedDownloadUrl', () => {
@@ -269,18 +416,21 @@ describe('MediaService', () => {
   });
 
   describe('deleteMedia', () => {
-    it('chặn người khác xóa tệp (403) và cho chủ tệp xóa cả bản gốc lẫn thumbnail', async () => {
+    it('chặn người khác xóa tệp (403) và cho chủ tệp xóa tệp không dùng ở đâu (cả bản gốc lẫn thumbnail)', async () => {
       prisma.mediaAsset.findUnique.mockResolvedValue({
         id: 'media-6',
         uploaderId: 'acc-1',
         status: MediaStatus.READY,
         storageKey: 'clans/clan-1/2026-12/media-6.jpg',
         thumbnailKey: 'clans/clan-1/2026-12/media-6.thumb.webp',
+        accountAvatar: null,
+        profilePortrait: null,
+        _count: { attachments: 0 },
       });
 
-      await expect(
-        service.deleteMedia(makeUser({ id: 'acc-other' }), 'media-6'),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(service.deleteMedia(makeUser({ id: 'acc-other' }), 'media-6')).rejects.toThrow(
+        ForbiddenException,
+      );
 
       prisma.mediaAsset.update.mockResolvedValue({});
       const res = await service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-6');
@@ -288,6 +438,104 @@ describe('MediaService', () => {
       expect(res.success).toBe(true);
       expect(storage.deleteObject).toHaveBeenCalledWith('clans/clan-1/2026-12/media-6.jpg');
       expect(storage.deleteObject).toHaveBeenCalledWith('clans/clan-1/2026-12/media-6.thumb.webp');
+    });
+
+    it('chặn xóa tệp đang được dùng làm ảnh đại diện (409), không đổi trạng thái và không xóa object', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-avatar',
+        uploaderId: 'acc-1',
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/media-avatar.jpg',
+        thumbnailKey: 'clans/clan-1/2026-12/media-avatar.thumb.webp',
+        accountAvatar: { id: 'acc-1' },
+        profilePortrait: null,
+        _count: { attachments: 0 },
+      });
+
+      await expect(service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-avatar')).rejects.toThrow(
+        ConflictException,
+      );
+      await expect(service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-avatar')).rejects.toThrow(
+        /ảnh đại diện/,
+      );
+      expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+      expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('chặn xóa tệp đang được dùng làm ảnh chân dung (409), không đổi trạng thái và không xóa object', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-portrait',
+        uploaderId: 'acc-1',
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/media-portrait.jpg',
+        thumbnailKey: null,
+        accountAvatar: null,
+        profilePortrait: { id: 'prof-1' },
+        _count: { attachments: 0 },
+      });
+
+      await expect(
+        service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-portrait'),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-portrait'),
+      ).rejects.toThrow(/ảnh chân dung/);
+      expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+      expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('chặn xóa tệp đang gắn với bài viết hoặc chứng từ (409), không đổi trạng thái và không xóa object', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-att',
+        uploaderId: 'acc-1',
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/media-att.jpg',
+        thumbnailKey: null,
+        accountAvatar: null,
+        profilePortrait: null,
+        _count: { attachments: 1 },
+      });
+
+      await expect(service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-att')).rejects.toThrow(
+        ConflictException,
+      );
+      await expect(service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-att')).rejects.toThrow(
+        /bài viết hoặc chứng từ/,
+      );
+      expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+      expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('chặn xóa tệp đang được đề xuất trong yêu cầu cập nhật hồ sơ PENDING (409), không đổi trạng thái và không xóa object', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-pending-req',
+        uploaderId: 'acc-1',
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/media-pending-req.jpg',
+        thumbnailKey: 'clans/clan-1/2026-12/media-pending-req.thumb.webp',
+        accountAvatar: null,
+        profilePortrait: null,
+        _count: { attachments: 0 },
+      });
+      prisma.profileUpdateRequest.count.mockResolvedValue(1);
+
+      await expect(
+        service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-pending-req'),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        service.deleteMedia(makeUser({ id: 'acc-1' }), 'media-pending-req'),
+      ).rejects.toThrow(/yêu cầu cập nhật hồ sơ đang chờ duyệt/);
+      expect(prisma.profileUpdateRequest.count).toHaveBeenCalledWith({
+        where: {
+          status: RequestStatus.PENDING,
+          proposed: {
+            path: ['portraitMediaId'],
+            equals: 'media-pending-req',
+          },
+        },
+      });
+      expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+      expect(storage.deleteObject).not.toHaveBeenCalled();
     });
   });
 });
