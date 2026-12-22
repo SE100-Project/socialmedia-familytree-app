@@ -11,6 +11,7 @@ import {
 } from '@prisma/client';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { acquireEmailOutboxTestLock } from '../prisma/testing/email-outbox-lock';
 import {
   EMAIL_OUTBOX_BACKOFF_MINUTES,
   EmailOutboxService,
@@ -29,6 +30,7 @@ function buildSingleConnectionUrl(baseUrl: string): string {
 }
 
 describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
+  let releaseOutboxLock: (() => Promise<void>) | null = null;
   let moduleRef: TestingModule;
   let prisma: PrismaService;
   let configService: ConfigService;
@@ -52,87 +54,94 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
   const runSuffix = `${Date.now().toString().slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
 
   beforeAll(async () => {
-    moduleRef = await Test.createTestingModule({
-      imports: [
-        ConfigModule.forRoot({
-          isGlobal: true,
-          load: [
-            () => ({
-              NODE_ENV: 'test',
-              WEB_ORIGIN: 'http://localhost:5173/some-ignored-path',
-              EMAIL_OUTBOX_INTERVAL_SECONDS: '30',
-            }),
-          ],
-        }),
-        PrismaModule,
-      ],
-      providers: [
-        EmailOutboxService,
-        {
-          provide: MailTransport,
-          useValue: mockMailTransport,
+    releaseOutboxLock = await acquireEmailOutboxTestLock();
+    try {
+      moduleRef = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({
+            isGlobal: true,
+            load: [
+              () => ({
+                NODE_ENV: 'test',
+                WEB_ORIGIN: 'http://localhost:5173/some-ignored-path',
+                EMAIL_OUTBOX_INTERVAL_SECONDS: '30',
+              }),
+            ],
+          }),
+          PrismaModule,
+        ],
+        providers: [
+          EmailOutboxService,
+          {
+            provide: MailTransport,
+            useValue: mockMailTransport,
+          },
+        ],
+      }).compile();
+
+      prisma = moduleRef.get(PrismaService);
+      configService = moduleRef.get(ConfigService);
+      outbox = moduleRef.get(EmailOutboxService);
+
+      activeEmail = `outbox_active_${runSuffix}@example.com`;
+      const activeAcc = await prisma.account.create({
+        data: {
+          accountCode: `OBA${runSuffix}`,
+          phone: `0931${runSuffix.slice(0, 6)}`,
+          email: activeEmail,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
         },
-      ],
-    }).compile();
+      });
+      const senderAcc = await prisma.account.create({
+        data: {
+          accountCode: `OBS${runSuffix}`,
+          phone: `0935${runSuffix.slice(0, 6)}`,
+          email: `outbox_sender_${runSuffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const lockedAcc = await prisma.account.create({
+        data: {
+          accountCode: `OBL${runSuffix}`,
+          phone: `0932${runSuffix.slice(0, 6)}`,
+          email: `outbox_locked_${runSuffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.LOCKED,
+        },
+      });
+      const noEmailAcc = await prisma.account.create({
+        data: {
+          accountCode: `OBN${runSuffix}`,
+          phone: `0933${runSuffix.slice(0, 6)}`,
+          email: null,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const invalidEmailAcc = await prisma.account.create({
+        data: {
+          accountCode: `OBI${runSuffix}`,
+          phone: `0934${runSuffix.slice(0, 6)}`,
+          email: `khong-hop-le-${runSuffix}`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
 
-    prisma = moduleRef.get(PrismaService);
-    configService = moduleRef.get(ConfigService);
-    outbox = moduleRef.get(EmailOutboxService);
-
-    activeEmail = `outbox_active_${runSuffix}@example.com`;
-    const activeAcc = await prisma.account.create({
-      data: {
-        accountCode: `OBA${runSuffix}`,
-        phone: `0931${runSuffix.slice(0, 6)}`,
-        email: activeEmail,
-        passwordHash: 'hashed',
-        status: AccountStatus.ACTIVE,
-      },
-    });
-    const senderAcc = await prisma.account.create({
-      data: {
-        accountCode: `OBS${runSuffix}`,
-        phone: `0935${runSuffix.slice(0, 6)}`,
-        email: `outbox_sender_${runSuffix}@example.com`,
-        passwordHash: 'hashed',
-        status: AccountStatus.ACTIVE,
-      },
-    });
-    const lockedAcc = await prisma.account.create({
-      data: {
-        accountCode: `OBL${runSuffix}`,
-        phone: `0932${runSuffix.slice(0, 6)}`,
-        email: `outbox_locked_${runSuffix}@example.com`,
-        passwordHash: 'hashed',
-        status: AccountStatus.LOCKED,
-      },
-    });
-    const noEmailAcc = await prisma.account.create({
-      data: {
-        accountCode: `OBN${runSuffix}`,
-        phone: `0933${runSuffix.slice(0, 6)}`,
-        email: null,
-        passwordHash: 'hashed',
-        status: AccountStatus.ACTIVE,
-      },
-    });
-    const invalidEmailAcc = await prisma.account.create({
-      data: {
-        accountCode: `OBI${runSuffix}`,
-        phone: `0934${runSuffix.slice(0, 6)}`,
-        email: `khong-hop-le-${runSuffix}`,
-        passwordHash: 'hashed',
-        status: AccountStatus.ACTIVE,
-      },
-    });
-
-    activeAccId = activeAcc.id;
-    senderAccId = senderAcc.id;
-    lockedAccId = lockedAcc.id;
-    noEmailAccId = noEmailAcc.id;
-    invalidEmailAccId = invalidEmailAcc.id;
-    createdAccountIds.push(activeAccId, senderAccId, lockedAccId, noEmailAccId, invalidEmailAccId);
-  });
+      activeAccId = activeAcc.id;
+      senderAccId = senderAcc.id;
+      lockedAccId = lockedAcc.id;
+      noEmailAccId = noEmailAcc.id;
+      invalidEmailAccId = invalidEmailAcc.id;
+      createdAccountIds.push(activeAccId, senderAccId, lockedAccId, noEmailAccId, invalidEmailAccId);
+    } catch (err) {
+      await releaseOutboxLock();
+      releaseOutboxLock = null;
+      throw err;
+    }
+  }, 120_000);
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -150,40 +159,49 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
   });
 
   afterAll(async () => {
-    await prisma.notification.deleteMany({
-      where: { accountId: { in: createdAccountIds } },
-    });
-    if (createdInvitationIds.length > 0) {
-      await prisma.invitation.deleteMany({
-        where: { id: { in: createdInvitationIds } },
-      });
+    try {
+      if (prisma) {
+        await prisma.notification.deleteMany({
+          where: { accountId: { in: createdAccountIds } },
+        });
+        if (createdInvitationIds.length > 0) {
+          await prisma.invitation.deleteMany({
+            where: { id: { in: createdInvitationIds } },
+          });
+        }
+        await prisma.invitation.deleteMany({
+          where: {
+            OR: [{ senderId: { in: createdAccountIds } }, { targetId: { in: createdAccountIds } }],
+          },
+        });
+        await prisma.account.deleteMany({
+          where: { id: { in: createdAccountIds } },
+        });
+      }
+      if (moduleRef) {
+        await moduleRef.close();
+      }
+    } finally {
+      await releaseOutboxLock?.();
+      releaseOutboxLock = null;
     }
-    await prisma.invitation.deleteMany({
-      where: {
-        OR: [{ senderId: { in: createdAccountIds } }, { targetId: { in: createdAccountIds } }],
-      },
-    });
-    await prisma.account.deleteMany({
-      where: { id: { in: createdAccountIds } },
-    });
-    await moduleRef.close();
   });
 
   it('hai processBatch chạy song song trên 30 email -> mỗi email được gửi đúng một lần', async () => {
     const baseTime = new Date('2026-12-23T09:00:00.000Z');
-    const createdRows = await Promise.all(
-      Array.from({ length: 30 }, (_, idx) =>
-        prisma.notification.create({
-          data: {
-            accountId: activeAccId,
-            channel: NotificationChannel.EMAIL,
-            type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
-            content: `Thông báo số ${idx + 1}`,
-            createdAt: new Date(baseTime.getTime() + idx * 1000),
-          },
-        }),
-      ),
-    );
+    await prisma.notification.createMany({
+      data: Array.from({ length: 30 }, (_, idx) => ({
+        accountId: activeAccId,
+        channel: NotificationChannel.EMAIL,
+        type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
+        content: `Thông báo số ${idx + 1}`,
+        createdAt: new Date(baseTime.getTime() + idx * 1000),
+      })),
+    });
+    const createdRows = await prisma.notification.findMany({
+      where: { accountId: activeAccId, channel: NotificationChannel.EMAIL },
+      select: { id: true },
+    });
 
     const sentMessageIds: string[] = [];
     mockMailTransport.send.mockImplementation(async (payload) => {
@@ -215,23 +233,23 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
       },
     });
     expect(remainingPending).toBe(0);
-  });
+  }, 30_000);
 
   it('20 email gửi chậm + worker thứ hai chạy với now trễ hơn 6 phút trong lúc worker một đang gửi -> không id nào gửi hai lần', async () => {
     const baseTime = new Date('2026-12-23T09:30:00.000Z');
-    const createdRows = await Promise.all(
-      Array.from({ length: 20 }, (_, idx) =>
-        prisma.notification.create({
-          data: {
-            accountId: activeAccId,
-            channel: NotificationChannel.EMAIL,
-            type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
-            content: `Email lô chậm số ${idx + 1}`,
-            createdAt: new Date(baseTime.getTime() + idx * 1000),
-          },
-        }),
-      ),
-    );
+    await prisma.notification.createMany({
+      data: Array.from({ length: 20 }, (_, idx) => ({
+        accountId: activeAccId,
+        channel: NotificationChannel.EMAIL,
+        type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
+        content: `Email lô chậm số ${idx + 1}`,
+        createdAt: new Date(baseTime.getTime() + idx * 1000),
+      })),
+    });
+    const createdRows = await prisma.notification.findMany({
+      where: { accountId: activeAccId, channel: NotificationChannel.EMAIL },
+      select: { id: true },
+    });
 
     // Mô phỏng đồng hồ đơn điệu trôi 35 giây cho mỗi email gửi chậm (độ trễ thật chỉ 10ms/email)
     let simulatedMonotonicMs = 0;
@@ -270,7 +288,7 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
     } finally {
       perfSpy.mockRestore();
     }
-  });
+  }, 30_000);
 
   it('SMTP thành công nhưng lần ghi sentAt đầu tiên lỗi -> SMTP chỉ gọi 1 lần, cuối cùng sentAt có giá trị', async () => {
     const row = await prisma.notification.create({
@@ -424,7 +442,7 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
     } finally {
       await tzPrisma.$disconnect();
     }
-  });
+  }, 30_000);
 
   it('worker cũ hoàn tất muộn không ghi đè kết quả của worker đã nhận lại', async () => {
     const row = await prisma.notification.create({
@@ -686,7 +704,7 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
     const afterStop = await outbox.processBatch(new Date(current.getTime() + 24 * 60 * 60 * 1000));
     expect(afterStop.claimed).toBe(0);
     expect(mockMailTransport.send).toHaveBeenCalledTimes(5);
-  });
+  }, 30_000);
 
   it('tài khoản bị khóa, mất email hoặc email sai -> đặt failedAt + SKIPPED_RECIPIENT và không gọi SMTP', async () => {
     const [rLocked, rNoEmail, rInvalid] = await Promise.all([

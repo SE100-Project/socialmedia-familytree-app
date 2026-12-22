@@ -11,12 +11,14 @@ import { AuthModule } from '../auth/auth.module';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { acquireEmailOutboxTestLock } from '../prisma/testing/email-outbox-lock';
 import { ListNotificationsQueryDto } from './dto';
 import { NotificationController } from './notification.controller';
 import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from './notification.types';
 import { NotificationsModule } from './notifications.module';
 
 describe('NotificationController API Integration Test (UC-27)', () => {
+  let releaseOutboxLock: (() => Promise<void>) | null = null;
   let moduleRef: TestingModule;
   let prisma: PrismaService;
   let controller: NotificationController;
@@ -28,70 +30,77 @@ describe('NotificationController API Integration Test (UC-27)', () => {
   const runSuffix = `${Date.now().toString().slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
 
   beforeAll(async () => {
-    moduleRef = await Test.createTestingModule({
-      imports: [
-        ConfigModule.forRoot({
-          isGlobal: true,
-          load: [() => ({ JWT_ACCESS_SECRET: 'test-notif-ctrl-secret-12345678' })],
-        }),
-        PrismaModule,
-        AuthModule,
-        NotificationsModule,
-      ],
-    }).compile();
+    releaseOutboxLock = await acquireEmailOutboxTestLock();
+    try {
+      moduleRef = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({
+            isGlobal: true,
+            load: [() => ({ JWT_ACCESS_SECRET: 'test-notif-ctrl-secret-12345678' })],
+          }),
+          PrismaModule,
+          AuthModule,
+          NotificationsModule,
+        ],
+      }).compile();
 
-    prisma = moduleRef.get(PrismaService);
-    controller = moduleRef.get(NotificationController);
-    validationPipe = new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    });
+      prisma = moduleRef.get(PrismaService);
+      controller = moduleRef.get(NotificationController);
+      validationPipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
 
-    const accA = await prisma.account.create({
-      data: {
-        accountCode: `NCA${runSuffix}`,
-        phone: `0921${runSuffix.slice(0, 6)}`,
-        email: `ctrl_a_${runSuffix}@example.com`,
-        passwordHash: 'hashed',
-        status: AccountStatus.ACTIVE,
-      },
-    });
-    const accB = await prisma.account.create({
-      data: {
-        accountCode: `NCB${runSuffix}`,
-        phone: `0922${runSuffix.slice(0, 6)}`,
-        email: `ctrl_b_${runSuffix}@example.com`,
-        passwordHash: 'hashed',
-        status: AccountStatus.ACTIVE,
-      },
-    });
-    createdAccountIds.push(accA.id, accB.id);
+      const accA = await prisma.account.create({
+        data: {
+          accountCode: `NCA${runSuffix}`,
+          phone: `0921${runSuffix.slice(0, 6)}`,
+          email: `ctrl_a_${runSuffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const accB = await prisma.account.create({
+        data: {
+          accountCode: `NCB${runSuffix}`,
+          phone: `0922${runSuffix.slice(0, 6)}`,
+          email: `ctrl_b_${runSuffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      createdAccountIds.push(accA.id, accB.id);
 
-    // Tài khoản chưa gia nhập dòng họ (profileId: null, clanId: null) vẫn dùng được API thông báo
-    userA = {
-      id: accA.id,
-      accountCode: accA.accountCode,
-      phone: accA.phone,
-      email: accA.email,
-      status: accA.status,
-      profileId: null,
-      clanId: null,
-      profileLinks: [],
-      roles: [],
-    };
-    userB = {
-      id: accB.id,
-      accountCode: accB.accountCode,
-      phone: accB.phone,
-      email: accB.email,
-      status: accB.status,
-      profileId: null,
-      clanId: null,
-      profileLinks: [],
-      roles: [],
-    };
-  });
+      // Tài khoản chưa gia nhập dòng họ (profileId: null, clanId: null) vẫn dùng được API thông báo
+      userA = {
+        id: accA.id,
+        accountCode: accA.accountCode,
+        phone: accA.phone,
+        email: accA.email,
+        status: accA.status,
+        profileId: null,
+        clanId: null,
+        profileLinks: [],
+        roles: [],
+      };
+      userB = {
+        id: accB.id,
+        accountCode: accB.accountCode,
+        phone: accB.phone,
+        email: accB.email,
+        status: accB.status,
+        profileId: null,
+        clanId: null,
+        profileLinks: [],
+        roles: [],
+      };
+    } catch (err) {
+      await releaseOutboxLock();
+      releaseOutboxLock = null;
+      throw err;
+    }
+  }, 120_000);
 
   beforeEach(async () => {
     await prisma.notification.deleteMany({
@@ -100,13 +109,22 @@ describe('NotificationController API Integration Test (UC-27)', () => {
   });
 
   afterAll(async () => {
-    await prisma.notification.deleteMany({
-      where: { accountId: { in: createdAccountIds } },
-    });
-    await prisma.account.deleteMany({
-      where: { id: { in: createdAccountIds } },
-    });
-    await moduleRef.close();
+    try {
+      if (prisma) {
+        await prisma.notification.deleteMany({
+          where: { accountId: { in: createdAccountIds } },
+        });
+        await prisma.account.deleteMany({
+          where: { id: { in: createdAccountIds } },
+        });
+      }
+      if (moduleRef) {
+        await moduleRef.close();
+      }
+    } finally {
+      await releaseOutboxLock?.();
+      releaseOutboxLock = null;
+    }
   });
 
   it('cô lập giữa hai tài khoản, không trả dedupeKey/lastError, và chặn cursor của người khác bằng 400', async () => {

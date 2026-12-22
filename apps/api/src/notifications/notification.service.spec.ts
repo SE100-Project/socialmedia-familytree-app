@@ -24,12 +24,14 @@ import { JoinService } from '../join/join.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { withAppendOnlyPurge } from '../prisma/testing/append-only-purge';
+import { acquireEmailOutboxTestLock } from '../prisma/testing/email-outbox-lock';
 import { MailTransport } from './mail.transport';
 import { NotificationService } from './notification.service';
 import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from './notification.types';
 import { NotificationsModule } from './notifications.module';
 
 describe('NotificationService & Nghiệp vụ Integration Test (UC-27 / FR-48)', () => {
+  let releaseOutboxLock: (() => Promise<void>) | null = null;
   let moduleRef: TestingModule;
   let prisma: PrismaService;
   let notificationService: NotificationService;
@@ -141,104 +143,111 @@ describe('NotificationService & Nghiệp vụ Integration Test (UC-27 / FR-48)',
   }
 
   beforeAll(async () => {
-    moduleRef = await Test.createTestingModule({
-      imports: [
-        ConfigModule.forRoot({
-          isGlobal: true,
-          load: [
-            () => ({
-              JWT_ACCESS_SECRET: 'test-notif-secret-1234567890',
-              WEB_ORIGIN: 'http://localhost:5173',
-            }),
-          ],
-        }),
-        PrismaModule,
-        AuditModule,
-        NotificationsModule,
-        AuthModule,
-        GenealogyModule,
-        JoinModule,
-        InvitationsModule,
-      ],
-    })
-      .overrideProvider(MailTransport)
-      .useValue(mockMailTransport)
-      .compile();
+    releaseOutboxLock = await acquireEmailOutboxTestLock();
+    try {
+      moduleRef = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({
+            isGlobal: true,
+            load: [
+              () => ({
+                JWT_ACCESS_SECRET: 'test-notif-secret-1234567890',
+                WEB_ORIGIN: 'http://localhost:5173',
+              }),
+            ],
+          }),
+          PrismaModule,
+          AuditModule,
+          NotificationsModule,
+          AuthModule,
+          GenealogyModule,
+          JoinModule,
+          InvitationsModule,
+        ],
+      })
+        .overrideProvider(MailTransport)
+        .useValue(mockMailTransport)
+        .compile();
 
-    prisma = moduleRef.get(PrismaService);
-    notificationService = moduleRef.get(NotificationService);
-    joinService = moduleRef.get(JoinService);
-    invitationsService = moduleRef.get(InvitationsService);
-    profileUpdateRequestService = moduleRef.get(ProfileUpdateRequestService);
+      prisma = moduleRef.get(PrismaService);
+      notificationService = moduleRef.get(NotificationService);
+      joinService = moduleRef.get(JoinService);
+      invitationsService = moduleRef.get(InvitationsService);
+      profileUpdateRequestService = moduleRef.get(ProfileUpdateRequestService);
 
-    clanCode = `CLAN-NT-${runSuffix}`;
-    const clan = await prisma.clan.create({
-      data: { clanCode, name: `Dòng họ Thông Báo ${runSuffix}` },
-    });
-    clanId = clan.id;
+      clanCode = `CLAN-NT-${runSuffix}`;
+      const clan = await prisma.clan.create({
+        data: { clanCode, name: `Dòng họ Thông Báo ${runSuffix}` },
+      });
+      clanId = clan.id;
 
-    const [bActive, bEmpty, bExpired, bOther] = await Promise.all([
-      prisma.branch.create({ data: { clanId, name: 'Chi Có Trưởng Chi' } }),
-      prisma.branch.create({ data: { clanId, name: 'Chi Trống' } }),
-      prisma.branch.create({ data: { clanId, name: 'Chi Hết Hạn Trưởng Chi' } }),
-      prisma.branch.create({ data: { clanId, name: 'Chi Khác Ngoài Phạm Vi' } }),
-    ]);
-    branchActiveId = bActive.id;
-    branchEmptyId = bEmpty.id;
-    branchExpiredId = bExpired.id;
-    branchOtherId = bOther.id;
+      const [bActive, bEmpty, bExpired, bOther] = await Promise.all([
+        prisma.branch.create({ data: { clanId, name: 'Chi Có Trưởng Chi' } }),
+        prisma.branch.create({ data: { clanId, name: 'Chi Trống' } }),
+        prisma.branch.create({ data: { clanId, name: 'Chi Hết Hạn Trưởng Chi' } }),
+        prisma.branch.create({ data: { clanId, name: 'Chi Khác Ngoài Phạm Vi' } }),
+      ]);
+      branchActiveId = bActive.id;
+      branchEmptyId = bEmpty.id;
+      branchExpiredId = bExpired.id;
+      branchOtherId = bOther.id;
 
-    clanHead = await createAccount({ tag: 'CH' });
-    branchHeadActive = await createAccount({ tag: 'BA' });
-    branchHeadOther = await createAccount({ tag: 'BO' });
-    branchHeadExpired = await createAccount({ tag: 'BE' });
-    memberInActiveBranch = await createAccount({ tag: 'MB' });
-    outsiderNoEmail = await createAccount({ tag: 'NE', email: null });
+      clanHead = await createAccount({ tag: 'CH' });
+      branchHeadActive = await createAccount({ tag: 'BA' });
+      branchHeadOther = await createAccount({ tag: 'BO' });
+      branchHeadExpired = await createAccount({ tag: 'BE' });
+      memberInActiveBranch = await createAccount({ tag: 'MB' });
+      outsiderNoEmail = await createAccount({ tag: 'NE', email: null });
 
-    await linkProfile(clanHead, null, 'Trưởng Họ Test');
-    await linkProfile(branchHeadActive, branchActiveId, 'Trưởng Chi Active');
-    await linkProfile(branchHeadOther, branchOtherId, 'Trưởng Chi Khác');
-    await linkProfile(branchHeadExpired, branchExpiredId, 'Trưởng Chi Hết Hạn');
-    await linkProfile(memberInActiveBranch, branchActiveId, 'Thành Viên Chi Active');
+      await linkProfile(clanHead, null, 'Trưởng Họ Test');
+      await linkProfile(branchHeadActive, branchActiveId, 'Trưởng Chi Active');
+      await linkProfile(branchHeadOther, branchOtherId, 'Trưởng Chi Khác');
+      await linkProfile(branchHeadExpired, branchExpiredId, 'Trưởng Chi Hết Hạn');
+      await linkProfile(memberInActiveBranch, branchActiveId, 'Thành Viên Chi Active');
 
-    await prisma.roleAssignment.createMany({
-      data: [
-        { accountId: clanHead.id, clanId, branchId: null, type: RoleType.CLAN_HEAD, validTo: null },
-        {
-          accountId: branchHeadActive.id,
-          clanId,
-          branchId: branchActiveId,
-          type: RoleType.BRANCH_HEAD,
-          validTo: null,
-        },
-        {
-          accountId: branchHeadOther.id,
-          clanId,
-          branchId: branchOtherId,
-          type: RoleType.BRANCH_HEAD,
-          validTo: null,
-        },
-        {
-          accountId: branchHeadExpired.id,
-          clanId,
-          branchId: branchExpiredId,
-          type: RoleType.BRANCH_HEAD,
-          validTo: new Date(Date.now() - 60_000), // Đã hết hạn
-        },
-      ],
-    });
-    clanHead.roles = [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }];
-    branchHeadActive.roles = [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchActiveId }];
-    branchHeadOther.roles = [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchOtherId }];
+      await prisma.roleAssignment.createMany({
+        data: [
+          { accountId: clanHead.id, clanId, branchId: null, type: RoleType.CLAN_HEAD, validTo: null },
+          {
+            accountId: branchHeadActive.id,
+            clanId,
+            branchId: branchActiveId,
+            type: RoleType.BRANCH_HEAD,
+            validTo: null,
+          },
+          {
+            accountId: branchHeadOther.id,
+            clanId,
+            branchId: branchOtherId,
+            type: RoleType.BRANCH_HEAD,
+            validTo: null,
+          },
+          {
+            accountId: branchHeadExpired.id,
+            clanId,
+            branchId: branchExpiredId,
+            type: RoleType.BRANCH_HEAD,
+            validTo: new Date(Date.now() - 60_000), // Đã hết hạn
+          },
+        ],
+      });
+      clanHead.roles = [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }];
+      branchHeadActive.roles = [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchActiveId }];
+      branchHeadOther.roles = [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchOtherId }];
 
-    profileInActiveBranchId = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Chi Active');
-    profileInEmptyBranchId = await createUnlinkedProfile(branchEmptyId, 'Hồ Sơ Chi Trống');
-    profileForDeathRecordId = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Ghi Nhận Qua Đời');
-    unlinkedProfile1Id = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Gia Nhập 1');
-    unlinkedProfile2Id = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Gia Nhập 2');
-    unlinkedProfile3Id = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Lời Mời 1');
-    unlinkedProfile4Id = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Lời Mời 2');
-  });
+      profileInActiveBranchId = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Chi Active');
+      profileInEmptyBranchId = await createUnlinkedProfile(branchEmptyId, 'Hồ Sơ Chi Trống');
+      profileForDeathRecordId = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Ghi Nhận Qua Đời');
+      unlinkedProfile1Id = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Gia Nhập 1');
+      unlinkedProfile2Id = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Gia Nhập 2');
+      unlinkedProfile3Id = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Lời Mời 1');
+      unlinkedProfile4Id = await createUnlinkedProfile(branchActiveId, 'Hồ Sơ Lời Mời 2');
+    } catch (err) {
+      await releaseOutboxLock();
+      releaseOutboxLock = null;
+      throw err;
+    }
+  }, 120_000);
 
   beforeEach(() => {
     smtpConfigured = true;
@@ -247,53 +256,68 @@ describe('NotificationService & Nghiệp vụ Integration Test (UC-27 / FR-48)',
   });
 
   afterAll(async () => {
-    await withAppendOnlyPurge(prisma, async (tx) => {
-      await tx.approvalDecision.deleteMany({
-        where: {
-          OR: [
-            ...(createdJoinReqIds.length > 0 ? [{ joinRequestId: { in: createdJoinReqIds } }] : []),
-            ...(createdProfileReqIds.length > 0
-              ? [{ profileUpdateRequestId: { in: createdProfileReqIds } }]
-              : []),
-          ],
-        },
-      });
-      await tx.auditLog.deleteMany({
-        where: {
-          OR: [
-            { actorId: { in: createdAccountIds } },
-            ...(createdJoinReqIds.length > 0 ? [{ entityId: { in: createdJoinReqIds } }] : []),
-            ...(createdInvitationIds.length > 0
-              ? [{ entityId: { in: createdInvitationIds } }]
-              : []),
-            ...(createdProfileReqIds.length > 0
-              ? [{ entityId: { in: createdProfileReqIds } }]
-              : []),
-          ],
-        },
-      });
-    });
+    try {
+      if (prisma) {
+        await withAppendOnlyPurge(prisma, async (tx) => {
+          await tx.approvalDecision.deleteMany({
+            where: {
+              OR: [
+                ...(createdJoinReqIds.length > 0
+                  ? [{ joinRequestId: { in: createdJoinReqIds } }]
+                  : []),
+                ...(createdProfileReqIds.length > 0
+                  ? [{ profileUpdateRequestId: { in: createdProfileReqIds } }]
+                  : []),
+              ],
+            },
+          });
+          await tx.auditLog.deleteMany({
+            where: {
+              OR: [
+                { actorId: { in: createdAccountIds } },
+                ...(createdJoinReqIds.length > 0 ? [{ entityId: { in: createdJoinReqIds } }] : []),
+                ...(createdInvitationIds.length > 0
+                  ? [{ entityId: { in: createdInvitationIds } }]
+                  : []),
+                ...(createdProfileReqIds.length > 0
+                  ? [{ entityId: { in: createdProfileReqIds } }]
+                  : []),
+              ],
+            },
+          });
+        });
 
-    await prisma.notification.deleteMany({
-      where: { accountId: { in: createdAccountIds } },
-    });
-    await prisma.requestMessage.deleteMany({
-      where: { requestId: { in: createdProfileReqIds } },
-    });
-    await prisma.profileUpdateRequest.deleteMany({ where: { clanId } });
-    await prisma.invitation.deleteMany({
-      where: {
-        OR: [{ senderId: { in: createdAccountIds } }, { targetId: { in: createdAccountIds } }],
-      },
-    });
-    await prisma.joinRequest.deleteMany({ where: { requesterId: { in: createdAccountIds } } });
-    await prisma.roleAssignment.deleteMany({ where: { clanId } });
-    await prisma.accountProfileLink.deleteMany({ where: { clanId } });
-    await prisma.memberProfile.deleteMany({ where: { clanId } });
-    await prisma.branch.deleteMany({ where: { clanId } });
-    await prisma.clan.delete({ where: { id: clanId } });
-    await prisma.account.deleteMany({ where: { id: { in: createdAccountIds } } });
-    await moduleRef.close();
+        await prisma.notification.deleteMany({
+          where: { accountId: { in: createdAccountIds } },
+        });
+        await prisma.requestMessage.deleteMany({
+          where: { requestId: { in: createdProfileReqIds } },
+        });
+        if (clanId) {
+          await prisma.profileUpdateRequest.deleteMany({ where: { clanId } });
+        }
+        await prisma.invitation.deleteMany({
+          where: {
+            OR: [{ senderId: { in: createdAccountIds } }, { targetId: { in: createdAccountIds } }],
+          },
+        });
+        await prisma.joinRequest.deleteMany({ where: { requesterId: { in: createdAccountIds } } });
+        if (clanId) {
+          await prisma.roleAssignment.deleteMany({ where: { clanId } });
+          await prisma.accountProfileLink.deleteMany({ where: { clanId } });
+          await prisma.memberProfile.deleteMany({ where: { clanId } });
+          await prisma.branch.deleteMany({ where: { clanId } });
+          await prisma.clan.delete({ where: { id: clanId } });
+        }
+        await prisma.account.deleteMany({ where: { id: { in: createdAccountIds } } });
+      }
+      if (moduleRef) {
+        await moduleRef.close();
+      }
+    } finally {
+      await releaseOutboxLock?.();
+      releaseOutboxLock = null;
+    }
   });
 
   describe('resolveApproverIds — định tuyến người duyệt theo chi/họ và validTo', () => {
