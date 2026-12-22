@@ -73,6 +73,7 @@ const DELETED_COMMENT_PLACEHOLDER = 'Bình luận đã bị xóa';
 const HIDDEN_COMMENT_PLACEHOLDER = 'Bình luận đã bị ẩn';
 const MASKED_COMMENT_AUTHOR_NAME = 'Đã ẩn';
 const MAX_EMBED_PAYLOAD_BYTES = 8192;
+const MAX_SHARE_QUOTE_LENGTH = 500;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const POST_ATTACHMENT_MEDIA_SELECT = {
@@ -550,19 +551,13 @@ export class FeedService {
     } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
     authorAvatarUrl: string | null = null,
     mediaUrlCache?: Map<string, Promise<MediaAssetUrls | null>>,
+    hydratedEmbedPayload: Record<string, unknown> | null = null,
   ): Promise<PostViewDto> {
     const author = this.mapSafeAuthor(post.authorId, post.author, authorAvatarUrl);
     const media = await this.mapPostMediaList(post.attachments, mediaUrlCache);
     const images = media
       .map((item) => item.url ?? item.thumbnailUrl)
       .filter((url): url is string => Boolean(url));
-
-    const embedPayload =
-      post.embedPayload &&
-      typeof post.embedPayload === 'object' &&
-      !Array.isArray(post.embedPayload)
-        ? (post.embedPayload as Record<string, unknown>)
-        : null;
 
     return {
       id: post.id,
@@ -578,7 +573,7 @@ export class FeedService {
       author,
       content: post.content,
       embedType: post.embedType ?? PostEmbedType.NORMAL,
-      embedPayload,
+      embedPayload: hydratedEmbedPayload,
       media,
       mediaCount: media.length,
       images,
@@ -677,6 +672,389 @@ export class FeedService {
     return value.trim();
   }
 
+  private assertAllowedEmbedKeys(
+    payload: Record<string, unknown>,
+    allowedKeys: readonly string[],
+    embedType: PostEmbedType,
+  ): void {
+    const disallowed = Object.keys(payload).filter((key) => !allowedKeys.includes(key));
+    if (disallowed.length > 0) {
+      throw new BadRequestException(
+        `embedPayload cho ${embedType} chứa trường không được phép: ${disallowed.join(', ')}`,
+      );
+    }
+  }
+
+  private readStoredEmbedObject(
+    raw: Prisma.JsonValue | null | undefined,
+  ): Record<string, unknown> | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return null;
+    }
+    return raw as Record<string, unknown>;
+  }
+
+  private readStoredUuid(raw: Record<string, unknown> | null, fieldName: string): string | null {
+    const value = raw?.[fieldName];
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return UUID_REGEX.test(trimmed) ? trimmed : null;
+  }
+
+  /**
+   * Nạp dữ liệu hiển thị cho `embedPayload` trực tiếp từ bản ghi gốc tại thời điểm đọc (`createPost` / `listPosts`).
+   * - Tuyệt đối không trả lại nguyên JSON do client từng gửi (chống giả mạo nội dung/thông tin tài khoản quỹ).
+   * - Tự động ẩn/che nếu hồ sơ tưởng niệm chuyển sang `REMOVED` (BR-13 Khuyết danh), sự kiện bị hủy,
+   *   bài viết gốc bị ẩn/xóa (`HIDDEN` / `DELETED`) hoặc nằm ngoài phạm vi chi của người xem.
+   */
+  private async hydrateEmbedPayloads(
+    posts: ReadonlyArray<{
+      id: string;
+      embedType?: PostEmbedType;
+      embedPayload?: Prisma.JsonValue | null;
+    }>,
+    viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+    avatarCache?: Map<string, Promise<string | null>>,
+  ): Promise<Map<string, Record<string, unknown> | null>> {
+    const result = new Map<string, Record<string, unknown> | null>();
+    const memorialProfileIds = new Set<string>();
+    const eventIds = new Set<string>();
+    const campaignIds = new Set<string>();
+    const sharedPostIds = new Set<string>();
+
+    const parsedByPostId = new Map<
+      string,
+      { embedType: PostEmbedType; raw: Record<string, unknown> | null }
+    >();
+
+    for (const post of posts) {
+      const embedType = post.embedType ?? PostEmbedType.NORMAL;
+      const raw = this.readStoredEmbedObject(post.embedPayload);
+      parsedByPostId.set(post.id, { embedType, raw });
+
+      if (embedType === PostEmbedType.MEMORIAL) {
+        const profileId = this.readStoredUuid(raw, 'profileId');
+        if (profileId) memorialProfileIds.add(profileId);
+      } else if (embedType === PostEmbedType.EVENT) {
+        const eventId = this.readStoredUuid(raw, 'eventId');
+        if (eventId) eventIds.add(eventId);
+      } else if (embedType === PostEmbedType.FUNDRAISING) {
+        const campaignId = this.readStoredUuid(raw, 'campaignId');
+        if (campaignId) campaignIds.add(campaignId);
+      } else if (embedType === PostEmbedType.SHARE) {
+        const targetPostId = this.readStoredUuid(raw, 'targetPostId');
+        if (targetPostId) sharedPostIds.add(targetPostId);
+      }
+    }
+
+    if (
+      memorialProfileIds.size === 0 &&
+      eventIds.size === 0 &&
+      campaignIds.size === 0 &&
+      sharedPostIds.size === 0
+    ) {
+      for (const post of posts) {
+        result.set(post.id, null);
+      }
+      return result;
+    }
+
+    const [profiles, events, campaigns, sharedPosts] = await Promise.all([
+      memorialProfileIds.size > 0
+        ? this.prisma.memberProfile.findMany({
+            where: { id: { in: Array.from(memorialProfileIds) }, clanId: viewer.clanId },
+            select: {
+              id: true,
+              fullName: true,
+              status: true,
+              generation: true,
+              branchId: true,
+              deathDate: true,
+              deathCalendar: true,
+              branch: { select: { name: true } },
+            },
+          })
+        : Promise.resolve([]),
+      eventIds.size > 0
+        ? this.prisma.event.findMany({
+            where: { id: { in: Array.from(eventIds) }, clanId: viewer.clanId },
+            select: {
+              id: true,
+              clanId: true,
+              branchId: true,
+              title: true,
+              description: true,
+              location: true,
+              calendar: true,
+              originalDate: true,
+              solarDate: true,
+              recurringYearly: true,
+              cancelled: true,
+              branch: { select: { name: true } },
+            },
+          })
+        : Promise.resolve([]),
+      campaignIds.size > 0
+        ? this.prisma.campaign.findMany({
+            where: { id: { in: Array.from(campaignIds) }, fund: { clanId: viewer.clanId } },
+            select: {
+              id: true,
+              name: true,
+              purpose: true,
+              startAt: true,
+              endAt: true,
+              fund: {
+                select: {
+                  id: true,
+                  clanId: true,
+                  branchId: true,
+                  scope: true,
+                  name: true,
+                  branch: { select: { name: true } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      sharedPostIds.size > 0
+        ? this.prisma.post.findMany({
+            where: { id: { in: Array.from(sharedPostIds) }, clanId: viewer.clanId },
+            select: {
+              id: true,
+              clanId: true,
+              branchId: true,
+              category: true,
+              status: true,
+              authorId: true,
+              content: true,
+              createdAt: true,
+              branch: { select: { name: true } },
+              author: { select: SAFE_AUTHOR_SELECT },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const profileMap = new Map(profiles.map((p) => [p.id, p]));
+    const eventMap = new Map(events.map((e) => [e.id, e]));
+    const campaignMap = new Map(campaigns.map((c) => [c.id, c]));
+    const sharedPostMap = new Map(sharedPosts.map((p) => [p.id, p]));
+
+    const canViewBranch = (branchId: string | null) =>
+      !branchId || viewer.isClanHead || viewer.allowedBranchIds.includes(branchId);
+
+    for (const post of posts) {
+      const parsed = parsedByPostId.get(post.id);
+      if (!parsed || parsed.embedType === PostEmbedType.NORMAL || !parsed.raw) {
+        result.set(post.id, null);
+        continue;
+      }
+
+      switch (parsed.embedType) {
+        case PostEmbedType.MEMORIAL: {
+          const profileId = this.readStoredUuid(parsed.raw, 'profileId');
+          if (!profileId) {
+            result.set(post.id, null);
+            break;
+          }
+          const profile = profileMap.get(profileId);
+          if (!profile) {
+            result.set(post.id, {
+              profileId,
+              available: false,
+              isAnonymous: false,
+              fullName: null,
+              status: null,
+              generation: null,
+              branchId: null,
+              branchName: null,
+              deathDate: null,
+              deathCalendar: null,
+            });
+            break;
+          }
+          if (profile.status === MemberStatus.REMOVED) {
+            result.set(post.id, {
+              profileId: null,
+              available: false,
+              isAnonymous: true,
+              fullName: ANONYMOUS_AUTHOR_NAME,
+              status: MemberStatus.REMOVED,
+              generation: null,
+              branchId: null,
+              branchName: null,
+              deathDate: null,
+              deathCalendar: null,
+            });
+            break;
+          }
+          result.set(post.id, {
+            profileId: profile.id,
+            available: true,
+            isAnonymous: false,
+            fullName: profile.fullName,
+            status: profile.status,
+            generation: profile.generation ?? null,
+            branchId: profile.branchId ?? null,
+            branchName: profile.branch?.name ?? null,
+            deathDate: profile.deathDate ? profile.deathDate.toISOString().slice(0, 10) : null,
+            deathCalendar: profile.deathCalendar ?? null,
+          });
+          break;
+        }
+
+        case PostEmbedType.EVENT: {
+          const eventId = this.readStoredUuid(parsed.raw, 'eventId');
+          if (!eventId) {
+            result.set(post.id, null);
+            break;
+          }
+          const event = eventMap.get(eventId);
+          if (!event || !canViewBranch(event.branchId) || event.cancelled) {
+            result.set(post.id, {
+              eventId,
+              available: false,
+              cancelled: Boolean(event?.cancelled && canViewBranch(event.branchId)),
+              title: null,
+              description: null,
+              location: null,
+              calendar: null,
+              originalDate: null,
+              solarDate: null,
+              recurringYearly: false,
+              branchId: null,
+              branchName: null,
+            });
+            break;
+          }
+          result.set(post.id, {
+            eventId: event.id,
+            available: true,
+            cancelled: false,
+            title: event.title,
+            description: event.description ?? null,
+            location: event.location ?? null,
+            calendar: event.calendar,
+            originalDate: event.originalDate,
+            solarDate: event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null,
+            recurringYearly: event.recurringYearly,
+            branchId: event.branchId ?? null,
+            branchName: event.branch?.name ?? null,
+          });
+          break;
+        }
+
+        case PostEmbedType.FUNDRAISING: {
+          const campaignId = this.readStoredUuid(parsed.raw, 'campaignId');
+          if (!campaignId) {
+            result.set(post.id, null);
+            break;
+          }
+          const rawTargetAmount = parsed.raw.targetAmount;
+          const targetAmount =
+            typeof rawTargetAmount === 'number' &&
+            Number.isFinite(rawTargetAmount) &&
+            rawTargetAmount > 0
+              ? rawTargetAmount
+              : null;
+          const campaign = campaignMap.get(campaignId);
+          const fundBranchId = campaign?.fund?.branchId ?? null;
+          if (!campaign || !campaign.fund || !canViewBranch(fundBranchId)) {
+            result.set(post.id, {
+              campaignId,
+              available: false,
+              name: null,
+              purpose: null,
+              startAt: null,
+              endAt: null,
+              fundId: null,
+              fundName: null,
+              fundScope: null,
+              branchId: null,
+              branchName: null,
+              targetAmount,
+            });
+            break;
+          }
+          result.set(post.id, {
+            campaignId: campaign.id,
+            available: true,
+            name: campaign.name,
+            purpose: campaign.purpose ?? null,
+            startAt: campaign.startAt ? campaign.startAt.toISOString() : null,
+            endAt: campaign.endAt ? campaign.endAt.toISOString() : null,
+            fundId: campaign.fund.id,
+            fundName: campaign.fund.name,
+            fundScope: campaign.fund.scope,
+            branchId: fundBranchId,
+            branchName: campaign.fund.branch?.name ?? null,
+            targetAmount,
+          });
+          break;
+        }
+
+        case PostEmbedType.SHARE: {
+          const targetPostId = this.readStoredUuid(parsed.raw, 'targetPostId');
+          if (!targetPostId) {
+            result.set(post.id, null);
+            break;
+          }
+          const rawQuote = parsed.raw.quote;
+          const quote =
+            typeof rawQuote === 'string' && rawQuote.trim().length > 0
+              ? rawQuote.trim().slice(0, MAX_SHARE_QUOTE_LENGTH)
+              : null;
+          const shared = sharedPostMap.get(targetPostId);
+          if (
+            !shared ||
+            !canViewBranch(shared.branchId) ||
+            shared.status !== ContentStatus.PUBLISHED
+          ) {
+            result.set(post.id, {
+              targetPostId,
+              available: false,
+              ...(quote ? { quote } : {}),
+              content: null,
+              category: null,
+              categoryLabel: null,
+              scope: null,
+              branchId: null,
+              branchName: null,
+              authorId: null,
+              authorName: null,
+              author: null,
+              createdAt: null,
+            });
+            break;
+          }
+          const sharedAvatarUrl = await this.resolveAuthorAvatarUrl(shared.author, avatarCache);
+          const safeAuthor = this.mapSafeAuthor(shared.authorId, shared.author, sharedAvatarUrl);
+          result.set(post.id, {
+            targetPostId: shared.id,
+            available: true,
+            ...(quote ? { quote } : {}),
+            content: shared.content,
+            category: shared.category,
+            categoryLabel: resolveCategoryLabel(shared.category),
+            scope: shared.branchId ? 'TRONG_CHI' : 'TOAN_HO',
+            branchId: shared.branchId ?? null,
+            branchName: shared.branch?.name ?? null,
+            authorId: shared.authorId,
+            authorName: safeAuthor.displayName,
+            author: safeAuthor,
+            createdAt: shared.createdAt.toISOString(),
+          });
+          break;
+        }
+
+        default:
+          result.set(post.id, null);
+      }
+    }
+
+    return result;
+  }
+
   private async validateAndNormalizeEmbed(
     embedType: PostEmbedType,
     rawPayload: Record<string, unknown> | null | undefined,
@@ -706,6 +1084,7 @@ export class FeedService {
 
     switch (embedType) {
       case PostEmbedType.MEMORIAL: {
+        this.assertAllowedEmbedKeys(rawPayload, ['profileId'], PostEmbedType.MEMORIAL);
         const profileId = this.assertUuidField(rawPayload, 'profileId', 'ID hồ sơ tưởng niệm');
         const targetProfile = await db.memberProfile.findUnique({
           where: { id: profileId },
@@ -717,16 +1096,45 @@ export class FeedService {
         if (targetProfile.status === MemberStatus.REMOVED) {
           throw new BadRequestException('Không thể nhúng hồ sơ đã xóa mềm (Khuyết danh)');
         }
-        return { ...rawPayload, profileId };
+        return { profileId };
       }
 
       case PostEmbedType.EVENT: {
+        this.assertAllowedEmbedKeys(rawPayload, ['eventId'], PostEmbedType.EVENT);
         const eventId = this.assertUuidField(rawPayload, 'eventId', 'ID sự kiện dòng họ');
-        return { ...rawPayload, eventId };
+        const targetEvent = await db.event.findUnique({
+          where: { id: eventId },
+          select: { id: true, clanId: true, branchId: true, cancelled: true },
+        });
+        if (!targetEvent || targetEvent.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy sự kiện trong dòng họ');
+        }
+        if (
+          targetEvent.branchId &&
+          !viewer.isClanHead &&
+          !viewer.allowedBranchIds.includes(targetEvent.branchId)
+        ) {
+          throw new ForbiddenException('Bạn không có quyền nhúng sự kiện của chi khác');
+        }
+        if (targetEvent.cancelled) {
+          throw new BadRequestException('Không thể nhúng sự kiện đã bị hủy');
+        }
+        if (targetEvent.branchId && targetEvent.branchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể nhúng sự kiện nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return { eventId };
       }
 
       case PostEmbedType.FUNDRAISING: {
+        this.assertAllowedEmbedKeys(
+          rawPayload,
+          ['campaignId', 'targetAmount'],
+          PostEmbedType.FUNDRAISING,
+        );
         const campaignId = this.assertUuidField(rawPayload, 'campaignId', 'ID đợt vận động quỹ');
+        let targetAmount: number | undefined;
         if (rawPayload.targetAmount !== undefined && rawPayload.targetAmount !== null) {
           if (
             typeof rawPayload.targetAmount !== 'number' ||
@@ -735,16 +1143,56 @@ export class FeedService {
           ) {
             throw new BadRequestException('embedPayload.targetAmount phải là số dương hợp lệ');
           }
+          targetAmount = rawPayload.targetAmount;
         }
-        return { ...rawPayload, campaignId };
+        const targetCampaign = await db.campaign.findUnique({
+          where: { id: campaignId },
+          select: {
+            id: true,
+            fund: { select: { id: true, clanId: true, branchId: true, scope: true } },
+          },
+        });
+        if (
+          !targetCampaign ||
+          !targetCampaign.fund ||
+          targetCampaign.fund.clanId !== viewer.clanId
+        ) {
+          throw new NotFoundException('Không tìm thấy đợt vận động quỹ trong dòng họ');
+        }
+        const fundBranchId = targetCampaign.fund.branchId ?? null;
+        if (fundBranchId && !viewer.isClanHead && !viewer.allowedBranchIds.includes(fundBranchId)) {
+          throw new ForbiddenException('Bạn không có quyền nhúng đợt vận động quỹ của chi khác');
+        }
+        if (fundBranchId && fundBranchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể nhúng đợt vận động quỹ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return targetAmount !== undefined ? { campaignId, targetAmount } : { campaignId };
       }
 
       case PostEmbedType.SHARE: {
+        this.assertAllowedEmbedKeys(rawPayload, ['targetPostId', 'quote'], PostEmbedType.SHARE);
         const targetPostId = this.assertUuidField(
           rawPayload,
           'targetPostId',
           'ID bài viết được chia sẻ',
         );
+        let quote: string | undefined;
+        if (rawPayload.quote !== undefined && rawPayload.quote !== null) {
+          if (typeof rawPayload.quote !== 'string') {
+            throw new BadRequestException('embedPayload.quote phải là chuỗi ký tự');
+          }
+          const trimmedQuote = rawPayload.quote.trim();
+          if (trimmedQuote.length > MAX_SHARE_QUOTE_LENGTH) {
+            throw new BadRequestException(
+              `embedPayload.quote tối đa ${MAX_SHARE_QUOTE_LENGTH} ký tự`,
+            );
+          }
+          if (trimmedQuote.length > 0) {
+            quote = trimmedQuote;
+          }
+        }
         const sharedPost = await db.post.findUnique({
           where: { id: targetPostId },
           select: { id: true, clanId: true, branchId: true, status: true },
@@ -761,7 +1209,7 @@ export class FeedService {
             'Không thể chia sẻ bài viết nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
           );
         }
-        return { ...rawPayload, targetPostId };
+        return quote !== undefined ? { targetPostId, quote } : { targetPostId };
       }
 
       default:
@@ -1035,8 +1483,18 @@ export class FeedService {
       return post;
     });
 
-    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author);
-    return this.mapPostView(created, undefined, avatarUrl);
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const [avatarUrl, hydratedEmbeds] = await Promise.all([
+      this.resolveAuthorAvatarUrl(created.author, avatarCache),
+      this.hydrateEmbedPayloads([created], viewer, avatarCache),
+    ]);
+    return this.mapPostView(
+      created,
+      undefined,
+      avatarUrl,
+      undefined,
+      hydratedEmbeds.get(created.id) ?? null,
+    );
   }
 
   /**
@@ -1104,11 +1562,18 @@ export class FeedService {
 
     const avatarCache = new Map<string, Promise<string | null>>();
     const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+    const hydratedEmbeds = await this.hydrateEmbedPayloads(sliced, viewer, avatarCache);
 
     const items = await Promise.all(
       sliced.map(async (row) => {
         const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);
-        return this.mapPostView(row, reactionSummaries.get(row.id), avatarUrl, mediaUrlCache);
+        return this.mapPostView(
+          row,
+          reactionSummaries.get(row.id),
+          avatarUrl,
+          mediaUrlCache,
+          hydratedEmbeds.get(row.id) ?? null,
+        );
       }),
     );
 

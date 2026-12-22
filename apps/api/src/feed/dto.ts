@@ -226,7 +226,7 @@ export class CreatePostDto {
     nullable: true,
     additionalProperties: true,
     description:
-      'Dữ liệu nội dung nhúng đi kèm embedType (MEMORIAL: { profileId, ... }; EVENT: { eventId, ... }; FUNDRAISING: { campaignId, ... }; SHARE: { targetPostId, ... }; NORMAL: null/không truyền)',
+      'Dữ liệu nội dung nhúng đi kèm embedType (chỉ chấp nhận trường cho phép: MEMORIAL: { profileId }; EVENT: { eventId }; FUNDRAISING: { campaignId, targetAmount? }; SHARE: { targetPostId, quote? }; NORMAL: null/không truyền). Dữ liệu hiển thị được máy chủ tải trực tiếp từ bản ghi gốc khi đọc.',
   })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
@@ -541,7 +541,8 @@ export class PostViewDto {
     type: 'object',
     nullable: true,
     additionalProperties: true,
-    description: 'Payload nội dung nhúng đi kèm embedType',
+    description:
+      'Payload nội dung nhúng đã được máy chủ tải mới từ bản ghi gốc (ẩn tự động nếu hồ sơ REMOVED, sự kiện đã hủy hoặc bài gốc bị ẩn/xóa)',
   })
   embedPayload!: Record<string, unknown> | null;
 

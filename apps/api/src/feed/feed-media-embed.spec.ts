@@ -7,7 +7,9 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import {
+  CalendarType,
   ContentStatus,
+  FundScope,
   MediaKind,
   MediaStatus,
   MemberStatus,
@@ -94,6 +96,16 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
   const postBranchBId = 'bbbb3333-3333-4333-8333-333333333333';
   const postHiddenId = 'bbbb4444-4444-4444-8444-444444444444';
   const postDeletedId = 'bbbb5555-5555-4555-8555-555555555555';
+  const memorialProfileId = '55555555-5555-4555-8555-555555555555';
+  const eventPublicId = '66666666-6666-4666-8666-666666666666';
+  const eventBranchAId = '66666666-6666-4666-8666-666666666667';
+  const eventBranchBId = '66666666-6666-4666-8666-666666666668';
+  const eventCancelledId = '66666666-6666-4666-8666-666666666669';
+  const eventOtherClanId = '66666666-6666-4666-8666-666666666670';
+  const campaignPublicId = '77777777-7777-4777-8777-777777777777';
+  const campaignBranchAId = '77777777-7777-4777-8777-777777777778';
+  const campaignBranchBId = '77777777-7777-4777-8777-777777777779';
+  const campaignOtherClanId = '77777777-7777-4777-8777-777777777780';
 
   const memberBranchA: AuthUser = {
     id: 'acc-member-a',
@@ -135,7 +147,34 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
     assets?: MockAssetRecord[];
     postsById?: Record<
       string,
-      { id: string; clanId: string; branchId: string | null; status: ContentStatus }
+      {
+        id: string;
+        clanId: string;
+        branchId: string | null;
+        status: ContentStatus;
+        category?: string;
+        authorId?: string;
+        content?: string;
+        embedType?: PostEmbedType;
+        embedPayload?: Record<string, unknown> | null;
+        pinned?: boolean;
+        official?: boolean;
+        createdAt?: Date;
+        branch?: { name: string } | null;
+        author?: {
+          id: string;
+          displayName: string | null;
+          avatarMedia?: null;
+          profile: {
+            id: string;
+            fullName: string;
+            status: MemberStatus;
+            branchId: string | null;
+            generation: number | null;
+            portraitMedia?: null;
+          } | null;
+        };
+      }
     >;
     profilesById?: Record<
       string,
@@ -145,45 +184,329 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         branchId: string | null;
         status: MemberStatus;
         fullName: string;
+        generation?: number | null;
+        deathDate?: Date | null;
+        deathCalendar?: CalendarType | null;
+        branch?: { name: string } | null;
       }
     >;
+    eventsById?: Record<
+      string,
+      {
+        id: string;
+        clanId: string;
+        branchId: string | null;
+        title: string;
+        description: string | null;
+        location: string | null;
+        calendar: CalendarType;
+        originalDate: string;
+        solarDate: Date | null;
+        recurringYearly: boolean;
+        cancelled: boolean;
+        branch?: { name: string } | null;
+      }
+    >;
+    campaignsById?: Record<
+      string,
+      {
+        id: string;
+        name: string;
+        purpose: string | null;
+        startAt: Date | null;
+        endAt: Date | null;
+        fund: {
+          id: string;
+          clanId: string;
+          branchId: string | null;
+          scope: FundScope;
+          name: string;
+          branch?: { name: string } | null;
+        };
+      }
+    >;
+    feedPosts?: Array<{
+      id: string;
+      clanId: string;
+      branchId: string | null;
+      authorId: string;
+      category: string;
+      content: string;
+      embedType: PostEmbedType;
+      embedPayload: Record<string, unknown> | null;
+      pinned: boolean;
+      official: boolean;
+      status: ContentStatus;
+      createdAt: Date;
+      branch: { name: string } | null;
+      author: {
+        id: string;
+        displayName: string | null;
+        profile: {
+          id: string;
+          fullName: string;
+          status: MemberStatus;
+          branchId: string | null;
+          generation: number | null;
+        } | null;
+      };
+      attachments: MockAttachmentRecord[];
+      _count: { comments: number };
+    }>;
     albumRows?: MockAttachmentRecord[];
     postCreateError?: unknown;
     failingStorageKeys?: string[];
   }) {
     const assets = opts?.assets ?? [makeAsset(media1Id), makeAsset(media2Id)];
-    const postsById = opts?.postsById ?? {
+    const defaultAuthor = {
+      id: 'acc-origin-author',
+      displayName: 'Nguyễn Văn Gốc',
+      avatarMedia: null,
+      profile: {
+        id: 'prof-origin',
+        fullName: 'Nguyễn Văn Gốc',
+        status: MemberStatus.ALIVE,
+        branchId: branchA,
+        generation: 3,
+        portraitMedia: null,
+      },
+    };
+    const postsById: Record<string, any> = {
       [postPublicId]: {
         id: postPublicId,
         clanId,
         branchId: null,
+        category: 'KY_NIEM_GIA_DINH',
         status: ContentStatus.PUBLISHED,
+        authorId: defaultAuthor.id,
+        content: 'Nội dung thật từ bài viết toàn họ',
+        createdAt: new Date('2026-12-19T08:00:00.000Z'),
+        branch: null,
+        author: defaultAuthor,
       },
       [postBranchAId]: {
         id: postBranchAId,
         clanId,
         branchId: branchA,
+        category: 'GOC_HOAI_NIEM',
         status: ContentStatus.PUBLISHED,
+        authorId: defaultAuthor.id,
+        content: 'Nội dung nội bộ Chi Trưởng',
+        createdAt: new Date('2026-12-19T09:00:00.000Z'),
+        branch: { name: 'Chi Trưởng' },
+        author: defaultAuthor,
       },
       [postBranchBId]: {
         id: postBranchBId,
         clanId,
         branchId: branchB,
+        category: 'GOC_HOAI_NIEM',
         status: ContentStatus.PUBLISHED,
+        authorId: defaultAuthor.id,
+        content: 'Nội dung mật Chi Thứ',
+        createdAt: new Date('2026-12-19T10:00:00.000Z'),
+        branch: { name: 'Chi Thứ' },
+        author: defaultAuthor,
       },
       [postHiddenId]: {
         id: postHiddenId,
         clanId,
         branchId: null,
+        category: 'TIN_BUON',
         status: ContentStatus.HIDDEN,
+        authorId: defaultAuthor.id,
+        content: 'Nội dung bài đã bị ẩn',
+        createdAt: new Date('2026-12-19T11:00:00.000Z'),
+        branch: null,
+        author: defaultAuthor,
       },
       [postDeletedId]: {
         id: postDeletedId,
         clanId,
         branchId: branchA,
+        category: 'TIN_BUON',
         status: ContentStatus.DELETED,
+        authorId: defaultAuthor.id,
+        content: 'Nội dung bài đã bị xóa',
+        createdAt: new Date('2026-12-19T12:00:00.000Z'),
+        branch: { name: 'Chi Trưởng' },
+        author: defaultAuthor,
       },
+      ...(opts?.postsById ?? {}),
     };
+    const profilesById: Record<string, any> = {
+      'prof-a': {
+        id: 'prof-a',
+        clanId,
+        branchId: opts?.profileBranchId === undefined ? branchA : opts.profileBranchId,
+        status: MemberStatus.ALIVE,
+        fullName: 'Nguyễn Văn A',
+        generation: 3,
+        deathDate: null,
+        deathCalendar: null,
+        branch: { name: 'Chi Trưởng' },
+      },
+      'prof-head': {
+        id: 'prof-head',
+        clanId,
+        branchId: opts?.profileBranchId === undefined ? branchA : opts.profileBranchId,
+        status: MemberStatus.ALIVE,
+        fullName: 'Trưởng Họ',
+        generation: 2,
+        deathDate: null,
+        deathCalendar: null,
+        branch: { name: 'Chi Trưởng' },
+      },
+      [memorialProfileId]: {
+        id: memorialProfileId,
+        clanId,
+        branchId: branchA,
+        status: MemberStatus.DECEASED,
+        fullName: 'Cụ Nguyễn Phúc Khang',
+        generation: 1,
+        deathDate: new Date('1980-05-10T00:00:00.000Z'),
+        deathCalendar: CalendarType.LUNAR,
+        branch: { name: 'Chi Trưởng' },
+      },
+      ...(opts?.profilesById ?? {}),
+    };
+    const eventsById: Record<string, any> = {
+      [eventPublicId]: {
+        id: eventPublicId,
+        clanId,
+        branchId: null,
+        title: 'Họp mặt đầu xuân Bính Ngọ',
+        description: 'Gặp mặt toàn thể con cháu tại Nhà thờ Tổ',
+        location: 'Nhà thờ Tổ dòng họ Nguyễn',
+        calendar: CalendarType.LUNAR,
+        originalDate: '04/01',
+        solarDate: new Date('2026-02-20T00:00:00.000Z'),
+        recurringYearly: true,
+        cancelled: false,
+        branch: null,
+      },
+      [eventBranchAId]: {
+        id: eventBranchAId,
+        clanId,
+        branchId: branchA,
+        title: 'Họp mặt Chi Trưởng',
+        description: 'Chỉ dành cho Chi Trưởng',
+        location: 'Nhà thờ Chi Trưởng',
+        calendar: CalendarType.SOLAR,
+        originalDate: '2026-03-15',
+        solarDate: new Date('2026-03-15T00:00:00.000Z'),
+        recurringYearly: false,
+        cancelled: false,
+        branch: { name: 'Chi Trưởng' },
+      },
+      [eventBranchBId]: {
+        id: eventBranchBId,
+        clanId,
+        branchId: branchB,
+        title: 'Họp mặt nội bộ Chi Thứ',
+        description: null,
+        location: 'Nhà thờ Chi Thứ',
+        calendar: CalendarType.SOLAR,
+        originalDate: '2026-03-20',
+        solarDate: new Date('2026-03-20T00:00:00.000Z'),
+        recurringYearly: false,
+        cancelled: false,
+        branch: { name: 'Chi Thứ' },
+      },
+      [eventCancelledId]: {
+        id: eventCancelledId,
+        clanId,
+        branchId: null,
+        title: 'Sự kiện đã hủy',
+        description: null,
+        location: null,
+        calendar: CalendarType.SOLAR,
+        originalDate: '2026-04-01',
+        solarDate: new Date('2026-04-01T00:00:00.000Z'),
+        recurringYearly: false,
+        cancelled: true,
+        branch: null,
+      },
+      [eventOtherClanId]: {
+        id: eventOtherClanId,
+        clanId: otherClanId,
+        branchId: null,
+        title: 'Sự kiện dòng họ khác',
+        description: null,
+        location: null,
+        calendar: CalendarType.SOLAR,
+        originalDate: '2026-04-02',
+        solarDate: new Date('2026-04-02T00:00:00.000Z'),
+        recurringYearly: false,
+        cancelled: false,
+        branch: null,
+      },
+      ...(opts?.eventsById ?? {}),
+    };
+    const campaignsById: Record<string, any> = {
+      [campaignPublicId]: {
+        id: campaignPublicId,
+        name: 'Quỹ khuyến học 2026',
+        purpose: 'Trao học bổng con cháu đạt thành tích cao',
+        startAt: new Date('2026-01-01T00:00:00.000Z'),
+        endAt: new Date('2026-06-30T00:00:00.000Z'),
+        fund: {
+          id: 'f0000000-0000-4000-8000-000000000001',
+          clanId,
+          branchId: null,
+          scope: FundScope.CLAN,
+          name: 'Quỹ Khuyến học Toàn họ',
+          branch: null,
+        },
+      },
+      [campaignBranchAId]: {
+        id: campaignBranchAId,
+        name: 'Tu sửa nhà thờ Chi Trưởng',
+        purpose: 'Lợp lại mái ngói',
+        startAt: new Date('2026-02-01T00:00:00.000Z'),
+        endAt: null,
+        fund: {
+          id: 'f0000000-0000-4000-8000-000000000002',
+          clanId,
+          branchId: branchA,
+          scope: FundScope.BRANCH,
+          name: 'Quỹ Chi Trưởng',
+          branch: { name: 'Chi Trưởng' },
+        },
+      },
+      [campaignBranchBId]: {
+        id: campaignBranchBId,
+        name: 'Quỹ nội bộ Chi Thứ',
+        purpose: null,
+        startAt: null,
+        endAt: null,
+        fund: {
+          id: 'f0000000-0000-4000-8000-000000000003',
+          clanId,
+          branchId: branchB,
+          scope: FundScope.BRANCH,
+          name: 'Quỹ Chi Thứ',
+          branch: { name: 'Chi Thứ' },
+        },
+      },
+      [campaignOtherClanId]: {
+        id: campaignOtherClanId,
+        name: 'Quỹ dòng họ khác',
+        purpose: null,
+        startAt: null,
+        endAt: null,
+        fund: {
+          id: 'f0000000-0000-4000-8000-000000000004',
+          clanId: otherClanId,
+          branchId: null,
+          scope: FundScope.CLAN,
+          name: 'Quỹ Họ Khác',
+          branch: null,
+        },
+      },
+      ...(opts?.campaignsById ?? {}),
+    };
+    const feedPosts = opts?.feedPosts ?? [];
     const albumRows = opts?.albumRows ?? [];
 
     const matchesPostWhere = (
@@ -239,30 +562,55 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
           return [];
         }),
       memberProfile: {
-        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
-          if (opts?.profilesById && where.id in opts.profilesById) {
-            return opts.profilesById[where.id];
-          }
-          if (where.id === 'prof-a' || where.id === 'prof-head') {
-            return {
-              id: where.id,
-              clanId,
-              branchId: opts?.profileBranchId === undefined ? branchA : opts.profileBranchId,
-              status: MemberStatus.ALIVE,
-              fullName: 'Nguyễn Văn A',
-            };
-          }
-          if (where.id === '55555555-5555-4555-8555-555555555555') {
-            return {
-              id: where.id,
-              clanId,
-              branchId: branchA,
-              status: MemberStatus.DECEASED,
-              fullName: 'Cụ Nguyễn Phúc Khang',
-            };
-          }
-          return null;
-        }),
+        findUnique: jest
+          .fn()
+          .mockImplementation(
+            async ({ where }: { where: { id: string } }) => profilesById[where.id] ?? null,
+          ),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            async ({ where }: { where: { id?: { in: string[] }; clanId?: string } }) => {
+              const ids = where?.id?.in ?? Object.keys(profilesById);
+              return ids
+                .map((id) => profilesById[id])
+                .filter((p) => p && (!where?.clanId || p.clanId === where.clanId));
+            },
+          ),
+      },
+      event: {
+        findUnique: jest
+          .fn()
+          .mockImplementation(
+            async ({ where }: { where: { id: string } }) => eventsById[where.id] ?? null,
+          ),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            async ({ where }: { where: { id?: { in: string[] }; clanId?: string } }) => {
+              const ids = where?.id?.in ?? Object.keys(eventsById);
+              return ids
+                .map((id) => eventsById[id])
+                .filter((e) => e && (!where?.clanId || e.clanId === where.clanId));
+            },
+          ),
+      },
+      campaign: {
+        findUnique: jest
+          .fn()
+          .mockImplementation(
+            async ({ where }: { where: { id: string } }) => campaignsById[where.id] ?? null,
+          ),
+        findMany: jest
+          .fn()
+          .mockImplementation(
+            async ({ where }: { where: { id?: { in: string[] }; fund?: { clanId?: string } } }) => {
+              const ids = where?.id?.in ?? Object.keys(campaignsById);
+              return ids
+                .map((id) => campaignsById[id])
+                .filter((c) => c && (!where?.fund?.clanId || c.fund?.clanId === where.fund.clanId));
+            },
+          ),
       },
       branch: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
@@ -279,12 +627,24 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
             assets.filter((a) => where.id.in.includes(a.id)),
           ),
       },
+      reaction: {
+        groupBy: jest.fn().mockResolvedValue([]),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       post: {
         findUnique: jest
           .fn()
           .mockImplementation(
             async ({ where }: { where: { id: string } }) => postsById[where.id] ?? null,
           ),
+        findMany: jest.fn().mockImplementation(async (args: any) => {
+          if (args?.where?.id?.in) {
+            return (args.where.id.in as string[])
+              .map((id) => postsById[id])
+              .filter((p) => p && (!args.where.clanId || p.clanId === args.where.clanId));
+          }
+          return feedPosts.filter((p) => matchesPostWhere(p as any, args?.where));
+        }),
         create: jest.fn().mockImplementation(async ({ data }: { data: any }) => {
           if (opts?.postCreateError) {
             throw opts.postCreateError;
@@ -586,45 +946,73 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
   // ───────────────────────── Khung nội dung nhúng (embedType / embedPayload) ─────────────────────────
 
   describe('Hợp đồng nội dung nhúng (embedType: NORMAL | MEMORIAL | EVENT | FUNDRAISING | SHARE)', () => {
-    it('hỗ trợ đầy đủ MEMORIAL, EVENT, FUNDRAISING và SHARE hợp lệ cùng phạm vi', async () => {
-      const { service } = makeHarness();
+    it('chỉ lưu ID/trường cho phép và tải dữ liệu hiển thị trực tiếp từ bản ghi gốc cho MEMORIAL, EVENT, FUNDRAISING, SHARE', async () => {
+      const { service, prisma } = makeHarness();
 
       const memorialPost = await service.createPost(memberBranchA, {
         content: 'Tưởng niệm ngày giỗ Cụ Tổ',
         category: 'TIN_BUON',
         embedType: PostEmbedType.MEMORIAL,
         embedPayload: {
-          profileId: '55555555-5555-4555-8555-555555555555',
-          fullName: 'Cụ Nguyễn Phúc Khang',
-          calendarType: 'LUNAR',
+          profileId: memorialProfileId,
         },
       });
       expect(memorialPost.embedType).toBe(PostEmbedType.MEMORIAL);
       expect(memorialPost.embedPayload).toMatchObject({
-        profileId: '55555555-5555-4555-8555-555555555555',
+        profileId: memorialProfileId,
+        available: true,
+        isAnonymous: false,
+        fullName: 'Cụ Nguyễn Phúc Khang',
+        status: MemberStatus.DECEASED,
+        deathDate: '1980-05-10',
+        deathCalendar: CalendarType.LUNAR,
+      });
+      // Đảm bảo chỉ lưu đúng { profileId } trong DB
+      expect((prisma.post.create as jest.Mock).mock.calls[0][0].data.embedPayload).toEqual({
+        profileId: memorialProfileId,
       });
 
       const eventPost = await service.createPost(memberBranchA, {
         content: 'Thông báo họp mặt đầu xuân',
         embedType: PostEmbedType.EVENT,
         embedPayload: {
-          eventId: '66666666-6666-4666-8666-666666666666',
-          title: 'Họp mặt đầu xuân Bính Ngọ',
+          eventId: eventPublicId,
         },
       });
       expect(eventPost.embedType).toBe(PostEmbedType.EVENT);
+      expect(eventPost.embedPayload).toMatchObject({
+        eventId: eventPublicId,
+        available: true,
+        cancelled: false,
+        title: 'Họp mặt đầu xuân Bính Ngọ',
+        location: 'Nhà thờ Tổ dòng họ Nguyễn',
+      });
+      expect((prisma.post.create as jest.Mock).mock.calls[1][0].data.embedPayload).toEqual({
+        eventId: eventPublicId,
+      });
 
       const fundraisingPost = await service.createPost(memberBranchA, {
         content: 'Kêu gọi đóng góp quỹ khuyến học',
         category: 'KHUYEN_HOC_THANH_TICH',
         embedType: PostEmbedType.FUNDRAISING,
         embedPayload: {
-          campaignId: '77777777-7777-4777-8777-777777777777',
-          title: 'Quỹ khuyến học 2026',
+          campaignId: campaignPublicId,
           targetAmount: 50_000_000,
         },
       });
       expect(fundraisingPost.embedType).toBe(PostEmbedType.FUNDRAISING);
+      expect(fundraisingPost.embedPayload).toMatchObject({
+        campaignId: campaignPublicId,
+        available: true,
+        name: 'Quỹ khuyến học 2026',
+        fundName: 'Quỹ Khuyến học Toàn họ',
+        fundScope: FundScope.CLAN,
+        targetAmount: 50_000_000,
+      });
+      expect((prisma.post.create as jest.Mock).mock.calls[2][0].data.embedPayload).toEqual({
+        campaignId: campaignPublicId,
+        targetAmount: 50_000_000,
+      });
 
       const sharePost = await service.createPost(memberBranchA, {
         content: 'Chia sẻ lại bài viết toàn họ',
@@ -636,9 +1024,20 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         },
       });
       expect(sharePost.embedType).toBe(PostEmbedType.SHARE);
+      expect(sharePost.embedPayload).toMatchObject({
+        targetPostId: postPublicId,
+        available: true,
+        quote: 'Rất ý nghĩa!',
+        content: 'Nội dung thật từ bài viết toàn họ',
+        authorName: 'Nguyễn Văn Gốc',
+      });
+      expect((prisma.post.create as jest.Mock).mock.calls[3][0].data.embedPayload).toEqual({
+        targetPostId: postPublicId,
+        quote: 'Rất ý nghĩa!',
+      });
     });
 
-    it('chặn embedPayload sai quy ước và chặn SHARE bài đã ẩn/xóa hoặc lộ bài nội bộ chi ra toàn họ', async () => {
+    it('chặn trường ngoài danh sách cho phép (chống giả mạo fullName/bio/authorName/content/bankAccount), kiểm tra tồn tại & phạm vi chi cho EVENT và FUNDRAISING', async () => {
       const { service } = makeHarness();
 
       // NORMAL không được gửi kèm embedPayload
@@ -649,6 +1048,127 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
           embedPayload: { foo: 'bar' },
         }),
       ).rejects.toThrow(BadRequestException);
+
+      // MEMORIAL gửi kèm fullName / bio tùy ý -> 400 (chặn lưu dữ liệu client để bảo vệ BR-13)
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Tưởng niệm kèm bio tự gửi',
+          embedType: PostEmbedType.MEMORIAL,
+          embedPayload: {
+            profileId: memorialProfileId,
+            fullName: 'Cụ Giả',
+            bio: 'Tiểu sử nhạy cảm',
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // SHARE gửi kèm authorName / content bịa -> 400
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Chia sẻ bịa nội dung',
+          embedType: PostEmbedType.SHARE,
+          embedPayload: {
+            targetPostId: postPublicId,
+            authorName: 'Trưởng họ giả',
+            content: 'Nội dung bịa đặt',
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // FUNDRAISING gửi kèm title / bankAccount bịa -> 400
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Đợt quyên góp giả mạo STK',
+          embedType: PostEmbedType.FUNDRAISING,
+          embedPayload: {
+            campaignId: campaignPublicId,
+            title: 'Quỹ giả',
+            bankAccount: '999988887777',
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // EVENT gửi kèm title tùy ý -> 400
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Sự kiện gửi thừa title',
+          embedType: PostEmbedType.EVENT,
+          embedPayload: { eventId: eventPublicId, title: 'Sự kiện giả' },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // EVENT không tồn tại (404) / khác dòng họ (404) / đã hủy (400) / chi khác (403) / lộ sự kiện chi ra TOAN_HO (403)
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Sự kiện không tồn tại',
+          embedType: PostEmbedType.EVENT,
+          embedPayload: { eventId: '66666666-6666-4666-8666-666666666699' },
+        }),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Sự kiện dòng họ khác',
+          embedType: PostEmbedType.EVENT,
+          embedPayload: { eventId: eventOtherClanId },
+        }),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Sự kiện đã hủy',
+          embedType: PostEmbedType.EVENT,
+          embedPayload: { eventId: eventCancelledId },
+        }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Sự kiện Chi B bởi thành viên Chi A',
+          scope: 'TRONG_CHI',
+          branchId: branchA,
+          embedType: PostEmbedType.EVENT,
+          embedPayload: { eventId: eventBranchBId },
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Nhúng sự kiện nội bộ Chi A ra Toàn họ',
+          scope: 'TOAN_HO',
+          embedType: PostEmbedType.EVENT,
+          embedPayload: { eventId: eventBranchAId },
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // FUNDRAISING không tồn tại (404) / khác dòng họ (404) / chi khác (403) / lộ quỹ chi ra TOAN_HO (403)
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Đợt quyên góp không tồn tại',
+          embedType: PostEmbedType.FUNDRAISING,
+          embedPayload: { campaignId: '77777777-7777-4777-8777-777777777799' },
+        }),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Đợt quyên góp dòng họ khác',
+          embedType: PostEmbedType.FUNDRAISING,
+          embedPayload: { campaignId: campaignOtherClanId },
+        }),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Quỹ Chi B bởi thành viên Chi A',
+          scope: 'TRONG_CHI',
+          branchId: branchA,
+          embedType: PostEmbedType.FUNDRAISING,
+          embedPayload: { campaignId: campaignBranchBId },
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Nhúng quỹ nội bộ Chi A ra Toàn họ',
+          scope: 'TOAN_HO',
+          embedType: PostEmbedType.FUNDRAISING,
+          embedPayload: { campaignId: campaignBranchAId },
+        }),
+      ).rejects.toThrow(ForbiddenException);
 
       // MEMORIAL thiếu profileId UUID -> 400
       await expect(
@@ -699,7 +1219,7 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
           content: 'Quỹ số âm',
           embedType: PostEmbedType.FUNDRAISING,
           embedPayload: {
-            campaignId: '77777777-7777-4777-8777-777777777777',
+            campaignId: campaignPublicId,
             targetAmount: -100,
           },
         }),
@@ -732,6 +1252,155 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
           embedPayload: { targetPostId: postBranchAId },
         }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('GET /posts tự động ẩn MEMORIAL khi hồ sơ chuyển sang REMOVED (BR-13), ẩn SHARE khi bài gốc bị HIDDEN/DELETED và ẩn EVENT khi sự kiện bị hủy', async () => {
+      const removedMemorialId = '55555555-5555-4555-8555-555555555599';
+      const postAuthor = {
+        id: memberBranchA.id,
+        displayName: 'Nguyễn Văn A',
+        profile: {
+          id: 'prof-a',
+          fullName: 'Nguyễn Văn A',
+          status: MemberStatus.ALIVE,
+          branchId: branchA,
+          generation: 3,
+        },
+      };
+
+      const { service } = makeHarness({
+        profilesById: {
+          [removedMemorialId]: {
+            id: removedMemorialId,
+            clanId,
+            branchId: branchA,
+            status: MemberStatus.REMOVED,
+            fullName: 'Nguyễn Văn Bí Mật',
+            generation: 2,
+            deathDate: new Date('1990-01-01T00:00:00.000Z'),
+            deathCalendar: CalendarType.LUNAR,
+            branch: { name: 'Chi Trưởng' },
+          },
+        },
+        feedPosts: [
+          {
+            id: 'f1111111-1111-4111-8111-111111111111',
+            clanId,
+            branchId: null,
+            authorId: memberBranchA.id,
+            category: 'TIN_BUON',
+            content: 'Tưởng niệm người thân',
+            embedType: PostEmbedType.MEMORIAL,
+            // Mô phỏng dữ liệu cũ có chứa fullName / bio trong JSON DB -> khi đọc vẫn phải che tuyệt đối
+            embedPayload: {
+              profileId: removedMemorialId,
+              fullName: 'Nguyễn Văn Bí Mật',
+              bio: 'Tiểu sử nhạy cảm không được phép lộ',
+            },
+            pinned: false,
+            official: false,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-20T10:00:00.000Z'),
+            branch: null,
+            author: postAuthor,
+            attachments: [],
+            _count: { comments: 0 },
+          },
+          {
+            id: 'f2222222-2222-4222-8222-222222222222',
+            clanId,
+            branchId: null,
+            authorId: memberBranchA.id,
+            category: 'KY_NIEM_GIA_DINH',
+            content: 'Chia sẻ lại bài viết',
+            embedType: PostEmbedType.SHARE,
+            // Bài gốc đã chuyển sang HIDDEN (kể cả JSON cũ có lưu authorName/content giả cũng không được trả ra)
+            embedPayload: {
+              targetPostId: postHiddenId,
+              quote: 'Ghi chú chia sẻ',
+              authorName: 'Tác giả bịa',
+              content: 'Nội dung bịa',
+            },
+            pinned: false,
+            official: false,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-20T09:00:00.000Z'),
+            branch: null,
+            author: postAuthor,
+            attachments: [],
+            _count: { comments: 0 },
+          },
+          {
+            id: 'f3333333-3333-4333-8333-333333333333',
+            clanId,
+            branchId: null,
+            authorId: memberBranchA.id,
+            category: 'BAO_HY',
+            content: 'Nhắc lịch sự kiện',
+            embedType: PostEmbedType.EVENT,
+            embedPayload: {
+              eventId: eventCancelledId,
+              title: 'Tên sự kiện lưu cũ',
+            },
+            pinned: false,
+            official: false,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-20T08:00:00.000Z'),
+            branch: null,
+            author: postAuthor,
+            attachments: [],
+            _count: { comments: 0 },
+          },
+        ],
+      });
+
+      const listed = await service.listPosts(memberBranchA, {});
+      expect(listed.items).toHaveLength(3);
+
+      // 1) MEMORIAL của hồ sơ REMOVED -> BR-13 Khuyết danh, không lộ họ tên thật, profileId hay bio
+      expect(listed.items[0].embedPayload).toEqual({
+        profileId: null,
+        available: false,
+        isAnonymous: true,
+        fullName: 'Khuyết danh',
+        status: MemberStatus.REMOVED,
+        generation: null,
+        branchId: null,
+        branchName: null,
+        deathDate: null,
+        deathCalendar: null,
+      });
+      expect(JSON.stringify(listed.items[0].embedPayload)).not.toContain('Nguyễn Văn Bí Mật');
+      expect(JSON.stringify(listed.items[0].embedPayload)).not.toContain('Tiểu sử nhạy cảm');
+
+      // 2) SHARE của bài viết đã HIDDEN -> ẩn toàn bộ nội dung/tác giả gốc và không trả dữ liệu bịa
+      expect(listed.items[1].embedPayload).toEqual({
+        targetPostId: postHiddenId,
+        available: false,
+        quote: 'Ghi chú chia sẻ',
+        content: null,
+        category: null,
+        categoryLabel: null,
+        scope: null,
+        branchId: null,
+        branchName: null,
+        authorId: null,
+        authorName: null,
+        author: null,
+        createdAt: null,
+      });
+      expect(JSON.stringify(listed.items[1].embedPayload)).not.toContain('Nội dung bài đã bị ẩn');
+      expect(JSON.stringify(listed.items[1].embedPayload)).not.toContain('Tác giả bịa');
+      expect(JSON.stringify(listed.items[1].embedPayload)).not.toContain('Nội dung bịa');
+
+      // 3) EVENT đã bị hủy -> available = false, cancelled = true, không trả title lưu cũ
+      expect(listed.items[2].embedPayload).toMatchObject({
+        eventId: eventCancelledId,
+        available: false,
+        cancelled: true,
+        title: null,
+      });
+      expect(JSON.stringify(listed.items[2].embedPayload)).not.toContain('Tên sự kiện lưu cũ');
     });
   });
 
