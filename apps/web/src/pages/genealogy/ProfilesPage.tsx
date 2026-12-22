@@ -178,6 +178,8 @@ export function ProfilesPage() {
     modalMode === 'edit' && Boolean(editingProfile?.personalFields?.birthDate?.isPrivate);
   const isBioPrivateOnEdit =
     modalMode === 'edit' && Boolean(editingProfile?.personalFields?.bio?.isPrivate);
+  const isPortraitPrivateOnEdit =
+    modalMode === 'edit' && Boolean(editingProfile?.personalFields?.portraitMediaId?.isPrivate);
 
   const proposeEditMutation = useMutation({
     mutationFn: () => {
@@ -213,7 +215,7 @@ export function ProfilesPage() {
         if (nextBio !== (editingProfile.bio ?? null)) proposed.bio = nextBio;
       }
 
-      if (portraitMediaId !== undefined) {
+      if (!isPortraitPrivateOnEdit && portraitMediaId !== undefined) {
         proposed.portraitMediaId = portraitMediaId;
       }
 
@@ -921,12 +923,16 @@ export function ProfilesPage() {
 
           <FormField
             label="Ảnh chân dung trên cây gia phả (tùy chọn)"
-            hint="Ảnh chân dung hiển thị trên nút cây gia phả và chi tiết hồ sơ (JPEG, PNG, WebP ≤ 5MB)."
+            hint={
+              isPortraitPrivateOnEdit
+                ? 'Đang ẩn theo cài đặt riêng tư của thành viên — giữ nguyên khi gửi đề nghị'
+                : 'Ảnh chân dung hiển thị trên nút cây gia phả và chi tiết hồ sơ (JPEG, PNG, WebP ≤ 5MB).'
+            }
           >
             <div className="avatar-upload-row">
               <Avatar
                 src={
-                  portraitMediaId === null
+                  isPortraitPrivateOnEdit || portraitMediaId === null
                     ? null
                     : (portraitPreviewUrl ?? existingPortraitUrl)
                 }
@@ -940,12 +946,14 @@ export function ProfilesPage() {
                   accept="image/jpeg,image/png,image/webp"
                   className="visually-hidden"
                   aria-label="Chọn ảnh chân dung hồ sơ"
+                  disabled={isPortraitPrivateOnEdit}
                   onChange={(e) => void onSelectPortraitFile(e)}
                 />
                 <Button
                   type="button"
                   size="sm"
                   variant="secondary"
+                  disabled={isPortraitPrivateOnEdit}
                   isLoading={uploadingPortrait}
                   onClick={() => portraitInputRef.current?.click()}
                 >
@@ -954,42 +962,45 @@ export function ProfilesPage() {
                     ? 'Chọn ảnh khác'
                     : 'Tải ảnh chân dung'}
                 </Button>
-                {((modalMode === 'edit' &&
-                  Boolean(editingProfile?.portraitMediaId) &&
-                  portraitMediaId !== null) ||
-                  (modalMode === 'create' && Boolean(portraitMediaId))) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={uploadingPortrait}
-                    onClick={() => {
-                      setPortraitMediaId(modalMode === 'edit' ? null : undefined);
-                      setPortraitPreviewUrl(null);
-                    }}
-                  >
-                    <Trash2 size={14} aria-hidden="true" />
-                    {modalMode === 'edit' ? 'Đề nghị gỡ ảnh' : 'Bỏ ảnh đã chọn'}
-                  </Button>
-                )}
-                {modalMode === 'edit' && portraitMediaId !== undefined && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={uploadingPortrait}
-                    onClick={() => {
-                      setPortraitMediaId(undefined);
-                      setPortraitPreviewUrl(null);
-                    }}
-                  >
-                    {portraitMediaId === null
-                      ? 'Hoàn tác gỡ ảnh'
-                      : editingProfile?.portraitMediaId
-                        ? 'Giữ ảnh hiện tại'
-                        : 'Bỏ ảnh đã chọn'}
-                  </Button>
-                )}
+                {!isPortraitPrivateOnEdit &&
+                  ((modalMode === 'edit' &&
+                    Boolean(editingProfile?.portraitMediaId) &&
+                    portraitMediaId !== null) ||
+                    (modalMode === 'create' && Boolean(portraitMediaId))) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={uploadingPortrait}
+                      onClick={() => {
+                        setPortraitMediaId(modalMode === 'edit' ? null : undefined);
+                        setPortraitPreviewUrl(null);
+                      }}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      {modalMode === 'edit' ? 'Đề nghị gỡ ảnh' : 'Bỏ ảnh đã chọn'}
+                    </Button>
+                  )}
+                {!isPortraitPrivateOnEdit &&
+                  modalMode === 'edit' &&
+                  portraitMediaId !== undefined && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={uploadingPortrait}
+                      onClick={() => {
+                        setPortraitMediaId(undefined);
+                        setPortraitPreviewUrl(null);
+                      }}
+                    >
+                      {portraitMediaId === null
+                        ? 'Hoàn tác gỡ ảnh'
+                        : editingProfile?.portraitMediaId
+                          ? 'Giữ ảnh hiện tại'
+                          : 'Bỏ ảnh đã chọn'}
+                    </Button>
+                  )}
               </div>
             </div>
           </FormField>

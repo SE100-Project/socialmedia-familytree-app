@@ -960,7 +960,16 @@ export class ProfileUpdateRequestService {
       delete normalized.bio;
     }
 
-    if (!fieldAccess.canSeeBirthDate || !fieldAccess.canSeeBio) {
+    if (!fieldAccess.canSeePortrait && normalized.portraitMediaId !== undefined) {
+      if (normalized.portraitMediaId !== null) {
+        throw new ForbiddenException(
+          'Không thể đề nghị chỉnh sửa ảnh chân dung đang được chủ hồ sơ giới hạn theo cài đặt riêng tư',
+        );
+      }
+      delete normalized.portraitMediaId;
+    }
+
+    if (!fieldAccess.canSeeBirthDate || !fieldAccess.canSeeBio || !fieldAccess.canSeePortrait) {
       const remainingEditableKeys = Object.keys(normalized).filter(
         (key) => key !== 'expectedUpdatedAt',
       );
@@ -1036,6 +1045,9 @@ export class ProfileUpdateRequestService {
     }
     if (!fieldAccess.canSeeBio) {
       beforeSnapshot.bio = null;
+    }
+    if (!fieldAccess.canSeePortrait) {
+      beforeSnapshot.portraitMediaId = null;
     }
 
     return {
@@ -1518,8 +1530,14 @@ export class ProfileUpdateRequestService {
           subject.accountId !== null && req.requesterId === subject.accountId;
         let effectiveBirthDate = proposed.birthDate as string | null | undefined;
         let effectiveBio = proposed.bio as string | null | undefined;
+        let effectivePortraitMediaId = proposed.portraitMediaId as string | null | undefined;
 
-        if (!requesterIsOwner && (effectiveBirthDate !== undefined || effectiveBio !== undefined)) {
+        if (
+          !requesterIsOwner &&
+          (effectiveBirthDate !== undefined ||
+            effectiveBio !== undefined ||
+            effectivePortraitMediaId !== undefined)
+        ) {
           const approverAccess = await this.evaluateSubjectFieldAccessInTx(
             tx,
             req.clanId,
@@ -1541,6 +1559,14 @@ export class ProfileUpdateRequestService {
               );
             }
             effectiveBio = undefined;
+          }
+          if (!approverAccess.canSeePortrait && effectivePortraitMediaId !== undefined) {
+            if (effectivePortraitMediaId !== null) {
+              throw new ForbiddenException(
+                'Không thể phê duyệt thay đổi ảnh chân dung đang được chủ hồ sơ giới hạn theo cài đặt riêng tư',
+              );
+            }
+            effectivePortraitMediaId = undefined;
           }
         }
 
@@ -1568,8 +1594,8 @@ export class ProfileUpdateRequestService {
               ? { generation: proposed.generation as number | null }
               : {}),
             ...(effectiveBio !== undefined ? { bio: effectiveBio } : {}),
-            ...(proposed.portraitMediaId !== undefined
-              ? { portraitMediaId: proposed.portraitMediaId as string | null }
+            ...(effectivePortraitMediaId !== undefined
+              ? { portraitMediaId: effectivePortraitMediaId }
               : {}),
           },
           expectedUpdatedAt: baseUpdatedAt,
@@ -2516,6 +2542,7 @@ export class ProfileUpdateRequestService {
         if ('deathDate' in nextBefore) nextBefore.deathDate = null;
         if ('deathCalendar' in nextBefore) nextBefore.deathCalendar = null;
         if ('bio' in nextBefore) nextBefore.bio = null;
+        if ('portraitMediaId' in nextBefore) nextBefore.portraitMediaId = null;
         return { ...req, before: nextBefore as Prisma.JsonValue };
       }
 
@@ -2537,6 +2564,12 @@ export class ProfileUpdateRequestService {
           ) {
             nextBefore.bio = null;
           }
+          if (
+            'portraitMediaId' in nextBefore &&
+            !canViewerSeeScope(scopes.avatarScope, subject.branchId, false, viewer).allowed
+          ) {
+            nextBefore.portraitMediaId = null;
+          }
         }
       }
 
@@ -2549,16 +2582,16 @@ export class ProfileUpdateRequestService {
     clanId: string,
     subject: MemberProfile,
     actor: AuthUser,
-  ): Promise<{ canSeeBirthDate: boolean; canSeeBio: boolean }> {
+  ): Promise<{ canSeeBirthDate: boolean; canSeeBio: boolean; canSeePortrait: boolean }> {
     const isOwner = isProfileOwner(subject, actor);
     if (isOwner || this.policy.isClanHead(actor, clanId)) {
-      return { canSeeBirthDate: true, canSeeBio: true };
+      return { canSeeBirthDate: true, canSeeBio: true, canSeePortrait: true };
     }
 
     const privacy = await tx.privacySetting.findUnique({ where: { profileId: subject.id } });
     const hasPrivacyOwner = subject.accountId !== null || privacy !== null;
     if (!hasPrivacyOwner) {
-      return { canSeeBirthDate: true, canSeeBio: true };
+      return { canSeeBirthDate: true, canSeeBio: true, canSeePortrait: true };
     }
 
     const viewer = await this.resolveViewerContextInTx(tx, actor, clanId);
@@ -2567,6 +2600,8 @@ export class ProfileUpdateRequestService {
       canSeeBirthDate: canViewerSeeScope(scopes.birthDateScope, subject.branchId, false, viewer)
         .allowed,
       canSeeBio: canViewerSeeScope(scopes.bioScope, subject.branchId, false, viewer).allowed,
+      canSeePortrait: canViewerSeeScope(scopes.avatarScope, subject.branchId, false, viewer)
+        .allowed,
     };
   }
 
@@ -2577,7 +2612,7 @@ export class ProfileUpdateRequestService {
     actor: AuthUser,
   ): Promise<Record<string, unknown>> {
     const snapshot = this.snapshotProfile(subject);
-    const { canSeeBirthDate, canSeeBio } = await this.evaluateSubjectFieldAccessInTx(
+    const { canSeeBirthDate, canSeeBio, canSeePortrait } = await this.evaluateSubjectFieldAccessInTx(
       tx,
       clanId,
       subject,
@@ -2588,6 +2623,9 @@ export class ProfileUpdateRequestService {
     }
     if (!canSeeBio) {
       snapshot.bio = null;
+    }
+    if (!canSeePortrait) {
+      snapshot.portraitMediaId = null;
     }
     return snapshot;
   }

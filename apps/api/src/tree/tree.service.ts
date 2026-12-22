@@ -5,9 +5,22 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { CalendarType, Gender, MediaStatus, MemberStatus, RelationType } from '@prisma/client';
+import {
+  CalendarType,
+  Gender,
+  MediaStatus,
+  MemberStatus,
+  RelationType,
+  VisibilityScope,
+} from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import {
+  canViewerSeeScope,
+  DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
+  ProfileViewerContext,
+} from '../genealogy/profile-privacy.mapper';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -50,6 +63,9 @@ interface ProfileRow {
     thumbnailKey: string | null;
     status: MediaStatus;
   } | null;
+  privacy?: {
+    avatarScope: VisibilityScope;
+  } | null;
 }
 
 interface RelationshipRow {
@@ -76,6 +92,11 @@ const PROFILE_SELECT = {
       storageKey: true,
       thumbnailKey: true,
       status: true,
+    },
+  },
+  privacy: {
+    select: {
+      avatarScope: true,
     },
   },
 } as const;
@@ -221,8 +242,37 @@ export class TreeService {
   private async attachPortraitUrls(
     units: Iterable<TreeFamilyUnitDto>,
     profileById: ReadonlyMap<string, ProfileRow>,
+    user: AuthUser,
+    clanId: string,
   ): Promise<void> {
     if (!this.media) return;
+    const isClanHead = this.policy.isClanHead(user, clanId);
+    let cachedViewer: ProfileViewerContext | null = null;
+    const getViewerContext = async (): Promise<ProfileViewerContext> => {
+      if (cachedViewer) return cachedViewer;
+      let viewerBranchId: string | null = null;
+      if (!isClanHead) {
+        const viewerProfile = await this.prisma.memberProfile.findFirst({
+          where: {
+            clanId,
+            OR: [
+              { accountId: user.id },
+              { accountProfileLink: { is: { accountId: user.id } } },
+            ],
+          },
+          select: { branchId: true },
+        });
+        viewerBranchId = viewerProfile?.branchId ?? null;
+      }
+      cachedViewer = {
+        user,
+        clanId,
+        viewerBranchId,
+        policy: this.policy,
+      };
+      return cachedViewer;
+    };
+
     const urlByProfileId = new Map<string, string | null>();
     const pendingByKey = new Map<string, Promise<string | null>>();
     const tasks: Promise<void>[] = [];
@@ -237,6 +287,17 @@ export class TreeService {
           row?.portraitMedia?.status !== MediaStatus.READY
         ) {
           continue;
+        }
+        const hasPrivacyOwner = row.accountId !== null || row.privacy != null;
+        if (hasPrivacyOwner) {
+          const isOwner = isProfileOwner(row, user);
+          const avatarScope = row.privacy?.avatarScope ?? DEFAULT_PRIVACY_SCOPES.avatarScope;
+          if (!isOwner && !isClanHead && avatarScope !== VisibilityScope.CLAN) {
+            const viewer = await getViewerContext();
+            if (!canViewerSeeScope(avatarScope, row.branchId, false, viewer).allowed) {
+              continue;
+            }
+          }
         }
         const media = row.portraitMedia;
         const key = media.thumbnailKey ?? media.storageKey;
@@ -673,6 +734,8 @@ export class TreeService {
     await this.attachPortraitUrls(
       [...(root ? [root] : []), ...Object.values(childrenByFamilyId).flat()],
       profileById,
+      user,
+      clanId,
     );
 
     // 5. Dựng cấu trúc { nodes, edges } chuẩn hóa cho React Flow + dagre.
@@ -952,7 +1015,7 @@ export class TreeService {
       children.push(unit);
     }
 
-    await this.attachPortraitUrls(children, profileById);
+    await this.attachPortraitUrls(children, profileById, user, clanId);
 
     // Dùng spousesMap 2 chiều để tránh gán nhầm 2 vợ/chồng tái hôn của cùng 1 người thành vợ/chồng của nhau.
     for (const unit of children) {

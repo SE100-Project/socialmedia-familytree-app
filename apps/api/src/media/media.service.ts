@@ -6,10 +6,23 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { MediaAsset, MediaKind, MediaStatus, MemberStatus } from '@prisma/client';
+import {
+  MediaAsset,
+  MediaKind,
+  MediaStatus,
+  MemberStatus,
+  VisibilityScope,
+} from '@prisma/client';
 import sharp, { type Metadata } from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
+import { PolicyService } from '../auth/policy.service';
+import {
+  canViewerSeeScope,
+  DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
+} from '../genealogy/profile-privacy.mapper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   ALLOWED_IMAGE_MIMES,
@@ -64,6 +77,7 @@ export class MediaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageClient,
+    @Optional() private readonly policy?: PolicyService,
   ) {}
 
   async presignUpload(user: AuthUser, dto: PresignUploadDto) {
@@ -196,7 +210,16 @@ export class MediaService {
     const asset = await this.prisma.mediaAsset.findUnique({
       where: { id: mediaId },
       include: {
-        profilePortrait: { select: { id: true, status: true } },
+        profilePortrait: {
+          select: {
+            id: true,
+            clanId: true,
+            branchId: true,
+            accountId: true,
+            status: true,
+            privacy: { select: { avatarScope: true } },
+          },
+        },
         accountAvatar: {
           select: {
             id: true,
@@ -225,6 +248,45 @@ export class MediaService {
       asset.accountAvatar?.profile?.status === MemberStatus.REMOVED
     ) {
       throw new NotFoundException('Không tìm thấy tệp media');
+    }
+
+    // UC-18 / UC-41: Kiểm soát quyền xem ảnh chân dung theo PrivacySetting.avatarScope
+    if (asset.profilePortrait) {
+      const portrait = asset.profilePortrait;
+      const hasPrivacyOwner = portrait.accountId !== null || portrait.privacy != null;
+      if (hasPrivacyOwner) {
+        const policy = this.policy ?? new PolicyService();
+        const isOwner = isProfileOwner(portrait, user);
+        const isClanHead = policy.isClanHead(user, portrait.clanId);
+        const avatarScope = portrait.privacy?.avatarScope ?? DEFAULT_PRIVACY_SCOPES.avatarScope;
+        if (!isOwner && !isClanHead && avatarScope !== VisibilityScope.CLAN) {
+          let viewerBranchId: string | null = null;
+          if (avatarScope === VisibilityScope.BRANCH) {
+            const viewerProfile = await this.prisma.memberProfile.findFirst({
+              where: {
+                clanId: portrait.clanId,
+                OR: [
+                  { accountId: user.id },
+                  { accountProfileLink: { is: { accountId: user.id } } },
+                ],
+              },
+              select: { branchId: true },
+            });
+            viewerBranchId = viewerProfile?.branchId ?? null;
+          }
+          const check = canViewerSeeScope(avatarScope, portrait.branchId, false, {
+            user,
+            clanId: portrait.clanId,
+            viewerBranchId,
+            policy,
+          });
+          if (!check.allowed) {
+            throw new ForbiddenException(
+              check.deniedMessage ?? 'Ảnh chân dung đang được giới hạn theo cài đặt riêng tư',
+            );
+          }
+        }
+      }
     }
 
     const useThumb = variant === 'thumb' && Boolean(asset.thumbnailKey);

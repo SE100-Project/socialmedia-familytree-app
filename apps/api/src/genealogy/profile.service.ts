@@ -499,7 +499,7 @@ export class ProfileService {
   async getProfileDetail(user: AuthUser, profileId: string): Promise<ProfileDetailDto> {
     const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
     const detail = mapProfileDetail(profile, relationships, viewer);
-    if (!detail.isAnonymous && this.media) {
+    if (!detail.isAnonymous && detail.portraitMediaId !== null && this.media) {
       const portraitMedia = (
         profile as unknown as {
           portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: 'PENDING' | 'READY' | 'DELETED' } | null;

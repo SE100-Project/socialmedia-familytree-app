@@ -7,6 +7,7 @@ import {
   MemberStatus,
   RelationType,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -34,6 +35,7 @@ interface TestProfile {
   generation: number | null;
   createdAt: Date;
   portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+  privacy?: { avatarScope: VisibilityScope } | null;
 }
 
 interface TestRelationship {
@@ -1063,6 +1065,53 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
       expect(resolvePreferredSignedUrl).toHaveBeenCalledWith(readyPortrait, 'thumb');
       expect(resolveSignedUrls).not.toHaveBeenCalled();
+    });
+
+    it('ẩn portraitUrl trên cây gia phả khi chủ hồ sơ đặt avatarScope = PRIVATE (chỉ chủ hồ sơ và Trưởng họ xem được)', async () => {
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/private.thumb.webp');
+
+      const profilesWithPrivatePortrait: TestProfile[] = sampleProfiles.map((p) =>
+        p.id === rootId
+          ? {
+              ...p,
+              accountId: 'acc-owner',
+              portraitMedia: readyPortrait,
+              privacy: { avatarScope: VisibilityScope.PRIVATE },
+            }
+          : p,
+      );
+
+      const { service } = createHarness({
+        profiles: profilesWithPrivatePortrait,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolvePreferredSignedUrl },
+      });
+
+      const regularMember: AuthUser = {
+        id: 'acc-regular',
+        profileId: grandChildId,
+        clanId,
+        profileLinks: [{ clanId, profileId: grandChildId }],
+        roles: [],
+      };
+
+      const forOther = await service.getTreeRoot(regularMember, { depth: 2 });
+      expect(forOther.root?.members.find((m) => m.id === rootId)?.portraitUrl).toBeNull();
+      expect(forOther.nodes.find((n) => n.id === rootId)?.data.portraitUrl).toBeNull();
+      expect(resolvePreferredSignedUrl).not.toHaveBeenCalled();
+
+      // Trưởng họ vẫn xem được
+      const forClanHead = await service.getTreeRoot(memberUser, { depth: 2 });
+      expect(forClanHead.root?.members.find((m) => m.id === rootId)?.portraitUrl).toBe(
+        'https://signed.local/private.thumb.webp',
+      );
+      expect(forClanHead.nodes.find((n) => n.id === rootId)?.data.portraitUrl).toBe(
+        'https://signed.local/private.thumb.webp',
+      );
+      expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
     });
   });
 });

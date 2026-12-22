@@ -2275,4 +2275,79 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     const createdProfile = store.profiles.find((p) => p.fullName === 'Nguyễn Văn Cháu');
     expect(createdProfile?.portraitMediaId).toBe(portraitNewProfileId);
   });
+
+  it('UC-12/UC-13 + avatarScope PRIVATE: chặn người khác đề nghị đổi ảnh chân dung, bảo toàn ảnh khi gửi null kèm trường khác và ẩn portraitMediaId trong req.before', async () => {
+    const { store, service } = harness;
+    const existingPortraitId = randomUUID();
+    const newPortraitId = randomUUID();
+
+    store.mediaAssets.push(
+      {
+        id: existingPortraitId,
+        clanId,
+        uploaderId: memberA.id,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+      },
+      {
+        id: newPortraitId,
+        clanId,
+        uploaderId: memberB.id,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+      },
+    );
+
+    // Gắn ảnh chân dung hiện có cho profileA và đặt avatarScope = PRIVATE
+    const targetIdx = store.profiles.findIndex((p) => p.id === profileA.id);
+    store.profiles[targetIdx] = { ...store.profiles[targetIdx], portraitMediaId: existingPortraitId };
+    store.privacySettings.set(profileA.id, {
+      id: 'priv-avatar-a',
+      profileId: profileA.id,
+      phoneScope: VisibilityScope.CLAN,
+      emailScope: VisibilityScope.CLAN,
+      addressScope: VisibilityScope.CLAN,
+      hometownScope: VisibilityScope.CLAN,
+      birthDateScope: VisibilityScope.CLAN,
+      bioScope: VisibilityScope.CLAN,
+      avatarScope: VisibilityScope.PRIVATE,
+    });
+
+    // 1. Thành viên khác (memberB) không được đề nghị đổi sang ảnh chân dung mới -> 403
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileA.id,
+        reason: 'Đề nghị đổi ảnh chân dung riêng tư',
+        proposed: {
+          expectedUpdatedAt: store.profiles[targetIdx].updatedAt.toISOString(),
+          portraitMediaId: newPortraitId,
+        },
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // 2. Thành viên khác gửi portraitMediaId: null kèm trường fullName -> bỏ qua portraitMediaId, ẩn portraitMediaId trong before và bảo toàn ảnh cũ khi duyệt
+    const req = await service.createRequest(memberB, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      reason: 'Sửa tên hiển thị',
+      proposed: {
+        expectedUpdatedAt: store.profiles[targetIdx].updatedAt.toISOString(),
+        fullName: 'Thành Viên Chi A (Đã sửa)',
+        portraitMediaId: null,
+      },
+    });
+    expect((req.before as Record<string, unknown>).portraitMediaId).toBeNull();
+    expect((req.proposed as Record<string, unknown>).portraitMediaId).toBeUndefined();
+
+    // Trưởng chi A đọc yêu cầu cũng bị ẩn before.portraitMediaId (vì avatarScope = PRIVATE)
+    const detailForBranchHead = await service.getRequestById(branchHeadA, req.id);
+    expect((detailForBranchHead.before as Record<string, unknown>).portraitMediaId).toBeNull();
+
+    // Trưởng họ duyệt -> ảnh chân dung cũ vẫn được bảo toàn nguyên vẹn
+    await service.approveRequest(clanHead, req.id, { reason: 'Duyệt sửa tên' });
+    const afterApprove = store.profiles.find((p) => p.id === profileA.id)!;
+    expect(afterApprove.fullName).toBe('Thành Viên Chi A (Đã sửa)');
+    expect(afterApprove.portraitMediaId).toBe(existingPortraitId);
+  });
 });
