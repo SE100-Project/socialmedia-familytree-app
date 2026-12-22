@@ -535,7 +535,7 @@ export class UpdateMyPersonalInfoDto {
   @trimOptionalNullableString()
   @ValidateIf((_, value) => value !== null)
   @IsString({ message: 'Tiểu sử phải là chuỗi ký tự' })
-  @MaxLength(2000, { message: 'Tiểu sử tối đa 2000 ký tự' })
+  @MaxLength(1000, { message: 'Tiểu sử tối đa 1000 ký tự' })
   bio?: string | null;
 }
 

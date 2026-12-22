@@ -320,6 +320,7 @@ function createVerticalSliceDb() {
     },
     privacySetting: {
       findUnique: jest.fn(async () => null),
+      findMany: jest.fn(async () => []),
     },
     account: {
       updateMany: jest.fn(async ({ where, data }: any) => {

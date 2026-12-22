@@ -381,9 +381,10 @@ export class ProfileUpdateRequestService {
     const hasMore = rows.length > limit;
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+    const sanitized = await this.sanitizeRequestsBeforeForViewer(this.prisma, clanId, user, sliced);
 
     return {
-      items: sliced.map((req) => ({
+      items: sanitized.map((req) => ({
         ...req,
         routing: this.buildStoredRouting(req),
       })),
@@ -414,7 +415,10 @@ export class ProfileUpdateRequestService {
     }
 
     this.assertCanViewRequest(user, req);
-    return { ...req, routing: this.buildStoredRouting(req) };
+    const [sanitized] = await this.sanitizeRequestsBeforeForViewer(this.prisma, clanId, user, [
+      req,
+    ]);
+    return { ...sanitized, routing: this.buildStoredRouting(sanitized) };
   }
 
   /**
@@ -529,10 +533,17 @@ export class ProfileUpdateRequestService {
         tx,
       });
 
+      const [sanitizedCancelled] = await this.sanitizeRequestsBeforeForViewer(
+        tx,
+        clanId,
+        requester,
+        [cancelled],
+      );
+
       return {
         success: true,
         message: 'Đã hủy yêu cầu cập nhật phả hệ thành công',
-        request: cancelled,
+        request: sanitizedCancelled,
       };
     });
   }
@@ -617,10 +628,17 @@ export class ProfileUpdateRequestService {
         tx,
       });
 
+      const [sanitizedEscalated] = await this.sanitizeRequestsBeforeForViewer(
+        tx,
+        clanId,
+        reviewer,
+        [escalated],
+      );
+
       return {
         success: true,
         message: 'Đã chuyển cấp yêu cầu cập nhật phả hệ lên Trưởng họ',
-        request: escalated,
+        request: sanitizedEscalated,
         routing,
       };
     });
@@ -742,10 +760,14 @@ export class ProfileUpdateRequestService {
         tx,
       });
 
+      const [sanitizedApproved] = await this.sanitizeRequestsBeforeForViewer(tx, clanId, approver, [
+        approvedRequest,
+      ]);
+
       return {
         success: true as const,
         message: 'Đã phê duyệt và áp dụng thay đổi phả hệ thành công',
-        request: approvedRequest,
+        request: sanitizedApproved,
         decision,
         applied,
       };
@@ -840,10 +862,14 @@ export class ProfileUpdateRequestService {
         tx,
       });
 
+      const [sanitizedRejected] = await this.sanitizeRequestsBeforeForViewer(tx, clanId, approver, [
+        rejectedRequest,
+      ]);
+
       return {
         success: true,
         message: 'Đã từ chối yêu cầu cập nhật phả hệ',
-        request: rejectedRequest,
+        request: sanitizedRejected,
         decision,
       };
     });
@@ -2352,14 +2378,14 @@ export class ProfileUpdateRequestService {
   }
 
   private async resolveViewerContextInTx(
-    tx: Prisma.TransactionClient,
+    db: Prisma.TransactionClient | PrismaService,
     user: AuthUser,
     clanId: string,
   ): Promise<ProfileViewerContext> {
     const viewerProfileId =
       user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? user.profileId ?? null;
     const viewerProfile = viewerProfileId
-      ? await tx.memberProfile.findUnique({
+      ? await db.memberProfile.findUnique({
           where: { id: viewerProfileId },
           select: { id: true, branchId: true },
         })
@@ -2371,6 +2397,97 @@ export class ProfileUpdateRequestService {
       viewerBranchId: viewerProfile?.branchId ?? null,
       policy: this.policy,
     };
+  }
+
+  /**
+   * Lọc lại trường `before` (`birthDate`, `bio` và ẩn danh nếu hồ sơ đã `REMOVED`) trên danh sách/chi tiết
+   * yêu cầu cập nhật phả hệ theo quyền hiện hành của `viewerUser` dựa trên `PrivacySetting` trong DB.
+   * Tránh rò rỉ dữ liệu `PRIVATE` / `BRANCH` khi chủ hồ sơ hoặc Trưởng họ tạo đề nghị rồi Trưởng chi đọc lại từ hàng đợi.
+   */
+  private async sanitizeRequestsBeforeForViewer<T extends ProfileUpdateRequest>(
+    db: Prisma.TransactionClient | PrismaService,
+    clanId: string,
+    viewerUser: AuthUser,
+    requests: readonly T[],
+  ): Promise<T[]> {
+    const subjectIds = Array.from(
+      new Set(
+        requests
+          .filter(
+            (r) =>
+              Boolean(r.subjectId) &&
+              r.before !== null &&
+              typeof r.before === 'object' &&
+              !Array.isArray(r.before),
+          )
+          .map((r) => r.subjectId!),
+      ),
+    );
+
+    if (subjectIds.length === 0) {
+      return [...requests];
+    }
+
+    const [viewer, subjects, privacies] = await Promise.all([
+      this.resolveViewerContextInTx(db, viewerUser, clanId),
+      db.memberProfile.findMany({
+        where: { id: { in: subjectIds }, clanId },
+      }),
+      db.privacySetting.findMany({
+        where: { profileId: { in: subjectIds } },
+      }),
+    ]);
+
+    const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+    const privacyMap = new Map(privacies.map((p) => [p.profileId, p]));
+    const viewerIsClanHead = this.policy.isClanHead(viewerUser, clanId);
+
+    return requests.map((req) => {
+      if (
+        !req.subjectId ||
+        req.before === null ||
+        typeof req.before !== 'object' ||
+        Array.isArray(req.before)
+      ) {
+        return req;
+      }
+
+      const nextBefore: Record<string, unknown> = { ...(req.before as Record<string, unknown>) };
+      const subject = subjectMap.get(req.subjectId);
+
+      if (!subject || subject.status === MemberStatus.REMOVED) {
+        if ('fullName' in nextBefore) nextBefore.fullName = ANONYMOUS_PROFILE_NAME;
+        if ('gender' in nextBefore) nextBefore.gender = null;
+        if ('birthDate' in nextBefore) nextBefore.birthDate = null;
+        if ('deathDate' in nextBefore) nextBefore.deathDate = null;
+        if ('deathCalendar' in nextBefore) nextBefore.deathCalendar = null;
+        if ('bio' in nextBefore) nextBefore.bio = null;
+        return { ...req, before: nextBefore as Prisma.JsonValue };
+      }
+
+      const isOwner = isProfileOwner(subject, viewerUser);
+      if (!isOwner && !viewerIsClanHead) {
+        const privacy = privacyMap.get(subject.id) ?? null;
+        const hasPrivacyOwner = subject.accountId !== null || privacy !== null;
+        if (hasPrivacyOwner) {
+          const scopes = mapPrivacySettingsDto(subject.id, privacy);
+          if (
+            'birthDate' in nextBefore &&
+            !canViewerSeeScope(scopes.birthDateScope, subject.branchId, false, viewer).allowed
+          ) {
+            nextBefore.birthDate = null;
+          }
+          if (
+            'bio' in nextBefore &&
+            !canViewerSeeScope(scopes.bioScope, subject.branchId, false, viewer).allowed
+          ) {
+            nextBefore.bio = null;
+          }
+        }
+      }
+
+      return { ...req, before: nextBefore as Prisma.JsonValue };
+    });
   }
 
   private async evaluateSubjectFieldAccessInTx(

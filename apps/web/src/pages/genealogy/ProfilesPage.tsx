@@ -753,7 +753,7 @@ export function ProfilesPage() {
                 htmlFor="profile-birth-date"
                 hint={
                   isBirthDatePrivateOnEdit
-                    ? 'Đang ẩn theo cài đặt riêng tư (Chỉ tôi) của thành viên — giữ nguyên khi gửi đề nghị'
+                    ? 'Đang ẩn theo cài đặt riêng tư của thành viên — giữ nguyên khi gửi đề nghị'
                     : undefined
                 }
               >
@@ -837,7 +837,7 @@ export function ProfilesPage() {
             htmlFor="profile-bio"
             hint={
               isBioPrivateOnEdit
-                ? 'Đang ẩn theo cài đặt riêng tư (Chỉ tôi) của thành viên — giữ nguyên khi gửi đề nghị'
+                ? 'Đang ẩn theo cài đặt riêng tư của thành viên — giữ nguyên khi gửi đề nghị'
                 : undefined
             }
           >
@@ -923,8 +923,8 @@ export function ProfilesPage() {
       >
         <form id="profile-death-form" onSubmit={handleSubmitDeath} noValidate className="stack-sm">
           <div className="alert alert-info">
-            Đề nghị đi qua luồng phê duyệt. Hồ sơ và tài khoản liên kết <strong>chưa thay đổi</strong>{' '}
-            cho đến khi được phê duyệt.
+            Đề nghị đi qua luồng phê duyệt. Hồ sơ và tài khoản liên kết{' '}
+            <strong>chưa thay đổi</strong> cho đến khi được phê duyệt.
           </div>
 
           <div className="grid-2">
@@ -1001,10 +1001,15 @@ export function ProfilesPage() {
           </div>
         }
       >
-        <form id="profile-remove-form" onSubmit={handleSubmitRemove} noValidate className="stack-sm">
+        <form
+          id="profile-remove-form"
+          onSubmit={handleSubmitRemove}
+          noValidate
+          className="stack-sm"
+        >
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
-            Sau khi được phê duyệt, hồ sơ <strong>{removingProfile?.fullName}</strong> sẽ chuyển sang{' '}
-            <strong>Khuyết danh</strong> nhưng vẫn giữ nguyên liên kết phả hệ trên cây.
+            Sau khi được phê duyệt, hồ sơ <strong>{removingProfile?.fullName}</strong> sẽ chuyển
+            sang <strong>Khuyết danh</strong> nhưng vẫn giữ nguyên liên kết phả hệ trên cây.
           </p>
           <FormField label="Lý do đề nghị ẩn hồ sơ" htmlFor="profile-remove-reason" required>
             <textarea
