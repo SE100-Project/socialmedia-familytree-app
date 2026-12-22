@@ -78,6 +78,7 @@ export function ProfilesPage() {
   const [uploadingPortrait, setUploadingPortrait] = useState(false);
   const [proposalReason, setProposalReason] = useState('');
   const portraitInputRef = useRef<HTMLInputElement>(null);
+  const modalSessionRef = useRef(0);
   const [nameError, setNameError] = useState<string | undefined>();
   const [reasonError, setReasonError] = useState<string | undefined>();
   const [conflictDetected, setConflictDetected] = useState(false);
@@ -301,6 +302,8 @@ export function ProfilesPage() {
   });
 
   function openCreate() {
+    modalSessionRef.current += 1;
+    setUploadingPortrait(false);
     setFormError('');
     setNameError(undefined);
     setReasonError(undefined);
@@ -323,6 +326,8 @@ export function ProfilesPage() {
   }
 
   function openEdit(profile: MemberProfile) {
+    modalSessionRef.current += 1;
+    setUploadingPortrait(false);
     setFormError('');
     setNameError(undefined);
     setReasonError(undefined);
@@ -343,6 +348,13 @@ export function ProfilesPage() {
     setProposalReason('');
     setModalMode('edit');
   }
+
+  useEffect(() => {
+    if (modalMode === null) {
+      modalSessionRef.current += 1;
+      setUploadingPortrait(false);
+    }
+  }, [modalMode]);
 
   useEffect(() => {
     if (modalMode !== 'edit' || !editingProfile?.portraitMediaId) {
@@ -373,19 +385,24 @@ export function ProfilesPage() {
       setFormError(err);
       return;
     }
+    const sessionId = modalSessionRef.current;
     setUploadingPortrait(true);
     try {
       const uploaded = await mediaApi.uploadImage(file, 'PORTRAIT');
+      if (modalSessionRef.current !== sessionId) return;
       setPortraitMediaId(uploaded.id);
       setPortraitPreviewUrl(uploaded.thumbnailUrl ?? uploaded.url);
     } catch (uploadErr) {
+      if (modalSessionRef.current !== sessionId) return;
       setFormError(
         uploadErr instanceof Error && uploadErr.message
           ? uploadErr.message
           : 'Không thể tải ảnh chân dung. Vui lòng thử lại.',
       );
     } finally {
-      setUploadingPortrait(false);
+      if (modalSessionRef.current === sessionId) {
+        setUploadingPortrait(false);
+      }
     }
   }
 
