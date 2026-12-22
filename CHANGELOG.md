@@ -4,6 +4,15 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-22] - Đề xuất quy tắc nghiệp vụ còn mở (B1-11: UC-09, UC-23, UC-32, UC-35, UC-41)
+
+### Tài liệu
+
+- Tạo [ADR-0004](docs/adr/0004-open-business-rules.md) ghi nhận 5 đề xuất quy tắc nghiệp vụ còn mở (kế nhiệm Trưởng họ UC-09, quyền kiểm duyệt của KTV UC-23, chặn chi vượt số dư và bút toán đảo UC-32, báo cáo theo cá nhân chưa gồm hộ gia đình UC-35, xuất/ẩn danh dữ liệu cá nhân UC-41), kèm ràng buộc kỹ thuật theo `schema.prisma`, hệ quả cho các task phụ thuộc, ca kiểm thử tối thiểu và mục câu hỏi còn mở. Toàn bộ 5 điểm mang trạng thái **Đề xuất — chờ nhóm xác nhận**.
+- Thêm liên kết tới `docs/adr/0004-open-business-rules.md` trong `docs/architecture.md` và `docs/project-resources.md`.
+
+---
+
 ## [2026-12-21] - Ràng buộc toàn vẹn CSDL & đồng bộ tài liệu theo Prisma
 
 ### CSDL

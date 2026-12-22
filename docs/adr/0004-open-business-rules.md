@@ -1,0 +1,262 @@
+# ADR 0004: Quy tắc nghiệp vụ còn mở (UC-09, UC-23, UC-32, UC-35, UC-41)
+
+- **Trạng thái**: Đề xuất — chờ nhóm xác nhận
+- **Người đề xuất**: BE-1 (Huỳnh Long Bảo Khanh)
+- **Ngày lập**: 2026-12-22
+- **Mã task**: B1-11 (P0, Sprint 3)
+- **Use case liên quan**: UC-09, UC-23, UC-32, UC-35, UC-41
+- **Liên quan**: [schema.prisma](../../apps/api/prisma/schema.prisma), [ADR-0002](./0002-account-profile-link-and-roles.md), [ADR-0003](./0003-recursive-cte-tree-query.md), [database.md](../database.md), [architecture.md](../architecture.md)
+
+---
+
+## Bối cảnh chung
+
+Trong tiến độ Sprint 3, đầu việc **B1-11 (P0)** cần làm rõ 5 quy tắc nghiệp vụ còn mở để gỡ chặn cho các đầu việc triển khai phụ thuộc: `B1-14`, `B1-16`, `B1-17` (BE-1); `B2-11`, `B2-12` (BE-2); `B3-06`, `B3-08` (BE-3), đồng thời làm cơ sở đồng bộ tài liệu OOAD ở `B1-00`.
+
+ADR này chỉ ghi nhận **đề xuất tài liệu hóa quy tắc nghiệp vụ** và đối chiếu với lược đồ hiện tại (`apps/api/prisma/schema.prisma` cùng các migration); không thay đổi mã nguồn hay schema CSDL trong phạm vi ADR này. Toàn bộ 5 điểm dưới đây đang ở trạng thái **Đề xuất — chờ nhóm xác nhận** (chưa có xác nhận chính thức từ nhóm hay khách hàng).
+
+---
+
+## Bảng tóm tắt 5 điểm
+
+| # | Điểm (UC) | Quyết định đề xuất | Người cần xác nhận | Trạng thái | Ngày xác nhận |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | Kế nhiệm Trưởng họ (UC-09) | Các Trưởng chi thống nhất ngoài hệ thống; KTV thực hiện chuyển quyền và ghi căn cứ khi Trưởng họ cũ `DECEASED`, người kế nhiệm `ALIVE` có tài khoản `ACTIVE` liên kết hồ sơ cùng họ, có đồng ý của **quá nửa (> 50%)** số Trưởng chi đương nhiệm (tính theo chi đang có Trưởng chi). Không làm bỏ phiếu trực tuyến; giữ `ElectionSession`/`ElectionVote` trong schema nhưng chưa dùng. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
+| 2 | Quyền kiểm duyệt của KTV (UC-23) | KTV **không** được ẩn/xóa nội dung. Chỉ Trưởng họ (toàn họ) và Trưởng chi (chi mình) được kiểm duyệt, bắt buộc lý do và audit. Tác giả vẫn tự sửa/xóa bài của mình. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
+| 3 | Chi vượt số dư (UC-32) | **Chặn**, trả `409`. Kiểm tra số dư trong cùng transaction có khóa dòng `Fund`. Sai phiếu dùng bút toán đảo (`reversesId`), không sửa/xóa; người quản lý quỹ đó được lập bút toán đảo, bắt buộc lý do và audit. Đảo khoản **thu** làm số dư âm cũng bị chặn (`409`). | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
+| 4 | Hộ gia đình (UC-35) | Bản đầu **chỉ báo cáo theo cá nhân**; ghi rõ báo cáo theo hộ là phần chưa làm của UC-35. Không suy hộ từ địa chỉ, chi hay quan hệ. Báo cáo theo hộ để sau khi khách hàng định nghĩa hộ. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
+| 5 | Xuất/xóa dữ liệu cá nhân (UC-41) | Chủ hồ sơ tự sửa trường được phép và được xuất dữ liệu **của chính mình**. Yêu cầu xóa: ẩn/ẩn danh dữ liệu cá nhân, **không xóa cứng** phả hệ, giao dịch, audit. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
+
+---
+
+## Chi tiết từng điểm đề xuất
+
+### 1. Kế nhiệm Trưởng họ (UC-09)
+
+- **Trạng thái**: Đề xuất — chờ nhóm xác nhận
+- **Người cần xác nhận**: Nhóm 7 (trọng tâm BE-1, BE-2 phụ trách `B2-12`)
+- **Ngày xác nhận**:
+- **Căn cứ**: `GL-22`, `BP-06`, `EL-09`, `EL-23`, `FR-12`, `B2-12`
+
+#### Bối cảnh
+Hiện có mâu thuẫn giữa tài liệu nghiệp vụ (không làm bỏ phiếu trực tuyến; `B2-12` mô tả KTV chuyển quyền và ghi căn cứ) và lược đồ Prisma (có sẵn hai bảng `ElectionSession` và `ElectionVote`). Ngoài ra, tài liệu nghiệp vụ chỉ nêu các Trưởng chi "thống nhất" mà chưa nêu ngưỡng tỷ lệ cụ thể; đề xuất chọn ngưỡng "quá nửa" (do BE-1 đề xuất ngày 2026-12-22) để một người phản đối hoặc vắng mặt không khiến dòng họ thiếu Trưởng họ, trong khi dòng họ có 2 chi vẫn cần cả hai chi đồng ý.
+
+#### Quyết định đề xuất
+- Các Trưởng chi thống nhất **ngoài hệ thống**; Kỹ thuật viên (KTV) là người thực hiện thao tác chuyển quyền và ghi nhận căn cứ trên hệ thống.
+- Điều kiện bắt buộc để chuyển quyền:
+  1. Trưởng họ cũ có trạng thái hồ sơ là `DECEASED`.
+  2. Người kế nhiệm có trạng thái hồ sơ là `ALIVE`, có tài khoản ở trạng thái `ACTIVE` đã liên kết hồ sơ trong **cùng dòng họ**.
+  3. Có căn cứ đồng ý của **quá nửa số Trưởng chi đương nhiệm**:
+     - Tính theo chi: mỗi chi đang có Trưởng chi hiệu lực là 1 ý kiến; chi khuyết Trưởng chi không tính vào mẫu số.
+     - Tỷ lệ đồng ý phải **lớn hơn 50%** (đúng một nửa là chưa đủ; ví dụ 2/4 là chưa đủ, 2/2 ở họ có 2 chi mới đủ).
+     - KTV ghi rõ danh sách chi nào đã đồng ý.
+     - Nếu chưa đủ quá nửa, kết quả hòa, hoặc dòng họ không còn Trưởng chi nào đương nhiệm: **chưa thực hiện chuyển quyền**.
+- Không xây dựng luồng bỏ phiếu trực tuyến; hai bảng `ElectionSession` và `ElectionVote` giữ nguyên trong `schema.prisma` nhưng chưa sử dụng.
+
+#### Ràng buộc kỹ thuật (theo `schema.prisma` và migrations)
+- `RoleAssignment`: vai trò sử dụng enum `RoleType` (`CLAN_HEAD`, `BRANCH_HEAD`, `TECH_SUPPORT`), kèm `clanId`, `branchId`, `validFrom`, `validTo`.
+  - Vai trò hiệu lực được xác định bằng `validTo IS NULL`.
+  - Ràng buộc DB hiện có (migration `20261221000000_integrity_constraints`): partial unique index `uq_role_clan_head_active` trên `RoleAssignment ("clanId") WHERE type = 'CLAN_HEAD' AND "validTo" IS NULL` và `uq_role_branch_head_active` trên `RoleAssignment ("branchId") WHERE type = 'BRANCH_HEAD' AND "validTo" IS NULL`.
+  - Khi chuyển quyền trong cùng transaction: phải đảm bảo mọi bản ghi `CLAN_HEAD` cũ của dòng họ đã có `validTo` (nếu chưa đóng khi UC-14 chạy) trước khi tạo bản ghi `CLAN_HEAD` mới; `uq_role_clan_head_active` bảo đảm hai thao tác chuyển quyền đồng thời chỉ cho tối đa một bản ghi `CLAN_HEAD` hiệu lực.
+- `MemberProfile`: kiểm tra `status = MemberStatus.DECEASED` với Trưởng họ cũ và `status = MemberStatus.ALIVE`, `clanId` trùng dòng họ, `accountId != null` (kèm đối chiếu `AccountProfileLink` theo [ADR-0002](./0002-account-profile-link-and-roles.md)) với người kế nhiệm. Không làm thay đổi `Relationship` và `MemberProfile.generation`.
+- `Account`: kiểm tra `status = AccountStatus.ACTIVE` đối với tài khoản người kế nhiệm; kiểm tra người thao tác có vai trò `RoleType.TECH_SUPPORT` hiệu lực.
+- `Branch` + `RoleAssignment`: mẫu số = số `Branch` thuộc `clanId` hiện có bản ghi `RoleAssignment` loại `BRANCH_HEAD` với `validTo IS NULL` (chi không có bản ghi hiệu lực bị loại khỏi mẫu số).
+- `ElectionSession` & `ElectionVote`: giữ nguyên trong schema, không đọc/ghi trong luồng UC-09 bản đầu.
+- **Lưu ý đối chiếu schema**: `RoleAssignment` hiện không có cột riêng lưu căn cứ chuyển quyền hay danh sách `branchId` đồng ý; do đó căn cứ và danh sách chi đồng ý cần được ghi đầy đủ vào `AuditLog` (`reason`, `before`, `after`, `actorId` — được bảo vệ chỉ-thêm bởi trigger `trg_audit_log_append_only`).
+
+#### Hệ quả cho task phụ thuộc
+- **`B2-12` (BE-2)** và giao diện liên quan **`F1-17`**: triển khai API/service chuyển quyền Trưởng họ cho `TECH_SUPPORT` với kiểm tra điều kiện hồ sơ/tài khoản, kiểm tra ngưỡng `> 50%` theo danh sách chi có `BRANCH_HEAD` hiệu lực, ghi `AuditLog` chứa rõ các chi đồng ý, và không xây UI/API phiên bầu trên `ElectionSession`/`ElectionVote`.
+- Không cần tạo migration xóa hay sửa `ElectionSession`/`ElectionVote` ở giai đoạn hiện tại.
+
+#### Ca kiểm thử
+
+| Mã | Đầu vào / Kịch bản | Kết quả mong đợi |
+| :-: | :--- | :--- |
+| T09-1 | Trưởng họ cũ có `MemberProfile.status = ALIVE`, KTV gửi yêu cầu chuyển quyền | Từ chối; không thay đổi `RoleAssignment` |
+| T09-2 | Người kế nhiệm chưa liên kết tài khoản (`MemberProfile.accountId = null`) hoặc `Account.status = LOCKED` | Từ chối; không thay đổi `RoleAssignment` |
+| T09-3 | Dòng họ có 4 chi đang có Trưởng chi hiệu lực; KTV ghi nhận 2 chi đồng ý (2/4 = 50%) | Từ chối vì đúng một nửa chưa lớn hơn 50% |
+| T09-4 | Dòng họ có 4 chi đang có Trưởng chi hiệu lực; KTV ghi nhận 3 chi đồng ý (3/4 = 75%) với Trưởng họ cũ `DECEASED` và người kế nhiệm hợp lệ | Chuyển quyền thành công; tạo `CLAN_HEAD` mới và ghi `AuditLog` gồm 3 chi đồng ý |
+| T09-5 | Dòng họ có 5 chi, trong đó 2 chi khuyết Trưởng chi (mẫu số = 3); KTV ghi nhận 2/3 chi đang có Trưởng chi đồng ý (> 50%) | Chuyển quyền thành công; chi khuyết Trưởng chi không tính vào mẫu số |
+| T09-6 | Dòng họ không còn chi nào có Trưởng chi hiệu lực (mẫu số = 0) | Từ chối; chưa thực hiện chuyển quyền |
+| T09-7 | Hai yêu cầu chuyển quyền hợp lệ chạy đồng thời trên cùng dòng họ | Chỉ một yêu cầu thành công; còn đúng một `CLAN_HEAD` có `validTo IS NULL` (bảo vệ bởi `uq_role_clan_head_active`); toàn bộ `Relationship` và `MemberProfile.generation` không đổi |
+
+---
+
+### 2. Quyền kiểm duyệt của KTV (UC-23)
+
+- **Trạng thái**: Đề xuất — chờ nhóm xác nhận
+- **Người cần xác nhận**: Nhóm 7 (trọng tâm BE-1, BE-3 phụ trách `B3-08`)
+- **Ngày xác nhận**:
+- **Căn cứ**: `BP-08`, [ADR-0002](./0002-account-profile-link-and-roles.md) mục 4
+
+#### Bối cảnh
+Theo [ADR-0002](./0002-account-profile-link-and-roles.md) mục 4 và `BP-08`, Kỹ thuật viên (`TECH_SUPPORT`) là vai trò vận hành kỹ thuật, không có hồ sơ phả hệ và không có quyền truy cập hay sửa dữ liệu nghiệp vụ dòng họ. Tuy nhiên, trong hồ sơ OOAD cũ, dòng `SH-05` vẫn còn câu chữ nêu KTV "hỗ trợ xử lý bài viết không phù hợp", gây mâu thuẫn với `BP-08`. Đề xuất bám theo `BP-08` và sẽ cập nhật đồng bộ lại dòng `SH-05` trong đầu việc `B1-00`.
+
+#### Quyết định đề xuất
+- KTV (`TECH_SUPPORT`) **không** được ẩn hoặc xóa nội dung (bài viết, bình luận) trên bảng tin.
+- Chỉ **Trưởng họ** (phạm vi toàn họ) và **Trưởng chi** (phạm vi chi mình quản lý) được thực hiện kiểm duyệt ẩn/xóa nội dung; thao tác kiểm duyệt **bắt buộc có lý do** và **ghi nhật ký kiểm toán (`AuditLog`)**.
+- **Tác giả** bài viết vẫn có quyền tự sửa/xóa bài viết của chính mình.
+
+#### Ràng buộc kỹ thuật (theo `schema.prisma` và migrations)
+- `Post`: các cột `id`, `clanId`, `branchId` (`null` = bài toàn họ, khác `null` = bài thuộc chi), `authorId`, `status` (`ContentStatus`: `PUBLISHED`, `HIDDEN`, `DELETED`).
+- `Comment`: các cột `id`, `postId`, `authorId`, `status` (`ContentStatus`: `PUBLISHED`, `HIDDEN`, `DELETED`).
+- `RoleAssignment`: chỉ `RoleType.CLAN_HEAD` (đúng `clanId`) và `RoleType.BRANCH_HEAD` (đúng `branchId` của `Post`, không bao gồm bài toàn họ `branchId = null` hay bài thuộc chi khác) có quyền kiểm duyệt. `PolicyService.canModeratePost(user, postClanId, postBranchId, authorAccountId)` hiện đã phản ánh đúng phạm vi này và không cấp quyền cho `TECH_SUPPORT`.
+- `AuditLog`: ghi trong cùng transaction với cập nhật trạng thái `Post`/`Comment`, lưu `actorId`, `reason`, `before`, `after`.
+- **Lưu ý đối chiếu schema**:
+  - `Post` và `Comment` hiện không có cột riêng lưu lý do kiểm duyệt hay người/thời điểm kiểm duyệt; thông tin này được lưu tại `AuditLog`.
+  - `AuditLog.reason` là `String?` (cho phép `NULL` ở tầng DB), nên quy tắc "bắt buộc lý do" phải được kiểm tra nghiêm ngặt ở tầng DTO/Service trước khi cập nhật.
+
+#### Hệ quả cho task phụ thuộc
+- **`B3-08` (BE-3)** (ghim, kiểm duyệt, sửa/xóa nội dung): tái sử dụng `PolicyService.canModeratePost`, tách rõ nhánh tác giả tự sửa/xóa với nhánh quản trị viên kiểm duyệt (nhánh kiểm duyệt bắt buộc `reason` không rỗng và ghi `AuditLog`), chặn `TECH_SUPPORT` bằng `403`.
+- **`B1-17` (BE-1)** (hỗ trợ và tra cứu audit, UC-39, UC-40 — liên quan gián tiếp): không cung cấp thao tác cho KTV ẩn hoặc xóa nội dung thông qua luồng hỗ trợ.
+- **`B1-00` (BE-1)**: sửa lại mô tả dòng `SH-05` trong hồ sơ OOAD để thống nhất với `BP-08` sau khi nhóm xác nhận.
+
+#### Ca kiểm thử
+
+| Mã | Đầu vào / Kịch bản | Kết quả mong đợi |
+| :-: | :--- | :--- |
+| T23-1 | Tài khoản có vai trò `TECH_SUPPORT` gọi API ẩn hoặc xóa bài viết | Trả `403 Forbidden`; `Post.status` không đổi |
+| T23-2 | Tài khoản `BRANCH_HEAD` của Chi A gọi API ẩn bài viết thuộc Chi B (hoặc bài toàn họ `branchId = null`) | Trả `403 Forbidden`; `Post.status` không đổi |
+| T23-3 | Trưởng họ hoặc Trưởng chi đúng phạm vi gọi API ẩn bài viết nhưng bỏ trống `reason` | Trả `400 Bad Request`; `Post.status` không đổi |
+| T23-4 | Trưởng họ (toàn họ) hoặc Trưởng chi (đúng chi mình) ẩn bài viết kèm `reason` hợp lệ | Thành công; `Post.status` chuyển sang `HIDDEN` và sinh bản ghi `AuditLog` có `actorId` và `reason` |
+| T23-5 | Tác giả gọi API tự sửa hoặc tự xóa bài viết của chính mình | Được phép thực hiện theo luồng tác giả |
+
+---
+
+### 3. Chi vượt số dư (UC-32)
+
+- **Trạng thái**: Đề xuất — chờ nhóm xác nhận
+- **Người cần xác nhận**: Nhóm 7 (trọng tâm BE-1, BE-2 phụ trách `B2-11`)
+- **Ngày xác nhận**:
+- **Căn cứ**: `EL-29`, `FR-37`, `BP-12`, `NFR-07`
+
+#### Bối cảnh
+Tài liệu yêu cầu không cho phép sửa/xóa giao dịch quỹ đã ghi sổ và phải điều chỉnh bằng bút toán đảo, nhưng chưa làm rõ: (1) khi chi vượt số dư có chặn hoàn toàn hay chỉ cảnh báo, (2) ai được lập bút toán đảo, và (3) nếu đảo một khoản **thu** làm số dư quỹ xuống âm thì xử lý thế nào. Trong đó, việc quy định người quản lý quỹ đó được lập bút toán đảo và chặn đảo khoản thu làm số dư âm là đề xuất mới để nhóm rà soát và xác nhận.
+
+#### Quyết định đề xuất
+- **Chặn** mọi khoản chi vượt quá số dư hiện tại của quỹ, trả về HTTP `409 Conflict` và không tạo giao dịch.
+- Việc tính và kiểm tra số dư phải thực hiện trong **cùng một transaction** có **khóa dòng `Fund`** để tránh vượt số dư khi có nhiều thao tác chi/đảo đồng thời.
+- Khi ghi sai phiếu: **không sửa, không xóa** giao dịch đã ghi sổ; bắt buộc lập **bút toán đảo** trỏ tới giao dịch gốc qua `reversesId`.
+- **Người quản lý quỹ đó** là người có quyền lập bút toán đảo, **bắt buộc có lý do** và **ghi nhật ký kiểm toán (`AuditLog`)**.
+- Lập bút toán đảo cho một khoản **thu** (`INCOME`) nếu khiến số dư quỹ bị âm cũng **bị chặn (`409 Conflict`)**.
+
+#### Ràng buộc kỹ thuật (theo `schema.prisma` và migrations)
+- `Fund`: các cột `id`, `clanId`, `branchId` (`null` khi `scope = FundScope.CLAN`, khác `null` khi `scope = FundScope.BRANCH`), `scope`, `name`, `openingBalance` (`Decimal(18, 0)`).
+  - Không có cột số dư lưu sẵn trên `Fund`; trong transaction cần khóa dòng quỹ (`SELECT id, "openingBalance" FROM "Fund" WHERE id = $1 FOR UPDATE`) rồi tính số dư từ `openingBalance` cộng tổng `INCOME` trừ tổng `EXPENSE` trên `FundTransaction`.
+  - Quyền quản lý quỹ đối chiếu qua `PolicyService.canManageFund(user, fund.clanId, fund.branchId)` (quỹ `CLAN`: `CLAN_HEAD`; quỹ `BRANCH`: `CLAN_HEAD` hoặc `BRANCH_HEAD` của chi đó).
+- `FundTransaction`: các cột `id`, `fundId`, `type` (`TransactionType.INCOME | EXPENSE`), `amount` (`Decimal(18, 0)`), `occurredAt`, `description`, `contributionRequestId` (`@unique`), `reversesId` (`String?`), `createdById`, `createdAt`.
+  - Bút toán đảo giữ nguyên giao dịch gốc và tạo một bản ghi `FundTransaction` mới cùng `fundId`, mang loại ngược chiều với giao dịch gốc (`EXPENSE` để đảo `INCOME`, `INCOME` để đảo `EXPENSE`) và gán `reversesId = original.id`.
+  - `AuditLog`: ghi lý do đảo (`reason`) và thông tin giao dịch gốc/bút toán đảo trong cùng transaction (`NFR-07`).
+- **Lưu ý đối chiếu schema** (cần lưu ý khi triển khai `B2-11`, không sửa schema trong ADR này):
+  - `FundTransaction.reversesId` hiện chỉ là `String?`, **chưa có ràng buộc `@unique` / partial unique index** và **chưa có khóa ngoại tự tham chiếu** tới `FundTransaction.id`; do đó cần kiểm tra trùng đảo trong transaction đang khóa dòng `Fund` (và cân nhắc bổ sung ràng buộc DB trong migration của task quỹ).
+  - `FundTransaction` **chưa có trigger chỉ-thêm** (append-only) và **chưa có `CHECK (amount > 0)`** ở tầng DB; cần bảo vệ ở tầng Service (và cân nhắc thêm trigger/check khi làm migration quỹ).
+  - `FundTransaction` chưa có cột `reason` tách biệt với `description`; lý do đảo lưu bắt buộc trong `AuditLog.reason` (và có thể ghi kèm trong `description`).
+
+#### Hệ quả cho task phụ thuộc
+- **`B2-11` (BE-2)** (khoản chi và điều chỉnh giao dịch bằng giao dịch đảo, phối hợp **`B1-14`**): bắt buộc dùng khóa dòng `Fund` (`FOR UPDATE`) cho cả tạo khoản chi lẫn lập bút toán đảo khoản thu; không cung cấp API sửa/xóa `FundTransaction`; kiểm tra quyền bằng `PolicyService.canManageFund`; từ chối `409` khi số dư âm hoặc khi giao dịch đã bị đảo trước đó (kiểm trùng đảo trong transaction và cân nhắc bổ sung ràng buộc DB cho `FundTransaction`); kiểm tra `reason` bắt buộc (`400` khi thiếu).
+- **`B1-14` (BE-1)** (quản lý quỹ và đợt huy động, UC-28, UC-29): cung cấp quỹ (`Fund`) và cách tính số dư nhất quán để `B2-11` sử dụng.
+- **`B1-16` (BE-1)** (báo cáo tài chính và đóng góp, UC-34, UC-35): cần tính toán nhất quán với cơ chế bút toán đảo `reversesId`.
+
+#### Ca kiểm thử
+
+| Mã | Đầu vào / Kịch bản | Kết quả mong đợi |
+| :-: | :--- | :--- |
+| T32-1 | Tạo khoản chi có `amount` bằng đúng số dư hiện tại của `Fund` | Thành công; tạo `FundTransaction` loại `EXPENSE`, số dư mới bằng `0` |
+| T32-2 | Tạo khoản chi có `amount` lớn hơn số dư hiện tại của `Fund` | Trả `409 Conflict`; không tạo bản ghi `FundTransaction` |
+| T32-3 | Hai yêu cầu chi chạy đồng thời trên cùng `Fund`, từng khoản đều nhỏ hơn số dư nhưng tổng hai khoản vượt số dư | Chỉ một yêu cầu thành công, yêu cầu còn lại trả `409 Conflict`; số dư không âm |
+| T32-4 | Người quản lý quỹ lập bút toán đảo kèm lý do cho một giao dịch hợp lệ | Tạo bản ghi `FundTransaction` mới có `reversesId` trỏ về giao dịch gốc; giao dịch gốc giữ nguyên không bị sửa/xóa; ghi `AuditLog` có `reason` |
+| T32-5 | Người quản lý quỹ lập bút toán đảo cho một khoản **thu** (`INCOME`) nhưng số dư quỹ hiện tại nhỏ hơn số tiền khoản thu đó | Trả `409 Conflict`; không tạo giao dịch đảo vì làm số dư âm |
+| T32-6 | Lập bút toán đảo nhưng bỏ trống lý do | Trả `400 Bad Request`; không tạo giao dịch đảo |
+| T32-7 | Gửi yêu cầu đảo hai lần cho cùng một `FundTransaction` (tuần tự hoặc đồng thời) | Chỉ một bút toán đảo được tạo thành công; yêu cầu còn lại bị từ chối |
+
+---
+
+### 4. Hộ gia đình (UC-35)
+
+- **Trạng thái**: Đề xuất — chờ nhóm xác nhận
+- **Người cần xác nhận**: Nhóm 7 (trọng tâm BE-1 phụ trách `B1-16`)
+- **Ngày xác nhận**:
+- **Căn cứ**: `EL-24`, `FR-41`
+
+#### Bối cảnh
+UC-35 có nhắc tới nhu cầu thống kê đóng góp theo cá nhân và theo hộ gia đình, nhưng hiện chưa có định nghĩa nghiệp vụ về "hộ gia đình" từ khách hàng và trong `schema.prisma` cũng không tồn tại thực thể hay trường dữ liệu nào đại diện cho hộ gia đình. Việc tự suy đoán hộ gia đình từ địa chỉ, chi nhánh hay quan hệ hôn nhân/cha-con dễ gây sai lệch dữ liệu tài chính.
+
+#### Quyết định đề xuất
+- Bản đầu **chỉ triển khai báo cáo đóng góp theo cá nhân**; ghi rõ trong tài liệu và giao diện/hợp đồng API rằng báo cáo theo hộ gia đình là phần **chưa làm** của UC-35 ở bản đầu.
+- **Không** tự suy diễn hộ gia đình từ địa chỉ, chi (`Branch`) hay quan hệ phả hệ (`Relationship`).
+- Báo cáo theo hộ gia đình sẽ thực hiện ở giai đoạn sau, khi khách hàng đưa ra định nghĩa chính thức về hộ gia đình.
+
+#### Ràng buộc kỹ thuật (theo `schema.prisma` và migrations)
+- `ContributionRequest`: gồm `id`, `campaignId`, `requesterId`, `amount` (`Decimal(18, 0)`), `transferredAt`, `status` (`RequestStatus`: `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`). Trigger `trg_contribution_status_transition` đảm bảo trạng thái chỉ chuyển từ `PENDING` sang `APPROVED` hoặc `REJECTED`.
+- `FundTransaction`: gồm `id`, `fundId`, `type` (`INCOME`/`EXPENSE`), `amount`, `contributionRequestId` (`@unique` — mỗi yêu cầu đóng góp đã duyệt sinh tối đa 1 giao dịch thu), `reversesId`, `createdById`.
+- `Campaign`: gồm `id`, `fundId`, `name`, `startAt`, `endAt`.
+- `MemberProfile` và `Branch`: không có model `Household` hay cột `householdId` — khớp với phạm vi chỉ báo cáo theo cá nhân ở bản đầu.
+- **Lưu ý đối chiếu schema**:
+  - `ContributionRequest.requesterId` và `FundTransaction.createdById` hiện là cột `String` chưa khai báo FK trực tiếp sang `Account` trong `schema.prisma`.
+  - Các giao dịch thu (`FundTransaction` loại `INCOME`) không gắn với `ContributionRequest` (`contributionRequestId IS NULL`) hiện chỉ có `createdById` (người ghi sổ), chưa có cột riêng định danh người đóng góp; báo cáo đóng góp cá nhân UC-35 cần bám vào `ContributionRequest` đã `APPROVED` liên kết `FundTransaction` và bù trừ đúng các bút toán đảo (`reversesId`).
+
+#### Hệ quả cho task phụ thuộc
+- **`B1-16` (BE-1)** (báo cáo tài chính và đóng góp, UC-34, UC-35) và màn hình báo cáo tương ứng: chỉ cung cấp tham số tổng hợp theo cá nhân (và theo quỹ/đợt/khoảng thời gian nếu thuộc phạm vi task), từ chối rõ hoặc không hỗ trợ tham số nhóm theo hộ ở bản đầu.
+- Không thêm bảng `Household` hay cột hộ gia đình vào `schema.prisma` khi chưa có định nghĩa từ khách hàng.
+
+#### Ca kiểm thử
+
+| Mã | Đầu vào / Kịch bản | Kết quả mong đợi |
+| :-: | :--- | :--- |
+| T35-1 | Có các `ContributionRequest` ở trạng thái `PENDING` và `REJECTED` cùng các khoản `APPROVED` | Báo cáo chỉ tính các khoản `APPROVED`; các khoản `PENDING` và `REJECTED` không được cộng vào tổng |
+| T35-2 | Một giao dịch thu từ khoản đóng góp đã duyệt sau đó bị đảo bằng bút toán có `reversesId` | Tổng báo cáo phản ánh đúng sau khi bù trừ bút toán đảo, không bị tính thừa |
+| T35-3 | Nhiều cá nhân đóng góp nhiều khoản đã duyệt trong cùng quỹ/đợt | Tổng theo từng cá nhân khớp chính xác với tổng các khoản đã duyệt (sau bù trừ đảo nếu có) của cá nhân đó |
+| T35-4 | Client gửi yêu cầu nhóm báo cáo theo hộ gia đình | Không được hỗ trợ ở bản đầu (trả lỗi/phản hồi rõ chưa hỗ trợ nhóm theo hộ); tuyệt đối không tự gom nhóm theo địa chỉ, chi hay quan hệ |
+
+---
+
+### 5. Xuất và xóa dữ liệu cá nhân (UC-41)
+
+- **Trạng thái**: Đề xuất — chờ nhóm xác nhận
+- **Người cần xác nhận**: Nhóm 7 (trọng tâm BE-1, BE-3 phụ trách `B3-06`)
+- **Ngày xác nhận**:
+- **Căn cứ**: `EL-26`, `NFR-11`, `NFR-10`, `BR-13`
+
+#### Bối cảnh
+Hệ thống cần bảo đảm quyền kiểm soát dữ liệu cá nhân của chủ hồ sơ (tự cập nhật trường được phép, xuất dữ liệu của mình, yêu cầu xóa dữ liệu cá nhân), đồng thời không được phá vỡ tính toàn vẹn của cây gia phả (`BR-13` — giữ nút cầu nối và quan hệ thế hệ), sổ quỹ tài chính và nhật ký kiểm toán chỉ-thêm (`NFR-10`).
+
+#### Quyết định đề xuất
+- **Chủ hồ sơ** được tự sửa các trường thông tin được phép và được **xuất dữ liệu cá nhân của chính mình** (không được xuất dữ liệu cá nhân của người khác).
+- Đối với **yêu cầu xóa dữ liệu cá nhân**: thực hiện **ẩn hoặc ẩn danh** dữ liệu cá nhân; **không xóa cứng** dữ liệu phả hệ (hồ sơ cầu nối và quan hệ), giao dịch tài chính và nhật ký kiểm toán (`AuditLog`).
+
+#### Ràng buộc kỹ thuật (theo `schema.prisma` và migrations)
+- `Account`: gồm `id`, `displayName`, `phone` (`@unique`, không cho phép `NULL`), `email` (`String? @unique`), `gender`, `birthDate`, `avatarMediaId`, `status` (`AccountStatus`: `ACTIVE`, `LOCKED`).
+- `MemberProfile`: gồm `id`, `clanId`, `branchId`, `accountId` (`String? @unique`), `fullName` (không cho phép `NULL`), `gender` (không cho phép `NULL`), `bio`, `birthDate`, `deathDate`, `status` (`MemberStatus`: `ALIVE`, `DECEASED`, `REMOVED`), `generation`, `portraitMediaId`.
+  - Theo `BR-13` và [ADR-0003](./0003-recursive-cte-tree-query.md): khi hồ sơ chuyển sang ẩn danh/xóa mềm (`REMOVED`), các cạnh `Relationship` giữ nguyên để không làm đứt nhánh con cháu và tầng hiển thị che thông tin cá nhân thành `"Khuyết danh"`.
+- `PrivacySetting`: gồm `profileId` (`@unique`), `phoneScope`, `addressScope` (`VisibilityScope`: `PRIVATE`, `BRANCH`, `CLAN`, mặc định `BRANCH`).
+- `FundTransaction`, `ContributionRequest`, `ApprovalDecision`, `AuditLog`: giữ nguyên bản ghi (trong đó `AuditLog` và `ApprovalDecision` có trigger chỉ-thêm `trg_audit_log_append_only`, `trg_approval_decision_append_only` ở tầng DB).
+- **Lưu ý đối chiếu schema**:
+  - `PrivacySetting` có `phoneScope` và `addressScope`, nhưng `MemberProfile` hiện **chưa có cột `phone` hay `address`** (`phone` đang lưu ở `Account.phone`, còn `address` chưa có trên cả `Account` lẫn `MemberProfile`, xem [database.md](../database.md) mục 6).
+  - Schema hiện **chưa có bảng/trạng thái riêng** để lưu và theo dõi yêu cầu xóa/ẩn danh dữ liệu cá nhân (ví dụ quy trình chờ xử lý hay mốc thời gian ẩn danh).
+  - Do `Account.phone` là `NOT NULL` + `@unique`, còn `MemberProfile.fullName` và `MemberProfile.gender` là `NOT NULL`, khi ẩn danh mà không xóa cứng bản ghi không thể gán `NULL` cho các cột này; tầng triển khai cần dùng giá trị ẩn danh hợp lệ (bảo đảm duy nhất với `Account.phone`) kết hợp che dữ liệu ở tầng truy vấn/hiển thị.
+
+#### Hệ quả cho task phụ thuộc
+- **`B3-06` (BE-3)** (thông tin cá nhân và quyền riêng tư, UC-11, UC-18, UC-41):
+  - API xuất dữ liệu chỉ trả về dữ liệu gắn với `user.id` / `user.profileId` của chính người đang đăng nhập; mọi truy cập tới tài khoản/hồ sơ khác trả `403`.
+  - Luồng xóa dữ liệu cá nhân chỉ ẩn/ẩn danh thông tin định danh, tuyệt đối không `DELETE` các bảng `MemberProfile`, `Relationship`, `FundTransaction`, `ContributionRequest`, `ApprovalDecision`, `AuditLog`.
+
+#### Ca kiểm thử
+
+| Mã | Đầu vào / Kịch bản | Kết quả mong đợi |
+| :-: | :--- | :--- |
+| T41-1 | Chủ hồ sơ yêu cầu xuất dữ liệu cá nhân của chính mình | Thành công; trả về gói dữ liệu cá nhân thuộc tài khoản/hồ sơ của chính người dùng đó |
+| T41-2 | Người dùng A yêu cầu xuất dữ liệu cá nhân của người dùng B (khác `accountId`/`profileId`) | Trả `403 Forbidden`; không lộ dữ liệu của người dùng B |
+| T41-3 | Chủ hồ sơ gửi yêu cầu xóa dữ liệu cá nhân (đã có quan hệ trên cây và có lịch sử đóng góp/audit) | Dữ liệu cá nhân định danh bị ẩn/ẩn danh; nút cầu nối trên cây (`MemberProfile`, `Relationship`), giao dịch quỹ (`FundTransaction`/`ContributionRequest`) và `AuditLog` vẫn còn nguyên, không bị xóa cứng |
+| T41-4 | Chủ hồ sơ tự cập nhật các trường cá nhân được phép của chính mình | Thành công; không cho phép tự sửa trường của hồ sơ khác |
+
+---
+
+## Câu hỏi còn mở
+
+Các nội dung sau chưa có trong bảng quyết định đề xuất và cần nhóm / khách hàng làm rõ thêm trước hoặc song song quá trình triển khai chi tiết:
+
+1. **UC-09 — Không còn Trưởng chi nào đương nhiệm**: Ai là người có thẩm quyền quyết định người kế nhiệm Trưởng họ khi dòng họ không còn bất kỳ Trưởng chi nào đang hiệu lực (mẫu số = 0)?
+2. **UC-09 — Kết quả hòa kéo dài**: Cách xử lý khi ý kiến giữa các Trưởng chi bị hòa kéo dài (ví dụ tỷ lệ đúng 50/50, hoặc dòng họ có 2 chi nhưng chỉ 1 chi đồng ý)?
+3. **UC-35 — Định nghĩa hộ gia đình**: Khách hàng định nghĩa "hộ gia đình" như thế nào (cấu trúc thành viên trong hộ, trường hợp kết hôn/tách hộ, một cá nhân thuộc một hay nhiều hộ) để làm cơ sở thiết kế dữ liệu và báo cáo theo hộ ở giai đoạn sau?
+4. **UC-41 — Thời hạn và quy trình xử lý yêu cầu xóa**: Thời hạn xử lý (SLA) đối với yêu cầu xóa/ẩn danh dữ liệu cá nhân là bao lâu, và cần bước phê duyệt/xác minh nào hay không? Danh sách cụ thể các trường chủ hồ sơ được phép tự sửa và định dạng tệp xuất dữ liệu?
+5. **UC-41 — Đối chiếu pháp lý Việt Nam**: Đối chiếu chi tiết quy định bảo vệ dữ liệu cá nhân hiện hành tại Việt Nam đối với dữ liệu lịch sử nằm trong bảng chỉ-thêm (`AuditLog.before`/`after`) và bản sao lưu hệ thống.

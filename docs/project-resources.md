@@ -39,4 +39,5 @@ Tài liệu tổng hợp các nguồn tài nguyên chính thức của dự án 
 - [docs/setup.md](./setup.md) & [docs/docker.md](./docker.md): Hướng dẫn cài đặt môi trường Docker / PostgreSQL / Mailpit / API / Web.
 - [docs/adr/0001-tech-stack.md](./adr/0001-tech-stack.md): ADR lựa chọn tech stack.
 - [docs/adr/0002-account-profile-link-and-roles.md](./adr/0002-account-profile-link-and-roles.md): ADR chốt liên kết Tài khoản ↔ Hồ sơ, phạm vi dòng họ và `RoleType`.
+- [docs/adr/0004-open-business-rules.md](./adr/0004-open-business-rules.md): ADR đề xuất quy tắc nghiệp vụ còn mở (UC-09, UC-23, UC-32, UC-35, UC-41 — *Đề xuất — chờ nhóm xác nhận*).
 - [docs/be1-handoff.md](./be1-handoff.md): Tài liệu bàn giao và hợp đồng tích hợp Backend nền tảng (BE-1).
