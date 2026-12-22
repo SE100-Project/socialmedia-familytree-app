@@ -5,11 +5,23 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { ContentStatus, MediaStatus, MemberStatus, Prisma, RoleType } from '@prisma/client';
+import {
+  ContentStatus,
+  MediaStatus,
+  MemberStatus,
+  Prisma,
+  RoleType,
+  VisibilityScope,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import {
+  canViewerSeeScope,
+  DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
+} from '../genealogy/profile-privacy.mapper';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -49,11 +61,13 @@ interface AuthorSource {
   avatarMedia?: MediaRef | null;
   profile?: {
     id?: string;
+    accountId?: string | null;
     fullName: string;
     status?: MemberStatus;
     branchId?: string | null;
     generation?: number | null;
     portraitMedia?: MediaRef | null;
+    privacy?: { avatarScope: VisibilityScope } | null;
   } | null;
 }
 
@@ -72,11 +86,13 @@ const SAFE_AUTHOR_SELECT = {
   profile: {
     select: {
       id: true,
+      accountId: true,
       fullName: true,
       status: true,
       branchId: true,
       generation: true,
       portraitMedia: { select: SAFE_MEDIA_SELECT },
+      privacy: { select: { avatarScope: true } },
     },
   },
 } as const;
@@ -176,16 +192,51 @@ export class FeedService {
 
   private resolveAuthorAvatarUrl(
     author?: AuthorSource | null,
+    viewerCtx?: {
+      user: AuthUser;
+      clanId: string;
+      isClanHead: boolean;
+      viewerBranchId: string | null;
+    },
     cache?: Map<string, Promise<string | null>>,
   ): Promise<string | null> {
     if (!this.media || !author) return Promise.resolve(null);
     if (author.profile?.status === MemberStatus.REMOVED) return Promise.resolve(null);
 
-    const chosen =
-      (author.avatarMedia?.status === MediaStatus.READY ? author.avatarMedia : null) ??
-      (author.profile?.portraitMedia?.status === MediaStatus.READY
-        ? author.profile.portraitMedia
-        : null);
+    let chosen: MediaRef | null = null;
+    if (author.avatarMedia?.status === MediaStatus.READY) {
+      chosen = author.avatarMedia;
+    } else if (author.profile?.portraitMedia?.status === MediaStatus.READY) {
+      const profile = author.profile;
+      let canUsePortrait = true;
+      if (viewerCtx) {
+        const accountId = profile.accountId ?? author.id ?? null;
+        const hasPrivacyOwner = accountId !== null || profile.privacy != null;
+        if (hasPrivacyOwner) {
+          const isOwner = isProfileOwner(
+            { id: profile.id ?? '', accountId },
+            viewerCtx.user,
+          );
+          const avatarScope = profile.privacy?.avatarScope ?? DEFAULT_PRIVACY_SCOPES.avatarScope;
+          if (!isOwner && !viewerCtx.isClanHead && avatarScope !== VisibilityScope.CLAN) {
+            canUsePortrait = canViewerSeeScope(
+              avatarScope,
+              profile.branchId ?? null,
+              false,
+              {
+                user: viewerCtx.user,
+                clanId: viewerCtx.clanId,
+                viewerBranchId: viewerCtx.viewerBranchId,
+                policy: this.policy,
+              },
+            ).allowed;
+          }
+        }
+      }
+      if (canUsePortrait) {
+        chosen = profile.portraitMedia ?? null;
+      }
+    }
     if (!chosen) return Promise.resolve(null);
 
     const cacheKey = chosen.thumbnailKey ?? chosen.storageKey;
@@ -480,7 +531,12 @@ export class FeedService {
       },
     });
 
-    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author);
+    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author, {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    });
     return this.mapPostView(created, undefined, avatarUrl);
   }
 
@@ -548,9 +604,15 @@ export class FeedService {
     );
 
     const avatarCache = new Map<string, Promise<string | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
     const items = await Promise.all(
       sliced.map(async (row) => {
-        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);
+        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache);
         return this.mapPostView(row, reactionSummaries.get(row.id), avatarUrl);
       }),
     );
@@ -590,9 +652,15 @@ export class FeedService {
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
 
     const avatarCache = new Map<string, Promise<string | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
     const items = await Promise.all(
       sliced.map(async (row) => {
-        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);
+        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache);
         return this.mapCommentView(row, avatarUrl);
       }),
     );
@@ -646,7 +714,12 @@ export class FeedService {
       return row;
     });
 
-    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author);
+    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author, {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    });
     return this.mapCommentView(created, avatarUrl);
   }
 

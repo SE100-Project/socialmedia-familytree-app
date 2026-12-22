@@ -905,7 +905,7 @@ export class ProfileUpdateRequestService {
         return this.prepareAddChildOrSpouseInTx(
           tx,
           clanId,
-          requester.id,
+          requester,
           RelationType.PARENT_CHILD,
           dto.subjectId,
           raw,
@@ -915,14 +915,14 @@ export class ProfileUpdateRequestService {
         return this.prepareAddChildOrSpouseInTx(
           tx,
           clanId,
-          requester.id,
+          requester,
           RelationType.SPOUSE,
           dto.subjectId,
           raw,
         );
 
       case ProfileRequestType.ADD_RELATIVE:
-        return this.prepareAddRelativeInTx(tx, clanId, requester.id, dto.subjectId, raw);
+        return this.prepareAddRelativeInTx(tx, clanId, requester, dto.subjectId, raw);
 
       default:
         throw new BadRequestException('Loại yêu cầu cập nhật phả hệ không được hỗ trợ');
@@ -1197,7 +1197,7 @@ export class ProfileUpdateRequestService {
   private async prepareAddChildOrSpouseInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
-    requesterId: string,
+    requester: AuthUser,
     relationType: RelationType,
     subjectId: string | undefined,
     raw: Record<string, unknown>,
@@ -1227,7 +1227,7 @@ export class ProfileUpdateRequestService {
       }
       if (profileInput.portraitMediaId) {
         await assertPortraitMediaValidInTx(tx, clanId, profileInput.portraitMediaId, {
-          uploaderId: requesterId,
+          uploaderId: requester.id,
           currentProfileId: null,
         });
       }
@@ -1249,7 +1249,9 @@ export class ProfileUpdateRequestService {
 
       return {
         subjectId: subject.id,
-        before: { subject: this.snapshotProfile(subject) },
+        before: {
+          subject: await this.snapshotProfileForViewerInTx(tx, clanId, subject, requester),
+        },
         proposed: {
           profile: normalizedProposedProfile,
           ...(startDate ? { startDate } : {}),
@@ -1273,8 +1275,8 @@ export class ProfileUpdateRequestService {
     return {
       subjectId: subject.id,
       before: {
-        subject: this.snapshotProfile(subject),
-        targetProfile: this.snapshotProfile(target),
+        subject: await this.snapshotProfileForViewerInTx(tx, clanId, subject, requester),
+        targetProfile: await this.snapshotProfileForViewerInTx(tx, clanId, target, requester),
       },
       proposed: {
         targetProfileId: target.id,
@@ -1291,7 +1293,7 @@ export class ProfileUpdateRequestService {
   private async prepareAddRelativeInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
-    requesterId: string,
+    requester: AuthUser,
     subjectId: string | undefined,
     raw: Record<string, unknown>,
   ): Promise<PreparedRequestData> {
@@ -1309,7 +1311,7 @@ export class ProfileUpdateRequestService {
       }
       if (profileInput.portraitMediaId) {
         await assertPortraitMediaValidInTx(tx, clanId, profileInput.portraitMediaId, {
-          uploaderId: requesterId,
+          uploaderId: requester.id,
           currentProfileId: null,
         });
       }
@@ -1346,7 +1348,9 @@ export class ProfileUpdateRequestService {
 
       return {
         subjectId: subject?.id ?? null,
-        before: subject ? { subject: this.snapshotProfile(subject) } : null,
+        before: subject
+          ? { subject: await this.snapshotProfileForViewerInTx(tx, clanId, subject, requester) }
+          : null,
         proposed: {
           operation: 'CREATE_PROFILE',
           profile: { ...profileInput, branchId: effectiveBranchId },
@@ -1397,8 +1401,8 @@ export class ProfileUpdateRequestService {
       return {
         subjectId: resolvedSubjectId,
         before: {
-          fromProfile: this.snapshotProfile(fromProfile),
-          toProfile: this.snapshotProfile(toProfile),
+          fromProfile: await this.snapshotProfileForViewerInTx(tx, clanId, fromProfile, requester),
+          toProfile: await this.snapshotProfileForViewerInTx(tx, clanId, toProfile, requester),
         },
         proposed: {
           operation: 'CREATE_RELATIONSHIP',
@@ -2490,20 +2494,25 @@ export class ProfileUpdateRequestService {
     viewerUser: AuthUser,
     requests: readonly T[],
   ): Promise<T[]> {
-    const subjectIds = Array.from(
-      new Set(
-        requests
-          .filter(
-            (r) =>
-              Boolean(r.subjectId) &&
-              r.before !== null &&
-              typeof r.before === 'object' &&
-              !Array.isArray(r.before),
-          )
-          .map((r) => r.subjectId!),
-      ),
-    );
+    const NESTED_SNAPSHOT_KEYS = ['subject', 'targetProfile', 'fromProfile', 'toProfile'] as const;
+    const collectedProfileIds = new Set<string>();
 
+    for (const r of requests) {
+      if (r.before === null || typeof r.before !== 'object' || Array.isArray(r.before)) continue;
+      if (r.subjectId) collectedProfileIds.add(r.subjectId);
+      const beforeObj = r.before as Record<string, unknown>;
+      for (const key of NESTED_SNAPSHOT_KEYS) {
+        const nested = beforeObj[key];
+        if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+          const nestedId = (nested as Record<string, unknown>).id;
+          if (typeof nestedId === 'string' && nestedId.length > 0) {
+            collectedProfileIds.add(nestedId);
+          }
+        }
+      }
+    }
+
+    const subjectIds = Array.from(collectedProfileIds);
     if (subjectIds.length === 0) {
       return [...requests];
     }
@@ -2522,28 +2531,22 @@ export class ProfileUpdateRequestService {
     const privacyMap = new Map(privacies.map((p) => [p.profileId, p]));
     const viewerIsClanHead = this.policy.isClanHead(viewerUser, clanId);
 
-    return requests.map((req) => {
-      if (
-        !req.subjectId ||
-        req.before === null ||
-        typeof req.before !== 'object' ||
-        Array.isArray(req.before)
-      ) {
-        return req;
-      }
-
-      const nextBefore: Record<string, unknown> = { ...(req.before as Record<string, unknown>) };
-      const subject = subjectMap.get(req.subjectId);
+    const sanitizeSnapshotObject = (
+      rawSnapshot: Record<string, unknown>,
+      profileId: string,
+    ): Record<string, unknown> => {
+      const next: Record<string, unknown> = { ...rawSnapshot };
+      const subject = subjectMap.get(profileId);
 
       if (!subject || subject.status === MemberStatus.REMOVED) {
-        if ('fullName' in nextBefore) nextBefore.fullName = ANONYMOUS_PROFILE_NAME;
-        if ('gender' in nextBefore) nextBefore.gender = null;
-        if ('birthDate' in nextBefore) nextBefore.birthDate = null;
-        if ('deathDate' in nextBefore) nextBefore.deathDate = null;
-        if ('deathCalendar' in nextBefore) nextBefore.deathCalendar = null;
-        if ('bio' in nextBefore) nextBefore.bio = null;
-        if ('portraitMediaId' in nextBefore) nextBefore.portraitMediaId = null;
-        return { ...req, before: nextBefore as Prisma.JsonValue };
+        if ('fullName' in next) next.fullName = ANONYMOUS_PROFILE_NAME;
+        if ('gender' in next) next.gender = null;
+        if ('birthDate' in next) next.birthDate = null;
+        if ('deathDate' in next) next.deathDate = null;
+        if ('deathCalendar' in next) next.deathCalendar = null;
+        if ('bio' in next) next.bio = null;
+        if ('portraitMediaId' in next) next.portraitMediaId = null;
+        return next;
       }
 
       const isOwner = isProfileOwner(subject, viewerUser);
@@ -2553,22 +2556,52 @@ export class ProfileUpdateRequestService {
         if (hasPrivacyOwner) {
           const scopes = mapPrivacySettingsDto(subject.id, privacy);
           if (
-            'birthDate' in nextBefore &&
+            'birthDate' in next &&
             !canViewerSeeScope(scopes.birthDateScope, subject.branchId, false, viewer).allowed
           ) {
-            nextBefore.birthDate = null;
+            next.birthDate = null;
           }
           if (
-            'bio' in nextBefore &&
+            'bio' in next &&
             !canViewerSeeScope(scopes.bioScope, subject.branchId, false, viewer).allowed
           ) {
-            nextBefore.bio = null;
+            next.bio = null;
           }
           if (
-            'portraitMediaId' in nextBefore &&
+            'portraitMediaId' in next &&
             !canViewerSeeScope(scopes.avatarScope, subject.branchId, false, viewer).allowed
           ) {
-            nextBefore.portraitMediaId = null;
+            next.portraitMediaId = null;
+          }
+        }
+      }
+
+      return next;
+    };
+
+    return requests.map((req) => {
+      if (req.before === null || typeof req.before !== 'object' || Array.isArray(req.before)) {
+        return req;
+      }
+
+      const beforeObj = req.before as Record<string, unknown>;
+      let nextBefore: Record<string, unknown> = req.subjectId
+        ? sanitizeSnapshotObject(beforeObj, req.subjectId)
+        : { ...beforeObj };
+
+      for (const key of NESTED_SNAPSHOT_KEYS) {
+        const nested = nextBefore[key];
+        if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+          const nestedObj = nested as Record<string, unknown>;
+          const nestedId =
+            typeof nestedObj.id === 'string' && nestedObj.id.length > 0
+              ? nestedObj.id
+              : req.subjectId;
+          if (nestedId) {
+            nextBefore = {
+              ...nextBefore,
+              [key]: sanitizeSnapshotObject(nestedObj, nestedId),
+            };
           }
         }
       }

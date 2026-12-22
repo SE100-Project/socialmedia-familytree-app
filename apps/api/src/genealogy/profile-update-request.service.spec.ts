@@ -2349,5 +2349,28 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     const afterApprove = store.profiles.find((p) => p.id === profileA.id)!;
     expect(afterApprove.fullName).toBe('Thành Viên Chi A (Đã sửa)');
     expect(afterApprove.portraitMediaId).toBe(existingPortraitId);
+
+    // 3. Snapshot lồng nhau (before.subject trong ADD_CHILD) cũng phải che portraitMediaId khi avatarScope = PRIVATE
+    const addChildReq = await service.createRequest(memberB, {
+      type: ProfileRequestType.ADD_CHILD,
+      subjectId: profileA.id,
+      reason: 'Thêm con cho hồ sơ có ảnh riêng tư',
+      proposed: {
+        profile: {
+          fullName: 'Con Của Thành Viên A',
+          gender: Gender.MALE,
+        },
+      },
+    });
+    const nestedBeforeOnCreate = (addChildReq.before as Record<string, Record<string, unknown>>)
+      .subject;
+    expect(nestedBeforeOnCreate.portraitMediaId).toBeNull();
+
+    // Khi Trưởng chi A đọc lại yêu cầu qua getRequestById, nested before.subject.portraitMediaId vẫn bị che
+    const fetchedByBranchHead = await service.getRequestById(branchHeadA, addChildReq.id);
+    const nestedBeforeOnRead = (
+      fetchedByBranchHead.before as Record<string, Record<string, unknown>>
+    ).subject;
+    expect(nestedBeforeOnRead.portraitMediaId).toBeNull();
   });
 });

@@ -11,9 +11,12 @@ describe('assertPortraitMediaValidInTx (Phase 3 security & uniqueness)', () => {
   const otherProfileId = '33333333-3333-4333-8333-333333333333';
   const mediaId = '44444444-4444-4444-8444-444444444444';
 
-  function makeTx(asset: Record<string, unknown> | null) {
+  function makeTx(asset: Record<string, unknown> | null, lockedRow?: Record<string, unknown> | null) {
     return {
       $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue(
+        lockedRow !== undefined ? (lockedRow ? [lockedRow] : []) : asset ? [asset] : [],
+      ),
       mediaAsset: {
         findUnique: jest.fn().mockResolvedValue(asset),
         update: jest.fn().mockResolvedValue(asset),
@@ -179,6 +182,67 @@ describe('assertPortraitMediaValidInTx (Phase 3 security & uniqueness)', () => {
         uploaderId,
         currentProfileId: profileId,
       }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('khóa dòng MediaAsset bằng lockMediaForAttach (FOR SHARE) và từ chối nếu bản ghi đã bị xóa đồng thời', async () => {
+    const tx = makeTx(
+      {
+        id: mediaId,
+        clanId,
+        uploaderId,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        profilePortrait: null,
+        accountAvatar: null,
+      },
+      {
+        id: mediaId,
+        clanId,
+        uploaderId,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.DELETED,
+        storageKey: 'k',
+        thumbnailKey: null,
+      },
+    );
+
+    await expect(
+      assertPortraitMediaValidInTx(tx, clanId, mediaId, { uploaderId }),
+    ).rejects.toThrow(BadRequestException);
+    expect(tx.$queryRaw).toHaveBeenCalled();
+  });
+
+  it('chặn 403 khi dùng ảnh cùng dòng họ nhưng do thành viên khác tải lên', async () => {
+    const tx = makeTx({
+      id: mediaId,
+      clanId,
+      uploaderId: otherUserId,
+      kind: MediaKind.IMAGE,
+      status: MediaStatus.READY,
+      profilePortrait: null,
+      accountAvatar: null,
+    });
+
+    await expect(
+      assertPortraitMediaValidInTx(tx, clanId, mediaId, { uploaderId }),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('chặn 409 Conflict khi ảnh đang được đính kèm trong bài viết hoặc chứng từ (Attachment)', async () => {
+    const tx = makeTx({
+      id: mediaId,
+      clanId,
+      uploaderId,
+      kind: MediaKind.IMAGE,
+      status: MediaStatus.READY,
+      profilePortrait: null,
+      accountAvatar: null,
+      _count: { attachments: 1 },
+    });
+
+    await expect(
+      assertPortraitMediaValidInTx(tx, clanId, mediaId, { uploaderId }),
     ).rejects.toThrow(ConflictException);
   });
 });

@@ -259,9 +259,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const isControlled = selectedProfileId !== undefined;
   const activeSelectedId = isControlled ? selectedProfileId : internalSelectedId;
 
+  // Presigned URL ảnh chân dung có hạn 30 phút -> đặt staleTime 20 phút để tự làm mới trước khi hết hạn.
+  const TREE_SIGNED_URL_STALE_TIME_MS = 20 * 60 * 1000;
+
   const rootQuery = useQuery({
     queryKey: ['family-tree', viewerKey, 'root'],
     queryFn: () => treeApi.getTreeRoot({ depth: 2 }),
+    staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
   });
 
   const rootUnit = rootQuery.data?.root ?? null;
@@ -301,7 +305,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     queries: observedBranchIds.map((familyId) => ({
       queryKey: ['family-tree', viewerKey, 'branch', familyId] as const,
       queryFn: () => treeApi.getTreeChildren(familyId),
-      staleTime: Infinity,
+      staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
     })),
     combine: combineBranches,
   });

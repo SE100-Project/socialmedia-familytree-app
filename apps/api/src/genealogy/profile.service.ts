@@ -25,6 +25,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -138,11 +139,12 @@ export interface ApplyDeathRecordResult {
 
 /**
  * Kiểm tra tính hợp lệ của `MediaAsset` khi gắn làm ảnh chân dung hồ sơ phả hệ:
- * - Khóa advisory lock theo `mediaId` trong transaction để tránh race condition `@unique` (`P2002`).
+ * - Khóa advisory lock theo `mediaId` (chống race condition `@unique` `P2002`) và khóa dòng
+ *   `MediaAsset` ở mức `FOR SHARE` qua `lockMediaForAttach` (tuần tự hóa với `deleteMedia` / cleanup).
  * - Tồn tại, `status === READY`, `kind === IMAGE`.
- * - Không đang được dùng làm ảnh đại diện tài khoản (`Account.avatarMediaId`).
- * - Đúng phạm vi dòng họ (nếu `clanId === null` thì phải do chính `uploaderId` tải lên và tự động gắn `clanId` để người duyệt/thành viên xem được preview).
- * - Không trùng `MemberProfile.portraitMediaId` (`@unique`) với hồ sơ khác (tránh lỗi 500 P2002).
+ * - Đúng phạm vi dòng họ (`clanId`) và bắt buộc đúng chủ tải ảnh (`uploaderId`) khi gắn ảnh mới.
+ * - Không đang được dùng làm ảnh đại diện tài khoản (`Account.avatarMediaId`), đính kèm bài viết (`Attachment`)
+ *   hoặc ảnh chân dung của hồ sơ thành viên khác (`MemberProfile.portraitMediaId`).
  */
 export async function assertPortraitMediaValidInTx(
   tx: Prisma.TransactionClient,
@@ -152,46 +154,62 @@ export async function assertPortraitMediaValidInTx(
 ): Promise<void> {
   await acquireTxAdvisoryLock(tx, 'portrait_media', mediaId);
 
-  const asset = await tx.mediaAsset.findUnique({
+  // Khóa dòng MediaAsset ở mức FOR SHARE trong transaction để chống race với deleteMedia / MediaCleanupService.
+  const locked =
+    typeof tx.$queryRaw === 'function' ? await lockMediaForAttach(tx, mediaId) : null;
+
+  const assetRecord = await tx.mediaAsset.findUnique({
     where: { id: mediaId },
     include: {
       profilePortrait: { select: { id: true } },
       accountAvatar: { select: { id: true } },
+      _count: { select: { attachments: true } },
     },
   });
+
+  const asset = locked ?? assetRecord;
   if (!asset || asset.status !== MediaStatus.READY) {
     throw new BadRequestException('Tệp ảnh chân dung chưa sẵn sàng hoặc không tồn tại');
   }
   if (asset.kind !== MediaKind.IMAGE) {
     throw new BadRequestException('Ảnh chân dung hồ sơ phải là tệp ảnh');
   }
-  if (asset.accountAvatar) {
+
+  const alreadyAttachedToCurrent =
+    Boolean(options?.currentProfileId) &&
+    assetRecord?.profilePortrait?.id === options?.currentProfileId;
+
+  if (assetRecord?.accountAvatar) {
     throw new ConflictException(
       'Tệp ảnh này đang được dùng làm ảnh đại diện tài khoản, vui lòng tải ảnh chân dung riêng',
     );
   }
-  if (asset.clanId !== null) {
-    if (asset.clanId !== clanId) {
-      throw new ForbiddenException('Không thể dùng ảnh thuộc dòng họ khác');
-    }
-  } else {
-    if (!options?.uploaderId || asset.uploaderId !== options.uploaderId) {
-      throw new ForbiddenException('Không thể dùng ảnh cá nhân của tài khoản khác');
-    }
-    if (typeof tx.mediaAsset.update === 'function') {
-      await tx.mediaAsset.update({
-        where: { id: mediaId },
-        data: { clanId },
-      });
-    }
+  if ((assetRecord?._count?.attachments ?? 0) > 0) {
+    throw new ConflictException(
+      'Tệp ảnh này đang được đính kèm trong bài viết hoặc chứng từ, vui lòng tải ảnh chân dung riêng',
+    );
   }
   if (
-    asset.profilePortrait &&
-    asset.profilePortrait.id !== (options?.currentProfileId ?? null)
+    assetRecord?.profilePortrait &&
+    assetRecord.profilePortrait.id !== (options?.currentProfileId ?? null)
   ) {
     throw new ConflictException(
       'Ảnh chân dung này đã được gắn cho một hồ sơ thành viên khác',
     );
+  }
+
+  if (asset.clanId !== null && asset.clanId !== clanId) {
+    throw new ForbiddenException('Không thể dùng ảnh thuộc dòng họ khác');
+  }
+  if (!alreadyAttachedToCurrent && (!options?.uploaderId || asset.uploaderId !== options.uploaderId)) {
+    throw new ForbiddenException('Bạn chỉ có thể gắn ảnh chân dung do chính mình tải lên');
+  }
+
+  if (asset.clanId === null && typeof tx.mediaAsset.update === 'function') {
+    await tx.mediaAsset.update({
+      where: { id: mediaId },
+      data: { clanId },
+    });
   }
 }
 
@@ -855,13 +873,14 @@ export class ProfileService {
         this.policy.assertCanManageMember(user, clanId, dto.branchId);
       }
 
-      // Chặn mất dữ liệu birthDate / bio khi Trưởng chi lưu form lấy từ danh sách đã che trường PRIVATE (CHI_TOI).
+      // Chặn mất dữ liệu birthDate / bio / portraitMediaId khi Trưởng chi lưu form lấy từ danh sách đã che trường PRIVATE (CHI_TOI).
       const canSeePrivateFields =
         isProfileOwner(existing, user) || this.policy.isClanHead(user, clanId);
       let effectiveDto = dto;
       if (!canSeePrivateFields && existingPrivacy) {
         const isBirthDatePrivate = existingPrivacy.birthDateScope === VisibilityScope.PRIVATE;
         const isBioPrivate = existingPrivacy.bioScope === VisibilityScope.PRIVATE;
+        const isAvatarPrivate = existingPrivacy.avatarScope === VisibilityScope.PRIVATE;
 
         if (isBirthDatePrivate && dto.birthDate !== undefined && dto.birthDate !== null) {
           throw new ForbiddenException(
@@ -873,16 +892,29 @@ export class ProfileService {
             'Không thể chỉnh sửa tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
           );
         }
+        if (
+          isAvatarPrivate &&
+          dto.portraitMediaId !== undefined &&
+          dto.portraitMediaId !== null
+        ) {
+          throw new ForbiddenException(
+            'Không thể chỉnh sửa ảnh chân dung đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          );
+        }
 
         if (
           (isBirthDatePrivate && dto.birthDate === null) ||
-          (isBioPrivate && (dto.bio === null || dto.bio?.trim() === ''))
+          (isBioPrivate && (dto.bio === null || dto.bio?.trim() === '')) ||
+          (isAvatarPrivate && dto.portraitMediaId === null)
         ) {
           effectiveDto = {
             ...dto,
             ...(isBirthDatePrivate && dto.birthDate === null ? { birthDate: undefined } : {}),
             ...(isBioPrivate && (dto.bio === null || dto.bio?.trim() === '')
               ? { bio: undefined }
+              : {}),
+            ...(isAvatarPrivate && dto.portraitMediaId === null
+              ? { portraitMediaId: undefined }
               : {}),
           };
         }
@@ -895,6 +927,7 @@ export class ProfileService {
         dto: effectiveDto,
         expectedUpdatedAt,
         existing,
+        portraitUploaderId: user.id,
       });
 
       return { before: existing, after: updated };
