@@ -553,16 +553,24 @@ model Event {
 
 /// 3.20 Bảng thong_bao
 model Notification {
-  id        String              @id @default(uuid())
-  accountId String
-  channel   NotificationChannel @default(IN_APP)
-  type      String
-  content   String
-  refType   String?
-  refId     String?
-  read      Boolean             @default(false)
-  sentAt    DateTime?
-  createdAt DateTime            @default(now())
+  id            String              @id @default(uuid())
+  accountId     String
+  channel       NotificationChannel @default(IN_APP)
+  type          String
+  content       String
+  refType       String?
+  refId         String?
+  read          Boolean             @default(false)
+  /// Quy ước: sentAt chỉ có nghĩa với dòng EMAIL (thời điểm gửi thành công qua SMTP).
+  sentAt        DateTime?
+  dedupeKey     String?             @unique
+  attempts      Int                 @default(0)
+  nextAttemptAt DateTime?
+  /// Thời điểm bỏ cuộc (hết lượt thử) hoặc bỏ qua (người nhận không hợp lệ), không thử lại nữa.
+  failedAt      DateTime?
+  /// Mã lỗi ngắn (tối đa 200 ký tự), không chứa địa chỉ email hay thông tin cá nhân.
+  lastError     String?
+  createdAt     DateTime            @default(now())
 
   account Account @relation(fields: [accountId], references: [id])
 
