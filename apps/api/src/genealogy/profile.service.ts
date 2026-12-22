@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -15,6 +16,7 @@ import {
   MemberStatus,
   Prisma,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
@@ -25,6 +27,8 @@ import {
   CreateProfileDto,
   FindDuplicateProfilesQueryDto,
   ListProfilesQueryDto,
+  UpdateMyPersonalInfoDto,
+  UpdateMyPrivacySettingsDto,
   UpdateProfileDto,
 } from './dto';
 import {
@@ -43,12 +47,17 @@ import {
   toUtcDateKey,
 } from './genealogy.helpers';
 import {
+  DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
+  mapPrivacySettingsDto,
   mapProfileById,
   mapProfileDetail,
   mapProfileListItem,
+  normalizeVisibilityScopeInput,
   ProfileByIdDto,
   ProfileDetailDto,
   ProfileListItemDto,
+  ProfilePrivacySettingsDto,
   ProfilePrivacySource,
   ProfileRelationshipSource,
   ProfileViewerContext,
@@ -56,16 +65,26 @@ import {
 
 export {
   ANONYMOUS_PROFILE_NAME,
+  DEFAULT_PRIVACY_SCOPES,
+  PRIVACY_FIELD_KEYS,
+  PrivacyFieldKey,
   ProfileByIdDto,
   ProfileContactDto,
   ProfileDetailDto,
   ProfileEventItemDto,
   ProfileListItemDto,
+  ProfilePersonalFieldsDto,
+  ProfilePrivacySettingsDto,
   ProfileRelationItemDto,
   ProfileRelationsDto,
   SensitiveFieldDto,
   SensitiveFieldState,
 } from './profile-privacy.mapper';
+
+const PROFILE_PRIVACY_INCLUDE = {
+  branch: { select: { name: true } },
+  privacy: true,
+} as const;
 
 const RELATION_NODE_SELECT = {
   id: true,
@@ -162,8 +181,8 @@ export class ProfileService {
   }
 
   /**
-   * Lists member profiles in the caller's clan using cursor pagination and optional filters (UC-17 / UI-12).
-   * Áp dụng bộ lọc quyền riêng tư và ẩn danh cho từng hồ sơ (không rò rỉ SĐT/địa chỉ hay tên thật hồ sơ REMOVED).
+   * Lists member profiles in the caller's clan using cursor pagination and optional filters (UC-17).
+   * Dùng chung mapper lọc 7 trường cá nhân theo `PrivacySetting` và ẩn danh hồ sơ `REMOVED`.
    */
   async listProfiles(
     user: AuthUser,
@@ -206,11 +225,7 @@ export class ProfileService {
     const [rows, viewer] = await Promise.all([
       this.prisma.memberProfile.findMany({
         where,
-        include: {
-          branch: { select: { name: true } },
-          account: { select: { id: true, phone: true } },
-          privacy: true,
-        },
+        include: PROFILE_PRIVACY_INCLUDE,
         take: limit + 1,
         ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -288,14 +303,24 @@ export class ProfileService {
     return [...exactMatches, ...otherMatches];
   }
 
+  private resolveUserProfileIdInClan(user: AuthUser, clanId: string): string | null {
+    return user.profileLinks?.find((l) => l.clanId === clanId)?.profileId ?? user.profileId ?? null;
+  }
+
+  private resolveOwnProfileScope(user: AuthUser): { clanId: string; profileId: string } {
+    const clanId = resolveMemberClanId(this.policy, user);
+    const profileId = this.resolveUserProfileIdInClan(user, clanId);
+    if (!profileId) {
+      throw new ForbiddenException('Tài khoản chưa liên kết hồ sơ thành viên trong dòng họ');
+    }
+    return { clanId, profileId };
+  }
+
   private async resolveViewerContext(
     user: AuthUser,
     clanId: string,
   ): Promise<ProfileViewerContext> {
-    const viewerProfileId =
-      user.profileId ??
-      user.profileLinks?.find((link) => link.clanId === clanId)?.profileId ??
-      null;
+    const viewerProfileId = this.resolveUserProfileIdInClan(user, clanId);
     const viewerProfile = viewerProfileId
       ? await this.prisma.memberProfile.findUnique({
           where: { id: viewerProfileId },
@@ -311,6 +336,28 @@ export class ProfileService {
     };
   }
 
+  private async loadProfileRelationships(
+    clanId: string,
+    profileId: string,
+  ): Promise<ProfileRelationshipSource[]> {
+    const rows = await this.prisma.relationship.findMany({
+      where: {
+        active: true,
+        OR: [{ fromId: profileId }, { toId: profileId }],
+        from: { clanId },
+        to: { clanId },
+      },
+      select: {
+        type: true,
+        fromId: true,
+        toId: true,
+        from: { select: RELATION_NODE_SELECT },
+        to: { select: RELATION_NODE_SELECT },
+      },
+    });
+    return rows as ProfileRelationshipSource[];
+  }
+
   private async loadProfileWithRelations(
     user: AuthUser,
     profileId: string,
@@ -324,11 +371,7 @@ export class ProfileService {
     const [profile, viewer] = await Promise.all([
       this.prisma.memberProfile.findUnique({
         where: { id: profileId },
-        include: {
-          branch: { select: { name: true } },
-          account: { select: { id: true, phone: true } },
-          privacy: true,
-        },
+        include: PROFILE_PRIVACY_INCLUDE,
       }),
       this.resolveViewerContext(user, clanId),
     ]);
@@ -337,33 +380,18 @@ export class ProfileService {
       throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
     }
 
-    const relationships = await this.prisma.relationship.findMany({
-      where: {
-        active: true,
-        OR: [{ fromId: profile.id }, { toId: profile.id }],
-        from: { clanId },
-        to: { clanId },
-      },
-      select: {
-        type: true,
-        fromId: true,
-        toId: true,
-        from: { select: RELATION_NODE_SELECT },
-        to: { select: RELATION_NODE_SELECT },
-      },
-    });
+    const relationships = await this.loadProfileRelationships(clanId, profile.id);
 
     return {
       profile: profile as ProfilePrivacySource,
-      relationships: relationships as ProfileRelationshipSource[],
+      relationships,
       viewer,
     };
   }
 
   /**
-   * UC-18 (B3-03): Lấy hồ sơ thành viên theo ID kèm lọc quyền riêng tư (`PrivacySetting`),
-   * ẩn danh hồ sơ `REMOVED` (BR-13) và danh sách quan hệ trực hệ (cha/mẹ, vợ/chồng, con).
-   * Giữ nguyên `updatedAt` phục vụ optimistic locking.
+   * UC-18 (B3-03, B3-06): Lấy hồ sơ thành viên theo ID qua bộ lọc 7 trường riêng tư (`PrivacySetting`),
+   * ẩn danh hồ sơ `REMOVED` (BR-13), kèm quan hệ trực hệ, `version` và `updatedAt`.
    */
   async getProfileById(user: AuthUser, profileId: string): Promise<ProfileByIdDto> {
     const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
@@ -371,13 +399,267 @@ export class ProfileService {
   }
 
   /**
-   * UC-17 / UC-18 (B3-03 / UI-10): Chi tiết hồ sơ trên ngăn kéo cây gia phả & tra cứu quan hệ.
-   * Dùng chung bộ lọc `PrivacySetting` (chủ hồ sơ, Trưởng họ, Trưởng chi / cùng chi, khác chi)
-   * và bảo toàn nút `REMOVED` theo BR-13.
+   * UC-17 / UC-18 (B3-03, B3-06 / UI-10): Chi tiết hồ sơ trên ngăn kéo cây gia phả.
+   * Dùng chung bộ lọc 7 trường cá nhân (`profile-privacy.mapper.ts`) và bảo toàn nút `REMOVED`.
    */
   async getProfileDetail(user: AuthUser, profileId: string): Promise<ProfileDetailDto> {
     const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
     return mapProfileDetail(profile, relationships, viewer);
+  }
+
+  /**
+   * UC-11 (B3-06): Thành viên tự cập nhật các trường cá nhân được phép trên hồ sơ của chính mình
+   * (`phone`, `email`, `address`, `hometown`, `birthDate`, `bio`; ảnh chân dung qua MediaAsset `portraitMediaId`),
+   * có kiểm tra khóa lạc quan bằng `expectedVersion` (`409 Conflict`) và ghi `AuditLog`.
+   */
+  async updateMyProfile(user: AuthUser, dto: UpdateMyPersonalInfoDto): Promise<ProfileByIdDto> {
+    const { clanId, profileId } = this.resolveOwnProfileScope(user);
+
+    const hasAnyField =
+      dto.phone !== undefined ||
+      dto.email !== undefined ||
+      dto.address !== undefined ||
+      dto.hometown !== undefined ||
+      dto.birthDate !== undefined ||
+      dto.bio !== undefined;
+
+    if (!hasAnyField) {
+      throw new BadRequestException(
+        'Vui lòng cung cấp ít nhất một trường thông tin cá nhân cần cập nhật',
+      );
+    }
+
+    if (!Number.isInteger(dto.expectedVersion) || dto.expectedVersion < 1) {
+      throw new BadRequestException('expectedVersion phải là số nguyên dương');
+    }
+
+    let parsedBirthDate: Date | null | undefined;
+    if (dto.birthDate === undefined) {
+      parsedBirthDate = undefined;
+    } else if (dto.birthDate === null) {
+      parsedBirthDate = null;
+    } else {
+      parsedBirthDate = parseStrictIsoDate(dto.birthDate, 'Ngày sinh');
+      assertDateNotFutureVietnam(parsedBirthDate, 'Ngày sinh');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await acquireProfileLifecycleLocks(tx, [profileId]);
+
+      const existing = await tx.memberProfile.findUnique({
+        where: { id: profileId },
+        include: PROFILE_PRIVACY_INCLUDE,
+      });
+
+      if (!existing || existing.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy hồ sơ thành viên của bạn');
+      }
+
+      if (existing.status === MemberStatus.REMOVED) {
+        throw new BadRequestException('Không thể cập nhật hồ sơ đã xóa mềm');
+      }
+
+      if (existing.status === MemberStatus.DECEASED) {
+        throw new BadRequestException('Không thể tự cập nhật hồ sơ đã ghi nhận qua đời');
+      }
+
+      const updateData: Prisma.MemberProfileUpdateManyMutationInput = {
+        ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+        ...(dto.email !== undefined ? { email: dto.email } : {}),
+        ...(dto.address !== undefined ? { address: dto.address } : {}),
+        ...(dto.hometown !== undefined ? { hometown: dto.hometown } : {}),
+        ...(parsedBirthDate !== undefined ? { birthDate: parsedBirthDate } : {}),
+        ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
+        version: { increment: 1 },
+      };
+
+      const result = await tx.memberProfile.updateMany({
+        where: {
+          id: profileId,
+          clanId,
+          version: dto.expectedVersion,
+          status: MemberStatus.ALIVE,
+        },
+        data: updateData,
+      });
+
+      if (result.count === 0) {
+        throw new ConflictException(
+          'Hồ sơ đã được cập nhật bởi phiên làm việc khác (xung đột version), vui lòng tải lại trước khi lưu',
+        );
+      }
+
+      const after = await tx.memberProfile.findUniqueOrThrow({
+        where: { id: profileId },
+        include: PROFILE_PRIVACY_INCLUDE,
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'UPDATE_MY_PROFILE',
+        entityType: AUDIT_ENTITY_TYPES.MEMBER_PROFILE,
+        entityId: profileId,
+        before: {
+          phone: existing.phone,
+          email: existing.email,
+          address: existing.address,
+          hometown: existing.hometown,
+          birthDate: existing.birthDate,
+          bio: existing.bio,
+          version: existing.version,
+        },
+        after: {
+          phone: after.phone,
+          email: after.email,
+          address: after.address,
+          hometown: after.hometown,
+          birthDate: after.birthDate,
+          bio: after.bio,
+          version: after.version,
+        },
+        tx,
+      });
+
+      return after;
+    });
+
+    const [relationships, viewer] = await Promise.all([
+      this.loadProfileRelationships(clanId, profileId),
+      this.resolveViewerContext(user, clanId),
+    ]);
+
+    return mapProfileById(updated as ProfilePrivacySource, relationships, viewer);
+  }
+
+  /**
+   * UC-41 (B3-06): `GET /api/profiles/me/privacy`
+   * Trả về cấu hình phạm vi hiển thị (`PRIVATE`/`BRANCH`/`CLAN`) cho đầy đủ 7 trường cá nhân
+   * của hồ sơ đang liên kết với tài khoản.
+   */
+  async getMyPrivacySettings(user: AuthUser): Promise<ProfilePrivacySettingsDto> {
+    const { clanId, profileId } = this.resolveOwnProfileScope(user);
+
+    const profile = await this.prisma.memberProfile.findUnique({
+      where: { id: profileId },
+      select: { id: true, clanId: true, status: true, privacy: true },
+    });
+
+    if (!profile || profile.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy hồ sơ thành viên của bạn');
+    }
+
+    return mapPrivacySettingsDto(profileId, profile.privacy);
+  }
+
+  /**
+   * UC-41 (B3-06): `PUT /api/profiles/me/privacy`
+   * Cấu hình phạm vi hiển thị (`CHI_TOI`/`PRIVATE`, `TRONG_CHI`/`BRANCH`, `TOAN_HO`/`CLAN`)
+   * cho 7 trường cá nhân theo bảng `cau_hinh_rieng_tu` và ghi `AuditLog`.
+   */
+  async updateMyPrivacySettings(
+    user: AuthUser,
+    dto: UpdateMyPrivacySettingsDto,
+  ): Promise<ProfilePrivacySettingsDto> {
+    const { clanId, profileId } = this.resolveOwnProfileScope(user);
+
+    const resolveScope = (
+      direct: unknown,
+      fromMap: unknown,
+      fieldLabel: string,
+    ): VisibilityScope | undefined => {
+      const candidate = direct !== undefined ? direct : fromMap;
+      if (candidate === undefined) return undefined;
+      const normalized = normalizeVisibilityScopeInput(candidate);
+      if (
+        normalized !== VisibilityScope.PRIVATE &&
+        normalized !== VisibilityScope.BRANCH &&
+        normalized !== VisibilityScope.CLAN
+      ) {
+        throw new BadRequestException(
+          `${fieldLabel} chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO`,
+        );
+      }
+      return normalized;
+    };
+
+    const nextScopes: Partial<Record<keyof typeof DEFAULT_PRIVACY_SCOPES, VisibilityScope>> = {};
+    const pairs: Array<[keyof typeof DEFAULT_PRIVACY_SCOPES, unknown, unknown]> = [
+      ['phoneScope', dto.phoneScope, dto.fields?.SO_DIEN_THOAI],
+      ['emailScope', dto.emailScope, dto.fields?.EMAIL],
+      ['addressScope', dto.addressScope, dto.fields?.DIA_CHI],
+      ['hometownScope', dto.hometownScope, dto.fields?.QUE_QUAN],
+      ['birthDateScope', dto.birthDateScope, dto.fields?.NGAY_SINH],
+      ['bioScope', dto.bioScope, dto.fields?.TIEU_SU],
+      ['avatarScope', dto.avatarScope, dto.fields?.ANH_DAI_DIEN],
+    ];
+
+    for (const [key, direct, fromMap] of pairs) {
+      const resolved = resolveScope(direct, fromMap, key);
+      if (resolved !== undefined) {
+        nextScopes[key] = resolved;
+      }
+    }
+
+    if (Object.keys(nextScopes).length === 0) {
+      throw new BadRequestException(
+        'Vui lòng cung cấp ít nhất một trường cấu hình riêng tư cần cập nhật',
+      );
+    }
+
+    const saved = await this.prisma.$transaction(async (tx) => {
+      await acquireProfileLifecycleLocks(tx, [profileId]);
+
+      const profile = await tx.memberProfile.findUnique({
+        where: { id: profileId },
+        select: { id: true, clanId: true, branchId: true, status: true, privacy: true },
+      });
+
+      if (!profile || profile.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy hồ sơ thành viên của bạn');
+      }
+
+      if (profile.status === MemberStatus.REMOVED || profile.status === MemberStatus.DECEASED) {
+        throw new BadRequestException('Không thể thay đổi cấu hình riêng tư cho hồ sơ này');
+      }
+
+      const before = mapPrivacySettingsDto(profileId, profile.privacy);
+
+      const upserted = await tx.privacySetting.upsert({
+        where: { profileId },
+        create: {
+          profileId,
+          ...DEFAULT_PRIVACY_SCOPES,
+          ...nextScopes,
+        },
+        update: nextScopes,
+      });
+
+      const after = mapPrivacySettingsDto(profileId, upserted);
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'UPDATE_PRIVACY_SETTINGS',
+        entityType: AUDIT_ENTITY_TYPES.PRIVACY_SETTING,
+        entityId: upserted.id,
+        before: {
+          clanId,
+          branchId: profile.branchId,
+          profileId,
+          fields: before.fields,
+        },
+        after: {
+          clanId,
+          branchId: profile.branchId,
+          profileId,
+          fields: after.fields,
+        },
+        tx,
+      });
+
+      return after;
+    });
+
+    return saved;
   }
 
   /**
@@ -438,10 +720,15 @@ export class ProfileService {
     const { before, after } = await this.prisma.$transaction(async (tx) => {
       await acquireProfileLifecycleLocks(tx, [profileId]);
 
-      const existing = await tx.memberProfile.findUnique({ where: { id: profileId } });
-      if (!existing || existing.clanId !== clanId) {
+      const existingWithPrivacy = await tx.memberProfile.findUnique({
+        where: { id: profileId },
+        include: { privacy: true },
+      });
+      if (!existingWithPrivacy || existingWithPrivacy.clanId !== clanId) {
         throw new NotFoundException('Không tìm thấy hồ sơ thành viên');
       }
+
+      const { privacy: existingPrivacy, ...existing } = existingWithPrivacy;
 
       // Check branch scope before disclosing profile lifecycle state (prevents leaking REMOVED status).
       this.policy.assertCanManageMember(user, existing.clanId, existing.branchId);
@@ -450,11 +737,44 @@ export class ProfileService {
         this.policy.assertCanManageMember(user, clanId, dto.branchId);
       }
 
+      // Chặn mất dữ liệu birthDate / bio khi Trưởng chi lưu form lấy từ danh sách đã che trường PRIVATE (CHI_TOI).
+      const canSeePrivateFields =
+        isProfileOwner(existing, user) || this.policy.isClanHead(user, clanId);
+      let effectiveDto = dto;
+      if (!canSeePrivateFields && existingPrivacy) {
+        const isBirthDatePrivate = existingPrivacy.birthDateScope === VisibilityScope.PRIVATE;
+        const isBioPrivate = existingPrivacy.bioScope === VisibilityScope.PRIVATE;
+
+        if (isBirthDatePrivate && dto.birthDate !== undefined && dto.birthDate !== null) {
+          throw new ForbiddenException(
+            'Không thể chỉnh sửa ngày sinh đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          );
+        }
+        if (isBioPrivate && dto.bio !== undefined && dto.bio !== null && dto.bio.trim() !== '') {
+          throw new ForbiddenException(
+            'Không thể chỉnh sửa tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          );
+        }
+
+        if (
+          (isBirthDatePrivate && dto.birthDate === null) ||
+          (isBioPrivate && (dto.bio === null || dto.bio?.trim() === ''))
+        ) {
+          effectiveDto = {
+            ...dto,
+            ...(isBirthDatePrivate && dto.birthDate === null ? { birthDate: undefined } : {}),
+            ...(isBioPrivate && (dto.bio === null || dto.bio?.trim() === '')
+              ? { bio: undefined }
+              : {}),
+          };
+        }
+      }
+
       const updated = await this.applyProfileUpdateInTx(tx, {
         clanId,
         profileId,
         actorId: user.id,
-        dto,
+        dto: effectiveDto,
         expectedUpdatedAt,
         existing,
       });
@@ -586,6 +906,7 @@ export class ProfileService {
       ...(dto.status !== undefined ? { status: dto.status } : {}),
       ...(dto.generation !== undefined ? { generation: dto.generation } : {}),
       ...(dto.bio !== undefined ? { bio: dto.bio === null ? null : dto.bio.trim() || null } : {}),
+      version: { increment: 1 },
     };
 
     const result = await tx.memberProfile.updateMany({
@@ -708,6 +1029,7 @@ export class ProfileService {
         status: MemberStatus.DECEASED,
         deathDate: parsedDeathDate,
         deathCalendar,
+        version: { increment: 1 },
       },
     });
 
@@ -910,7 +1232,10 @@ export class ProfileService {
         status: { not: MemberStatus.REMOVED },
         ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
       },
-      data: { status: MemberStatus.REMOVED },
+      data: {
+        status: MemberStatus.REMOVED,
+        version: { increment: 1 },
+      },
     });
 
     if (result.count === 0) {

@@ -167,6 +167,11 @@ export function ProfilesPage() {
     onError: (err: Error) => setFormError(err.message),
   });
 
+  const isBirthDatePrivateOnEdit =
+    modalMode === 'edit' && Boolean(editingProfile?.personalFields?.birthDate?.isPrivate);
+  const isBioPrivateOnEdit =
+    modalMode === 'edit' && Boolean(editingProfile?.personalFields?.bio?.isPrivate);
+
   const proposeEditMutation = useMutation({
     mutationFn: () => {
       if (!editingProfile) throw new Error('Thiếu hồ sơ cần đề nghị sửa');
@@ -183,8 +188,10 @@ export function ProfilesPage() {
       const nextGen = generation.trim() ? Number(generation) : null;
       if (nextGen !== (editingProfile.generation ?? null)) proposed.generation = nextGen;
 
-      const prevBirth = formatDateInput(editingProfile.birthDate);
-      if (birthDate !== prevBirth) proposed.birthDate = birthDate || null;
+      if (!isBirthDatePrivateOnEdit) {
+        const prevBirth = formatDateInput(editingProfile.birthDate);
+        if (birthDate !== prevBirth) proposed.birthDate = birthDate || null;
+      }
 
       if (editingProfile.status === 'DECEASED') {
         const prevDeath = formatDateInput(editingProfile.deathDate);
@@ -194,8 +201,10 @@ export function ProfilesPage() {
         }
       }
 
-      const nextBio = bio.trim() || null;
-      if (nextBio !== (editingProfile.bio ?? null)) proposed.bio = nextBio;
+      if (!isBioPrivateOnEdit) {
+        const nextBio = bio.trim() || null;
+        if (nextBio !== (editingProfile.bio ?? null)) proposed.bio = nextBio;
+      }
 
       if (Object.keys(proposed).length <= 1) {
         throw new Error('Vui lòng thay đổi ít nhất một thông tin trước khi gửi đề nghị.');
@@ -739,11 +748,20 @@ export function ProfilesPage() {
                 </select>
               </FormField>
             ) : (
-              <FormField label="Ngày sinh" htmlFor="profile-birth-date">
+              <FormField
+                label="Ngày sinh"
+                htmlFor="profile-birth-date"
+                hint={
+                  isBirthDatePrivateOnEdit
+                    ? 'Đang ẩn theo cài đặt riêng tư của thành viên — giữ nguyên khi gửi đề nghị'
+                    : undefined
+                }
+              >
                 <Input
                   id="profile-birth-date"
                   type="date"
                   value={birthDate}
+                  disabled={isBirthDatePrivateOnEdit}
                   onChange={(e) => setBirthDate(e.target.value)}
                 />
               </FormField>
@@ -814,12 +832,25 @@ export function ProfilesPage() {
             </FormField>
           )}
 
-          <FormField label="Tiểu sử ngắn" htmlFor="profile-bio">
+          <FormField
+            label="Tiểu sử ngắn"
+            htmlFor="profile-bio"
+            hint={
+              isBioPrivateOnEdit
+                ? 'Đang ẩn theo cài đặt riêng tư của thành viên — giữ nguyên khi gửi đề nghị'
+                : undefined
+            }
+          >
             <textarea
               id="profile-bio"
               className="textarea-input"
               maxLength={1000}
-              placeholder="Ghi chú ngắn về vai vế, quê quán..."
+              disabled={isBioPrivateOnEdit}
+              placeholder={
+                isBioPrivateOnEdit
+                  ? 'Đã ẩn theo cài đặt riêng tư của thành viên'
+                  : 'Ghi chú ngắn về vai vế, quê quán...'
+              }
               value={bio}
               onChange={(e) => setBio(e.target.value)}
             />
@@ -892,8 +923,8 @@ export function ProfilesPage() {
       >
         <form id="profile-death-form" onSubmit={handleSubmitDeath} noValidate className="stack-sm">
           <div className="alert alert-info">
-            Đề nghị đi qua luồng phê duyệt. Hồ sơ và tài khoản liên kết <strong>chưa thay đổi</strong>{' '}
-            cho đến khi được phê duyệt.
+            Đề nghị đi qua luồng phê duyệt. Hồ sơ và tài khoản liên kết{' '}
+            <strong>chưa thay đổi</strong> cho đến khi được phê duyệt.
           </div>
 
           <div className="grid-2">
@@ -970,10 +1001,15 @@ export function ProfilesPage() {
           </div>
         }
       >
-        <form id="profile-remove-form" onSubmit={handleSubmitRemove} noValidate className="stack-sm">
+        <form
+          id="profile-remove-form"
+          onSubmit={handleSubmitRemove}
+          noValidate
+          className="stack-sm"
+        >
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
-            Sau khi được phê duyệt, hồ sơ <strong>{removingProfile?.fullName}</strong> sẽ chuyển sang{' '}
-            <strong>Khuyết danh</strong> nhưng vẫn giữ nguyên liên kết phả hệ trên cây.
+            Sau khi được phê duyệt, hồ sơ <strong>{removingProfile?.fullName}</strong> sẽ chuyển
+            sang <strong>Khuyết danh</strong> nhưng vẫn giữ nguyên liên kết phả hệ trên cây.
           </p>
           <FormField label="Lý do đề nghị ẩn hồ sơ" htmlFor="profile-remove-reason" required>
             <textarea
