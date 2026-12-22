@@ -21,6 +21,7 @@ import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
+import { lockMediaForAttach } from '../media/media-lock';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AlbumMediaItemDto,
@@ -772,7 +773,7 @@ export class FeedService {
     user: AuthUser,
     viewer: { clanId: string },
     rawItems: CreatePostMediaItemDto[] | undefined,
-    db: DbClient,
+    tx: Prisma.TransactionClient,
   ): Promise<
     Array<{
       mediaAssetId: string;
@@ -816,8 +817,17 @@ export class FeedService {
       return { mediaId, caption, sortOrder, originalIndex: idx };
     });
 
-    const assets = await db.mediaAsset.findMany({
-      where: { id: { in: Array.from(seenIds) } },
+    // Khóa dòng MediaAsset ở mức FOR SHARE theo thứ tự ID tăng dần trong cùng transaction (PR #50 / media-lock)
+    // để chống deadlock và tuần tự hóa với deleteMedia / MediaCleanupService (FOR UPDATE / SKIP LOCKED).
+    const sortedUniqueIds = Array.from(seenIds).sort();
+    const lockedMap = new Map<string, Awaited<ReturnType<typeof lockMediaForAttach>>>();
+    for (const mediaId of sortedUniqueIds) {
+      const locked = await lockMediaForAttach(tx, mediaId);
+      lockedMap.set(mediaId, locked);
+    }
+
+    const assets = await tx.mediaAsset.findMany({
+      where: { id: { in: sortedUniqueIds } },
       include: {
         attachments: {
           where: { postId: { not: null } },
@@ -832,22 +842,28 @@ export class FeedService {
     );
 
     return sorted.map((item) => {
+      const locked = lockedMap.get(item.mediaId);
       const asset = assetMap.get(item.mediaId);
-      if (!asset || asset.status === MediaStatus.DELETED) {
+      if (
+        !locked ||
+        locked.status === MediaStatus.DELETED ||
+        !asset ||
+        asset.status === MediaStatus.DELETED
+      ) {
         throw new NotFoundException(`Không tìm thấy tệp ảnh đính kèm (${item.mediaId})`);
       }
-      if (asset.uploaderId !== user.id) {
+      if (locked.uploaderId !== user.id) {
         throw new ForbiddenException('Bạn chỉ có thể đính kèm ảnh do chính mình tải lên');
       }
-      if (asset.clanId && asset.clanId !== viewer.clanId) {
+      if (locked.clanId && locked.clanId !== viewer.clanId) {
         throw new ForbiddenException('Không thể đính kèm ảnh thuộc dòng họ khác');
       }
-      if (asset.status !== MediaStatus.READY) {
+      if (locked.status !== MediaStatus.READY) {
         throw new BadRequestException(
           'Ảnh đính kèm chưa hoàn tất xác nhận tải lên (chưa ở trạng thái READY)',
         );
       }
-      if (asset.kind !== MediaKind.IMAGE) {
+      if (locked.kind !== MediaKind.IMAGE) {
         throw new BadRequestException('Bài viết chỉ hỗ trợ đính kèm tệp ảnh (IMAGE)');
       }
       if (asset.attachments && asset.attachments.length > 0) {

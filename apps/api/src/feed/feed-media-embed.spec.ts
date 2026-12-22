@@ -215,6 +215,29 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
     };
 
     const prisma: any = {
+      $queryRaw: jest
+        .fn()
+        .mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          const sqlText = Array.isArray(strings) ? strings.join(' ') : String(strings);
+          if (sqlText.includes('FROM "MediaAsset"') && sqlText.includes('FOR SHARE')) {
+            const mediaId = String(values[0] ?? '');
+            const found = assets.find((a) => a.id === mediaId);
+            return found
+              ? [
+                  {
+                    id: found.id,
+                    status: found.status,
+                    kind: found.kind,
+                    uploaderId: found.uploaderId,
+                    clanId: found.clanId,
+                    storageKey: found.storageKey,
+                    thumbnailKey: found.thumbnailKey,
+                  },
+                ]
+              : [];
+          }
+          return [];
+        }),
       memberProfile: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
           if (opts?.profilesById && where.id in opts.profilesById) {
@@ -419,8 +442,8 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
   // ───────────────────────── Đăng bài nhiều ảnh (B3-13) ─────────────────────────
 
   describe('POST /api/posts với nhiều ảnh đính kèm (mediaItems)', () => {
-    it('đăng bài kèm nhiều ảnh có sortOrder, caption, url và thumbnailUrl ký tạm từ B1-13 và ghi audit', async () => {
-      const { service, audit } = makeHarness();
+    it('đăng bài kèm nhiều ảnh có sortOrder, caption, url và thumbnailUrl ký tạm từ B1-13, khóa FOR SHARE theo thứ tự ID tăng dần và ghi audit', async () => {
+      const { service, prisma, audit } = makeHarness();
 
       const created = await service.createPost(memberBranchA, {
         content: 'Ảnh ngày giỗ tổ dòng họ năm 2026',
@@ -431,6 +454,14 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
           { mediaId: media1Id, caption: 'Nhà thờ tổ buổi sáng', sortOrder: 1 },
         ],
       });
+
+      // Xác minh lockMediaForAttach ($queryRaw ... FOR SHARE) được gọi theo thứ tự mediaId tăng dần (chống deadlock)
+      const queryRawCalls = (prisma.$queryRaw as jest.Mock).mock.calls;
+      expect(queryRawCalls).toHaveLength(2);
+      expect(queryRawCalls[0][0].join(' ')).toContain('FOR SHARE');
+      expect(queryRawCalls[0][1]).toBe(media1Id);
+      expect(queryRawCalls[1][0].join(' ')).toContain('FOR SHARE');
+      expect(queryRawCalls[1][1]).toBe(media2Id);
 
       expect(created.mediaCount).toBe(2);
       expect(created.media).toHaveLength(2);
