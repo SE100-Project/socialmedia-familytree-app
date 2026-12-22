@@ -1,5 +1,6 @@
-// Lược đồ dữ liệu 28 bảng khớp 100% với Báo cáo CSDL v1.2 (Mục 3.1 - 3.28)
-// Quy ước: tên bảng/field tiếng Anh (code), chú thích tiếng Việt khớp với báo cáo.
+// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 32 model trên schema public.
+// Quy ước: tên model/field tiếng Anh, chú thích tiếng Việt; ánh xạ khái niệm với Báo cáo CSDL xem docs/database.md.
+// Partial unique index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
 
 generator client {
   provider = "prisma-client-js"
@@ -177,12 +178,20 @@ model MemberProfile {
   accountId     String?       @unique
   fullName      String
   gender        Gender
+  /// Thông tin liên hệ hiển thị trên hồ sơ phả hệ (thành viên tự khai qua UC-11), tách biệt hoàn toàn
+  /// với thông tin định danh đăng nhập `Account.phone` / `Account.email` để không lộ tài khoản đăng nhập.
+  phone         String?
+  email         String?
+  address       String?
+  hometown      String?
   bio           String?
   birthDate     DateTime?     @db.Date
   deathDate     DateTime?     @db.Date
   deathCalendar CalendarType?
   status          MemberStatus  @default(ALIVE)
   generation      Int?
+  /// Khóa lạc quan số nguyên cho UC-11 (`expectedVersion`), luôn tăng đồng bộ cùng `updatedAt` ở mọi luồng ghi hồ sơ.
+  version         Int           @default(1)
   portraitMediaId String?       @unique
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
@@ -305,13 +314,18 @@ model Relationship {
   @@index([toId])
 }
 
-/// 3.8 Bảng cau_hinh_rieng_tu
+/// 3.8 Bảng cau_hinh_rieng_tu (7 trường cá nhân: SĐT, Email, Địa chỉ, Quê quán, Ngày sinh, Tiểu sử, Ảnh đại diện)
 model PrivacySetting {
-  id           String          @id @default(uuid())
-  profileId    String          @unique
-  phoneScope   VisibilityScope @default(BRANCH)
-  addressScope VisibilityScope @default(BRANCH)
-  updatedAt    DateTime        @updatedAt
+  id             String          @id @default(uuid())
+  profileId      String          @unique
+  phoneScope     VisibilityScope @default(BRANCH)
+  emailScope     VisibilityScope @default(BRANCH)
+  addressScope   VisibilityScope @default(BRANCH)
+  hometownScope  VisibilityScope @default(CLAN)
+  birthDateScope VisibilityScope @default(CLAN)
+  bioScope       VisibilityScope @default(CLAN)
+  avatarScope    VisibilityScope @default(CLAN)
+  updatedAt      DateTime        @updatedAt
 
   profile MemberProfile @relation(fields: [profileId], references: [id])
 }

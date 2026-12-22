@@ -133,6 +133,10 @@ export interface MemberProfile {
   deathCalendar: CalendarType | null;
   status: MemberStatus;
   generation: number | null;
+  personalFields?: {
+    birthDate?: { isPrivate: boolean };
+    bio?: { isPrivate: boolean };
+  };
   createdAt: string;
   updatedAt: string;
 }

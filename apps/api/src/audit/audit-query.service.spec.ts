@@ -6,13 +6,16 @@ import {
   Gender,
   JoinRequestKind,
   MemberStatus,
+  Prisma,
   ProfileRequestType,
   RelationType,
   RequestStatus,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { withAppendOnlyPurge } from '../prisma/testing/append-only-purge';
 import { AuthModule } from '../auth/auth.module';
 import { AuthUser } from '../auth/auth.guard';
 import { AuditModule } from './audit.module';
@@ -48,6 +51,7 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
   const createdJoinRequestIds: string[] = [];
   const createdProfileUpdateRequestIds: string[] = [];
   const createdInvitationIds: string[] = [];
+  const createdPrivacySettingIds: string[] = [];
 
   let logBranch1Id: string;
   let logBranch2Id: string;
@@ -58,6 +62,7 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
   let logRealAccountLockId: string;
   let logRealProfileUpdateReqId: string;
   let logRealInvitationId: string;
+  let logRealPrivacySettingId: string;
   let logClan2BranchId: string;
   let logSystemActorNullId: string;
   let logSensitiveRedactId: string;
@@ -67,12 +72,7 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
     process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test-jwt-secret-uc40';
 
     moduleRef = await Test.createTestingModule({
-      imports: [
-        ConfigModule.forRoot({ isGlobal: true }),
-        PrismaModule,
-        AuditModule,
-        AuthModule,
-      ],
+      imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, AuditModule, AuthModule],
     }).compile();
 
     queryService = moduleRef.get<AuditQueryService>(AuditQueryService);
@@ -103,7 +103,8 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
         email: acc.email,
         status: acc.status,
         profileId: acc.profile?.id ?? acc.accountProfileLinks[0]?.profileId ?? null,
-        clanId: acc.profile?.clanId ?? acc.accountProfileLinks[0]?.clanId ?? acc.roles[0]?.clanId ?? null,
+        clanId:
+          acc.profile?.clanId ?? acc.accountProfileLinks[0]?.clanId ?? acc.roles[0]?.clanId ?? null,
         profileLinks: acc.accountProfileLinks.map((l) => ({
           clanId: l.clanId,
           profileId: l.profileId,
@@ -265,6 +266,20 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
     });
     createdInvitationIds.push(realInv.id);
 
+    const realPrivacy = await prisma.privacySetting.create({
+      data: {
+        profileId: profBranch1A.id,
+        phoneScope: VisibilityScope.PRIVATE,
+        emailScope: VisibilityScope.BRANCH,
+        addressScope: VisibilityScope.PRIVATE,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.BRANCH,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope: VisibilityScope.CLAN,
+      },
+    });
+    createdPrivacySettingIds.push(realPrivacy.id);
+
     const createLog = async (data: {
       actorId?: string | null;
       action: string;
@@ -275,6 +290,30 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
       reason?: string | null;
       at?: Date;
     }) => {
+      if (data.at) {
+        // Tạo trực tiếp với cột `at` cố định ngay lúc INSERT để không vi phạm trigger chỉ-thêm trên AuditLog
+        const row = await prisma.auditLog.create({
+          data: {
+            actorId: data.actorId ?? null,
+            action: data.action,
+            entityType: data.entityType,
+            entityId: data.entityId,
+            before:
+              data.before !== undefined && data.before !== null
+                ? (JSON.parse(JSON.stringify(data.before)) as Prisma.InputJsonValue)
+                : Prisma.DbNull,
+            after:
+              data.after !== undefined && data.after !== null
+                ? (JSON.parse(JSON.stringify(data.after)) as Prisma.InputJsonValue)
+                : Prisma.DbNull,
+            ...(data.reason !== undefined ? { reason: data.reason } : {}),
+            at: data.at,
+          },
+        });
+        createdAuditIds.push(row.id);
+        return row.id;
+      }
+
       await auditService.log({
         actorId: data.actorId,
         action: data.action,
@@ -292,9 +331,6 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
         },
         orderBy: { at: 'desc' },
       });
-      if (data.at) {
-        await prisma.auditLog.update({ where: { id: row.id }, data: { at: data.at } });
-      }
       createdAuditIds.push(row.id);
       return row.id;
     };
@@ -341,7 +377,13 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
       entityType: 'RELATIONSHIP',
       entityId: realRel.id,
       before: null,
-      after: { id: realRel.id, type: 'SPOUSE', fromId: profBranch1A.id, toId: profBranch1B.id, active: true },
+      after: {
+        id: realRel.id,
+        type: 'SPOUSE',
+        fromId: profBranch1A.id,
+        toId: profBranch1B.id,
+        active: true,
+      },
     });
     logRealJoinCancelId = await createLog({
       actorId: accReal.id,
@@ -375,6 +417,14 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
       entityId: realInv.id,
       before: { status: 'PENDING' },
       after: { status: 'CANCELLED' },
+    });
+    logRealPrivacySettingId = await createLog({
+      actorId: accReal.id,
+      action: 'UPDATE_PRIVACY_SETTINGS',
+      entityType: 'PRIVACY_SETTING',
+      entityId: realPrivacy.id,
+      before: { SO_DIEN_THOAI: 'BRANCH' },
+      after: { SO_DIEN_THOAI: 'PRIVATE' },
     });
 
     // 4. Nhật ký thuộc Chi X của Họ 2 (kiểm chứng user đa vai trò)
@@ -430,10 +480,17 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
 
   afterAll(async () => {
     if (createdAuditIds.length > 0) {
-      await prisma.auditLog.deleteMany({ where: { id: { in: createdAuditIds } } });
+      await withAppendOnlyPurge(prisma, (tx) =>
+        tx.auditLog.deleteMany({ where: { id: { in: createdAuditIds } } }),
+      );
     }
     if (createdInvitationIds.length > 0) {
       await prisma.invitation.deleteMany({ where: { id: { in: createdInvitationIds } } });
+    }
+    if (createdPrivacySettingIds.length > 0) {
+      await prisma.privacySetting.deleteMany({
+        where: { id: { in: createdPrivacySettingIds } },
+      });
     }
     if (createdProfileUpdateRequestIds.length > 0) {
       await prisma.profileUpdateRequest.deleteMany({
@@ -481,6 +538,7 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
     expect(ids.has(logRealAccountLockId)).toBe(true);
     expect(ids.has(logRealProfileUpdateReqId)).toBe(true);
     expect(ids.has(logRealInvitationId)).toBe(true);
+    expect(ids.has(logRealPrivacySettingId)).toBe(true);
     // Log hệ thống actorId = null
     const sysLog = all.items.find((i) => i.id === logSystemActorNullId);
     expect(sysLog).toBeTruthy();
@@ -551,6 +609,7 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
     expect(ids.has(logRealAccountLockId)).toBe(true);
     expect(ids.has(logRealProfileUpdateReqId)).toBe(true);
     expect(ids.has(logRealInvitationId)).toBe(true);
+    expect(ids.has(logRealPrivacySettingId)).toBe(true);
     expect(ids.has(logBranch2Id)).toBe(false);
     expect(ids.has(logClan2BranchId)).toBe(false);
 
@@ -581,6 +640,7 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
     expect(tech1Ids.has(logTechClan2Id)).toBe(false);
     expect(tech1Ids.has(logBranch1Id)).toBe(false);
     expect(tech1Ids.has(logBranch2Id)).toBe(false);
+    expect(tech1Ids.has(logRealPrivacySettingId)).toBe(false);
 
     // TECH_SUPPORT Họ 2: thấy log CLAN của Họ 2, KHÔNG thấy log Họ 1
     const tech2Logs = await queryService.listAuditLogs(techSupportUserClan2, { limit: 100 });

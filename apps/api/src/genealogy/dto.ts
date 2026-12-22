@@ -1,8 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { CalendarType, Gender, MemberStatus, RelationType } from '@prisma/client';
+import { CalendarType, Gender, MemberStatus, RelationType, VisibilityScope } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsEmail,
   IsEnum,
   IsIn,
   IsInt,
@@ -19,6 +20,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CursorPaginationDto } from '../common/pagination.dto';
+import { normalizeVisibilityScopeInput } from './profile-privacy.mapper';
 
 const trimString = () =>
   Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
@@ -435,4 +437,258 @@ export class ListRelationshipsQueryDto {
   @IsOptional()
   @IsUUID('all', { message: 'profileId phải là UUID hợp lệ' })
   profileId?: string;
+}
+
+const normalizeScope = () => Transform(({ value }) => normalizeVisibilityScopeInput(value));
+
+const trimOptionalNullableString = () =>
+  Transform(({ value }) => {
+    if (value === undefined || value === null) return value;
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  });
+
+/**
+ * UC-11 (B3-06): DTO cho phép thành viên tự cập nhật các trường cá nhân được phép
+ * trên hồ sơ của chính mình (có kiểm tra version khóa lạc quan).
+ * Các trường phả hệ (họ tên, chi, thế hệ, trạng thái, ngày mất) không được sửa qua endpoint này.
+ */
+export class UpdateMyPersonalInfoDto {
+  @ApiProperty({
+    example: 1,
+    description: 'Phiên bản hiện tại của hồ sơ dùng cho khóa lạc quan (optimistic locking)',
+    minimum: 1,
+  })
+  @Type(() => Number)
+  @IsInt({ message: 'expectedVersion phải là số nguyên dương' })
+  @Min(1, { message: 'expectedVersion tối thiểu là 1' })
+  expectedVersion!: number;
+
+  @ApiPropertyOptional({
+    example: '0909123456',
+    nullable: true,
+    description: 'Số điện thoại liên hệ cá nhân (8–15 chữ số, hỗ trợ +84)',
+  })
+  @IsOptional()
+  @trimOptionalNullableString()
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Số điện thoại phải là chuỗi ký tự' })
+  @Matches(/^\+?[0-9]{8,15}$/, {
+    message: 'Số điện thoại phải gồm 8–15 chữ số (có thể bắt đầu bằng dấu +)',
+  })
+  phone?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'nguyen.an@example.com',
+    nullable: true,
+    description: 'Email liên hệ cá nhân',
+  })
+  @IsOptional()
+  @trimOptionalNullableString()
+  @ValidateIf((_, value) => value !== null)
+  @IsEmail({}, { message: 'Email không đúng định dạng' })
+  @MaxLength(254, { message: 'Email tối đa 254 ký tự' })
+  email?: string | null;
+
+  @ApiPropertyOptional({
+    example: '123 Lê Lợi, Quận 1, TP.HCM',
+    nullable: true,
+    description: 'Địa chỉ hiện tại',
+  })
+  @IsOptional()
+  @trimOptionalNullableString()
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Địa chỉ phải là chuỗi ký tự' })
+  @MaxLength(500, { message: 'Địa chỉ tối đa 500 ký tự' })
+  address?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'Đặng Giang, Hải Phòng',
+    nullable: true,
+    description: 'Quê quán',
+  })
+  @IsOptional()
+  @trimOptionalNullableString()
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Quê quán phải là chuỗi ký tự' })
+  @MaxLength(300, { message: 'Quê quán tối đa 300 ký tự' })
+  hometown?: string | null;
+
+  @ApiPropertyOptional({
+    example: '1995-11-05',
+    nullable: true,
+    description: 'Ngày sinh (ISO 8601 YYYY-MM-DD, không vượt quá ngày hiện tại)',
+  })
+  @IsOptional()
+  @trimOptionalNullableString()
+  @ValidateIf((_, value) => value !== null)
+  @IsISO8601({}, { message: 'Ngày sinh phải đúng định dạng ISO 8601 (YYYY-MM-DD)' })
+  birthDate?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'Kỹ sư phần mềm, yêu thích lịch sử gia tộc',
+    nullable: true,
+    description: 'Tiểu sử cá nhân',
+  })
+  @IsOptional()
+  @trimOptionalNullableString()
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Tiểu sử phải là chuỗi ký tự' })
+  @MaxLength(1000, { message: 'Tiểu sử tối đa 1000 ký tự' })
+  bio?: string | null;
+}
+
+/**
+ * Bản đồ 7 trường cá nhân theo mã tiếng Việt trong `cau_hinh_rieng_tu`.
+ */
+export class PrivacyFieldsMapDto {
+  @ApiPropertyOptional({ enum: VisibilityScope, description: 'Phạm vi hiển thị Số điện thoại' })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'SO_DIEN_THOAI chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  SO_DIEN_THOAI?: VisibilityScope;
+
+  @ApiPropertyOptional({ enum: VisibilityScope, description: 'Phạm vi hiển thị Email' })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'EMAIL chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  EMAIL?: VisibilityScope;
+
+  @ApiPropertyOptional({ enum: VisibilityScope, description: 'Phạm vi hiển thị Địa chỉ' })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'DIA_CHI chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  DIA_CHI?: VisibilityScope;
+
+  @ApiPropertyOptional({ enum: VisibilityScope, description: 'Phạm vi hiển thị Quê quán' })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'QUE_QUAN chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  QUE_QUAN?: VisibilityScope;
+
+  @ApiPropertyOptional({ enum: VisibilityScope, description: 'Phạm vi hiển thị Ngày sinh' })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'NGAY_SINH chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  NGAY_SINH?: VisibilityScope;
+
+  @ApiPropertyOptional({ enum: VisibilityScope, description: 'Phạm vi hiển thị Tiểu sử' })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'TIEU_SU chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  TIEU_SU?: VisibilityScope;
+
+  @ApiPropertyOptional({ enum: VisibilityScope, description: 'Phạm vi hiển thị Ảnh đại diện' })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'ANH_DAI_DIEN chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  ANH_DAI_DIEN?: VisibilityScope;
+}
+
+/**
+ * UC-41 (B3-06): DTO cấu hình phạm vi hiển thị (`CHI_TOI`/`PRIVATE`, `TRONG_CHI`/`BRANCH`, `TOAN_HO`/`CLAN`)
+ * cho 7 trường cá nhân theo bảng `cau_hinh_rieng_tu`.
+ */
+export class UpdateMyPrivacySettingsDto {
+  @ApiPropertyOptional({
+    enum: VisibilityScope,
+    description:
+      'Phạm vi hiển thị Số điện thoại (chấp nhận CHI_TOI/PRIVATE, TRONG_CHI/BRANCH, TOAN_HO/CLAN)',
+  })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'phoneScope chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  phoneScope?: VisibilityScope;
+
+  @ApiPropertyOptional({
+    enum: VisibilityScope,
+    description: 'Phạm vi hiển thị Email (CHI_TOI/PRIVATE, TRONG_CHI/BRANCH, TOAN_HO/CLAN)',
+  })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'emailScope chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  emailScope?: VisibilityScope;
+
+  @ApiPropertyOptional({
+    enum: VisibilityScope,
+    description: 'Phạm vi hiển thị Địa chỉ (CHI_TOI/PRIVATE, TRONG_CHI/BRANCH, TOAN_HO/CLAN)',
+  })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'addressScope chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  addressScope?: VisibilityScope;
+
+  @ApiPropertyOptional({
+    enum: VisibilityScope,
+    description: 'Phạm vi hiển thị Quê quán (CHI_TOI/PRIVATE, TRONG_CHI/BRANCH, TOAN_HO/CLAN)',
+  })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'hometownScope chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  hometownScope?: VisibilityScope;
+
+  @ApiPropertyOptional({
+    enum: VisibilityScope,
+    description: 'Phạm vi hiển thị Ngày sinh (CHI_TOI/PRIVATE, TRONG_CHI/BRANCH, TOAN_HO/CLAN)',
+  })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'birthDateScope chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  birthDateScope?: VisibilityScope;
+
+  @ApiPropertyOptional({
+    enum: VisibilityScope,
+    description: 'Phạm vi hiển thị Tiểu sử (CHI_TOI/PRIVATE, TRONG_CHI/BRANCH, TOAN_HO/CLAN)',
+  })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'bioScope chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  bioScope?: VisibilityScope;
+
+  @ApiPropertyOptional({
+    enum: VisibilityScope,
+    description: 'Phạm vi hiển thị Ảnh đại diện (CHI_TOI/PRIVATE, TRONG_CHI/BRANCH, TOAN_HO/CLAN)',
+  })
+  @IsOptional()
+  @normalizeScope()
+  @IsEnum(VisibilityScope, {
+    message: 'avatarScope chỉ chấp nhận PRIVATE/CHI_TOI, BRANCH/TRONG_CHI hoặc CLAN/TOAN_HO',
+  })
+  avatarScope?: VisibilityScope;
+
+  @ApiPropertyOptional({
+    type: () => PrivacyFieldsMapDto,
+    description: 'Bản đồ 7 trường theo mã cau_hinh_rieng_tu (SO_DIEN_THOAI..ANH_DAI_DIEN)',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PrivacyFieldsMapDto)
+  fields?: PrivacyFieldsMapDto;
 }

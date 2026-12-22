@@ -1,3 +1,6 @@
+-- THAM KHẢO — KHÔNG PHẢI NGUỒN CHUẨN. Schema gia_pha chỉ để đối chiếu thiết kế Báo cáo CSDL v1.2;
+-- ứng dụng dùng schema public do apps/api/prisma/schema.prisma + migrations tạo ra (docs/adr/0002, docs/database.md).
+
 /*
 ================================================================================
 KỊCH BẢN KHỞI TẠO CƠ SỞ DỮ LIỆU VÀ DỮ LIỆU MẪU (SEED DATA)

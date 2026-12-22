@@ -24,7 +24,7 @@ describe('Account Avatar (PATCH /api/auth/me/avatar & GET /api/auth/me)', () => 
     mediaAsset?: Record<string, unknown> | null;
     resolveSignedUrls?: jest.Mock;
   }) {
-    const prisma = {
+    const prismaMock = {
       account: {
         findUnique: jest.fn().mockResolvedValue(
           options?.account !== undefined
@@ -33,10 +33,13 @@ describe('Account Avatar (PATCH /api/auth/me/avatar & GET /api/auth/me)', () => 
         ),
         update: jest.fn().mockResolvedValue({ id: userId }),
       },
-      mediaAsset: {
-        findUnique: jest.fn().mockResolvedValue(options?.mediaAsset ?? null),
-      },
-    } as unknown as PrismaService;
+      $queryRaw: jest.fn().mockResolvedValue(options?.mediaAsset ? [options.mediaAsset] : []),
+      $transaction: jest.fn(),
+    };
+    prismaMock.$transaction.mockImplementation((cb: (tx: typeof prismaMock) => Promise<unknown>) =>
+      cb(prismaMock),
+    );
+    const prisma = prismaMock as unknown as PrismaService;
 
     const media = {
       resolveSignedUrls:
@@ -101,6 +104,8 @@ describe('Account Avatar (PATCH /api/auth/me/avatar & GET /api/auth/me)', () => 
 
       const res = await service.updateAvatar(userId, { mediaId: validMediaId });
 
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
       expect(prisma.account.update).toHaveBeenCalledWith({
         where: { id: userId },
         data: { avatarMediaId: validMediaId },

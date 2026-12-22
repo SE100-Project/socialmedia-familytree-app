@@ -16,6 +16,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Account, AuthType, MediaKind, MediaStatus, MemberStatus, Prisma } from '@prisma/client';
 import { hash, verify } from '@node-rs/argon2';
 import * as crypto from 'crypto';
+import { lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
@@ -720,22 +721,25 @@ export class AuthService {
       };
     }
 
-    const asset = await this.prisma.mediaAsset.findUnique({
-      where: { id: dto.mediaId },
-    });
-    if (!asset || asset.status !== MediaStatus.READY) {
-      throw new BadRequestException('Tệp ảnh chưa sẵn sàng hoặc không tồn tại');
-    }
-    if (asset.uploaderId !== userId) {
-      throw new ForbiddenException('Bạn chỉ có thể dùng ảnh do chính mình tải lên');
-    }
-    if (asset.kind !== MediaKind.IMAGE) {
-      throw new BadRequestException('Ảnh đại diện tài khoản phải là tệp ảnh');
-    }
+    const mediaId = dto.mediaId;
+    const asset = await this.prisma.$transaction(async (tx) => {
+      const locked = await lockMediaForAttach(tx, mediaId);
+      if (!locked || locked.status !== MediaStatus.READY) {
+        throw new BadRequestException('Tệp ảnh chưa sẵn sàng hoặc không tồn tại');
+      }
+      if (locked.uploaderId !== userId) {
+        throw new ForbiddenException('Bạn chỉ có thể dùng ảnh do chính mình tải lên');
+      }
+      if (locked.kind !== MediaKind.IMAGE) {
+        throw new BadRequestException('Ảnh đại diện tài khoản phải là tệp ảnh');
+      }
 
-    await this.prisma.account.update({
-      where: { id: userId },
-      data: { avatarMediaId: asset.id },
+      await tx.account.update({
+        where: { id: userId },
+        data: { avatarMediaId: locked.id },
+      });
+
+      return locked;
     });
 
     let avatarUrl: string | null = null;

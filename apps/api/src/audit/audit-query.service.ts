@@ -226,11 +226,7 @@ export class AuditQueryService {
       new Set(user.roles.filter((r) => r.type === RoleType.TECH_SUPPORT).map((r) => r.clanId)),
     );
 
-    if (
-      managedClanIds.length === 0 &&
-      managedBranchIds.length === 0 &&
-      techClanIds.length === 0
-    ) {
+    if (managedClanIds.length === 0 && managedBranchIds.length === 0 && techClanIds.length === 0) {
       throw new ForbiddenException('Bạn không có quyền tra cứu nhật ký thay đổi (UC-40)');
     }
 
@@ -243,7 +239,8 @@ export class AuditQueryService {
   ): Promise<Prisma.Sql> {
     const roles = this.extractAuditRoles(user);
     const { managedClanIds, managedBranchIds, techClanIds } = roles;
-    const isPureTech = managedClanIds.length === 0 && managedBranchIds.length === 0 && techClanIds.length > 0;
+    const isPureTech =
+      managedClanIds.length === 0 && managedBranchIds.length === 0 && techClanIds.length > 0;
 
     if (isPureTech) {
       if (filter.branchId) {
@@ -323,6 +320,12 @@ export class AuditQueryService {
         SELECT 1 FROM "MemberProfile" mp
         WHERE mp."id" = al."entityId" AND mp."clanId" = ANY(${clanIds}::text[])
       ))
+      OR (al."entityType" = 'PRIVACY_SETTING' AND EXISTS (
+        SELECT 1
+        FROM "PrivacySetting" ps
+        JOIN "MemberProfile" mp ON mp."id" = ps."profileId"
+        WHERE ps."id" = al."entityId" AND mp."clanId" = ANY(${clanIds}::text[])
+      ))
       OR (al."entityType" = 'RELATIONSHIP' AND (
         EXISTS (
           SELECT 1
@@ -401,6 +404,12 @@ export class AuditQueryService {
       OR (al."entityType" = 'MEMBER_PROFILE' AND EXISTS (
         SELECT 1 FROM "MemberProfile" mp
         WHERE mp."id" = al."entityId" AND mp."branchId" = ANY(${branchIds}::text[])
+      ))
+      OR (al."entityType" = 'PRIVACY_SETTING' AND EXISTS (
+        SELECT 1
+        FROM "PrivacySetting" ps
+        JOIN "MemberProfile" mp ON mp."id" = ps."profileId"
+        WHERE ps."id" = al."entityId" AND mp."branchId" = ANY(${branchIds}::text[])
       ))
       OR (al."entityType" = 'RELATIONSHIP' AND (
         EXISTS (

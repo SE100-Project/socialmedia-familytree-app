@@ -1,158 +1,215 @@
 # Tài liệu Cơ sở dữ liệu — Gia phả dòng họ
 
-**Phiên bản CSDL:** 1.2  
-**Cập nhật lần cuối:** 2026-10-25  
-**Liên quan:** `docs/db-review.md`, `scripts/khoi_tao_database.sql`, `db/seed_dev.sql`
+**Nguồn chuẩn:** `apps/api/prisma/schema.prisma` + `apps/api/prisma/migrations/` (schema `public`)  
+**Cập nhật lần cuối:** 2026-12-21  
+**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [db-review.md](./db-review.md), `apps/api/prisma/seed.ts`
 
 ---
 
 ## 1. Tổng quan
 
-Dự án sử dụng **PostgreSQL 16** với hai schema tách biệt:
+Dự án dùng **PostgreSQL 16**. Theo [ADR-0002](./adr/0002-account-profile-link-and-roles.md), **Prisma schema và các migration là nguồn chuẩn duy nhất** của cấu trúc CSDL. Mọi tài liệu khác (Báo cáo CSDL, Thiết kế dữ liệu, biểu mẫu OOAD) phải được sửa cho khớp với Prisma khi có mâu thuẫn.
 
-| Schema | Mục đích | Nguồn tạo |
-|--------|----------|-----------|
-| `public` | Schema ứng dụng — Prisma ORM quản lý | `apps/api/prisma/migrations/` |
-| `gia_pha` | Schema tài liệu thiết kế đầy đủ (tiếng Việt) | `scripts/khoi_tao_database.sql` |
+| Schema    | Vai trò                                                                                  | Nguồn tạo                                                             |
+| --------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `public`  | **Schema ứng dụng (chuẩn)** — NestJS kết nối qua Prisma `?schema=public`                 | `apps/api/prisma/migrations/`                                         |
+| `gia_pha` | Thiết kế tham khảo lịch sử (Báo cáo CSDL v1.2, tên tiếng Việt) — ứng dụng **không** dùng | `scripts/khoi_tao_database.sql`, `docs/sql/tao_csdl_gia_pha_v1_2.sql` |
 
-> **Lưu ý quan trọng:** Ứng dụng NestJS hiện chạy qua Prisma kết nối `?schema=public`. Schema `gia_pha` là tài liệu tham chiếu cho DBeaver/pgAdmin, không phải schema ứng dụng. Xem chi tiết tại `docs/db-review.md` mục B3.
+Quy ước của schema `public`:
 
----
-
-## 2. Cấu trúc schema `gia_pha` (29 bảng)
-
-### Nhóm bảng
-
-| Nhóm | Bảng | Chú thích |
-|------|------|-----------|
-| **Dòng họ & Chi** | `dong_ho`, `chi` | Đơn vị tổ chức |
-| **Thành viên** | `ho_so_thanh_vien`, `quan_he_pha_he`, `cau_hinh_rieng_tu` | Phả hệ và quyền riêng tư |
-| **Tài khoản** | `tai_khoan`, `xac_thuc_totp`, `tai_khoan_ho_so`, `vai_tro_phan_quyen` | Xác thực & phân quyền |
-| **Gia nhập** | `yeu_cau_gia_nhap`, `loi_moi_gia_nhap` | Luồng gia nhập dòng họ |
-| **Cập nhật phả hệ** | `yeu_cau_cap_nhat_pha_he`, `quyet_dinh_duyet`, `nhat_ky_thay_doi`, `tep_dinh_kem` | Workflow duyệt thay đổi |
-| **Bảng tin** | `bai_viet`, `binh_luan`, `cam_xuc` | Mạng xã hội nội bộ |
-| **Sự kiện & Lịch** | `su_kien`, `thong_bao` | Lịch giỗ, thông báo |
-| **Bầu cử** | `phien_chon_truong_ho`, `phieu_bau_truong_ho` | Bầu Trưởng họ |
-| **Quỹ** | `quy`, `dot_dong_gop`, `yeu_cau_dong_gop`, `giao_dich_quy`, `chung_tu` | Quản lý tài chính |
-| **Bảo mật** | `xac_thuc_totp`, `yeu_cau_khoi_phuc_mat_khau` | 2FA, reset mật khẩu |
-
-### Views
-
-| View | Mô tả |
-|------|-------|
-| `v_so_du_quy` | Số dư tính toán từ giao dịch, không lưu giá trị dư để tránh lệch |
-| `v_tuong_tac_bai_viet` | Đếm bình luận + cảm xúc cho bảng tin |
+- Tên model/field tiếng Anh (camelCase), chú thích tiếng Việt trong `schema.prisma`.
+- Khóa chính `String` UUID (`@default(uuid())`).
+- Thời gian `DateTime` (Prisma sinh `TIMESTAMP(3)`), ngày không kèm giờ dùng `@db.Date`.
+- Tiền `Decimal(18,0)` (VNĐ không có phần lẻ).
+- Partial index, CHECK constraint và trigger không mô tả được trong `schema.prisma` → chỉ nằm trong migration (xem mục 4).
 
 ---
 
-## 3. Indexes
+## 2. Các bảng (32 model)
 
-### Schema `gia_pha`
+| Model Prisma                                                           | Khái niệm (Báo cáo CSDL)     | Mục đích                                                                                                                               |
+| ---------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Tài khoản, dòng họ, phả hệ (9 bảng)**                                |                              |                                                                                                                                        |
+| `Clan`                                                                 | `dong_ho`                    | Dòng họ; `clanCode` là mã gia phả dùng khi xin gia nhập                                                                                |
+| `Branch`                                                               | `chi`                        | Chi trong dòng họ; tên chi duy nhất trong dòng họ                                                                                      |
+| `MemberProfile`                                                        | `ho_so_thanh_vien`           | Người trên cây (có thể chưa có tài khoản, đã mất, xóa mềm); hỗ trợ ảnh chân dung `portraitMediaId` → `MediaAsset`                      |
+| `Account`                                                              | `tai_khoan`                  | Danh tính đăng nhập nội bộ (`LOCAL`) hoặc Google (`GOOGLE`); kèm thông tin tự khai `displayName`, `gender`, `birthDate`, `avatarMediaId` |
+| `TotpCredential`                                                       | `xac_thuc_totp`              | Bí mật TOTP (Google Authenticator) mã hóa AES-256-GCM, chống replay bằng `lastTimeStep`                                                |
+| `AccountProfileLink`                                                   | `tai_khoan_ho_so`            | Liên kết tài khoản ↔ hồ sơ theo dòng họ                                                                                                |
+| `RoleAssignment`                                                       | `vai_tro_phan_quyen`         | Vai trò quản trị (`CLAN_HEAD`, `BRANCH_HEAD`, `TECH_SUPPORT`) theo phạm vi và thời gian hiệu lực                                       |
+| `Relationship`                                                         | `quan_he_pha_he`             | Cạnh của cây: `PARENT_CHILD` (from = cha/mẹ, to = con) hoặc `SPOUSE`                                                                   |
+| `PrivacySetting`                                                       | `cau_hinh_rieng_tu`          | Phạm vi hiển thị SĐT và địa chỉ của chủ hồ sơ                                                                                          |
+| **Gia nhập, phê duyệt, kiểm toán (6 bảng)**                            |                              |                                                                                                                                        |
+| `JoinRequest`                                                          | `yeu_cau_gia_nhap`           | Yêu cầu xin gia nhập bằng mã gia phả / mã tài khoản người thân (`targetClanId`, `targetBranchId`, `targetProfileId`)                   |
+| `Invitation`                                                           | `loi_moi_gia_nhap`           | Lời mời liên kết tài khoản với hồ sơ có sẵn                                                                                            |
+| `ProfileUpdateRequest`                                                 | `yeu_cau_cap_nhat_pha_he`    | Đề nghị thay đổi phả hệ / ghi nhận qua đời chờ duyệt                                                                                   |
+| `RequestMessage`                                                       | `trao_doi_yeu_cau`           | Trao đổi/bổ sung minh chứng cho yêu cầu cập nhật                                                                                       |
+| `ApprovalDecision`                                                     | `quyet_dinh_duyet`           | Quyết định duyệt/từ chối (gia nhập, cập nhật phả hệ, đóng góp) — **chỉ-thêm**                                                          |
+| `AuditLog`                                                             | `nhat_ky_thay_doi`           | Nhật ký kiểm toán trước/sau — **chỉ-thêm**                                                                                             |
+| **Bảng tin, media, sự kiện, thông báo (7 bảng)**                       |                              |                                                                                                                                        |
+| `Post`                                                                 | `bai_viet`                   | Bài viết toàn họ (`branchId = null`) hoặc trong chi                                                                                    |
+| `Attachment`                                                           | `tep_dinh_kem`               | Tệp đính kèm bài viết / yêu cầu đóng góp / giao dịch quỹ; liên kết tùy chọn `mediaAssetId` → `MediaAsset`                              |
+| `MediaAsset`                                                           | —                            | Kho tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) kiểm soát quyền theo dòng họ; dùng cho avatar, chân dung, đính kèm          |
+| `Comment`                                                              | `binh_luan`                  | Bình luận bài viết                                                                                                                     |
+| `Reaction`                                                             | `cam_xuc`                    | Cảm xúc; mỗi tài khoản 1 cảm xúc / bài                                                                                                 |
+| `Event`                                                                | `su_kien`                    | Sự kiện toàn họ/chi, gồm lịch giỗ (`sourceProfileId`, `recurringYearly`)                                                               |
+| `Notification`                                                         | `thong_bao`                  | Thông báo trong app (`IN_APP`) hoặc email (`EMAIL`)                                                                                    |
+| **Kế nhiệm và tài chính (8 bảng)**                                     |                              |                                                                                                                                        |
+| `ElectionSession`                                                      | `phien_chon_truong_ho`       | Phiên lấy ý kiến kế nhiệm Trưởng họ                                                                                                    |
+| `ElectionVote`                                                         | `phieu_bau_truong_ho`        | Phiếu của Trưởng chi; mỗi chi 1 phiếu / phiên                                                                                          |
+| `PasswordResetRequest`                                                 | `yeu_cau_khoi_phuc_mat_khau` | Phiên khôi phục mật khẩu (token băm, có hạn)                                                                                           |
+| `Fund`                                                                 | `quy`                        | Quỹ toàn họ (`CLAN`) hoặc quỹ chi (`BRANCH`)                                                                                           |
+| `Campaign`                                                             | `dot_dong_gop`               | Đợt huy động đóng góp                                                                                                                  |
+| `ContributionRequest`                                                  | `yeu_cau_dong_gop`           | Khai báo đóng góp chờ đối chiếu                                                                                                        |
+| `FundTransaction`                                                      | `giao_dich_quy`              | Giao dịch thu/chi đã hoàn tất; điều chỉnh bằng bút toán đảo (`reversesId`)                                                             |
+| `FinancialVoucher`                                                     | `chung_tu`                   | Chứng từ của giao dịch / yêu cầu đóng góp                                                                                              |
+| **Bảo mật phiên (2 bảng — bổ sung ngoài Báo cáo CSDL v1.2)**           |                              |                                                                                                                                        |
+| `RevokedToken`                                                         | —                            | Hash JWT đã đăng xuất (FR-02 / NFR-02)                                                                                                 |
+| `LoginRateLimit`                                                       | —                            | Bộ đếm giới hạn đăng nhập sai chia sẻ giữa các instance (NFR-02)                                                                       |
 
-| Index | Bảng | Loại | Mục đích |
-|-------|------|------|----------|
-| `idx_ho_so_dong_ho` | `ho_so_thanh_vien` | B-Tree | Lọc thành viên theo dòng họ |
-| `idx_ho_so_chi` | `ho_so_thanh_vien` | B-Tree | Lọc thành viên theo chi |
-| `idx_ho_so_trang_thai` | `ho_so_thanh_vien` | B-Tree | Lọc theo tình trạng sống/mất |
-| `idx_quan_he_tu` | `quan_he_pha_he` | B-Tree | Đệ quy cây gia phả chiều xuôi |
-| `idx_quan_he_den` | `quan_he_pha_he` | B-Tree | Đệ quy cây gia phả chiều ngược |
-| `idx_bai_viet_dong_ho` | `bai_viet` | B-Tree (partial, PUBLISHED) | Bảng tin dòng họ |
-| `idx_tk_sdt` | `tai_khoan` | B-Tree | Đăng nhập bằng SĐT |
-| `idx_tk_email` | `tai_khoan` | B-Tree | Đăng nhập bằng email |
-| `idx_su_kien_ngay` | `su_kien` | B-Tree | Lịch sự kiện theo ngày |
-
----
-
-## 4. Triggers
-
-| Trigger | Bảng | Loại | Mô tả |
-|---------|------|------|-------|
-| `trg_*_cap_nhat_luc` | 20 bảng | BEFORE UPDATE | Tự cập nhật `cap_nhat_luc` |
-| `trg_qh_chan_vong` | `quan_he_pha_he` | BEFORE INSERT/UPDATE | Chặn vòng tổ tiên (advisory lock) |
-| `trg_ycgn_chuyen_trang_thai` | `yeu_cau_gia_nhap` | BEFORE UPDATE | Kiểm soát machine state yêu cầu |
-| `trg_yccn_chuyen_trang_thai` | `yeu_cau_cap_nhat_pha_he` | BEFORE UPDATE | Kiểm soát machine state yêu cầu |
-| `trg_ycdg_chuyen_trang_thai` | `yeu_cau_dong_gop` | BEFORE UPDATE | Chặn đổi ngược từ trạng thái kết thúc |
-| `trg_qdd_nguoi_duyet` | `quyet_dinh_duyet` | BEFORE INSERT | Chặn tự duyệt (BR-12) |
-| `trg_qdd_chi_them` | `quyet_dinh_duyet` | BEFORE UPDATE/DELETE | Bảo vệ bất biến |
-| `trg_nhat_ky_chi_them` | `nhat_ky_thay_doi` | BEFORE UPDATE/DELETE | Bảo vệ audit log |
-| `trg_ho_so_qua_doi` | `ho_so_thanh_vien` | AFTER UPDATE | Khóa TK + kết thúc vai trò khi mất |
-
----
-
-## 5. Business Rules được bảo vệ ở tầng DB
-
-| BR | Mô tả | Cơ chế |
-|----|-------|--------|
-| BR-01 | Thành viên của chi phải thuộc cùng dòng họ | FK composite `(id, dong_ho_id)` |
-| BR-02 | Không có vòng trong cây gia phả | Trigger + Recursive CTE |
-| BR-03 | Hai hồ sơ quan hệ phải cùng dòng họ | Trigger kiểm tra |
-| BR-07 | Trưởng họ duy nhất tại một thời điểm | Partial unique index |
-| BR-12 | Người tạo yêu cầu không được tự duyệt | Trigger `fn_chan_tu_duyet` |
-| BR-14 | Trạng thái yêu cầu chỉ tiến, không lùi | Trigger machine state |
-| BR-16 | Khi thành viên mất, TK bị khóa, vai trò kết thúc | Trigger `fn_xu_ly_ho_so_qua_doi` |
-| BR-21 | Tệp đính kèm thuộc đúng 1 parent | `CHECK num_nonnulls(...) = 1` |
+Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`.
 
 ---
 
-## 6. Cài đặt và chạy
+## 3. Enum (19 enum)
 
-### Khởi tạo schema (lần đầu)
+| Enum                  | Giá trị                                                                                      | Ghi chú                                                                       |
+| --------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `AccountStatus`       | `ACTIVE`, `LOCKED`                                                                           | Chưa liên kết hồ sơ không phải trạng thái tài khoản, mà là `profileId = null` |
+| `MediaKind`           | `IMAGE`, `VIDEO`                                                                             | Loại tệp trong `MediaAsset`                                                   |
+| `MediaStatus`         | `PENDING`, `READY`, `DELETED`                                                                | Vòng đời tệp tải lên trên Object Storage                                      |
+| `AuthType`            | `LOCAL`, `GOOGLE`                                                                            |                                                                               |
+| `RoleType`            | `CLAN_HEAD`, `BRANCH_HEAD`, `TECH_SUPPORT`                                                   | Không có `MEMBER` (ADR-0002)                                                  |
+| `Gender`              | `MALE`, `FEMALE`, `OTHER`                                                                    | Dùng cho cả `MemberProfile` và thông tin tự khai trên `Account`               |
+| `MemberStatus`        | `ALIVE`, `DECEASED`, `REMOVED`                                                               | `REMOVED` = xóa mềm, hiển thị "Khuyết danh" (BR-13)                           |
+| `CalendarType`        | `SOLAR`, `LUNAR`                                                                             |                                                                               |
+| `RelationType`        | `PARENT_CHILD`, `SPOUSE`                                                                     | Cha/mẹ phân biệt qua `gender` của hồ sơ                                       |
+| `VisibilityScope`     | `PRIVATE`, `BRANCH`, `CLAN`                                                                  | Mặc định `BRANCH`                                                             |
+| `RequestStatus`       | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`                                               | Dùng chung cho gia nhập, lời mời, cập nhật phả hệ, đóng góp                   |
+| `JoinRequestKind`     | `BY_ACCOUNT_CODE`, `BY_CLAN_CODE`                                                            |                                                                               |
+| `ProfileRequestType`  | `ADD_CHILD`, `ADD_SPOUSE`, `MARK_DECEASED`, `EDIT_PROFILE`, `ADD_RELATIVE`, `REMOVE_PROFILE` |                                                                               |
+| `ContentStatus`       | `PUBLISHED`, `HIDDEN`, `DELETED`                                                             | Bài viết và bình luận                                                         |
+| `NotificationChannel` | `IN_APP`, `EMAIL`                                                                            |                                                                               |
+| `FundScope`           | `CLAN`, `BRANCH`                                                                             |                                                                               |
+| `TransactionType`     | `INCOME`, `EXPENSE`                                                                          |                                                                               |
+| `ElectionStatus`      | `OPEN`, `CLOSED`, `CANCELLED`                                                                |                                                                               |
+| `VoteChoice`          | `AGREE`, `DISAGREE`, `ABSTAIN`                                                               |                                                                               |
+
+---
+
+## 4. Danh sách migration và ràng buộc chỉ có trong migration
+
+### 4.1. Toàn bộ 11 migration trên schema `public`
+
+| #  | Migration                                             | Nội dung chính                                                                                                          |
+| -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 1  | `20261022000000_init_schema`                          | Khởi tạo 29 bảng nền tảng, 17 enum, `uq_account_email_ci`, `chk_account_auth_credentials`                               |
+| 2  | `20261025044238_db_review_fixes`                      | Trigger chống vòng tổ tiên, chống tự duyệt, chuyển trạng thái đóng góp; `chk_attachment_single_parent`; FK `RESTRICT` trên `MemberProfile.branchId`; bổ sung index hiệu năng |
+| 3  | `20261209073000_join_branch_and_auth_security`        | Thêm `JoinRequest.targetBranchId` + FK/index; thêm bảng `RevokedToken`, `LoginRateLimit`                                |
+| 4  | `20261214000000_join_request_backfill_unique_and_clan`| Thêm `JoinRequest.targetClanId`, backfill `targetBranchId`/`targetClanId`, partial unique index `JoinRequest_one_pending_per_requester`, index phân trang |
+| 5  | `20261215000000_invitation_pending_unique_and_indexes`| Partial unique index `Invitation_one_pending_per_target_profile` và 2 composite index truy vấn danh sách lời mời        |
+| 6  | `20261216160000_add_account_display_name`             | Thêm cột tùy chọn `Account.displayName`                                                                                 |
+| 7  | `20261216170000_account_gender_birthdate`             | Thêm cột tự khai `Account.gender`, `Account.birthDate`                                                                  |
+| 8  | `20261220130000_feed_post_index_and_categories`       | Chuẩn hóa chuyên mục bài viết cũ sang `KY_NIEM_GIA_DINH`; thêm index `Post_clanId_status_pinned_createdAt_id_idx`       |
+| 9  | `20261220133000_feed_comment_index`                   | Thêm index `Comment_postId_status_createdAt_id_idx` phục vụ phân trang bình luận                                        |
+| 10 | `20261220150000_add_media_assets`                     | Thêm enum `MediaKind`, `MediaStatus`; bảng `MediaAsset`; cột `Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId` |
+| 11 | `20261221000000_integrity_constraints`                | Pre-check trùng vai trò hiệu lực; `uq_role_clan_head_active`, `uq_role_branch_head_active`; trigger chuyển trạng thái `JoinRequest`/`ProfileUpdateRequest`; trigger chỉ-thêm `AuditLog`/`ApprovalDecision` |
+
+### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
+
+Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các migration tạo thêm các đối tượng sau:
+
+| Đối tượng                                                                                                    | Bảng                                  | Tác dụng                                                                                  | Migration                                              |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `uq_account_email_ci`                                                                                        | `Account`                             | Email duy nhất không phân biệt hoa thường (`WHERE email IS NOT NULL`)                     | `20261022000000_init_schema`                           |
+| `chk_account_auth_credentials`                                                                               | `Account`                             | `LOCAL` bắt buộc `passwordHash`; `GOOGLE` bắt buộc `googleSub`, không có mật khẩu         | `20261022000000_init_schema`                           |
+| `trg_contribution_status_transition`                                                                         | `ContributionRequest`                 | Chỉ cho phép `PENDING → APPROVED/REJECTED`                                                | `20261025044238_db_review_fixes`                       |
+| `trg_relationship_no_cycle`                                                                                  | `Relationship`                        | Hai hồ sơ cùng dòng họ; chặn vòng tổ tiên (dùng `pg_advisory_xact_lock` theo `clanId`)    | `20261025044238_db_review_fixes`                       |
+| `trg_approval_no_self`                                                                                       | `ApprovalDecision`                    | Người tạo yêu cầu không được tự duyệt (BR-12)                                             | `20261025044238_db_review_fixes`                       |
+| `chk_attachment_single_parent`                                                                               | `Attachment`                          | Tệp thuộc đúng 1 trong 3: `postId`, `contributionRequestId`, `fundTransactionId`          | `20261025044238_db_review_fixes`                       |
+| `Notification_unread_idx`, `Notification_email_pending_idx`, `Event_clanId_solarDate_active_idx`, `Post_feed_idx` + các index FK | nhiều bảng                            | Partial index & index FK tối ưu truy vấn                                                  | `20261025044238_db_review_fixes`                       |
+| `JoinRequest_one_pending_per_requester`                                                                      | `JoinRequest`                         | Mỗi tài khoản tối đa 1 yêu cầu gia nhập `PENDING` (`WHERE status = 'PENDING'`)            | `20261214000000_join_request_backfill_unique_and_clan` |
+| `Invitation_one_pending_per_target_profile` (+ 2 composite index sắp xếp giảm dần)                           | `Invitation`                          | Mỗi hồ sơ đích tối đa 1 lời mời `PENDING` (`WHERE status = 'PENDING' AND targetProfileId IS NOT NULL`) | `20261215000000_invitation_pending_unique_and_indexes` |
+| `uq_role_clan_head_active`                                                                                   | `RoleAssignment`                      | Tối đa 1 `CLAN_HEAD` hiệu lực (`validTo IS NULL`) / dòng họ                               | `20261221000000_integrity_constraints`                 |
+| `uq_role_branch_head_active`                                                                                 | `RoleAssignment`                      | Tối đa 1 `BRANCH_HEAD` hiệu lực (`validTo IS NULL`) / chi                                 | `20261221000000_integrity_constraints`                 |
+| `trg_join_request_status_transition`, `trg_profile_update_request_status_transition`                         | `JoinRequest`, `ProfileUpdateRequest` | Chỉ cho phép `PENDING → APPROVED/REJECTED/CANCELLED`                                      | `20261221000000_integrity_constraints`                 |
+| `trg_audit_log_append_only`, `trg_approval_decision_append_only`                                             | `AuditLog`, `ApprovalDecision`        | Chặn mọi `UPDATE`/`DELETE` theo dòng (chỉ-thêm)                                           | `20261221000000_integrity_constraints`                 |
+
+**Lối thoát chỉ-thêm cho seed/test:** trong một transaction gọi `SELECT set_config('app.allow_append_only_purge', 'on', true)` (hoặc dùng helper `withAppendOnlyPurge` trong `apps/api/src/prisma/testing/append-only-purge.ts`) rồi mới xóa. Tham số `is_local = true` bảo đảm lối thoát tự động tắt khi kết thúc transaction. **Cấm dùng trong code nghiệp vụ.**
+
+**Khi chuyển Trưởng họ/Trưởng chi:** phải đặt `validTo` cho vai trò cũ **trước** khi tạo vai trò mới trong cùng transaction (như `BranchService` đang làm), nếu không sẽ vi phạm partial unique index.
+
+---
+
+## 5. Quy tắc nghiệp vụ được bảo vệ ở tầng DB
+
+Mã BR/FR theo sheet `P2_05_DacTaYeuCau` của biểu mẫu OOAD.
+
+| Quy tắc                                                                    | Cơ chế                                                                                                     |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| BR-05 — Một hồ sơ liên kết tối đa một tài khoản                            | `MemberProfile.accountId @unique`, `AccountProfileLink.profileId @unique`, `@@unique([accountId, clanId])` |
+| BR-08 — Mỗi yêu cầu đóng góp chỉ sinh 1 giao dịch thu                      | `FundTransaction.contributionRequestId @unique` + `trg_contribution_status_transition`                     |
+| BR-12 — Người tạo không tự duyệt                                           | `trg_approval_no_self`                                                                                     |
+| FR-04/FR-05 — Không gửi trùng yêu cầu gia nhập đang chờ                    | `JoinRequest_one_pending_per_requester` (+ kiểm tra ở `JoinService`)                                       |
+| FR-07/FR-08 — Không gửi trùng lời mời đang chờ cho cùng một hồ sơ          | `Invitation_one_pending_per_target_profile` (+ khóa hàng ở `InvitationsService`)                           |
+| FR-10/FR-12 — Một Trưởng họ / một Trưởng chi hiệu lực                      | `uq_role_clan_head_active`, `uq_role_branch_head_active`                                                   |
+| FR-17 — Không tạo vòng tổ tiên, quan hệ cùng dòng họ                       | `trg_relationship_no_cycle`                                                                                |
+| FR-46 / NFR-10 — Nhật ký và quyết định không bị sửa/xóa                    | `trg_audit_log_append_only`, `trg_approval_decision_append_only`                                           |
+| FR-52 / NFR-07 — Hủy và duyệt loại trừ nhau, không quay lại trạng thái chờ | trigger chuyển trạng thái + cập nhật có điều kiện `status = PENDING` ở service                             |
+
+Các quy tắc **chưa** có ở DB (thực hiện ở tầng service khi làm use case tương ứng):
+
+- BR-06 — Khóa tài khoản và kết thúc vai trò khi hồ sơ được xác nhận qua đời (đã thực hiện ở service UC-14 `ProfileUpdateRequestService`/`ProfileService`).
+- BR-09 — Số dư quỹ tính từ giao dịch (không có view `v_so_du_quy` ở schema `public`).
+- FR-53 — Kiểm tra quyền xem trường riêng tư.
+
+---
+
+## 6. Khác biệt so với Báo cáo CSDL v1.2 (schema `gia_pha`)
+
+| Nội dung                                                                   | Báo cáo CSDL v1.2                             | Prisma (chuẩn)                                                                                                      |
+| -------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Khóa chính / tên                                                           | BIGINT, snake_case tiếng Việt                 | UUID, tên tiếng Anh                                                                                                 |
+| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 32 model, 19 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`; không có bảng riêng cho từng trường riêng tư) |
+| `dong_ho.trang_thai`, `ho_so_goc_id`                                       | có                                            | không có (dòng họ tồn tại = đã khởi tạo)                                                                            |
+| Ảnh đại diện / ảnh chân dung                                               | cột đường dẫn trực tiếp                       | tách sang bảng `MediaAsset` (`Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId`)   |
+| Thông tin tự khai trên `Account`                                           | không có                                      | thêm `displayName`, `gender`, `birthDate` phục vụ đăng ký & đối chiếu khi duyệt gia nhập                            |
+| `ho_so_thanh_vien.ma_thanh_vien`, SĐT, địa chỉ, quê quán, nơi an táng      | có                                            | chưa có                                                                                                             |
+| Khóa lạc quan                                                              | cột `version`                                 | so khớp `updatedAt`                                                                                                 |
+| Vai trò                                                                    | có `THANH_VIEN`                               | không có `MEMBER`; thành viên = có hồ sơ liên kết                                                                   |
+| Quan hệ                                                                    | `CHA_CON`, `ME_CON`, `VO_CHONG`               | `PARENT_CHILD`, `SPOUSE`                                                                                            |
+| Riêng tư                                                                   | 7 trường, mỗi trường 1 dòng                   | 2 cột `phoneScope`, `addressScope`                                                                                  |
+| Trạng thái yêu cầu                                                         | có `CHO_BO_SUNG`                              | không có (trao đổi bổ sung lưu qua `RequestMessage`)                                                                |
+| Quyết định duyệt                                                           | enum `DUYET/TU_CHOI`, chỉ gia nhập & cập nhật | `approved: Boolean`, thêm yêu cầu đóng góp                                                                          |
+| View                                                                       | `v_so_du_quy`, `v_tuong_tac_bai_viet`         | không có                                                                                                            |
+| Trigger qua đời                                                            | `trg_ho_so_qua_doi`                           | xử lý ở tầng service UC-14 (khóa tài khoản + thu hồi vai trò trong transaction)                                     |
+
+---
+
+## 7. Cài đặt và chạy
 
 ```bash
-# Từ Docker Compose
-docker compose exec -T db psql -U root -d giapha \
-  -f /docker-entrypoint-initdb.d/khoi_tao_database.sql
+# Áp dụng migration (CI và môi trường dev)
+pnpm --filter api exec prisma migrate deploy
+
+# Nạp dữ liệu mẫu (xóa dữ liệu cũ rồi nạp lại)
+pnpm db:seed
 ```
 
-### Nạp dữ liệu mẫu (dev/staging)
+Dữ liệu mẫu (`apps/api/prisma/seed.ts`): dòng họ `CLAN-NGUYEN-DG`, 2 chi ("Chi Trưởng" có Trưởng chi, "Chi Thứ" chưa có), 4 tài khoản mật khẩu `Dev@123456`:
+
+| SĐT          | Email                 | Vai trò               |
+| ------------ | --------------------- | --------------------- |
+| `0901000001` | truongho@giapha.vn    | `CLAN_HEAD`           |
+| `0901000002` | truongchi@giapha.vn   | `BRANCH_HEAD`         |
+| `0901000003` | thanhvien@giapha.vn   | Thành viên (có hồ sơ) |
+| `0901000004` | kythuatvien@giapha.vn | `TECH_SUPPORT`        |
+
+### Tham khảo: schema `gia_pha`
+
+Chỉ dùng để đối chiếu thiết kế cũ trong DBeaver/pgAdmin, không phục vụ ứng dụng:
 
 ```bash
-docker compose exec -T db psql -U root -d giapha \
-  -f /workspace/db/seed_dev.sql
+docker compose exec -T db psql -U root -d giapha -f /docker-entrypoint-initdb.d/khoi_tao_database.sql
+docker compose exec -T db psql -U root -d giapha -f /workspace/db/seed_dev.sql
 ```
-
-### Chạy Prisma migration (ứng dụng)
-
-```bash
-cd apps/api
-pnpm prisma migrate deploy
-```
-
----
-
-## 7. Dữ liệu mẫu dev
-
-File: `db/seed_dev.sql`
-
-| Tài khoản | Email | Mật khẩu | Vai trò |
-|-----------|-------|----------|---------|
-| TK-001 | truongho@giapha.vn | `Dev@123456` | Trưởng họ |
-| TK-002 | truongchi@giapha.vn | `Dev@123456` | Trưởng chi |
-| TK-003 | thanhvien@giapha.vn | `Dev@123456` | Thành viên |
-| TK-004 | nguyenphucdung.dev@gmail.com | _(Google OAuth)_ | Thành viên |
-
-Hash được sinh bằng `argon2id` (m=65536, t=3, p=4). Để tái sinh hash:
-
-```bash
-node scripts/gen_seed_hashes.cjs
-```
-
----
-
-## 8. Thay đổi từ db-review (2026-10-25)
-
-Xem chi tiết tại `docs/db-review.md`. Tóm tắt các sửa đổi đã áp dụng:
-
-| Mục | Thay đổi | File |
-|-----|----------|------|
-| B1 | Thêm trigger kiểm soát trạng thái `yeu_cau_dong_gop` | `khoi_tao_database.sql` |
-| B2 | Tách seed data ra `db/seed_dev.sql` | `khoi_tao_database.sql`, `db/seed_dev.sql` |
-| B4 | Bỏ extension `citext`, `pgcrypto` không dùng | `khoi_tao_database.sql` |
-| B6 | Thay `FOR UPDATE` bằng `pg_advisory_xact_lock` trong trigger vòng gia phả | `khoi_tao_database.sql` |
-| B7 | Thêm 9 index FK còn thiếu | `migration.sql` (schema public) |
-| B8 | Tối ưu partial index hàng đợi thông báo | `migration.sql` |
-| B9 | Thêm partial index sự kiện loại trừ đã huỷ | `migration.sql` |
-| B10 | Tối ưu partial index bài viết PUBLISHED | `migration.sql` |
-| B12 | Đổi `ON DELETE SET NULL → RESTRICT` trên `MemberProfile.branchId` | `migration.sql` |
-| B13 | Trigger chống tự duyệt `ApprovalDecision` | `migration.sql` |
-| B21 | CHECK constraint "exactly one parent" trên `Attachment` | `migration.sql` |
