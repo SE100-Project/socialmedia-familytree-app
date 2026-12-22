@@ -226,17 +226,17 @@ Hệ thống cần bảo đảm quyền kiểm soát dữ liệu cá nhân của
 
 #### Ràng buộc kỹ thuật (theo `schema.prisma` và migrations)
 - `Account`: gồm `id`, `displayName`, `phone` (`@unique`, không cho phép `NULL`), `email` (`String? @unique`), `gender`, `birthDate`, `avatarMediaId`, `status` (`AccountStatus`: `ACTIVE`, `LOCKED`).
-- `MemberProfile`: gồm `id`, `clanId`, `branchId`, `accountId` (`String? @unique`), `fullName` (không cho phép `NULL`), `gender` (không cho phép `NULL`), `bio`, `birthDate`, `deathDate`, `status` (`MemberStatus`: `ALIVE`, `DECEASED`, `REMOVED`), `generation`, `portraitMediaId`.
+- `MemberProfile`: gồm `id`, `clanId`, `branchId`, `accountId` (`String? @unique`), `fullName` (không cho phép `NULL`), `gender` (không cho phép `NULL`), `phone`, `email`, `address`, `hometown` (`String?`, thông tin liên hệ trên hồ sơ, tách với `Account.phone`/`Account.email` dùng đăng nhập), `bio`, `birthDate`, `deathDate`, `status` (`MemberStatus`: `ALIVE`, `DECEASED`, `REMOVED`), `generation`, `version` (khóa lạc quan), `portraitMediaId`.
   - Theo `BR-13` và [ADR-0003](./0003-recursive-cte-tree-query.md): khi hồ sơ chuyển sang ẩn danh/xóa mềm (`REMOVED`), các cạnh `Relationship` giữ nguyên để không làm đứt nhánh con cháu và tầng hiển thị che thông tin cá nhân thành `"Khuyết danh"`.
-- `PrivacySetting`: gồm `profileId` (`@unique`), `phoneScope`, `addressScope` (`VisibilityScope`: `PRIVATE`, `BRANCH`, `CLAN`, mặc định `BRANCH`).
+- `PrivacySetting`: gồm `profileId` (`@unique`) và 7 trường phạm vi hiển thị (`VisibilityScope`: `PRIVATE`, `BRANCH`, `CLAN`): `phoneScope`, `emailScope`, `addressScope` (mặc định `BRANCH`) và `hometownScope`, `birthDateScope`, `bioScope`, `avatarScope` (mặc định `CLAN`).
 - `FundTransaction`, `ContributionRequest`, `ApprovalDecision`, `AuditLog`: giữ nguyên bản ghi (trong đó `AuditLog` và `ApprovalDecision` có trigger chỉ-thêm `trg_audit_log_append_only`, `trg_approval_decision_append_only` ở tầng DB).
 - **Lưu ý đối chiếu schema**:
-  - `PrivacySetting` có `phoneScope` và `addressScope`, nhưng `MemberProfile` hiện **chưa có cột `phone` hay `address`** (`phone` đang lưu ở `Account.phone`, còn `address` chưa có trên cả `Account` lẫn `MemberProfile`, xem [database.md](../database.md) mục 6).
   - Schema hiện **chưa có bảng/trạng thái riêng** để lưu và theo dõi yêu cầu xóa/ẩn danh dữ liệu cá nhân (ví dụ quy trình chờ xử lý hay mốc thời gian ẩn danh).
-  - Do `Account.phone` là `NOT NULL` + `@unique`, còn `MemberProfile.fullName` và `MemberProfile.gender` là `NOT NULL`, khi ẩn danh mà không xóa cứng bản ghi không thể gán `NULL` cho các cột này; tầng triển khai cần dùng giá trị ẩn danh hợp lệ (bảo đảm duy nhất với `Account.phone`) kết hợp che dữ liệu ở tầng truy vấn/hiển thị.
+  - Do `Account.phone` là `NOT NULL` + `@unique`, còn `MemberProfile.fullName` và `MemberProfile.gender` là `NOT NULL`, khi ẩn danh mà không xóa cứng bản ghi không thể gán `NULL` cho các cột này; tầng triển khai cần dùng giá trị ẩn danh hợp lệ (bảo đảm duy nhất với `Account.phone`) kết hợp che dữ liệu ở tầng truy vấn/hiển thị. Riêng các cột liên hệ mới của `MemberProfile` (`phone`, `email`, `address`, `hometown`) đều cho phép `NULL` nên xóa trắng được khi ẩn danh.
 
 #### Hệ quả cho task phụ thuộc
 - **`B3-06` (BE-3)** (thông tin cá nhân và quyền riêng tư, UC-11, UC-18, UC-41):
+  - PR #40 đã có phần tự sửa thông tin cá nhân trên hồ sơ (`PATCH /api/profiles/me`) và cấu hình 7 trường riêng tư (`GET /api/profiles/me/privacy`, `PUT /api/profiles/me/privacy`, kèm lọc hiển thị trên các endpoint đọc hồ sơ); phần còn thiếu là xuất dữ liệu cá nhân và xử lý yêu cầu xóa/ẩn danh.
   - API xuất dữ liệu chỉ trả về dữ liệu gắn với `user.id` / `user.profileId` của chính người đang đăng nhập; mọi truy cập tới tài khoản/hồ sơ khác trả `403`.
   - Luồng xóa dữ liệu cá nhân chỉ ẩn/ẩn danh thông tin định danh, tuyệt đối không `DELETE` các bảng `MemberProfile`, `Relationship`, `FundTransaction`, `ContributionRequest`, `ApprovalDecision`, `AuditLog`.
 
