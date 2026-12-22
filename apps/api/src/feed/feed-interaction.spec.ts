@@ -162,6 +162,10 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
         }),
         findMany: jest.fn(),
       },
+      commentReaction: {
+        groupBy: jest.fn().mockResolvedValue([]),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
     };
     prismaObj.$transaction = jest.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
       cb(prismaObj),
@@ -328,7 +332,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
           action: 'COMMENT_CREATED',
           entityType: 'COMMENT',
           entityId: commentId1,
-          after: { postId, status: ContentStatus.PUBLISHED },
+          after: expect.objectContaining({ postId, status: ContentStatus.PUBLISHED }),
         }),
       );
     });
@@ -372,7 +376,15 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       });
 
       const findManyArg = (prisma.comment.findMany as jest.Mock).mock.calls[0][0];
-      expect(findManyArg.where).toEqual({ postId, status: ContentStatus.PUBLISHED });
+      expect(findManyArg.where).toMatchObject({
+        postId,
+        parentCommentId: null,
+        AND: [
+          expect.objectContaining({
+            OR: expect.arrayContaining([{ status: ContentStatus.PUBLISHED }]),
+          }),
+        ],
+      });
       expect(findManyArg.take).toBe(2);
       expect(findManyArg.cursor).toEqual({ id: commentId1 });
       expect(findManyArg.skip).toBe(1);
