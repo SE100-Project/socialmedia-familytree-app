@@ -56,6 +56,10 @@ describe('GenealogyModule & Swagger Contract', () => {
     expect(doc.paths['/branches/{id}']?.patch).toBeDefined();
     expect(doc.paths['/profiles']?.get).toBeDefined();
     expect(doc.paths['/profiles/duplicates']?.get).toBeDefined();
+    expect(doc.paths['/profiles/me']?.patch).toBeDefined();
+    expect(doc.paths['/profiles/me/privacy']?.get).toBeDefined();
+    expect(doc.paths['/profiles/me/privacy']?.put).toBeDefined();
+    expect(doc.paths['/profiles/{id}/detail']?.get).toBeDefined();
     expect(doc.paths['/profiles/{id}']?.get).toBeDefined();
     expect(doc.paths['/relationships']?.get).toBeDefined();
 

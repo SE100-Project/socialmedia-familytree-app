@@ -6,6 +6,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -22,6 +23,8 @@ import {
   ListProfilesQueryDto,
   ListRelationshipsQueryDto,
   UpdateBranchDto,
+  UpdateMyPersonalInfoDto,
+  UpdateMyPrivacySettingsDto,
 } from './dto';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
@@ -95,7 +98,7 @@ export class BranchesController {
   }
 }
 
-@ApiTags('Profiles (UC-10, UC-17, UC-18)')
+@ApiTags('Profiles (UC-10, UC-11, UC-17, UC-18, UC-41)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('profiles')
@@ -105,11 +108,11 @@ export class ProfilesController {
   @Get()
   @ApiOperation({
     summary:
-      'Tìm kiếm & liệt kê hồ sơ thành viên trong dòng họ (UC-17 / UI-12), đã lọc quyền riêng tư và ẩn danh',
+      'Tìm kiếm & liệt kê hồ sơ thành viên trong dòng họ (UC-17 / UI-12), đã qua bộ lọc 7 trường riêng tư và ẩn danh',
   })
   @ApiResponse({
     status: 200,
-    description: 'Danh sách hồ sơ phân trang cursor đã qua bộ lọc riêng tư',
+    description: 'Danh sách hồ sơ phân trang cursor đã qua bộ lọc 7 trường riêng tư',
   })
   @ApiResponse({
     status: 400,
@@ -131,12 +134,62 @@ export class ProfilesController {
     return this.profileService.findPotentialDuplicates(user, query);
   }
 
+  @Patch('me')
+  @ApiOperation({
+    summary:
+      'Thành viên tự cập nhật các trường cá nhân được phép trên hồ sơ của chính mình (UC-11 / B3-06)',
+    description:
+      'Chỉ cho phép sửa phone, email, address, hometown, birthDate, bio (ảnh chân dung dùng luồng MediaAsset / portraitMediaId); kiểm tra expectedVersion (khóa lạc quan -> 409) và ghi audit.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Cập nhật thành công, trả về hồ sơ qua DTO lọc riêng tư',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Dữ liệu đầu vào không hợp lệ hoặc không có trường thay đổi',
+  })
+  @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ thành viên' })
+  @ApiResponse({ status: 409, description: 'Xung đột version (khóa lạc quan)' })
+  updateMyProfile(@CurrentUser() user: AuthUser, @Body() dto: UpdateMyPersonalInfoDto) {
+    return this.profileService.updateMyProfile(user, dto);
+  }
+
+  @Get('me/privacy')
+  @ApiOperation({
+    summary:
+      'Xem cấu hình phạm vi hiển thị (CHI_TOI, TRONG_CHI, TOAN_HO) cho 7 trường cá nhân (UC-41 / B3-06)',
+  })
+  @ApiResponse({ status: 200, description: 'Cấu hình riêng tư hiện tại của 7 trường cá nhân' })
+  @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ thành viên' })
+  getMyPrivacySettings(@CurrentUser() user: AuthUser) {
+    return this.profileService.getMyPrivacySettings(user);
+  }
+
+  @Put('me/privacy')
+  @ApiOperation({
+    summary:
+      'Cập nhật cấu hình phạm vi hiển thị (CHI_TOI, TRONG_CHI, TOAN_HO) cho 7 trường cá nhân (UC-41 / B3-06)',
+  })
+  @ApiResponse({ status: 200, description: 'Cập nhật cấu hình riêng tư thành công và ghi audit' })
+  @ApiResponse({
+    status: 400,
+    description: 'Phạm vi hiển thị không hợp lệ hoặc không có trường thay đổi',
+  })
+  @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ thành viên' })
+  updateMyPrivacySettings(@CurrentUser() user: AuthUser, @Body() dto: UpdateMyPrivacySettingsDto) {
+    return this.profileService.updateMyPrivacySettings(user, dto);
+  }
+
   @Get(':id/detail')
   @ApiOperation({
     summary:
-      'Get member profile detail with relations and PrivacySetting contact masking (B3-03 / UC-17, UC-18)',
+      'Get member profile detail with relations and 7-field PrivacySetting masking (B3-03, B3-06 / UC-17, UC-18)',
   })
-  @ApiResponse({ status: 200, description: 'Chi tiết hồ sơ đã lọc riêng tư cho ngăn kéo UI-10' })
+  @ApiResponse({
+    status: 200,
+    description: 'Chi tiết hồ sơ đã lọc 7 trường riêng tư cho ngăn kéo UI-10',
+  })
   @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })
   @ApiResponse({ status: 404, description: 'Không tìm thấy hồ sơ trong dòng họ' })
   getProfileDetail(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
@@ -146,7 +199,7 @@ export class ProfilesController {
   @Get(':id')
   @ApiOperation({
     summary:
-      'Xem chi tiết hồ sơ thành viên theo ID (UC-18): lọc quyền riêng tư, che hồ sơ khuyết danh, kèm quan hệ trực hệ và updatedAt',
+      'Xem chi tiết hồ sơ thành viên theo ID (UC-18): lọc 7 trường riêng tư, che hồ sơ khuyết danh, kèm quan hệ trực hệ và version/updatedAt',
   })
   @ApiResponse({ status: 200, description: 'Hồ sơ thành viên đã lọc riêng tư + quan hệ trực hệ' })
   @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ trong dòng họ' })

@@ -4,6 +4,57 @@ import { PolicyService } from '../auth/policy.service';
 
 export const ANONYMOUS_PROFILE_NAME = 'Khuyết danh';
 
+/** 7 trường cá nhân trong bảng `cau_hinh_rieng_tu` (CSDL v1.2 / UC-41). */
+export const PRIVACY_FIELD_KEYS = [
+  'SO_DIEN_THOAI',
+  'EMAIL',
+  'DIA_CHI',
+  'QUE_QUAN',
+  'NGAY_SINH',
+  'TIEU_SU',
+  'ANH_DAI_DIEN',
+] as const;
+export type PrivacyFieldKey = (typeof PRIVACY_FIELD_KEYS)[number];
+
+export const DEFAULT_PRIVACY_SCOPES: Record<
+  | 'phoneScope'
+  | 'emailScope'
+  | 'addressScope'
+  | 'hometownScope'
+  | 'birthDateScope'
+  | 'bioScope'
+  | 'avatarScope',
+  VisibilityScope
+> = {
+  phoneScope: VisibilityScope.BRANCH,
+  emailScope: VisibilityScope.BRANCH,
+  addressScope: VisibilityScope.BRANCH,
+  hometownScope: VisibilityScope.CLAN,
+  birthDateScope: VisibilityScope.CLAN,
+  bioScope: VisibilityScope.CLAN,
+  avatarScope: VisibilityScope.CLAN,
+};
+
+const SCOPE_ALIAS_MAP: Record<string, VisibilityScope> = {
+  private: VisibilityScope.PRIVATE,
+  chi_toi: VisibilityScope.PRIVATE,
+  branch: VisibilityScope.BRANCH,
+  trong_chi: VisibilityScope.BRANCH,
+  clan: VisibilityScope.CLAN,
+  toan_ho: VisibilityScope.CLAN,
+};
+
+/**
+ * Chuẩn hóa phạm vi hiển thị: chấp nhận cả enum Prisma (`PRIVATE`, `BRANCH`, `CLAN`)
+ * lẫn mã tiếng Việt trong tài liệu thiết kế (`CHI_TOI`, `TRONG_CHI`, `TOAN_HO`).
+ */
+export function normalizeVisibilityScopeInput(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return SCOPE_ALIAS_MAP[trimmed.toLowerCase()] ?? trimmed;
+}
+
 export type SensitiveFieldState = 'VISIBLE' | 'HIDDEN_BY_PRIVACY' | 'NOT_PROVIDED';
 
 export interface SensitiveFieldDto {
@@ -16,7 +67,31 @@ export interface SensitiveFieldDto {
 
 export interface ProfileContactDto {
   phone: SensitiveFieldDto;
+  email: SensitiveFieldDto;
   address: SensitiveFieldDto;
+}
+
+export interface ProfilePersonalFieldsDto {
+  phone: SensitiveFieldDto;
+  email: SensitiveFieldDto;
+  address: SensitiveFieldDto;
+  hometown: SensitiveFieldDto;
+  birthDate: SensitiveFieldDto;
+  bio: SensitiveFieldDto;
+  portraitMediaId: SensitiveFieldDto;
+}
+
+export interface ProfilePrivacySettingsDto {
+  profileId: string;
+  phoneScope: VisibilityScope;
+  emailScope: VisibilityScope;
+  addressScope: VisibilityScope;
+  hometownScope: VisibilityScope;
+  birthDateScope: VisibilityScope;
+  bioScope: VisibilityScope;
+  avatarScope: VisibilityScope;
+  fields: Record<PrivacyFieldKey, VisibilityScope>;
+  updatedAt: string | null;
 }
 
 export interface ProfileRelationItemDto {
@@ -52,6 +127,11 @@ export interface ProfileListItemDto {
   fullName: string;
   displayName: string;
   gender: Gender | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  hometown: string | null;
+  portraitMediaId: string | null;
   bio: string | null;
   birthDate: Date | null;
   deathDate: Date | null;
@@ -59,8 +139,10 @@ export interface ProfileListItemDto {
   status: MemberStatus;
   isAnonymous: boolean;
   generation: number | null;
+  version: number;
   hasAccount: boolean;
   contact: ProfileContactDto;
+  personalFields: ProfilePersonalFieldsDto;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -85,10 +167,25 @@ export interface ProfileDetailDto {
   deathDate: string | null;
   deathCalendar: CalendarType | null;
   bio: string | null;
+  hometown: string | null;
+  portraitMediaId: string | null;
+  version: number;
   hasAccount: boolean;
   contact: ProfileContactDto;
+  personalFields: ProfilePersonalFieldsDto;
   relations: ProfileRelationsDto;
   events: ProfileEventItemDto[];
+}
+
+export interface PrivacySettingSource {
+  phoneScope: VisibilityScope;
+  emailScope?: VisibilityScope;
+  addressScope: VisibilityScope;
+  hometownScope?: VisibilityScope;
+  birthDateScope?: VisibilityScope;
+  bioScope?: VisibilityScope;
+  avatarScope?: VisibilityScope;
+  updatedAt?: Date | null;
 }
 
 export interface ProfilePrivacySource {
@@ -98,20 +195,22 @@ export interface ProfilePrivacySource {
   accountId: string | null;
   fullName: string;
   gender: Gender;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  hometown?: string | null;
+  portraitMediaId?: string | null;
   bio: string | null;
   birthDate: Date | null;
   deathDate: Date | null;
   deathCalendar: CalendarType | null;
   status: MemberStatus;
   generation: number | null;
+  version?: number;
   createdAt?: Date;
   updatedAt?: Date;
   branch?: { name: string } | null;
-  account?: { id?: string; phone?: string | null } | null;
-  privacy?: {
-    phoneScope: VisibilityScope;
-    addressScope: VisibilityScope;
-  } | null;
+  privacy?: PrivacySettingSource | null;
 }
 
 export interface ProfileRelationNodeSource {
@@ -144,7 +243,7 @@ const ANONYMOUS_SENSITIVE_FIELD: SensitiveFieldDto = {
   value: null,
   isPrivate: true,
   scope: null,
-  hiddenMessage: 'Hồ sơ đã ẩn danh — không hiển thị thông tin liên hệ',
+  hiddenMessage: 'Hồ sơ đã ẩn danh — không hiển thị thông tin cá nhân',
 };
 
 export function isProfileOwner(
@@ -159,8 +258,42 @@ export function isProfileOwner(
   );
 }
 
+export function mapPrivacySettingsDto(
+  profileId: string,
+  privacy?: PrivacySettingSource | null,
+): ProfilePrivacySettingsDto {
+  const phoneScope = privacy?.phoneScope ?? DEFAULT_PRIVACY_SCOPES.phoneScope;
+  const emailScope = privacy?.emailScope ?? DEFAULT_PRIVACY_SCOPES.emailScope;
+  const addressScope = privacy?.addressScope ?? DEFAULT_PRIVACY_SCOPES.addressScope;
+  const hometownScope = privacy?.hometownScope ?? DEFAULT_PRIVACY_SCOPES.hometownScope;
+  const birthDateScope = privacy?.birthDateScope ?? DEFAULT_PRIVACY_SCOPES.birthDateScope;
+  const bioScope = privacy?.bioScope ?? DEFAULT_PRIVACY_SCOPES.bioScope;
+  const avatarScope = privacy?.avatarScope ?? DEFAULT_PRIVACY_SCOPES.avatarScope;
+
+  return {
+    profileId,
+    phoneScope,
+    emailScope,
+    addressScope,
+    hometownScope,
+    birthDateScope,
+    bioScope,
+    avatarScope,
+    fields: {
+      SO_DIEN_THOAI: phoneScope,
+      EMAIL: emailScope,
+      DIA_CHI: addressScope,
+      QUE_QUAN: hometownScope,
+      NGAY_SINH: birthDateScope,
+      TIEU_SU: bioScope,
+      ANH_DAI_DIEN: avatarScope,
+    },
+    updatedAt: privacy?.updatedAt ? privacy.updatedAt.toISOString() : null,
+  };
+}
+
 /**
- * Ma trận quyền xem trường nhạy cảm theo `PrivacySetting` (UC-17, UC-18 / B3-03):
+ * Ma trận quyền xem trường cá nhân theo `cau_hinh_rieng_tu` (UC-18, UC-41 / B3-03, B3-06):
  * - Chủ hồ sơ (`isOwner`) hoặc Trưởng họ (`isClanHead`): xem đầy đủ mọi phạm vi (`PRIVATE`, `BRANCH`, `CLAN`).
  * - Trưởng chi (`isBranchHead` của chi đó) hoặc thành viên cùng chi (`TRONG_CHI`): xem được `BRANCH` và `CLAN`; bị che `PRIVATE`.
  * - Thành viên khác chi: chỉ xem được `CLAN`; bị che `BRANCH` và `PRIVATE`.
@@ -196,7 +329,6 @@ export function canViewerSeeScope(
     };
   }
 
-  // VisibilityScope.PRIVATE (CHI_TOI)
   return {
     allowed: false,
     deniedMessage: 'Đã ẩn theo cài đặt riêng tư (Chỉ chủ hồ sơ hoặc Trưởng họ mới xem được)',
@@ -204,7 +336,7 @@ export function canViewerSeeScope(
 }
 
 /**
- * Lọc một trường nhạy cảm (SĐT / địa chỉ) theo cấu hình riêng tư và quyền người xem.
+ * Lọc một trường cá nhân theo cấu hình riêng tư.
  * Luôn kiểm tra quyền xem TRƯỚC khi kiểm tra giá trị rỗng để không rò rỉ việc trường đó có dữ liệu hay không.
  */
 export function evaluateSensitiveField(
@@ -247,35 +379,84 @@ export function evaluateSensitiveField(
   };
 }
 
-export function buildProfileContact(
+export function buildPersonalFields(
   profile: ProfilePrivacySource,
   isOwner: boolean,
   viewer: ProfileViewerContext,
-): ProfileContactDto {
+): ProfilePersonalFieldsDto {
   if (profile.status === MemberStatus.REMOVED) {
     return {
       phone: { ...ANONYMOUS_SENSITIVE_FIELD },
+      email: { ...ANONYMOUS_SENSITIVE_FIELD },
       address: { ...ANONYMOUS_SENSITIVE_FIELD },
+      hometown: { ...ANONYMOUS_SENSITIVE_FIELD },
+      birthDate: { ...ANONYMOUS_SENSITIVE_FIELD },
+      bio: { ...ANONYMOUS_SENSITIVE_FIELD },
+      portraitMediaId: { ...ANONYMOUS_SENSITIVE_FIELD },
     };
   }
 
   const hasPrivacyOwner = profile.accountId !== null || profile.privacy != null;
-  const phoneScope = profile.privacy?.phoneScope ?? VisibilityScope.BRANCH;
-  const addressScope = profile.privacy?.addressScope ?? VisibilityScope.BRANCH;
+  const scopes = mapPrivacySettingsDto(profile.id, profile.privacy);
+
+  // Chỉ hiển thị thông tin liên hệ người dùng chủ động khai trên hồ sơ (MemberProfile.phone / email),
+  // tuyệt đối không fallback sang Account.phone / Account.email (thông tin đăng nhập).
+  const rawPhone = profile.phone ?? null;
+  const rawEmail = profile.email ?? null;
+  const rawBirthDate = profile.birthDate ? profile.birthDate.toISOString().slice(0, 10) : null;
 
   return {
     phone: evaluateSensitiveField(
-      profile.account?.phone ?? null,
-      phoneScope,
+      rawPhone,
+      scopes.phoneScope,
       profile.branchId,
       isOwner,
       hasPrivacyOwner,
       viewer,
     ),
-    // MemberProfile hiện chưa có cột address trong schema ở phạm vi B3-03; vẫn đánh giá addressScope để che quyền xem nhất quán.
+    email: evaluateSensitiveField(
+      rawEmail,
+      scopes.emailScope,
+      profile.branchId,
+      isOwner,
+      hasPrivacyOwner,
+      viewer,
+    ),
     address: evaluateSensitiveField(
-      null,
-      addressScope,
+      profile.address ?? null,
+      scopes.addressScope,
+      profile.branchId,
+      isOwner,
+      hasPrivacyOwner,
+      viewer,
+    ),
+    hometown: evaluateSensitiveField(
+      profile.hometown ?? null,
+      scopes.hometownScope,
+      profile.branchId,
+      isOwner,
+      hasPrivacyOwner,
+      viewer,
+    ),
+    birthDate: evaluateSensitiveField(
+      rawBirthDate,
+      scopes.birthDateScope,
+      profile.branchId,
+      isOwner,
+      hasPrivacyOwner,
+      viewer,
+    ),
+    bio: evaluateSensitiveField(
+      profile.bio ?? null,
+      scopes.bioScope,
+      profile.branchId,
+      isOwner,
+      hasPrivacyOwner,
+      viewer,
+    ),
+    portraitMediaId: evaluateSensitiveField(
+      profile.portraitMediaId ?? null,
+      scopes.avatarScope,
       profile.branchId,
       isOwner,
       hasPrivacyOwner,
@@ -360,8 +541,9 @@ export function buildProfileEvents(profile: ProfilePrivacySource): ProfileEventI
 }
 
 /**
- * Mapper lọc dữ liệu cho mỗi item trong `GET /api/profiles` (UC-17 / UI-12).
- * Không bao giờ trả nguyên `account.phone` hay thông tin cá nhân của hồ sơ `REMOVED`.
+ * Mapper chuẩn hóa cho mỗi item hồ sơ (dùng chung cho `GET /api/profiles`, `GET /api/profiles/:id`,
+ * `GET /api/profiles/:id/detail` và `PATCH /api/profiles/me`).
+ * Đảm bảo mọi trường bị che theo `PrivacySetting` đều trả `null` ở cả top-level lẫn `personalFields`.
  */
 export function mapProfileListItem(
   profile: ProfilePrivacySource,
@@ -370,8 +552,10 @@ export function mapProfileListItem(
   const createdAt = profile.createdAt ?? new Date(0);
   const updatedAt = profile.updatedAt ?? createdAt;
   const branchName = profile.branch?.name ?? null;
+  const version = profile.version ?? 1;
 
   if (profile.status === MemberStatus.REMOVED) {
+    const personalFields = buildPersonalFields(profile, false, viewer);
     return {
       id: profile.id,
       clanId: profile.clanId,
@@ -380,6 +564,11 @@ export function mapProfileListItem(
       fullName: ANONYMOUS_PROFILE_NAME,
       displayName: ANONYMOUS_PROFILE_NAME,
       gender: null,
+      phone: null,
+      email: null,
+      address: null,
+      hometown: null,
+      portraitMediaId: null,
       bio: null,
       birthDate: null,
       deathDate: null,
@@ -387,14 +576,21 @@ export function mapProfileListItem(
       status: MemberStatus.REMOVED,
       isAnonymous: true,
       generation: profile.generation,
+      version,
       hasAccount: false,
-      contact: buildProfileContact(profile, false, viewer),
+      contact: {
+        phone: personalFields.phone,
+        email: personalFields.email,
+        address: personalFields.address,
+      },
+      personalFields,
       createdAt,
       updatedAt,
     };
   }
 
   const isOwner = isProfileOwner(profile, viewer.user);
+  const personalFields = buildPersonalFields(profile, isOwner, viewer);
 
   return {
     id: profile.id,
@@ -404,23 +600,33 @@ export function mapProfileListItem(
     fullName: profile.fullName,
     displayName: profile.fullName,
     gender: profile.gender,
-    bio: profile.bio ?? null,
-    birthDate: profile.birthDate ?? null,
+    phone: personalFields.phone.value,
+    email: personalFields.email.value,
+    address: personalFields.address.value,
+    hometown: personalFields.hometown.value,
+    portraitMediaId: personalFields.portraitMediaId.value,
+    bio: personalFields.bio.value,
+    birthDate: personalFields.birthDate.isPrivate ? null : (profile.birthDate ?? null),
     deathDate: profile.deathDate ?? null,
     deathCalendar: profile.deathCalendar ?? null,
     status: profile.status,
     isAnonymous: false,
     generation: profile.generation,
+    version,
     hasAccount: profile.accountId !== null,
-    contact: buildProfileContact(profile, isOwner, viewer),
+    contact: {
+      phone: personalFields.phone,
+      email: personalFields.email,
+      address: personalFields.address,
+    },
+    personalFields,
     createdAt,
     updatedAt,
   };
 }
 
 /**
- * Mapper cho `GET /api/profiles/:id` (UC-18): lọc riêng tư + khuyết danh + quan hệ trực hệ
- * đồng thời giữ nguyên `fullName`, `createdAt`, `updatedAt` phục vụ optimistic locking & UI hiện có.
+ * Mapper cho `GET /api/profiles/:id` và `PATCH /api/profiles/me`.
  */
 export function mapProfileById(
   profile: ProfilePrivacySource,
@@ -439,7 +645,7 @@ export function mapProfileById(
 }
 
 /**
- * Mapper cho `GET /api/profiles/:id/detail` (UI-10 drawer): dùng chung toàn bộ ma trận quyền riêng tư.
+ * Mapper cho `GET /api/profiles/:id/detail` (ngăn kéo UI-10).
  */
 export function mapProfileDetail(
   profile: ProfilePrivacySource,
@@ -462,8 +668,12 @@ export function mapProfileDetail(
     deathDate: mapped.deathDate ? mapped.deathDate.toISOString().slice(0, 10) : null,
     deathCalendar: mapped.deathCalendar,
     bio: mapped.bio,
+    hometown: mapped.hometown,
+    portraitMediaId: mapped.portraitMediaId,
+    version: mapped.version,
     hasAccount: mapped.hasAccount,
     contact: mapped.contact,
+    personalFields: mapped.personalFields,
     relations: mapped.relations,
     events: mapped.events,
   };

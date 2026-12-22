@@ -84,12 +84,17 @@ function makeStatefulPrismaMock() {
             accountId: data.accountId ?? null,
             fullName: data.fullName,
             gender: data.gender,
+            phone: data.phone ?? null,
+            email: data.email ?? null,
+            address: data.address ?? null,
+            hometown: data.hometown ?? null,
             bio: data.bio ?? null,
             birthDate: data.birthDate ?? null,
             deathDate: data.deathDate ?? null,
             deathCalendar: data.deathCalendar ?? null,
             status: data.status ?? MemberStatus.ALIVE,
             generation: data.generation ?? null,
+            version: data.version ?? 1,
             portraitMediaId: data.portraitMediaId ?? null,
             createdAt: now,
             updatedAt: now,
@@ -177,15 +182,23 @@ function makeStatefulPrismaMock() {
               return { count: 0 };
             }
           }
+          if (where.version !== undefined && current.version !== where.version) {
+            return { count: 0 };
+          }
           if (
             where.updatedAt &&
             current.updatedAt.getTime() !== new Date(where.updatedAt).getTime()
           ) {
             return { count: 0 };
           }
+          const nextVersion =
+            data.version && typeof data.version === 'object' && 'increment' in data.version
+              ? current.version + Number(data.version.increment)
+              : (data.version ?? current.version);
           const updated: MemberProfile = {
             ...current,
             ...data,
+            version: nextVersion,
             updatedAt: nextTime(),
           };
           profiles.set(where.id, updated);
