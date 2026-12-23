@@ -536,7 +536,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
         toDate: `${targetYear}-12-31`,
       });
       if (inYear.length > 0) {
-        return inYear[0];
+        return inYear.find((occ) => occ.solarDate >= referenceSolarDate) ?? inYear[0];
       }
       const parsed = parseAndValidateOriginalDate(calendar, originalDate, {
         strictMonthLength: false,

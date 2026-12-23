@@ -525,7 +525,16 @@ export class EventService implements EventScheduleProvider {
   ): Promise<PaginatedResult<EventViewDto>> {
     const viewer = await this.resolveViewerContext(user);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
-    const where = this.buildScopedWhere(viewer, query);
+    const search = query.search?.trim();
+    const removedProfileIds = search
+      ? (
+          await this.prisma.memberProfile.findMany({
+            where: { clanId: viewer.clanId, status: MemberStatus.REMOVED },
+            select: { id: true },
+          })
+        ).map((p) => p.id)
+      : [];
+    const where = this.buildScopedWhere(viewer, query, removedProfileIds);
     if (!where) {
       return { items: [], nextCursor: null, total: 0 };
     }
@@ -988,6 +997,7 @@ export class EventService implements EventScheduleProvider {
   private buildScopedWhere(
     viewer: ViewerContext,
     query: ListEventsQueryDto,
+    removedProfileIds: string[] = [],
   ): Prisma.EventWhereInput | null {
     const where: Prisma.EventWhereInput = {
       clanId: viewer.clanId,
@@ -1028,16 +1038,56 @@ export class EventService implements EventScheduleProvider {
 
     const search = query.search?.trim();
     if (search) {
-      where.AND = [
-        ...(Array.isArray(where.AND) ? where.AND : []),
-        {
-          OR: [
-            { title: { contains: search, mode: 'insensitive' } },
-            { description: { contains: search, mode: 'insensitive' } },
-            { location: { contains: search, mode: 'insensitive' } },
-          ],
-        },
-      ];
+      if (removedProfileIds.length === 0) {
+        where.AND = [
+          ...(Array.isArray(where.AND) ? where.AND : []),
+          {
+            OR: [
+              { title: { contains: search, mode: 'insensitive' } },
+              { description: { contains: search, mode: 'insensitive' } },
+              { location: { contains: search, mode: 'insensitive' } },
+            ],
+          },
+        ];
+      } else {
+        // BR-13: Không khớp `search` lên `title`/`description` gốc của lịch giỗ thuộc hồ sơ REMOVED
+        // để tránh rò rỉ gián tiếp tên thật; chỉ khớp theo tiêu đề ẩn danh hoặc `location`.
+        const matchesMaskedTitle = 'ngày giỗ (khuyết danh)'.includes(search.toLowerCase());
+        const removedMatchCondition: Prisma.EventWhereInput = matchesMaskedTitle
+          ? { sourceProfileId: { in: removedProfileIds } }
+          : {
+              AND: [
+                { sourceProfileId: { in: removedProfileIds } },
+                { location: { contains: search, mode: 'insensitive' } },
+              ],
+            };
+
+        where.AND = [
+          ...(Array.isArray(where.AND) ? where.AND : []),
+          {
+            OR: [
+              {
+                AND: [
+                  {
+                    OR: [
+                      { sourceProfileId: null },
+                      { sourceProfileId: { notIn: removedProfileIds } },
+                    ],
+                  },
+                  {
+                    OR: [
+                      { title: { contains: search, mode: 'insensitive' } },
+                      { description: { contains: search, mode: 'insensitive' } },
+                      { location: { contains: search, mode: 'insensitive' } },
+                    ],
+                  },
+                ],
+              },
+              removedMatchCondition,
+            ],
+          },
+        ];
+      }
     }
 
     return where;

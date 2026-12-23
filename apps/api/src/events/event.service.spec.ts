@@ -113,8 +113,19 @@ function makeInMemoryEventPrisma() {
     if (where.sourceProfileId !== undefined) {
       if (where.sourceProfileId === null) {
         if (e.sourceProfileId !== null) return false;
-      } else if (typeof where.sourceProfileId === 'object' && 'not' in where.sourceProfileId) {
-        if (e.sourceProfileId === where.sourceProfileId.not) return false;
+      } else if (typeof where.sourceProfileId === 'object') {
+        if ('not' in where.sourceProfileId && e.sourceProfileId === where.sourceProfileId.not) {
+          return false;
+        }
+        if ('in' in where.sourceProfileId && !where.sourceProfileId.in.includes(e.sourceProfileId)) {
+          return false;
+        }
+        if (
+          'notIn' in where.sourceProfileId &&
+          (e.sourceProfileId === null || where.sourceProfileId.notIn.includes(e.sourceProfileId))
+        ) {
+          return false;
+        }
       } else if (e.sourceProfileId !== where.sourceProfileId) {
         return false;
       }
@@ -159,9 +170,12 @@ function makeInMemoryEventPrisma() {
     memberProfile: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => profiles.get(where.id) ?? null),
       findMany: jest.fn(async ({ where }: { where: any }) =>
-        Array.from(profiles.values()).filter((p) =>
-          where.id?.in ? where.id.in.includes(p.id) : true,
-        ),
+        Array.from(profiles.values()).filter((p) => {
+          if (where?.id?.in && !where.id.in.includes(p.id)) return false;
+          if (where?.clanId !== undefined && p.clanId !== where.clanId) return false;
+          if (where?.status !== undefined && p.status !== where.status) return false;
+          return true;
+        }),
       ),
     },
     event: {
@@ -710,5 +724,71 @@ describe('EventService (B2-10 / UC-25, UC-26 & Scheduler Contract B1-12)', () =>
       .catch((err: unknown) => err);
     expect(listOtherBranchErr).toBeInstanceOf(ForbiddenException);
     expect((listOtherBranchErr as ForbiddenException).message).not.toContain('NFR-01');
+  });
+
+  it('BR-13: listEvents với query.search không rò rỉ gián tiếp tên thật của hồ sơ REMOVED nhưng vẫn tìm được theo Khuyết danh hoặc location', async () => {
+    const removedMemorialId = randomUUID();
+    const activeMemorialId = randomUUID();
+    state.events.push(
+      {
+        id: removedMemorialId,
+        clanId: CLAN_ID,
+        branchId: BRANCH_A_ID,
+        title: 'Ngày giỗ Nguyễn Văn Ẩn',
+        description: 'Lịch giỗ tự động của Nguyễn Văn Ẩn (mô tả nhạy cảm)',
+        location: 'Nghĩa trang Đồi Thông',
+        calendar: CalendarType.SOLAR,
+        originalDate: '1980-05-10',
+        solarDate: new Date('2026-05-10T00:00:00.000Z'),
+        recurringYearly: true,
+        sourceProfileId: 'prof-removed',
+        cancelled: false,
+      },
+      {
+        id: activeMemorialId,
+        clanId: CLAN_ID,
+        branchId: BRANCH_A_ID,
+        title: 'Ngày giỗ Cụ Nguyễn Phúc Khang',
+        description: 'Lịch giỗ tự động của Cụ Nguyễn Phúc Khang',
+        location: 'Từ đường Chi Trưởng',
+        calendar: CalendarType.SOLAR,
+        originalDate: '1985-08-15',
+        solarDate: new Date('2026-08-15T00:00:00.000Z'),
+        recurringYearly: true,
+        sourceProfileId: 'prof-ancestor',
+        cancelled: false,
+      },
+    );
+
+    // 1. Tìm đúng tên thật hoặc từ khóa trong description gốc của hồ sơ REMOVED -> KHÔNG trả về (cả khi không có và có dateRange)
+    const leakByName = await service.listEvents(memberA, { search: 'Nguyễn Văn Ẩn' });
+    expect(leakByName.items).toHaveLength(0);
+    expect(leakByName.total).toBe(0);
+
+    const leakByDesc = await service.listEvents(memberA, {
+      search: 'mô tả nhạy cảm',
+      from: '2026-01-01',
+      to: '2026-12-31',
+    });
+    expect(leakByDesc.items).toHaveLength(0);
+    expect(leakByDesc.total).toBe(0);
+
+    // 2. Tìm theo "Khuyết danh" -> tìm thấy lịch giỗ đã ẩn danh
+    const byAnonymous = await service.listEvents(memberA, { search: 'Khuyết danh' });
+    expect(byAnonymous.items).toHaveLength(1);
+    expect(byAnonymous.items[0].id).toBe(removedMemorialId);
+    expect(byAnonymous.items[0].title).toBe('Ngày giỗ (Khuyết danh)');
+    expect(byAnonymous.items[0].description).toBeNull();
+
+    // 3. Tìm theo location của lịch giỗ REMOVED -> vẫn tìm thấy và vẫn che title/description
+    const byLocation = await service.listEvents(memberA, { search: 'Đồi Thông' });
+    expect(byLocation.items).toHaveLength(1);
+    expect(byLocation.items[0].id).toBe(removedMemorialId);
+    expect(byLocation.items[0].title).toBe('Ngày giỗ (Khuyết danh)');
+
+    // 4. Tìm theo tên hồ sơ bình thường (DECEASED chưa REMOVED) -> vẫn hoạt động bình thường
+    const byNormalName = await service.listEvents(memberA, { search: 'Phúc Khang' });
+    expect(byNormalName.items).toHaveLength(1);
+    expect(byNormalName.items[0].id).toBe(activeMemorialId);
   });
 });
