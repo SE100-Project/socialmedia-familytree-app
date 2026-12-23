@@ -791,4 +791,60 @@ describe('EventService (B2-10 / UC-25, UC-26 & Scheduler Contract B1-12)', () =>
     expect(byNormalName.items).toHaveLength(1);
     expect(byNormalName.items[0].id).toBe(activeMemorialId);
   });
+
+  it('GET /events không truyền lọc thời gian: tự tính kỳ kế tiếp cho sự kiện lặp hằng năm có solarDate đã qua và sắp xếp theo kỳ hiệu lực', async () => {
+    const pastRecurringId = randomUUID();
+    const nearOneTimeId = randomUUID();
+    const todayKey = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const currentYear = Number(todayKey.slice(0, 4));
+    // Tạo 1 ngày giỗ Dương lịch đã qua (01-05 của năm hiện tại nếu hôm nay > 01-05, ngược lại dùng năm trước)
+    const staleDate = `${currentYear - 1}-01-05`;
+    const upcomingOneTimeDate = `${currentYear}-12-30`;
+
+    state.events.push(
+      {
+        id: pastRecurringId,
+        clanId: CLAN_ID,
+        branchId: null,
+        title: 'Ngày giỗ Cụ Tổ (lặp hằng năm)',
+        description: null,
+        location: null,
+        calendar: CalendarType.SOLAR,
+        originalDate: '1980-01-05',
+        solarDate: new Date(`${staleDate}T00:00:00.000Z`),
+        recurringYearly: true,
+        sourceProfileId: 'prof-ancestor',
+        cancelled: false,
+      },
+      {
+        id: nearOneTimeId,
+        clanId: CLAN_ID,
+        branchId: null,
+        title: 'Họp mặt cuối năm',
+        description: null,
+        location: null,
+        calendar: CalendarType.SOLAR,
+        originalDate: upcomingOneTimeDate,
+        solarDate: new Date(`${upcomingOneTimeDate}T00:00:00.000Z`),
+        recurringYearly: false,
+        sourceProfileId: null,
+        cancelled: false,
+      },
+    );
+
+    const res = await service.listEvents(memberA, {});
+    const recurringItem = res.items.find((i) => i.id === pastRecurringId);
+    const oneTimeItem = res.items.find((i) => i.id === nearOneTimeId);
+    expect(recurringItem).toBeDefined();
+    expect(oneTimeItem).toBeDefined();
+    // Kỳ giỗ lặp hằng năm không trả ngày cũ trong quá khứ mà phải >= todayKey
+    expect(recurringItem!.occurrenceDate! >= todayKey).toBe(true);
+    expect(recurringItem!.occurrenceDate).toMatch(/^\d{4}-01-05$/);
+    // Nếu hôm nay <= 30/12 của năm hiện tại, sự kiện 30/12 phải xếp trước kỳ giỗ 05/01 năm sau
+    if (todayKey <= upcomingOneTimeDate && recurringItem!.occurrenceDate! > upcomingOneTimeDate) {
+      const idxOneTime = res.items.findIndex((i) => i.id === nearOneTimeId);
+      const idxRecurring = res.items.findIndex((i) => i.id === pastRecurringId);
+      expect(idxOneTime).toBeLessThan(idxRecurring);
+    }
+  });
 });

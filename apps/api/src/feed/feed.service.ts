@@ -26,6 +26,10 @@ import {
   DEFAULT_PRIVACY_SCOPES,
   isProfileOwner,
 } from '../genealogy/profile-privacy.mapper';
+  resolveEffectiveEventOccurrence,
+  resolveEventDisplayFields,
+} from '../events/event-display.helper';
+import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
 import { lockMediaForAttach } from '../media/media-lock';
 import { PrismaService } from '../prisma/prisma.service';
@@ -833,6 +837,7 @@ export class FeedService {
               id: true,
               clanId: true,
               branchId: true,
+              sourceProfileId: true,
               title: true,
               description: true,
               location: true,
@@ -890,6 +895,31 @@ export class FeedService {
     const eventMap = new Map(events.map((e) => [e.id, e]));
     const campaignMap = new Map(campaigns.map((c) => [c.id, c]));
     const sharedPostMap = new Map(sharedPosts.map((p) => [p.id, p]));
+
+    // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết để che tên thật nếu đã REMOVED.
+    const missingEventSourceProfileIds = Array.from(
+      new Set(
+        events
+          .map((e) => e.sourceProfileId)
+          .filter(
+            (id): id is string => typeof id === 'string' && id.length > 0 && !profileMap.has(id),
+          ),
+      ),
+    );
+    const eventSourceStatusMap = new Map<string, { fullName: string; status: MemberStatus }>();
+    for (const p of profiles) {
+      eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
+    }
+    if (missingEventSourceProfileIds.length > 0) {
+      const extraProfiles = await this.prisma.memberProfile.findMany({
+        where: { id: { in: missingEventSourceProfileIds }, clanId: viewer.clanId },
+        select: { id: true, fullName: true, status: true },
+      });
+      for (const p of extraProfiles) {
+        eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
+      }
+    }
+    const todayDateKey = getTodayVietnamDateKey();
 
     const canViewBranch = (branchId: string | null) =>
       !branchId || viewer.isClanHead || viewer.allowedBranchIds.includes(branchId);
@@ -978,16 +1008,35 @@ export class FeedService {
             });
             break;
           }
+          const sourceProfile = event.sourceProfileId
+            ? eventSourceStatusMap.get(event.sourceProfileId)
+            : undefined;
+          const display = resolveEventDisplayFields(
+            {
+              title: event.title,
+              description: event.description ?? null,
+              sourceProfileId: event.sourceProfileId ?? null,
+            },
+            sourceProfile
+              ? {
+                  displayName: sourceProfile.fullName,
+                  isRemoved: sourceProfile.status === MemberStatus.REMOVED,
+                }
+              : null,
+          );
+          const effectiveOccurrence = resolveEffectiveEventOccurrence(event, todayDateKey);
           result.set(post.id, {
             eventId: event.id,
             available: true,
             cancelled: false,
-            title: event.title,
-            description: event.description ?? null,
+            title: display.title,
+            description: display.description,
             location: event.location ?? null,
             calendar: event.calendar,
             originalDate: event.originalDate,
-            solarDate: event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null,
+            solarDate:
+              effectiveOccurrence?.solarDate ??
+              (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
             recurringYearly: event.recurringYearly,
             branchId: event.branchId ?? null,
             branchName: event.branch?.name ?? null,
