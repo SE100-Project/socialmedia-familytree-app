@@ -25,6 +25,8 @@ import { AuthUser, JwtAuthGuard } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { GenealogyModule } from '../genealogy/genealogy.module';
 import { ProfileService } from '../genealogy/profile.service';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { JoinService } from './join.service';
 
 describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () => {
@@ -65,6 +67,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         }),
         PrismaModule,
         AuditModule,
+        NotificationsModule,
         AuthModule,
         GenealogyModule,
       ],
@@ -215,6 +218,14 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       });
     }
 
+    await prisma.notification.deleteMany({
+      where: {
+        OR: [
+          { accountId: { in: testAccountIds } },
+          ...(allReqIds.length > 0 ? [{ refId: { in: allReqIds } }] : []),
+        ],
+      },
+    });
     await prisma.joinRequest.deleteMany({ where: { requesterId: { in: testAccountIds } } });
     await prisma.accountProfileLink.deleteMany({ where: { accountId: { in: testAccountIds } } });
     await prisma.memberProfile.deleteMany({ where: { accountId: { in: testAccountIds } } });
@@ -1081,6 +1092,18 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         });
         expect(pendingCount).toBe(1);
       } finally {
+        const raceReqs = await prisma.joinRequest.findMany({
+          where: { requesterId: raceAcc.id },
+          select: { id: true },
+        });
+        await prisma.notification.deleteMany({
+          where: {
+            OR: [
+              { accountId: raceAcc.id },
+              ...(raceReqs.length > 0 ? [{ refId: { in: raceReqs.map((r) => r.id) } }] : []),
+            ],
+          },
+        });
         await prisma.joinRequest.deleteMany({ where: { requesterId: raceAcc.id } });
         await prisma.account.delete({ where: { id: raceAcc.id } });
       }
@@ -1276,6 +1299,18 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         expect(queued?.targetScope.branchId).toBe(branchTruongId);
         expect(queued?.targetScope.routedToRole).toBe(RoleType.BRANCH_HEAD);
       } finally {
+        const reqs = await prisma.joinRequest.findMany({
+          where: { requesterId: requesterAcc.id },
+          select: { id: true },
+        });
+        await prisma.notification.deleteMany({
+          where: {
+            OR: [
+              { accountId: { in: [linkOnlyRelAcc.id, requesterAcc.id] } },
+              ...(reqs.length > 0 ? [{ refId: { in: reqs.map((r) => r.id) } }] : []),
+            ],
+          },
+        });
         await prisma.joinRequest.deleteMany({ where: { requesterId: requesterAcc.id } });
         await prisma.accountProfileLink.deleteMany({ where: { accountId: linkOnlyRelAcc.id } });
         await prisma.memberProfile.delete({ where: { id: linkOnlyRelProfile.id } });
@@ -1443,6 +1478,18 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         expect(queuedForHead?.targetScope.branchId).toBeNull();
         expect(queuedForHead?.targetScope.routedToRole).toBe(RoleType.CLAN_HEAD);
       } finally {
+        const reqs = await prisma.joinRequest.findMany({
+          where: { requesterId: requesterAcc.id },
+          select: { id: true },
+        });
+        await prisma.notification.deleteMany({
+          where: {
+            OR: [
+              { accountId: { in: [clanLevelRelAcc.id, requesterAcc.id] } },
+              ...(reqs.length > 0 ? [{ refId: { in: reqs.map((r) => r.id) } }] : []),
+            ],
+          },
+        });
         await prisma.joinRequest.deleteMany({ where: { requesterId: requesterAcc.id } });
         await prisma.accountProfileLink.deleteMany({ where: { accountId: clanLevelRelAcc.id } });
         await prisma.memberProfile.deleteMany({
@@ -1451,6 +1498,86 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         await prisma.account.deleteMany({
           where: { id: { in: [clanLevelRelAcc.id, requesterAcc.id] } },
         });
+      }
+    });
+  });
+
+  describe('UC-27: Tích hợp thông báo cho yêu cầu gia nhập', () => {
+    it('tạo yêu cầu -> thông báo Trưởng chi; hủy yêu cầu -> không tạo thông báo mới; từ chối -> thông báo người gửi không lộ lý do', async () => {
+      const suffix = `${Date.now().toString().slice(-5)}9`;
+      const tempAcc = await prisma.account.create({
+        data: {
+          accountCode: `NTJ${suffix}`,
+          phone: `0989${suffix}`,
+          email: `ntj_${suffix}@example.com`,
+          passwordHash: 'hashed',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      const tempUser: AuthUser = {
+        id: tempAcc.id,
+        accountCode: tempAcc.accountCode,
+        phone: tempAcc.phone,
+        email: tempAcc.email,
+        status: AccountStatus.ACTIVE,
+        profileId: null,
+        clanId: null,
+        profileLinks: [],
+        roles: [],
+      };
+      const reqIds: string[] = [];
+
+      try {
+        const created = await service.createJoinRequest(tempUser, {
+          kind: JoinRequestKind.BY_CLAN_CODE,
+          referenceCode: 'CLAN-NGUYEN-DG',
+          branchId: branchTruongId,
+          declaredRelation: 'Cháu ngoại Chi Trưởng',
+        });
+        reqIds.push(created.data.id);
+
+        const createdNotifs = await prisma.notification.findMany({
+          where: { refId: created.data.id },
+        });
+        expect(createdNotifs.some((n) => n.accountId === branchHeadUser.id && n.type === NOTIFICATION_TYPES.JOIN_REQUEST_CREATED && n.refType === NOTIFICATION_REF_TYPES.JOIN_REQUEST)).toBe(true);
+        expect(createdNotifs.some((n) => n.accountId === clanHeadUser.id)).toBe(false);
+
+        const beforeCancelCount = await prisma.notification.count({ where: { refId: created.data.id } });
+        await service.cancelJoinRequest(tempUser, created.data.id);
+        const afterCancelCount = await prisma.notification.count({ where: { refId: created.data.id } });
+        expect(afterCancelCount).toBe(beforeCancelCount);
+
+        const created2 = await service.createJoinRequest(tempUser, {
+          kind: JoinRequestKind.BY_CLAN_CODE,
+          referenceCode: 'CLAN-NGUYEN-DG',
+          branchId: branchTruongId,
+          declaredRelation: 'Gửi lại lần hai',
+        });
+        reqIds.push(created2.data.id);
+
+        const secretReason = 'Lý do nhạy cảm không được lộ SĐT 0989000111';
+        await service.rejectJoinRequest(branchHeadUser, created2.data.id, { reason: secretReason });
+
+        const rejectedNotifs = await prisma.notification.findMany({
+          where: { refId: created2.data.id, type: NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED },
+        });
+        expect(rejectedNotifs.length).toBeGreaterThanOrEqual(1);
+        expect(rejectedNotifs.every((n) => n.accountId === tempUser.id)).toBe(true);
+        for (const n of rejectedNotifs) {
+          expect(n.content).not.toContain(secretReason);
+          expect(n.content).not.toContain(tempAcc.phone);
+          expect(n.content).not.toContain(tempAcc.email!);
+        }
+      } finally {
+        if (reqIds.length > 0) {
+          await withAppendOnlyPurge(prisma, async (tx) => {
+            await tx.approvalDecision.deleteMany({ where: { joinRequestId: { in: reqIds } } });
+            await tx.auditLog.deleteMany({ where: { entityType: 'JOIN_REQUEST', entityId: { in: reqIds } } });
+          });
+          await prisma.notification.deleteMany({ where: { OR: [{ accountId: tempAcc.id }, { refId: { in: reqIds } }] } });
+          await prisma.joinRequest.deleteMany({ where: { id: { in: reqIds } } });
+        }
+        await prisma.account.delete({ where: { id: tempAcc.id } });
       }
     });
   });

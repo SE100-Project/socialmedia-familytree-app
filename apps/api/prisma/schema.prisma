@@ -107,6 +107,14 @@ enum ContentStatus {
   DELETED
 }
 
+enum PostEmbedType {
+  NORMAL
+  MEMORIAL
+  EVENT
+  FUNDRAISING
+  SHARE
+}
+
 enum NotificationChannel {
   IN_APP
   EMAIL
@@ -234,6 +242,7 @@ model Account {
   posts                 Post[]
   comments              Comment[]
   reactions             Reaction[]
+  commentReactions      CommentReaction[]
   passwordResetRequests PasswordResetRequest[]
   requestMessages       RequestMessage[]
   confirmedElections    ElectionSession[]      @relation("ConfirmedElection")
@@ -430,16 +439,18 @@ model AuditLog {
 
 /// 3.15 Bảng bai_viet
 model Post {
-  id        String        @id @default(uuid())
-  clanId    String
-  branchId  String?
-  authorId  String
-  category  String
-  content   String
-  pinned    Boolean       @default(false)
-  official  Boolean       @default(false)
-  status    ContentStatus @default(PUBLISHED)
-  createdAt DateTime      @default(now())
+  id           String        @id @default(uuid())
+  clanId       String
+  branchId     String?
+  authorId     String
+  category     String
+  content      String
+  embedType    PostEmbedType @default(NORMAL)
+  embedPayload Json?
+  pinned       Boolean       @default(false)
+  official     Boolean       @default(false)
+  status       ContentStatus @default(PUBLISHED)
+  createdAt    DateTime      @default(now())
 
   clan        Clan         @relation(fields: [clanId], references: [id])
   branch      Branch?      @relation(fields: [branchId], references: [id])
@@ -459,6 +470,8 @@ model Attachment {
   mimeType              String
   sizeBytes             Int
   storageKey            String
+  sortOrder             Int      @default(0)
+  caption               String?
   createdAt             DateTime @default(now())
   postId                String?
   contributionRequestId String?
@@ -471,6 +484,7 @@ model Attachment {
   mediaAsset          MediaAsset?          @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
 
   @@index([mediaAssetId])
+  @@index([postId, sortOrder, createdAt])
 }
 
 /// Lưu trữ tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) với kiểm soát quyền theo dòng họ
@@ -503,17 +517,40 @@ model MediaAsset {
 
 /// 3.17 Bảng binh_luan
 model Comment {
-  id        String        @id @default(uuid())
-  postId    String
-  authorId  String
-  content   String
-  status    ContentStatus @default(PUBLISHED)
-  createdAt DateTime      @default(now())
+  id              String        @id @default(uuid())
+  postId          String
+  authorId        String
+  parentCommentId String?
+  depth           Int           @default(0)
+  content         String
+  status          ContentStatus @default(PUBLISHED)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
-  post   Post    @relation(fields: [postId], references: [id])
-  author Account @relation(fields: [authorId], references: [id])
+  post      Post              @relation(fields: [postId], references: [id])
+  author    Account           @relation(fields: [authorId], references: [id])
+  parent    Comment?          @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Restrict)
+  replies   Comment[]         @relation("CommentReplies")
+  reactions CommentReaction[]
 
   @@index([postId, status, createdAt, id])
+  @@index([postId, parentCommentId, status, createdAt, id])
+  @@index([parentCommentId, status, createdAt, id])
+}
+
+/// Cảm xúc trên bình luận (B3-14 / UC-21 mở rộng)
+model CommentReaction {
+  id        String   @id @default(uuid())
+  commentId String
+  accountId String
+  kind      String   @default("LIKE")
+  createdAt DateTime @default(now())
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id])
+
+  @@unique([commentId, accountId])
+  @@index([commentId, kind])
 }
 
 /// 3.18 Bảng cam_xuc
@@ -548,21 +585,30 @@ model Event {
   clan   Clan    @relation(fields: [clanId], references: [id])
   branch Branch? @relation(fields: [branchId], references: [id])
 
+  @@unique([clanId, sourceProfileId])
   @@index([clanId, solarDate])
 }
 
 /// 3.20 Bảng thong_bao
 model Notification {
-  id        String              @id @default(uuid())
-  accountId String
-  channel   NotificationChannel @default(IN_APP)
-  type      String
-  content   String
-  refType   String?
-  refId     String?
-  read      Boolean             @default(false)
-  sentAt    DateTime?
-  createdAt DateTime            @default(now())
+  id            String              @id @default(uuid())
+  accountId     String
+  channel       NotificationChannel @default(IN_APP)
+  type          String
+  content       String
+  refType       String?
+  refId         String?
+  read          Boolean             @default(false)
+  /// Quy ước: sentAt chỉ có nghĩa với dòng EMAIL (thời điểm gửi thành công qua SMTP).
+  sentAt        DateTime?
+  dedupeKey     String?             @unique
+  attempts      Int                 @default(0)
+  nextAttemptAt DateTime?
+  /// Thời điểm bỏ cuộc (hết lượt thử) hoặc bỏ qua (người nhận không hợp lệ), không thử lại nữa.
+  failedAt      DateTime?
+  /// Mã lỗi ngắn (tối đa 200 ký tự), không chứa địa chỉ email hay thông tin cá nhân.
+  lastError     String?
+  createdAt     DateTime            @default(now())
 
   account Account @relation(fields: [accountId], references: [id])
 

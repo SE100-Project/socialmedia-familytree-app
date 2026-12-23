@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  ContentStatus,
   MediaKind,
   MediaStatus,
   MemberStatus,
@@ -43,11 +44,12 @@ describe('MediaService', () => {
       findUnique: jest.Mock;
       update: jest.Mock;
     };
+    memberProfile: {
+      findUnique: jest.Mock;
+      findFirst: jest.Mock;
+    };
     profileUpdateRequest: {
       count: jest.Mock;
-    };
-    memberProfile: {
-      findFirst: jest.Mock;
     };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
@@ -69,11 +71,12 @@ describe('MediaService', () => {
         findUnique: jest.fn(),
         update: jest.fn(),
       },
+      memberProfile: {
+        findUnique: jest.fn().mockResolvedValue({ branchId: 'branch-a' }),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
       profileUpdateRequest: {
         count: jest.fn().mockResolvedValue(0),
-      },
-      memberProfile: {
-        findFirst: jest.fn().mockResolvedValue(null),
       },
       $queryRaw: jest.fn().mockResolvedValue([]),
       $transaction: jest.fn(),
@@ -619,6 +622,133 @@ describe('MediaService', () => {
         'media-branch',
       );
       expect(res.url).toContain('media-branch.jpg');
+    });
+
+    it('chặn truy cập trực tiếp ảnh đính kèm bài viết TRONG_CHI của chi khác (403) và bài đã ẩn/xóa (404) (B3-13)', async () => {
+      prisma.memberProfile.findUnique.mockResolvedValue({ branchId: 'branch-a' });
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-branch-b',
+        clanId: 'clan-1',
+        uploaderId: 'acc-b',
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/media-branch-b.jpg',
+        thumbnailKey: 'clans/clan-1/2026-12/media-branch-b.thumb.webp',
+        mimeType: 'image/jpeg',
+        profilePortrait: null,
+        accountAvatar: null,
+        attachments: [
+          {
+            post: {
+              id: 'post-b',
+              clanId: 'clan-1',
+              branchId: 'branch-b',
+              status: ContentStatus.PUBLISHED,
+            },
+          },
+        ],
+      });
+
+      // Thành viên chi A không được tải ảnh thuộc bài chi B
+      await expect(
+        service.getSignedDownloadUrl(makeUser({ id: 'acc-a', clanId: 'clan-1' }), 'media-branch-b'),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Trưởng họ được xem ảnh bài chi B khi bài đang PUBLISHED
+      const headRes = await service.getSignedDownloadUrl(
+        makeUser({
+          id: 'acc-head',
+          clanId: 'clan-1',
+          roles: [{ type: RoleType.CLAN_HEAD, clanId: 'clan-1', branchId: null }],
+        }),
+        'media-branch-b',
+      );
+      expect(headRes.url).toContain('media-branch-b.jpg');
+
+      // Bài viết đã ẩn (HIDDEN) -> chặn 404 kể cả Trưởng họ
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-hidden-post',
+        clanId: 'clan-1',
+        uploaderId: 'acc-a',
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/hidden.jpg',
+        thumbnailKey: null,
+        mimeType: 'image/jpeg',
+        profilePortrait: null,
+        accountAvatar: null,
+        attachments: [
+          {
+            post: {
+              id: 'post-hidden',
+              clanId: 'clan-1',
+              branchId: null,
+              status: ContentStatus.HIDDEN,
+            },
+          },
+        ],
+      });
+
+      await expect(
+        service.getSignedDownloadUrl(
+          makeUser({
+            id: 'acc-head',
+            clanId: 'clan-1',
+            roles: [{ type: RoleType.CLAN_HEAD, clanId: 'clan-1', branchId: null }],
+          }),
+          'media-hidden-post',
+        ),
+      ).rejects.toThrow(NotFoundException);
+
+      // TECH_SUPPORT và tài khoản chưa liên kết hồ sơ KHÔNG được tải ảnh bài viết TOAN_HO (403)
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-public-post',
+        clanId: 'clan-1',
+        uploaderId: 'acc-a',
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/public.jpg',
+        thumbnailKey: null,
+        mimeType: 'image/jpeg',
+        profilePortrait: null,
+        accountAvatar: null,
+        attachments: [
+          {
+            post: {
+              id: 'post-public',
+              clanId: 'clan-1',
+              branchId: null,
+              status: ContentStatus.PUBLISHED,
+            },
+          },
+        ],
+      });
+
+      await expect(
+        service.getSignedDownloadUrl(
+          makeUser({
+            id: 'acc-tech',
+            clanId: 'clan-1',
+            profileId: null,
+            profileLinks: [],
+            roles: [{ type: RoleType.TECH_SUPPORT, clanId: 'clan-1', branchId: null }],
+          }),
+          'media-public-post',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.getSignedDownloadUrl(
+          makeUser({
+            id: 'acc-unlinked',
+            clanId: 'clan-1',
+            profileId: null,
+            profileLinks: [],
+            roles: [],
+          }),
+          'media-public-post',
+        ),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 

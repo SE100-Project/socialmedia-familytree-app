@@ -27,6 +27,12 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { NotificationService } from '../notifications/notification.service';
+import {
+  buildNotificationContent,
+  NOTIFICATION_REF_TYPES,
+  NOTIFICATION_TYPES,
+} from '../notifications/notification.types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   GENEALOGY_DEATH_DATE_UPDATED_EVENT,
@@ -204,7 +210,8 @@ export class ProfileUpdateRequestService {
     private readonly relationshipService: RelationshipService,
     @Optional()
     @Inject(GENEALOGY_DOMAIN_EVENT_BUS)
-    private readonly domainEvents?: GenealogyDomainEventPublisher,
+    private readonly domainEvents: GenealogyDomainEventPublisher | undefined,
+    private readonly notifications: NotificationService,
   ) {}
 
   /**
@@ -309,6 +316,28 @@ export class ProfileUpdateRequestService {
         },
         reason,
         tx,
+      });
+
+      const approverIds = await this.notifications.resolveApproverIds(tx, {
+        clanId,
+        branchId: routing.branchId,
+        excludeAccountId: requester.id,
+        requestType: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
+        requestId: created.id,
+      });
+
+      await this.notifications.notifyInTx(tx, {
+        type: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
+        recipientIds: approverIds,
+        content: buildNotificationContent(
+          NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
+          created.id,
+          created.type,
+        ),
+        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+        refId: created.id,
+        dedupeScope: created.id,
+        email: false,
       });
 
       return { ...created, routing };
@@ -634,6 +663,28 @@ export class ProfileUpdateRequestService {
         tx,
       });
 
+      const approverIds = await this.notifications.resolveApproverIds(tx, {
+        clanId,
+        branchId: null,
+        excludeAccountId: req.requesterId,
+        requestType: NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
+        requestId,
+      });
+
+      await this.notifications.notifyInTx(tx, {
+        type: NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
+        recipientIds: approverIds,
+        content: buildNotificationContent(
+          NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
+          requestId,
+          req.type,
+        ),
+        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+        refId: requestId,
+        dedupeScope: requestId,
+        email: false,
+      });
+
       const [sanitizedEscalated] = await this.sanitizeRequestsBeforeForViewer(
         tx,
         clanId,
@@ -766,6 +817,20 @@ export class ProfileUpdateRequestService {
         tx,
       });
 
+      await this.notifications.notifyInTx(tx, {
+        type: NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED,
+        recipientIds: [req.requesterId],
+        content: buildNotificationContent(
+          NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED,
+          requestId,
+          req.type,
+        ),
+        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+        refId: requestId,
+        dedupeScope: requestId,
+        email: false,
+      });
+
       const [sanitizedApproved] = await this.sanitizeRequestsBeforeForViewer(tx, clanId, approver, [
         approvedRequest,
       ]);
@@ -866,6 +931,20 @@ export class ProfileUpdateRequestService {
         after: { status: RequestStatus.REJECTED, decisionId: decision.id, reason },
         reason,
         tx,
+      });
+
+      await this.notifications.notifyInTx(tx, {
+        type: NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED,
+        recipientIds: [req.requesterId],
+        content: buildNotificationContent(
+          NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED,
+          requestId,
+          req.type,
+        ),
+        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+        refId: requestId,
+        dedupeScope: requestId,
+        email: false,
       });
 
       const [sanitizedRejected] = await this.sanitizeRequestsBeforeForViewer(tx, clanId, approver, [
