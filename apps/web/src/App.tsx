@@ -21,6 +21,7 @@ import {
 import { FormEvent, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
 import {
+  Avatar,
   DropdownMenu,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -122,9 +123,12 @@ function AccountMenuContent({
   return (
     <>
       <div className="account-menu-head">
-        <span className="app-user-avatar" aria-hidden="true">
-          {avatarText}
-        </span>
+        <Avatar
+          src={user?.avatarUrl ?? user?.portraitUrl ?? null}
+          fallbackText={avatarText}
+          size="md"
+          decorative
+        />
         <div style={{ minWidth: 0 }}>
           <div className="account-menu-name">{displayName}</div>
           <div className="account-menu-meta">
@@ -326,9 +330,12 @@ function AppShell() {
                   className="app-account-trigger"
                   title={`${userDisplayName} · ${formatRoleLabel(user)}`}
                 >
-                  <span className="app-user-avatar" aria-hidden="true">
-                    {userAvatarText}
-                  </span>
+                  <Avatar
+                    src={user?.avatarUrl ?? user?.portraitUrl ?? null}
+                    fallbackText={userAvatarText}
+                    size="sm"
+                    decorative
+                  />
                   <span className="app-account-trigger-name app-user-label">
                     {userDisplayName}
                   </span>

@@ -16,6 +16,7 @@ import {
 } from '@prisma/client';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { withAppendOnlyPurge } from '../prisma/testing/append-only-purge';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuthController } from '../auth/auth.controller';
@@ -199,24 +200,24 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
 
   afterAll(async () => {
     const testAccountIds = [outsider1.id, outsider2.id, outsider3.id, outsider4.id, outsider5.id];
-    const allReqIds: string[] = [];
-
-    for (const accId of testAccountIds) {
-      const requests = await prisma.joinRequest.findMany({ where: { requesterId: accId } });
-      for (const r of requests) {
-        allReqIds.push(r.id);
-        await prisma.approvalDecision.deleteMany({ where: { joinRequestId: r.id } });
-      }
-      await prisma.joinRequest.deleteMany({ where: { requesterId: accId } });
-      await prisma.accountProfileLink.deleteMany({ where: { accountId: accId } });
-      await prisma.memberProfile.deleteMany({ where: { accountId: accId } });
-    }
+    const requests = await prisma.joinRequest.findMany({
+      where: { requesterId: { in: testAccountIds } },
+      select: { id: true },
+    });
+    const allReqIds = requests.map((r) => r.id);
 
     if (allReqIds.length > 0) {
-      await prisma.auditLog.deleteMany({
-        where: { entityType: 'JOIN_REQUEST', entityId: { in: allReqIds } },
+      await withAppendOnlyPurge(prisma, async (tx) => {
+        await tx.approvalDecision.deleteMany({ where: { joinRequestId: { in: allReqIds } } });
+        await tx.auditLog.deleteMany({
+          where: { entityType: 'JOIN_REQUEST', entityId: { in: allReqIds } },
+        });
       });
     }
+
+    await prisma.joinRequest.deleteMany({ where: { requesterId: { in: testAccountIds } } });
+    await prisma.accountProfileLink.deleteMany({ where: { accountId: { in: testAccountIds } } });
+    await prisma.memberProfile.deleteMany({ where: { accountId: { in: testAccountIds } } });
 
     if (createdProfileIds.length > 0) {
       await prisma.accountProfileLink.deleteMany({
@@ -766,7 +767,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         } as any),
       ).resolves.toBe(true);
 
-      const me = authController.me(mockReq.user!);
+      const me = await authController.me(mockReq.user!);
       expect(me.profileId).toBe(unlinkedBranch1ProfileId);
       expect(me.clanId).toBe(clanId);
       expect(me.profileLinks).toEqual([{ clanId, profileId: unlinkedBranch1ProfileId }]);

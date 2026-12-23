@@ -1,0 +1,70 @@
+import { MediaKind, MediaStatus, Prisma, RequestStatus } from '@prisma/client';
+
+export interface LockedMediaAsset {
+  id: string;
+  status: MediaStatus;
+  kind: MediaKind;
+  uploaderId: string;
+  clanId: string | null;
+  storageKey: string;
+  thumbnailKey: string | null;
+}
+
+/**
+ * Khóa dòng MediaAsset ở mức FOR SHARE trong transaction gắn tham chiếu.
+ *
+ * Mọi luồng gắn media vào bản ghi (avatar, ảnh chân dung, bài viết, yêu cầu cập nhật hồ sơ)
+ * phải gọi hàm này TRONG cùng transaction với lệnh ghi tham chiếu và kiểm tra `status === READY`
+ * sau khi khóa; nhờ vậy thao tác xóa/dọn (`FOR UPDATE` / `FOR UPDATE SKIP LOCKED`) và thao tác
+ * gắn tham chiếu (`FOR SHARE`) tuần tự hóa với nhau, tránh xóa nhầm tệp vừa được gắn.
+ */
+export async function lockMediaForAttach(
+  tx: Prisma.TransactionClient,
+  mediaId: string,
+): Promise<LockedMediaAsset | null> {
+  const rows = await tx.$queryRaw<LockedMediaAsset[]>`
+    SELECT "id", "status", "kind", "uploaderId", "clanId", "storageKey", "thumbnailKey"
+    FROM "MediaAsset"
+    WHERE "id" = ${mediaId}
+    FOR SHARE
+  `;
+  return rows[0] ?? null;
+}
+
+/**
+ * Mệnh đề SQL dùng chung kiểm tra dòng `MediaAsset` (alias `m`) không còn tham chiếu ở bất kỳ
+ * bảng nào, bao gồm cả `ProfileUpdateRequest` trạng thái `PENDING` ở hai đường dẫn JSON
+ * `proposed->>'portraitMediaId'` (phẳng) và `proposed->'profile'->>'portraitMediaId'` (lồng).
+ */
+export function unreferencedMediaSql(): Prisma.Sql {
+  return Prisma.sql`
+    NOT EXISTS (SELECT 1 FROM "Account" a WHERE a."avatarMediaId" = m."id")
+    AND NOT EXISTS (SELECT 1 FROM "MemberProfile" p WHERE p."portraitMediaId" = m."id")
+    AND NOT EXISTS (SELECT 1 FROM "Attachment" t WHERE t."mediaAssetId" = m."id")
+    AND NOT EXISTS (
+      SELECT 1
+      FROM "ProfileUpdateRequest" r
+      WHERE r."status" = 'PENDING'::"RequestStatus"
+        AND (
+          r."proposed"->>'portraitMediaId' = m."id"
+          OR r."proposed"->'profile'->>'portraitMediaId' = m."id"
+        )
+    )
+  `;
+}
+
+/**
+ * Điều kiện Prisma tương đương để đếm `ProfileUpdateRequest` trạng thái `PENDING` đang tham chiếu
+ * tới `mediaId` theo cả hai đường dẫn `proposed.portraitMediaId` và `proposed.profile.portraitMediaId`.
+ */
+export function pendingProfileRequestMediaWhere(
+  mediaId: string,
+): Prisma.ProfileUpdateRequestWhereInput {
+  return {
+    status: RequestStatus.PENDING,
+    OR: [
+      { proposed: { path: ['portraitMediaId'], equals: mediaId } },
+      { proposed: { path: ['profile', 'portraitMediaId'], equals: mediaId } },
+    ],
+  };
+}

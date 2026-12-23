@@ -12,6 +12,7 @@ import { AuthUser, JwtAuthGuard } from '../auth/auth.guard';
 import { AuditController } from './audit.controller';
 import { AuditQueryService } from './audit-query.service';
 import { ListAuditLogsQueryDto } from './dto';
+import { PrismaService } from '../prisma/prisma.service';
 
 describe('AuditController HTTP & DTO Contract (UC-40 / NFR-08)', () => {
   let app: INestApplication;
@@ -141,5 +142,44 @@ describe('AuditController HTTP & DTO Contract (UC-40 / NFR-08)', () => {
     mockQueryService.getAuditLogById.mockRejectedValueOnce(new NotFoundException('Không tồn tại'));
     const notFoundRes = await fetch(`${baseUrl}/audit-logs/${validUuid}`);
     expect(notFoundRes.status).toBe(404);
+  });
+
+  it('AuditQueryService bao gồm nhánh SQL PRIVACY_SETTING cho cả Trưởng họ (CLAN_HEAD) và Trưởng chi (BRANCH_HEAD)', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([]);
+    const prismaMock = {
+      $queryRaw: queryRaw,
+      account: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const svc = new AuditQueryService(prismaMock);
+
+    const clanHead: AuthUser = {
+      id: validUuid,
+      clanId: nonV4Uuid,
+      profileId: nonV4Uuid,
+      profileLinks: [{ clanId: nonV4Uuid, profileId: nonV4Uuid }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId: nonV4Uuid, branchId: null }],
+    };
+    await svc.listAuditLogs(clanHead, { entityType: 'PRIVACY_SETTING' });
+    const clanSqlObj = queryRaw.mock.calls[0][0] as { strings?: readonly string[] };
+    const clanSqlText = (clanSqlObj.strings ?? []).join(' ');
+    expect(clanSqlText).toContain(`"entityType" = 'PRIVACY_SETTING'`);
+    expect(clanSqlText).toContain(`FROM "PrivacySetting" ps`);
+    expect(clanSqlText).toContain(`mp."clanId"`);
+
+    queryRaw.mockClear();
+
+    const branchHead: AuthUser = {
+      id: validUuid,
+      clanId: nonV4Uuid,
+      profileId: nonV4Uuid,
+      profileLinks: [{ clanId: nonV4Uuid, profileId: nonV4Uuid }],
+      roles: [{ type: RoleType.BRANCH_HEAD, clanId: nonV4Uuid, branchId: validUuid }],
+    };
+    await svc.listAuditLogs(branchHead, { entityType: 'PRIVACY_SETTING' });
+    const branchSqlObj = queryRaw.mock.calls[0][0] as { strings?: readonly string[] };
+    const branchSqlText = (branchSqlObj.strings ?? []).join(' ');
+    expect(branchSqlText).toContain(`"entityType" = 'PRIVACY_SETTING'`);
+    expect(branchSqlText).toContain(`FROM "PrivacySetting" ps`);
+    expect(branchSqlText).toContain(`mp."branchId"`);
   });
 });

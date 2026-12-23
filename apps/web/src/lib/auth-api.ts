@@ -74,6 +74,15 @@ export const authApi = {
       body: JSON.stringify(payload),
     }),
 
+  updateAvatar: (mediaId: string | null) =>
+    api<AuthActionResponse & { data: { avatarMediaId: string | null; avatarUrl: string | null } }>(
+      '/auth/me/avatar',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ mediaId }),
+      },
+    ),
+
   changePassword: (payload: { oldPassword: string; newPassword: string }) =>
     api<AuthActionResponse>('/auth/change-password', {
       method: 'POST',

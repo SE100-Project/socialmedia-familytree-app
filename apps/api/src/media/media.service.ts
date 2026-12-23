@@ -1,12 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { MediaAsset, MediaKind, MediaStatus, MemberStatus } from '@prisma/client';
+import {
+  ContentStatus,
+  MediaAsset,
+  MediaKind,
+  MediaStatus,
+  MemberStatus,
+  RoleType,
+} from '@prisma/client';
 import sharp, { type Metadata } from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,6 +26,7 @@ import {
   MediaPurpose,
   PresignUploadDto,
 } from './dto';
+import { pendingProfileRequestMediaWhere } from './media-lock';
 import { StorageClient } from './storage.client';
 
 const UPLOAD_URL_TTL_SECONDS = 300; // 5 phút
@@ -167,6 +176,8 @@ export class MediaService {
       width = processed.width ?? width;
       height = processed.height ?? height;
       thumbnailKey = processed.thumbnailKey;
+    } else if (asset.kind === MediaKind.VIDEO) {
+      await this.verifyVideoSignature(asset.storageKey, asset.mimeType, actualSize);
     }
 
     const updated = await this.prisma.mediaAsset.update({
@@ -199,6 +210,19 @@ export class MediaService {
             profile: { select: { status: true } },
           },
         },
+        attachments: {
+          where: { postId: { not: null } },
+          select: {
+            post: {
+              select: {
+                id: true,
+                clanId: true,
+                branchId: true,
+                status: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -223,6 +247,24 @@ export class MediaService {
       throw new NotFoundException('Không tìm thấy tệp media');
     }
 
+    // B3-13: Kiểm soát quyền truy cập ảnh gắn với bài viết (chặn ngoài phạm vi chi và bài đã ẩn/xóa)
+    const attachedPosts = (asset.attachments ?? [])
+      .map((att) => att.post)
+      .filter(
+        (
+          p,
+        ): p is {
+          id: string;
+          clanId: string;
+          branchId: string | null;
+          status: ContentStatus;
+        } => Boolean(p),
+      );
+
+    if (attachedPosts.length > 0) {
+      await this.assertCanAccessAttachedPosts(user, attachedPosts);
+    }
+
     const useThumb = variant === 'thumb' && Boolean(asset.thumbnailKey);
     const key = useThumb ? asset.thumbnailKey! : asset.storageKey;
     const url = await this.storage.presignGetObject({
@@ -237,23 +279,127 @@ export class MediaService {
     };
   }
 
-  async deleteMedia(user: AuthUser, mediaId: string): Promise<{ success: true; message: string }> {
-    const asset = await this.prisma.mediaAsset.findUnique({ where: { id: mediaId } });
-    if (!asset || asset.status === MediaStatus.DELETED) {
+  private async assertCanAccessAttachedPosts(
+    user: AuthUser,
+    posts: Array<{ id: string; clanId: string; branchId: string | null; status: ContentStatus }>,
+  ): Promise<void> {
+    let viewerBranchId: string | null | undefined;
+
+    // Kiểm tra quyền thành viên + phạm vi (clan/branch) TRƯỚC khi kiểm tra trạng thái bài
+    // để chặn TECH_SUPPORT / tài khoản chưa liên kết hồ sơ và không rò rỉ trạng thái bài chi khác
+    for (const post of posts) {
+      const hasLinkedProfileInClan =
+        Boolean(user.profileLinks?.some((l) => l.clanId === post.clanId)) ||
+        (Boolean(user.profileId) && user.clanId === post.clanId);
+      if (!hasLinkedProfileInClan) {
+        throw new ForbiddenException(
+          'Tài khoản chưa được liên kết với hồ sơ thành viên trong dòng họ để truy cập ảnh bài viết này',
+        );
+      }
+      if (post.branchId) {
+        const isClanHead = user.roles.some(
+          (r) => r.type === RoleType.CLAN_HEAD && r.clanId === post.clanId,
+        );
+        const isBranchHead = user.roles.some(
+          (r) =>
+            r.type === RoleType.BRANCH_HEAD &&
+            r.clanId === post.clanId &&
+            r.branchId === post.branchId,
+        );
+        if (!isClanHead && !isBranchHead) {
+          if (viewerBranchId === undefined) {
+            const profileId =
+              user.profileLinks?.find((l) => l.clanId === post.clanId)?.profileId ??
+              user.profileId ??
+              null;
+            const profile = profileId
+              ? await this.prisma.memberProfile.findUnique({
+                  where: { id: profileId },
+                  select: { branchId: true },
+                })
+              : null;
+            viewerBranchId = profile?.branchId ?? null;
+          }
+          if (viewerBranchId !== post.branchId) {
+            throw new ForbiddenException('Bạn không có quyền truy cập ảnh thuộc phạm vi chi khác');
+          }
+        }
+      }
+    }
+
+    // Chặn truy cập ảnh gắn với bài viết đã ẩn (HIDDEN / DA_AN) hoặc đã xóa (DELETED / DA_XOA)
+    if (posts.some((post) => post.status !== ContentStatus.PUBLISHED)) {
       throw new NotFoundException('Không tìm thấy tệp media');
     }
-    if (asset.uploaderId !== user.id) {
-      throw new ForbiddenException('Bạn chỉ có thể xóa tệp do chính mình tải lên');
-    }
+  }
 
-    await this.prisma.mediaAsset.update({
-      where: { id: asset.id },
-      data: { status: MediaStatus.DELETED },
+  async deleteMedia(user: AuthUser, mediaId: string): Promise<{ success: true; message: string }> {
+    const deletedAsset = await this.prisma.$transaction(async (tx) => {
+      const lockedRows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          uploaderId: string;
+          status: MediaStatus;
+          storageKey: string;
+          thumbnailKey: string | null;
+        }>
+      >`
+        SELECT "id", "uploaderId", "status", "storageKey", "thumbnailKey"
+        FROM "MediaAsset"
+        WHERE "id" = ${mediaId}
+        FOR UPDATE
+      `;
+      const asset = lockedRows[0];
+      if (!asset || asset.status === MediaStatus.DELETED) {
+        throw new NotFoundException('Không tìm thấy tệp media');
+      }
+      if (asset.uploaderId !== user.id) {
+        throw new ForbiddenException('Bạn chỉ có thể xóa tệp do chính mình tải lên');
+      }
+
+      const usageInfo = await tx.mediaAsset.findUnique({
+        where: { id: asset.id },
+        select: {
+          accountAvatar: { select: { id: true } },
+          profilePortrait: { select: { id: true } },
+          _count: { select: { attachments: true } },
+        },
+      });
+
+      const pendingProfileRequestCount = await tx.profileUpdateRequest.count({
+        where: pendingProfileRequestMediaWhere(asset.id),
+      });
+
+      const usages: string[] = [];
+      if (usageInfo?.accountAvatar) {
+        usages.push('ảnh đại diện');
+      }
+      if (usageInfo?.profilePortrait) {
+        usages.push('ảnh chân dung');
+      }
+      if ((usageInfo?._count?.attachments ?? 0) > 0) {
+        usages.push('bài viết hoặc chứng từ');
+      }
+      if (pendingProfileRequestCount > 0) {
+        usages.push('yêu cầu cập nhật hồ sơ đang chờ duyệt');
+      }
+      if (usages.length > 0) {
+        throw new ConflictException(
+          `Không thể xóa tệp media đang được sử dụng (${usages.join(', ')}). Vui lòng gỡ tệp khỏi nơi sử dụng trước khi xóa.`,
+        );
+      }
+
+      await tx.mediaAsset.update({
+        where: { id: asset.id },
+        data: { status: MediaStatus.DELETED },
+      });
+
+      return asset;
     });
 
-    await this.storage.deleteObject(asset.storageKey);
-    if (asset.thumbnailKey) {
-      await this.storage.deleteObject(asset.thumbnailKey);
+    await this.storage.deleteObject(deletedAsset.storageKey);
+    if (deletedAsset.thumbnailKey) {
+      await this.storage.deleteObject(deletedAsset.thumbnailKey);
     }
 
     return { success: true, message: 'Đã xóa tệp media' };
@@ -354,6 +500,42 @@ export class MediaService {
         height: meta.height ?? null,
         thumbnailKey: null,
       };
+    }
+  }
+
+  private async verifyVideoSignature(
+    storageKey: string,
+    mimeType: string,
+    actualSize: number,
+  ): Promise<void> {
+    const minBytes = mimeType === 'video/mp4' ? 8 : mimeType === 'video/webm' ? 4 : null;
+    if (minBytes === null || actualSize < minBytes) {
+      await this.storage.deleteObject(storageKey);
+      throw new BadRequestException(
+        'Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)',
+      );
+    }
+
+    const endInclusive = Math.min(15, actualSize - 1);
+    const header = await this.storage.getObjectRange(storageKey, 0, endInclusive);
+    let isValid = false;
+
+    if (mimeType === 'video/mp4') {
+      isValid = header.length >= 8 && header.subarray(4, 8).toString('ascii') === 'ftyp';
+    } else if (mimeType === 'video/webm') {
+      isValid =
+        header.length >= 4 &&
+        header[0] === 0x1a &&
+        header[1] === 0x45 &&
+        header[2] === 0xdf &&
+        header[3] === 0xa3;
+    }
+
+    if (!isValid) {
+      await this.storage.deleteObject(storageKey);
+      throw new BadRequestException(
+        'Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)',
+      );
     }
   }
 }

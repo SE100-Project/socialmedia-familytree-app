@@ -4,6 +4,56 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-21] - Ràng buộc toàn vẹn CSDL & đồng bộ tài liệu theo Prisma
+
+### CSDL
+
+- Migration `20261221000000_integrity_constraints`:
+  - Kiểm tra dữ liệu vai trò hiện có (`DO $$ ... $$`) trước khi tạo index: dừng và báo rõ `clanId`/`branchId` nếu tồn tại >1 `CLAN_HEAD` hoặc >1 `BRANCH_HEAD` đang hiệu lực (`validTo IS NULL`), không tự sửa dữ liệu.
+  - Partial unique index `uq_role_clan_head_active`, `uq_role_branch_head_active`: tối đa 1 Trưởng họ hiệu lực / dòng họ và 1 Trưởng chi hiệu lực / chi.
+  - Đã **bỏ** index trùng `uq_join_request_pending` vì ràng buộc "mỗi tài khoản tối đa 1 yêu cầu gia nhập `PENDING`" đã có ở `JoinRequest_one_pending_per_requester` (migration `20261214000000_join_request_backfill_unique_and_clan`).
+  - Trigger `trg_join_request_status_transition`, `trg_profile_update_request_status_transition`: chỉ cho phép chuyển `PENDING → APPROVED/REJECTED/CANCELLED`.
+  - Trigger chỉ-thêm `trg_audit_log_append_only`, `trg_approval_decision_append_only` cho `AuditLog` và `ApprovalDecision` (lối thoát `app.allow_append_only_purge` dùng `set_config(..., true)` chỉ dành cho seed/test).
+
+### API & Kiểm thử
+
+- Cập nhật `apps/api/prisma/seed.ts` dọn bảng chỉ-thêm trong transaction có bật lối thoát trước khi xóa các bảng tham chiếu FK.
+- Thêm helper test `apps/api/src/prisma/testing/append-only-purge.ts` (`withAppendOnlyPurge`) và cập nhật các spec tích hợp (`audit-query.service.spec.ts`, `invitations.service.spec.ts`, `join.service.spec.ts`) dọn dữ liệu bảng chỉ-thêm qua helper này.
+- Thêm `apps/api/src/prisma/integrity-constraints.spec.ts` kiểm thử toàn bộ ràng buộc toàn vẹn tầng DB.
+
+### Tài liệu & Quản trị repo
+
+- Viết lại `docs/database.md` theo Prisma (nguồn chuẩn ADR-0002, 32 model, 19 enum, 11 migration, đầy đủ partial index/trigger thực tế).
+- Cập nhật trạng thái module trong `docs/architecture.md`; đồng bộ các sơ đồ `docs/diagrams/*.drawio`; thêm ghi chú lưu trữ cho `docs/db-review.md` và hai script SQL `gia_pha`.
+- Cập nhật nguồn bảng phân công chính thức (`Phân công Project.xlsx`) trong `docs/project-resources.md`, `.agents/rules/project-resources.md` và cập nhật handle GitHub trong `.github/CODEOWNERS`.
+
+---
+
+## [2026-12-21] - Tăng cường bảo mật và dọn dẹp tệp Media (B1-13)
+
+### 1. Kiểm tra chữ ký nội dung video khi xác nhận tải lên
+* Bổ sung `StorageClient.getObjectRange(key, start, endInclusive)` đọc dải byte đầu tệp từ Object Storage qua `GetObjectCommand` (`Range: bytes=start-end`).
+* Cập nhật `MediaService.completeUpload` cho `MediaKind.VIDEO`: từ chối sớm tệp quá ngắn (`< 8` byte với MP4 hoặc `< 4` byte với WebM mà không gọi `getObjectRange`), đọc tối đa 16 byte đầu (`endInclusive = Math.min(15, actualSize - 1)`) để kiểm tra chữ ký định dạng (`ftyp` tại byte 4–7 đối với `video/mp4`; header EBML `0x1A 0x45 0xDF 0xA3` tại byte 0–3 đối với `video/webm`). Tệp giả mạo bị xóa ngay khỏi Object Storage và trả `400 Bad Request`.
+
+### 2. Chặn xóa tệp media đang được sử dụng & khóa dòng chống xung đột
+* Tạo helper dùng chung `apps/api/src/media/media-lock.ts` cung cấp `lockMediaForAttach` (`SELECT ... FOR SHARE`) cùng mệnh đề kiểm tra không còn tham chiếu dùng chung giữa `MediaService` và `MediaCleanupService`.
+* Cập nhật `MediaService.deleteMedia`: thực thi trong `prisma.$transaction`, khóa dòng `MediaAsset` bằng `SELECT ... FOR UPDATE`, sau đó kiểm tra tham chiếu tới `accountAvatar`, `profilePortrait`, `attachments` và `ProfileUpdateRequest` trạng thái `PENDING` ở cả hai đường dẫn JSON `proposed.portraitMediaId` lẫn `proposed.profile.portraitMediaId`; chỉ xóa object trên Object Storage sau khi transaction commit.
+* Nếu tệp đang được dùng làm ảnh đại diện, ảnh chân dung, đính kèm bài viết/chứng từ hoặc yêu cầu cập nhật hồ sơ đang chờ duyệt, trả `409 Conflict` kèm thông báo hướng dẫn gỡ liên kết trước khi xóa; không đổi trạng thái và không xóa object.
+* Cập nhật `AuthService.updateAvatar`: bọc bước kiểm tra và gán `avatarMediaId` trong `prisma.$transaction` dùng `lockMediaForAttach` (`FOR SHARE`) để tuần tự hóa với luồng xóa/dọn, chỉ ký Presigned URL sau khi transaction commit.
+
+### 3. Dọn dẹp tệp media mồ côi tự động (`MediaCleanupService`)
+* Triển khai `MediaCleanupService` dọn tệp `PENDING` quá 24 giờ và tệp `READY` quá 24 giờ không còn tham chiếu theo lô tối đa 100 tệp/nhóm; bước đánh dấu xóa chạy trong `prisma.$transaction` bằng khóa dòng `SELECT ... FOR UPDATE SKIP LOCKED` kết hợp câu lệnh SQL nguyên tử `UPDATE ... RETURNING` dùng chung mệnh đề không còn tham chiếu để tránh xóa nhầm khi có thao tác đồng thời.
+* Bảo vệ ảnh chân dung đề xuất trong `ProfileUpdateRequest` ở trạng thái `PENDING` theo cả hai đường dẫn `proposed->>'portraitMediaId'` và `proposed->'profile'->>'portraitMediaId'`: chặn xóa `409 Conflict` ở `MediaService.deleteMedia` và loại trừ trong `MediaCleanupService`.
+* Ghi nhật ký kiểm toán `MEDIA_CLEANUP` (`entityType: 'MEDIA_ASSET'`, `entityId: 'batch'`) qua `AuditService` mỗi lượt có tệp bị dọn.
+* Cấu hình chu kỳ dọn định kỳ qua biến môi trường `MEDIA_CLEANUP_INTERVAL_MINUTES` (mặc định 60 phút, đặt 0 để tắt, tự tắt ở `NODE_ENV=test`, timer dùng `.unref()` và có cờ chống chạy chồng lượt).
+
+### 4. Kiểm thử & Tài liệu
+* Mở rộng unit test `apps/api/src/media/media.service.spec.ts` (kiểm chữ ký MP4/WebM hợp lệ, giả mạo & tệp ngắn dưới ngưỡng byte, chặn xóa 409 cho avatar/portrait/attachment và yêu cầu `PENDING` cả dạng phẳng lẫn lồng `proposed.profile.portraitMediaId`) và cập nhật `apps/api/src/auth/auth.avatar.spec.ts`.
+* Bổ sung integration test trên PostgreSQL thật `apps/api/src/media/media-cleanup.service.spec.ts` (bao gồm `proposed.profile.portraitMediaId` và kịch bản tuần tự hóa `lockMediaForAttach` với `cleanupOrphans`).
+* Tạo tài liệu kỹ thuật lưu trữ media tại `docs/media-storage.md` (gồm quy ước gọi `lockMediaForAttach` khi gắn media) và cập nhật `.env.example`.
+
+---
+
 ## [2026-10-29] - Hoàn thiện Module Xác thực (Auth) & Hệ thống Phân quyền (Authorization)
 
 ### 1. Đồng bộ CSDL & Dữ liệu mẫu (Dev Seed)

@@ -28,12 +28,7 @@ import { AuditModule } from '../audit/audit.module';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  CreateBranchDto,
-  CreateClanDto,
-  ListProfilesQueryDto,
-  UpdateBranchDto,
-} from './dto';
+import { CreateBranchDto, CreateClanDto, ListProfilesQueryDto, UpdateBranchDto } from './dto';
 import {
   BranchesController,
   ClansController,
@@ -170,12 +165,17 @@ function createVerticalSliceDb() {
           accountId: data.accountId ?? null,
           fullName: data.fullName,
           gender: data.gender,
+          phone: data.phone ?? null,
+          email: data.email ?? null,
+          address: data.address ?? null,
+          hometown: data.hometown ?? null,
           bio: data.bio ?? null,
           birthDate: data.birthDate ?? null,
           deathDate: data.deathDate ?? null,
           deathCalendar: data.deathCalendar ?? null,
           status: data.status ?? MemberStatus.ALIVE,
           generation: data.generation ?? null,
+          version: data.version ?? 1,
           portraitMediaId: data.portraitMediaId ?? null,
           createdAt: now,
           updatedAt: now,
@@ -298,7 +298,11 @@ function createVerticalSliceDb() {
             statusMatches &&
             updatedAtMatches
           ) {
-            store.profiles[i] = { ...p, ...data, updatedAt: nextDate() };
+            const nextVersion =
+              data.version && typeof data.version === 'object' && 'increment' in data.version
+                ? p.version + Number(data.version.increment)
+                : (data.version ?? p.version);
+            store.profiles[i] = { ...p, ...data, version: nextVersion, updatedAt: nextDate() };
             count++;
           }
         }
@@ -313,6 +317,10 @@ function createVerticalSliceDb() {
               (!where?.status?.not || p.status !== where.status.not),
           ).length,
       ),
+    },
+    privacySetting: {
+      findUnique: jest.fn(async () => null),
+      findMany: jest.fn(async () => []),
     },
     account: {
       updateMany: jest.fn(async ({ where, data }: any) => {

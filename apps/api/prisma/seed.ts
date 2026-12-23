@@ -11,6 +11,7 @@ const {
   AccountStatus,
   ContentStatus,
   FundScope,
+  VisibilityScope,
 } = prismaPkg;
 import { hash } from '@node-rs/argon2';
 import { encryptTotpSecret } from '../src/common/totp.ts';
@@ -22,6 +23,15 @@ async function main() {
 
   // 1. Dọn sạch dữ liệu cũ theo thứ tự quan hệ ngược
   console.log('1. Xóa dữ liệu cũ...');
+  // AuditLog và ApprovalDecision là bảng chỉ-thêm (trigger fn_append_only, migration 20261221000000):
+  // chỉ seed được bật lối thoát app.allow_append_only_purge trong một transaction để dọn dữ liệu.
+  // Xóa trước ContributionRequest / ProfileUpdateRequest / JoinRequest để tránh ON DELETE SET NULL
+  // kích hoạt UPDATE trên ApprovalDecision.
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('app.allow_append_only_purge', 'on', true)`;
+    await tx.auditLog.deleteMany({});
+    await tx.approvalDecision.deleteMany({});
+  });
   await prisma.financialVoucher.deleteMany({});
   await prisma.fundTransaction.deleteMany({});
   await prisma.contributionRequest.deleteMany({});
@@ -35,8 +45,6 @@ async function main() {
   await prisma.comment.deleteMany({});
   await prisma.attachment.deleteMany({});
   await prisma.post.deleteMany({});
-  await prisma.auditLog.deleteMany({});
-  await prisma.approvalDecision.deleteMany({});
   await prisma.requestMessage.deleteMany({});
   await prisma.profileUpdateRequest.deleteMany({});
   await prisma.invitation.deleteMany({});
@@ -50,6 +58,7 @@ async function main() {
   await prisma.totpCredential.deleteMany({});
   await prisma.passwordResetRequest.deleteMany({});
   await prisma.memberProfile.deleteMany({});
+  await prisma.mediaAsset.deleteMany({});
   await prisma.branch.deleteMany({});
   await prisma.clan.deleteMany({});
   await prisma.account.deleteMany({});
@@ -282,6 +291,10 @@ async function main() {
       gender: Gender.MALE,
       generation: 3,
       status: MemberStatus.ALIVE,
+      phone: '0901000001',
+      email: 'truongho@giapha.vn',
+      address: 'Số 12 Nguyễn Trãi, Ngô Quyền, Hải Phòng',
+      hometown: 'Đặng Giang, Hải Phòng',
       birthDate: new Date('1965-06-20'),
       bio: 'Đương kim Trưởng họ Nguyễn Tộc',
     },
@@ -309,6 +322,10 @@ async function main() {
       gender: Gender.MALE,
       generation: 3,
       status: MemberStatus.ALIVE,
+      phone: '0901000002',
+      email: 'truongchi@giapha.vn',
+      address: 'Số 45 Lạch Tray, Ngô Quyền, Hải Phòng',
+      hometown: 'Đặng Giang, Hải Phòng',
       birthDate: new Date('1970-02-18'),
       bio: 'Trưởng chi Chi Trưởng',
     },
@@ -337,6 +354,10 @@ async function main() {
       gender: Gender.MALE,
       generation: 4,
       status: MemberStatus.ALIVE,
+      phone: '0901000003',
+      email: 'thanhvien@giapha.vn',
+      address: 'Số 88 Lê Lợi, Quận 1, TP.HCM',
+      hometown: 'Đặng Giang, Hải Phòng',
       birthDate: new Date('1995-11-05'),
       bio: 'Thành viên đời 4 họ Nguyễn Tộc',
     },
@@ -471,6 +492,43 @@ async function main() {
       { accountId: accTruongHo.id, clanId: clan.id, profileId: p3An.id },
       { accountId: accTruongChi.id, clanId: clan.id, profileId: p3Binh.id },
       { accountId: accThanhVien.id, clanId: clan.id, profileId: p4Dung.id },
+    ],
+  });
+
+  // 8b. Cấu hình riêng tư mẫu (cau_hinh_rieng_tu - 7 trường cá nhân, UC-41)
+  console.log('8b. Tạo cấu hình riêng tư mẫu (7 trường cá nhân)...');
+  await prisma.privacySetting.createMany({
+    data: [
+      {
+        profileId: p3An.id,
+        phoneScope: VisibilityScope.CLAN,
+        emailScope: VisibilityScope.CLAN,
+        addressScope: VisibilityScope.BRANCH,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.CLAN,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope: VisibilityScope.CLAN,
+      },
+      {
+        profileId: p3Binh.id,
+        phoneScope: VisibilityScope.BRANCH,
+        emailScope: VisibilityScope.BRANCH,
+        addressScope: VisibilityScope.PRIVATE,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.BRANCH,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope: VisibilityScope.CLAN,
+      },
+      {
+        profileId: p4Dung.id,
+        phoneScope: VisibilityScope.BRANCH,
+        emailScope: VisibilityScope.PRIVATE,
+        addressScope: VisibilityScope.PRIVATE,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.BRANCH,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope: VisibilityScope.CLAN,
+      },
     ],
   });
 
