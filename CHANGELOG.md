@@ -34,6 +34,7 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 - Tạo [ADR-0004](docs/adr/0004-open-business-rules.md) ghi nhận 5 đề xuất quy tắc nghiệp vụ còn mở (kế nhiệm Trưởng họ UC-09, quyền kiểm duyệt của KTV UC-23, chặn chi vượt số dư và bút toán đảo UC-32, báo cáo theo cá nhân chưa gồm hộ gia đình UC-35, xuất/ẩn danh dữ liệu cá nhân UC-41), kèm ràng buộc kỹ thuật theo `schema.prisma`, hệ quả cho các task phụ thuộc, ca kiểm thử tối thiểu và mục câu hỏi còn mở. Toàn bộ 5 điểm mang trạng thái **Đề xuất — chờ nhóm xác nhận**.
 - Thêm liên kết tới `docs/adr/0004-open-business-rules.md` trong `docs/architecture.md` và `docs/project-resources.md`.
 - Cập nhật ADR-0004 ngày 2026-12-23 theo rà soát của BE-2 (PR #51): điều kiện tiên quyết ở UC-14 cho kế nhiệm Trưởng họ, kiểm tra phạm vi KTV và danh sách chi đồng ý (UC-09); migration ràng buộc quỹ ở `B1-14`, chặn đảo bút toán đảo và điều chỉnh khoản chi một bước (UC-32); chặn Trưởng họ đang đương nhiệm tự xóa dữ liệu (UC-41). Trạng thái 5 điểm không đổi.
+- Cập nhật ADR-0004 ngày 2026-12-23 theo góp ý lần 2 của BE-2 (PR #51): xử lý UC-14 khi chỉ có một Trưởng chi, người nhận thông báo và loại thông báo `CLAN_HEAD_TRANSFERRED` kèm email (UC-09); bắt buộc người thụ hưởng (`beneficiaryName`), chuỗi điều chỉnh khoản chi và `ON DELETE RESTRICT` trong migration `B1-14` (UC-32); ghi nhận đề nghị chốt nhánh mẫu số = 0 ở câu hỏi còn mở 1 chờ dẫn nguồn. Trạng thái 5 điểm không đổi.
 
 ---
 
