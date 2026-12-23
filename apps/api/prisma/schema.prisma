@@ -585,6 +585,7 @@ model Event {
   clan   Clan    @relation(fields: [clanId], references: [id])
   branch Branch? @relation(fields: [branchId], references: [id])
 
+  @@unique([clanId, sourceProfileId])
   @@index([clanId, solarDate])
 }
 
