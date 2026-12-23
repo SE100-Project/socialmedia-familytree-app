@@ -386,6 +386,126 @@ describe('NotificationService & Nghiệp vụ Integration Test (UC-27 / FR-48)',
         warnSpy.mockRestore();
       }
     });
+
+    it('chi có Trưởng chi còn hiệu lực nhưng tài khoản LOCKED -> chuyển sang Trưởng họ', async () => {
+      const lockedBranch = await prisma.branch.create({
+        data: { clanId, name: `Chi Trưởng Chi Khóa ${runSuffix}` },
+      });
+      const lockedBranchHead = await createAccount({ tag: 'LB', status: AccountStatus.LOCKED });
+      const role = await prisma.roleAssignment.create({
+        data: {
+          accountId: lockedBranchHead.id,
+          clanId,
+          branchId: lockedBranch.id,
+          type: RoleType.BRANCH_HEAD,
+          validTo: null,
+        },
+      });
+
+      try {
+        const ids = await prisma.$transaction((tx) =>
+          notificationService.resolveApproverIds(tx, {
+            clanId,
+            branchId: lockedBranch.id,
+            excludeAccountId: memberInActiveBranch.id,
+          }),
+        );
+        expect(ids).toEqual([clanHead.id]);
+      } finally {
+        await prisma.roleAssignment.delete({ where: { id: role.id } });
+        await prisma.branch.delete({ where: { id: lockedBranch.id } });
+      }
+    });
+
+    it('Trưởng họ có tài khoản LOCKED (branchId = null) -> trả mảng rỗng, ghi cảnh báo log và không ném lỗi', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await prisma.account.update({
+        where: { id: clanHead.id },
+        data: { status: AccountStatus.LOCKED },
+      });
+
+      try {
+        const ids = await prisma.$transaction((tx) =>
+          notificationService.resolveApproverIds(tx, {
+            clanId,
+            branchId: null,
+            excludeAccountId: memberInActiveBranch.id,
+            requestType: NOTIFICATION_TYPES.JOIN_REQUEST_CREATED,
+            requestId: 'req-locked-clan-head-1',
+          }),
+        );
+        expect(ids).toEqual([]);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining(NOTIFICATION_TYPES.JOIN_REQUEST_CREATED),
+        );
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('req-locked-clan-head-1'));
+      } finally {
+        await prisma.account.update({
+          where: { id: clanHead.id },
+          data: { status: AccountStatus.ACTIVE },
+        });
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('đầu cuối: resolveApproverIds rồi notifyInTx khi Trưởng chi bị khóa -> Trưởng họ có đúng 1 thông báo IN_APP, Trưởng chi bị khóa không có', async () => {
+      const lockedBranch = await prisma.branch.create({
+        data: { clanId, name: `Chi Trưởng Chi Khóa E2E ${runSuffix}` },
+      });
+      const lockedBranchHead = await createAccount({ tag: 'LE', status: AccountStatus.LOCKED });
+      const role = await prisma.roleAssignment.create({
+        data: {
+          accountId: lockedBranchHead.id,
+          clanId,
+          branchId: lockedBranch.id,
+          type: RoleType.BRANCH_HEAD,
+          validTo: null,
+        },
+      });
+      const refId = randomUUID();
+
+      try {
+        await prisma.$transaction(async (tx) => {
+          const approverIds = await notificationService.resolveApproverIds(tx, {
+            clanId,
+            branchId: lockedBranch.id,
+            excludeAccountId: memberInActiveBranch.id,
+            requestType: NOTIFICATION_TYPES.JOIN_REQUEST_CREATED,
+            requestId: refId,
+          });
+          await notificationService.notifyInTx(tx, {
+            type: NOTIFICATION_TYPES.JOIN_REQUEST_CREATED,
+            recipientIds: approverIds,
+            content: 'Có yêu cầu gia nhập mới chờ duyệt.',
+            refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
+            refId,
+            dedupeScope: refId,
+            email: false,
+          });
+        });
+
+        const clanHeadNotifs = await prisma.notification.findMany({
+          where: {
+            refId,
+            accountId: clanHead.id,
+            channel: NotificationChannel.IN_APP,
+          },
+        });
+        const lockedBranchHeadNotifs = await prisma.notification.findMany({
+          where: {
+            refId,
+            accountId: lockedBranchHead.id,
+          },
+        });
+
+        expect(clanHeadNotifs).toHaveLength(1);
+        expect(lockedBranchHeadNotifs).toHaveLength(0);
+      } finally {
+        await prisma.notification.deleteMany({ where: { refId } });
+        await prisma.roleAssignment.delete({ where: { id: role.id } });
+        await prisma.branch.delete({ where: { id: lockedBranch.id } });
+      }
+    });
   });
 
   describe('Nguyên tử (rollback), chống trùng (dedupeKey) & cấu hình SMTP', () => {

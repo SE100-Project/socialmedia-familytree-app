@@ -120,8 +120,10 @@ export class NotificationService {
 
   /**
    * Tìm danh sách tài khoản người duyệt đúng phạm vi (BR-02):
-   * - Nếu có branchId: tìm Trưởng chi còn hiệu lực (validTo null hoặc > now) của đúng clanId + branchId.
-   * - Nếu không có Trưởng chi (hoặc branchId = null): tìm Trưởng họ còn hiệu lực của clanId.
+   * - Chỉ tính các tài khoản đang ACTIVE.
+   * - Nếu có branchId: tìm Trưởng chi còn hiệu lực (validTo null hoặc > now) có tài khoản ACTIVE của đúng clanId + branchId.
+   * - Nếu không có Trưởng chi hợp lệ (chi trống, branchId = null, Trưởng chi hết hạn hoặc tài khoản bị LOCKED):
+   *   chuyển sang tìm Trưởng họ còn hiệu lực có tài khoản ACTIVE của clanId.
    * - Loại trừ excludeAccountId (BR-12).
    * - Nếu kết quả rỗng: ghi logger.warn kèm loại và id yêu cầu, không ném lỗi.
    */
@@ -138,6 +140,7 @@ export class NotificationService {
           clanId: params.clanId,
           branchId: params.branchId,
           type: RoleType.BRANCH_HEAD,
+          account: { status: AccountStatus.ACTIVE },
           OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
         select: { accountId: true },
@@ -160,6 +163,7 @@ export class NotificationService {
       where: {
         clanId: params.clanId,
         type: RoleType.CLAN_HEAD,
+        account: { status: AccountStatus.ACTIVE },
         OR: [{ validTo: null }, { validTo: { gt: now } }],
       },
       select: { accountId: true },

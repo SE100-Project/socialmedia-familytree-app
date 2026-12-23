@@ -10,7 +10,7 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 
 | `type` | Khi nào phát sinh | Người nhận | `refType` | Gửi Email |
 |---|---|---|---|---|
-| `JOIN_REQUEST_CREATED` | Gửi yêu cầu gia nhập (UC-04) | Người duyệt đúng phạm vi (Trưởng chi còn hiệu lực; nếu chi trống / không gắn chi / Trưởng chi hết hạn thì Trưởng họ) | `JOIN_REQUEST` | Không |
+| `JOIN_REQUEST_CREATED` | Gửi yêu cầu gia nhập (UC-04) | Người duyệt đúng phạm vi (Trưởng chi còn hiệu lực và tài khoản `ACTIVE`; nếu chi trống / không gắn chi / Trưởng chi hết hạn hoặc bị khóa thì Trưởng họ còn hiệu lực và `ACTIVE`) | `JOIN_REQUEST` | Không |
 | `JOIN_REQUEST_APPROVED` | Phê duyệt yêu cầu gia nhập (UC-05) | Người gửi yêu cầu | `JOIN_REQUEST` | Có |
 | `JOIN_REQUEST_REJECTED` | Từ chối yêu cầu gia nhập (UC-05) | Người gửi yêu cầu | `JOIN_REQUEST` | Có |
 | `INVITATION_RECEIVED` | Tạo lời mời gia nhập (UC-06) | Người được mời | `INVITATION` | Có |
@@ -184,5 +184,6 @@ await this.notifications.notifyInTx(tx, {
 });
 ```
 
+- `resolveApproverIds` chỉ tính các tài khoản đang `ACTIVE` (cùng điều kiện vai trò còn hiệu lực `validTo` là `null` hoặc `> now` và loại trừ người gửi theo BR-12); nếu Trưởng chi bị khóa (`LOCKED`) hoặc hết hạn thì tự động chuyển sang Trưởng họ đang `ACTIVE`.
 - Khóa chống trùng lặp có dạng `"{type}:{dedupeScope}:{accountId}:{channel}"` và ghi bằng `createMany({ skipDuplicates: true })`, đảm bảo gọi lặp không làm hỏng transaction đang mở.
 - Khi cần gửi thông báo kèm email (ví dụ kết quả phê duyệt quan trọng), truyền `email: true`. Hệ thống tự động bỏ qua tạo dòng `EMAIL` nếu SMTP chưa cấu hình hoặc tài khoản không có email.
