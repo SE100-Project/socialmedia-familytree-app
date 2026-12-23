@@ -39,7 +39,11 @@ interface MockPostRecord {
       status: MemberStatus;
       branchId: string | null;
       generation: number | null;
-      portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+      portraitMedia?: {
+        storageKey: string;
+        thumbnailKey: string | null;
+        status: MediaStatus;
+      } | null;
     } | null;
   };
   reactions: { accountId: string; kind: string }[];
@@ -134,7 +138,7 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     const branchClanMap = mocks?.branchClanMap ?? { [branchA]: clanId, [branchB]: clanId };
     const storedPosts = mocks?.storedPosts ?? [];
 
-    const prisma = {
+    const prisma: any = {
       memberProfile: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
           id: where.id,
@@ -816,14 +820,20 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     });
 
     it('ưu tiên Account.avatar, fallback sang MemberProfile.portrait và ẩn về null khi hồ sơ REMOVED (BR-13)', async () => {
-      const resolveSignedUrls = jest.fn().mockImplementation(async (asset: { thumbnailKey: string | null; storageKey: string } | null) => {
-        if (!asset) return null;
-        return {
-          url: `https://signed.local/${asset.storageKey}`,
-          thumbnailUrl: asset.thumbnailKey ? `https://signed.local/${asset.thumbnailKey}` : null,
-          expiresInSeconds: 1800,
-        };
-      });
+      const resolveSignedUrls = jest
+        .fn()
+        .mockImplementation(
+          async (asset: { thumbnailKey: string | null; storageKey: string } | null) => {
+            if (!asset) return null;
+            return {
+              url: `https://signed.local/${asset.storageKey}`,
+              thumbnailUrl: asset.thumbnailKey
+                ? `https://signed.local/${asset.thumbnailKey}`
+                : null,
+              expiresInSeconds: 1800,
+            };
+          },
+        );
 
       const { service } = makeService({
         media: { resolveSignedUrls },
@@ -875,7 +885,9 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
 
       // 1. Có cả avatar và portrait -> ưu tiên avatar
       expect(res.items[0].id).toBe('post-has-both');
-      expect(res.items[0].author.avatarUrl).toBe(`https://signed.local/${avatarAsset.thumbnailKey}`);
+      expect(res.items[0].author.avatarUrl).toBe(
+        `https://signed.local/${avatarAsset.thumbnailKey}`,
+      );
 
       // 2. Không có avatar -> fallback sang portrait
       expect(res.items[1].id).toBe('post-fallback-portrait');
@@ -890,8 +902,9 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     });
 
     it('khử trùng lặp lời gọi ký URL khi Promise.all xử lý nhiều bài cùng tác giả và không làm sập feed khi storage lỗi', async () => {
-      const resolveSignedUrls = jest.fn().mockImplementation(
-        async (asset: { thumbnailKey: string | null; storageKey: string }) => {
+      const resolveSignedUrls = jest
+        .fn()
+        .mockImplementation(async (asset: { thumbnailKey: string | null; storageKey: string }) => {
           await new Promise((r) => setTimeout(r, 10));
           if (asset.storageKey.includes('broken')) {
             throw new Error('MinIO timeout');
@@ -901,8 +914,7 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
             thumbnailUrl: asset.thumbnailKey ? `https://signed.local/${asset.thumbnailKey}` : null,
             expiresInSeconds: 1800,
           };
-        },
-      );
+        });
 
       const brokenAsset = {
         storageKey: 'clans/c1/avatars/broken.jpg',
@@ -933,8 +945,12 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
 
       const res = await service.listPosts(memberBranchA, {});
       expect(res.items).toHaveLength(3);
-      expect(res.items[0].author.avatarUrl).toBe(`https://signed.local/${avatarAsset.thumbnailKey}`);
-      expect(res.items[1].author.avatarUrl).toBe(`https://signed.local/${avatarAsset.thumbnailKey}`);
+      expect(res.items[0].author.avatarUrl).toBe(
+        `https://signed.local/${avatarAsset.thumbnailKey}`,
+      );
+      expect(res.items[1].author.avatarUrl).toBe(
+        `https://signed.local/${avatarAsset.thumbnailKey}`,
+      );
       // Lỗi ký ảnh ở bài 3 không làm sập cả danh sách, trả null an toàn
       expect(res.items[2].author.avatarUrl).toBeNull();
       // 2 bài cùng tác giả + 1 bài broken -> chỉ ký tổng cộng 2 lần (đã dedupe Promise.all)

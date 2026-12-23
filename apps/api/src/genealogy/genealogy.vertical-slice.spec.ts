@@ -323,6 +323,15 @@ function createVerticalSliceDb() {
       findMany: jest.fn(async () => []),
     },
     account: {
+      findMany: jest.fn(async ({ where }: any) => {
+        const ids: string[] = where?.id?.in ?? [];
+        return ids
+          .filter((id) => {
+            const current = store.accountStatuses.get(id) ?? AccountStatus.ACTIVE;
+            return !where?.status || current === where.status;
+          })
+          .map((id) => ({ id, email: null }));
+      }),
       updateMany: jest.fn(async ({ where, data }: any) => {
         const current = store.accountStatuses.get(where.id) ?? AccountStatus.ACTIVE;
         if (where.status && current !== where.status) {
@@ -640,6 +649,11 @@ function createVerticalSliceDb() {
         store.messages.push(row);
         return { ...row };
       }),
+    },
+    notification: {
+      createMany: jest.fn(async ({ data }: any) => ({
+        count: Array.isArray(data) ? data.length : 0,
+      })),
     },
     $executeRaw: jest.fn(async () => 1),
     auditLog: {

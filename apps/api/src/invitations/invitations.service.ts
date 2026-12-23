@@ -10,6 +10,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationService } from '../notifications/notification.service';
+import {
+  buildNotificationContent,
+  NOTIFICATION_REF_TYPES,
+  NOTIFICATION_TYPES,
+} from '../notifications/notification.types';
 import { CreateInvitationDto, ListInvitationsQueryDto, ListMyInvitationsQueryDto } from './dto';
 
 const PROFILE_SUMMARY_SELECT = {
@@ -57,6 +63,7 @@ export class InvitationsService {
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationService,
   ) {}
 
   /**
@@ -210,6 +217,16 @@ export class InvitationsService {
             status: RequestStatus.PENDING,
           },
           tx,
+        });
+
+        await this.notifications.notifyInTx(tx, {
+          type: NOTIFICATION_TYPES.INVITATION_RECEIVED,
+          recipientIds: [targetAccount.id],
+          content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_RECEIVED, created.id),
+          refType: NOTIFICATION_REF_TYPES.INVITATION,
+          refId: created.id,
+          dedupeScope: created.id,
+          email: true,
         });
 
         return {
@@ -566,6 +583,16 @@ export class InvitationsService {
           tx,
         });
 
+        await this.notifications.notifyInTx(tx, {
+          type: NOTIFICATION_TYPES.INVITATION_ACCEPTED,
+          recipientIds: [existing.senderId],
+          content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_ACCEPTED, invitationId),
+          refType: NOTIFICATION_REF_TYPES.INVITATION,
+          refId: invitationId,
+          dedupeScope: invitationId,
+          email: false,
+        });
+
         return {
           success: true,
           message: 'Đã xác nhận lời mời và liên kết hồ sơ thành viên thành công',
@@ -629,6 +656,16 @@ export class InvitationsService {
           branchId: targetProfile?.branchId ?? null,
         },
         tx,
+      });
+
+      await this.notifications.notifyInTx(tx, {
+        type: NOTIFICATION_TYPES.INVITATION_DECLINED,
+        recipientIds: [existing.senderId],
+        content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_DECLINED, invitationId),
+        refType: NOTIFICATION_REF_TYPES.INVITATION,
+        refId: invitationId,
+        dedupeScope: invitationId,
+        email: false,
       });
 
       return {

@@ -4,12 +4,14 @@ import { PrismaModule } from './prisma/prisma.module';
 import { HealthController } from './health/health.controller';
 import { AuthModule } from './auth/auth.module';
 import { AuditModule } from './audit/audit.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { JoinModule } from './join/join.module';
 import { GenealogyModule } from './genealogy/genealogy.module';
 import { InvitationsModule } from './invitations/invitations.module';
 import { TreeModule } from './tree/tree.module';
 import { FeedModule } from './feed/feed.module';
 import { MediaModule } from './media/media.module';
+import { EventsModule } from './events/events.module';
 
 // Modular monolith: mỗi nhóm use case là một module (xem docs/architecture.md).
 // Thêm module mới (genealogy, tree, feed, events, funds, reports, audit...) vào imports ở đây.
@@ -19,11 +21,13 @@ import { MediaModule } from './media/media.module';
     PrismaModule,
     AuthModule,
     AuditModule,
+    NotificationsModule,
     JoinModule,
     GenealogyModule,
     TreeModule,
     FeedModule,
     MediaModule,
+    EventsModule,
     InvitationsModule,
   ],
   controllers: [HealthController],

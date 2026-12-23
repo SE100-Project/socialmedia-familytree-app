@@ -26,6 +26,8 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { NotificationService } from '../notifications/notification.service';
+import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   GENEALOGY_DEATH_DATE_UPDATED_EVENT,
@@ -553,6 +555,35 @@ function createInMemoryHarness() {
     ancestorChecker,
   );
   const domainEvents = new GenealogyDomainEventBus();
+  const notifications = {
+    resolveApproverIds: jest.fn(async (_tx: unknown, params: { clanId: string; branchId: string | null; excludeAccountId?: string | null }) => {
+      const now = new Date();
+      if (params.branchId) {
+        const branchHeads = store.roles
+          .filter(
+            (r) =>
+              r.clanId === params.clanId &&
+              r.branchId === params.branchId &&
+              r.type === RoleType.BRANCH_HEAD &&
+              (r.validTo === null || r.validTo > now) &&
+              r.accountId !== params.excludeAccountId,
+          )
+          .map((r) => r.accountId);
+        if (branchHeads.length > 0) return Array.from(new Set(branchHeads));
+      }
+      const clanHeads = store.roles
+        .filter(
+          (r) =>
+            r.clanId === params.clanId &&
+            r.type === RoleType.CLAN_HEAD &&
+            (r.validTo === null || r.validTo > now) &&
+            r.accountId !== params.excludeAccountId,
+        )
+        .map((r) => r.accountId);
+      return Array.from(new Set(clanHeads));
+    }),
+    notifyInTx: jest.fn(async (_tx: unknown, _params: { content: string }) => ({ created: 1 })),
+  };
   const service = new ProfileUpdateRequestService(
     prisma as PrismaService,
     policy,
@@ -560,9 +591,10 @@ function createInMemoryHarness() {
     profileService,
     relationshipService,
     domainEvents,
+    notifications as unknown as NotificationService,
   );
 
-  return { store, prisma, service, profileService, relationshipService, domainEvents };
+  return { store, prisma, service, profileService, relationshipService, domainEvents, notifications };
 }
 
 describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
@@ -2178,5 +2210,122 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     expect((historicalForClanHead.before as Record<string, unknown>).birthDate).toBeNull();
     expect((historicalForClanHead.before as Record<string, unknown>).bio).toBeNull();
     expect((historicalForClanHead.before as Record<string, unknown>).gender).toBeNull();
+  });
+
+  it('UC-27: gọi NotificationService cho create/escalate/approve/reject (kể cả MARK_DECEASED) và không thông báo khi hủy', async () => {
+    const { service, profileService, notifications } = harness;
+    const target = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA,
+      fullName: 'Nguyễn Văn Thông Báo',
+      gender: Gender.MALE,
+      generation: 3,
+      birthDate: '1970-01-01',
+    });
+
+    notifications.resolveApproverIds.mockClear();
+    notifications.notifyInTx.mockClear();
+
+    // 1. Tạo yêu cầu ghi nhận qua đời -> định tuyến Chi A, excludeAccountId = người tạo
+    const deathReq = await service.createDeathRecordRequest(memberA, {
+      profileId: target.id,
+      deathDate: '2025-05-01',
+      deathCalendar: CalendarType.SOLAR,
+      reason: 'Ghi nhận qua đời thử thông báo',
+    });
+    expect(notifications.resolveApproverIds).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        clanId,
+        branchId: branchA,
+        excludeAccountId: memberA.id,
+      }),
+    );
+    expect(notifications.notifyInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
+        recipientIds: [branchHeadA.id],
+        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+        refId: deathReq.id,
+        dedupeScope: deathReq.id,
+        email: false,
+      }),
+    );
+
+    // 2. Chuyển cấp lên Trưởng họ -> branchId = null, excludeAccountId = người tạo (BR-12)
+    notifications.resolveApproverIds.mockClear();
+    notifications.notifyInTx.mockClear();
+    await service.escalateRequest(branchHeadA, deathReq.id, {
+      reason: 'Cần Trưởng họ xác minh thêm',
+    });
+    expect(notifications.resolveApproverIds).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        clanId,
+        branchId: null,
+        excludeAccountId: memberA.id,
+      }),
+    );
+    expect(notifications.notifyInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
+        recipientIds: [clanHead.id],
+        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+        refId: deathReq.id,
+        email: false,
+      }),
+    );
+
+    // 3. Từ chối -> gửi tới người tạo và không đưa lý do từ chối vào content
+    notifications.notifyInTx.mockClear();
+    const privateRejectionReason = 'Thiếu giấy chứng tử mật 0909888777';
+    await service.rejectRequest(clanHead, deathReq.id, {
+      reason: privateRejectionReason,
+    });
+    expect(notifications.notifyInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED,
+        recipientIds: [memberA.id],
+        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+        refId: deathReq.id,
+        email: false,
+      }),
+    );
+    const rejectedPayload = notifications.notifyInTx.mock.calls[0][1] as { content: string };
+    expect(rejectedPayload.content).not.toContain(privateRejectionReason);
+
+    // 4. Tạo yêu cầu mới rồi hủy -> cancelRequest không gọi notifyInTx
+    const cancelTargetReq = await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: target.id,
+      proposed: { fullName: 'Nguyễn Văn Tạm Đổi' },
+      reason: 'Thử hủy yêu cầu',
+    });
+    notifications.notifyInTx.mockClear();
+    await service.cancelRequest(memberA, cancelTargetReq.id);
+    expect(notifications.notifyInTx).not.toHaveBeenCalled();
+
+    // 5. Tạo yêu cầu mới rồi duyệt -> PROFILE_REQUEST_APPROVED
+    const approveTargetReq = await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: target.id,
+      proposed: { fullName: 'Nguyễn Văn Đã Duyệt' },
+      reason: 'Thử duyệt yêu cầu',
+    });
+    notifications.notifyInTx.mockClear();
+    await service.approveRequest(branchHeadA, approveTargetReq.id, { reason: 'Đồng ý' });
+    expect(notifications.notifyInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED,
+        recipientIds: [memberA.id],
+        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+        refId: approveTargetReq.id,
+        email: false,
+      }),
+    );
   });
 });

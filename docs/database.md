@@ -1,7 +1,7 @@
 # Tài liệu Cơ sở dữ liệu — Gia phả dòng họ
 
 **Nguồn chuẩn:** `apps/api/prisma/schema.prisma` + `apps/api/prisma/migrations/` (schema `public`)  
-**Cập nhật lần cuối:** 2026-12-21  
+**Cập nhật lần cuối:** 2026-12-23  
 **Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [db-review.md](./db-review.md), `apps/api/prisma/seed.ts`
 
 ---
@@ -53,7 +53,7 @@ Quy ước của schema `public`:
 | `Comment`                                                              | `binh_luan`                  | Bình luận bài viết                                                                                                                     |
 | `Reaction`                                                             | `cam_xuc`                    | Cảm xúc; mỗi tài khoản 1 cảm xúc / bài                                                                                                 |
 | `Event`                                                                | `su_kien`                    | Sự kiện toàn họ/chi, gồm lịch giỗ (`sourceProfileId`, `recurringYearly`)                                                               |
-| `Notification`                                                         | `thong_bao`                  | Thông báo trong app (`IN_APP`) hoặc email (`EMAIL`)                                                                                    |
+| `Notification`                                                         | `thong_bao`                  | Thông báo trong app (`IN_APP`) hoặc email outbox (`EMAIL`), có `dedupeKey`, `attempts`, `nextAttemptAt`, `failedAt`, `lastError` (`sentAt` chỉ có nghĩa với `EMAIL`) |
 | **Kế nhiệm và tài chính (8 bảng)**                                     |                              |                                                                                                                                        |
 | `ElectionSession`                                                      | `phien_chon_truong_ho`       | Phiên lấy ý kiến kế nhiệm Trưởng họ                                                                                                    |
 | `ElectionVote`                                                         | `phieu_bau_truong_ho`        | Phiếu của Trưởng chi; mỗi chi 1 phiếu / phiên                                                                                          |
@@ -99,7 +99,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 11 migration trên schema `public`
+### 4.1. Toàn bộ 13 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -113,7 +113,9 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 8  | `20261220130000_feed_post_index_and_categories`       | Chuẩn hóa chuyên mục bài viết cũ sang `KY_NIEM_GIA_DINH`; thêm index `Post_clanId_status_pinned_createdAt_id_idx`       |
 | 9  | `20261220133000_feed_comment_index`                   | Thêm index `Comment_postId_status_createdAt_id_idx` phục vụ phân trang bình luận                                        |
 | 10 | `20261220150000_add_media_assets`                     | Thêm enum `MediaKind`, `MediaStatus`; bảng `MediaAsset`; cột `Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId` |
-| 11 | `20261221000000_integrity_constraints`                | Pre-check trùng vai trò hiệu lực; `uq_role_clan_head_active`, `uq_role_branch_head_active`; trigger chuyển trạng thái `JoinRequest`/`ProfileUpdateRequest`; trigger chỉ-thêm `AuditLog`/`ApprovalDecision` |
+| 11 | `20261220153000_profile_personal_info_and_privacy_7_fields` | Mở rộng thông tin cá nhân trên `MemberProfile` và 7 phạm vi riêng tư trên `PrivacySetting`                        |
+| 12 | `20261221000000_integrity_constraints`                | Pre-check trùng vai trò hiệu lực; `uq_role_clan_head_active`, `uq_role_branch_head_active`; trigger chuyển trạng thái `JoinRequest`/`ProfileUpdateRequest`; trigger chỉ-thêm `AuditLog`/`ApprovalDecision` |
+| 13 | `20261223090000_notification_outbox`                  | Thêm `dedupeKey` (unique), `attempts`, `nextAttemptAt`, `failedAt`, `lastError` trên `Notification`; cập nhật partial index `Notification_email_pending_idx` theo `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL` |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -127,7 +129,8 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `trg_relationship_no_cycle`                                                                                  | `Relationship`                        | Hai hồ sơ cùng dòng họ; chặn vòng tổ tiên (dùng `pg_advisory_xact_lock` theo `clanId`)    | `20261025044238_db_review_fixes`                       |
 | `trg_approval_no_self`                                                                                       | `ApprovalDecision`                    | Người tạo yêu cầu không được tự duyệt (BR-12)                                             | `20261025044238_db_review_fixes`                       |
 | `chk_attachment_single_parent`                                                                               | `Attachment`                          | Tệp thuộc đúng 1 trong 3: `postId`, `contributionRequestId`, `fundTransactionId`          | `20261025044238_db_review_fixes`                       |
-| `Notification_unread_idx`, `Notification_email_pending_idx`, `Event_clanId_solarDate_active_idx`, `Post_feed_idx` + các index FK | nhiều bảng                            | Partial index & index FK tối ưu truy vấn                                                  | `20261025044238_db_review_fixes`                       |
+| `Notification_unread_idx`, `Event_clanId_solarDate_active_idx`, `Post_feed_idx` + các index FK               | nhiều bảng                            | Partial index & index FK tối ưu truy vấn                                                  | `20261025044238_db_review_fixes`                       |
+| `Notification_email_pending_idx`                                                                             | `Notification`                        | Partial index hàng đợi email outbox trên `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL` | `20261223090000_notification_outbox`                   |
 | `JoinRequest_one_pending_per_requester`                                                                      | `JoinRequest`                         | Mỗi tài khoản tối đa 1 yêu cầu gia nhập `PENDING` (`WHERE status = 'PENDING'`)            | `20261214000000_join_request_backfill_unique_and_clan` |
 | `Invitation_one_pending_per_target_profile` (+ 2 composite index sắp xếp giảm dần)                           | `Invitation`                          | Mỗi hồ sơ đích tối đa 1 lời mời `PENDING` (`WHERE status = 'PENDING' AND targetProfileId IS NOT NULL`) | `20261215000000_invitation_pending_unique_and_indexes` |
 | `uq_role_clan_head_active`                                                                                   | `RoleAssignment`                      | Tối đa 1 `CLAN_HEAD` hiệu lực (`validTo IS NULL`) / dòng họ                               | `20261221000000_integrity_constraints`                 |

@@ -4,6 +4,29 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-23] - Hệ thống Thông báo trong ứng dụng & Email Outbox (UC-27 / FR-48)
+
+### CSDL
+
+- Migration `20261223090000_notification_outbox`:
+  - Bổ sung trên `Notification`: `dedupeKey` (unique), `attempts` (mặc định `0`), `nextAttemptAt`, `failedAt`, `lastError` (mã lỗi ngắn tối đa 200 ký tự, không chứa email).
+  - Thay thế partial index `Notification_email_pending_idx` trên `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL`, giữ nguyên `Notification_unread_idx`.
+
+### API & Nghiệp vụ
+
+- Tạo module `@Global()` `NotificationsModule` (`apps/api/src/notifications/`):
+  - `NotificationService`: `notifyInTx` chống trùng lặp theo `dedupeKey` bằng `createMany({ skipDuplicates: true })`, lọc tài khoản `ACTIVE`, tạo dòng `EMAIL` khi `email = true` và SMTP đã cấu hình; `resolveApproverIds` định tuyến Trưởng chi / Trưởng họ còn hiệu lực theo BR-02 & BR-12.
+  - `NotificationController` (`/api/notifications`, `JwtAuthGuard`, hỗ trợ cả tài khoản chưa gia nhập dòng họ): `GET /notifications` (phân trang keyset, parse `unread` đúng chuỗi `"false"`), `GET /notifications/unread-count`, `PATCH /notifications/:id/read` (idempotent, dòng `EMAIL` trả 404), `POST /notifications/read-all`.
+  - `MailTransport` (bọc `nodemailer@10.6.11`, chỉ văn bản thuần, `disableFileAccess`/`disableUrlAccess`, timeout kết nối/socket 10s, giới hạn tổng thời gian gửi 60s ném `SMTP_SEND_TIMEOUT` và đóng/bỏ transporter bị treo, xác thực 1 địa chỉ email bằng `isEmail`) và `EmailOutboxService` (nhận và gửi từng dòng một qua `LIMIT 1 FOR UPDATE SKIP LOCKED` tối đa 20 lượt, đồng hồ đơn điệu và ép UTC trong SQL thô để chống lệch múi giờ phiên PostgreSQL, cập nhật có điều kiện theo `{ id, attempts, sentAt: null, failedAt: null }`, tách khối ghi `sentAt` có retry tối đa 3 lần, kiểm tra lại lời mời `INVITATION_RECEIVED` còn `PENDING` trước khi gửi với mã `SKIPPED_STALE`, backoff 1/5/15/60 phút, tối đa 5 lần, xử lý `SKIPPED_RECIPIENT` và `ATTEMPTS_EXHAUSTED`).
+- Tích hợp `notifyInTx` ngay sau `audit.log` trong cùng transaction tại `JoinService` (bọc `createJoinRequest` trong `$transaction`), `InvitationsService`, và `ProfileUpdateRequestService` (gồm `MARK_DECEASED` và chuyển cấp lên Trưởng họ). Không thông báo khi hủy yêu cầu/lời mời.
+
+### Kiểm thử & Tài liệu
+
+- Bổ sung kiểm thử đơn vị và tích hợp PostgreSQL cho `MailTransport`, `NotificationService`, `NotificationController`, `EmailOutboxService` và mở rộng ca kiểm thử trong `join.service.spec.ts`, `invitations.service.spec.ts`, `profile-update-request.service.spec.ts`.
+- Tạo `docs/notifications.md`, cập nhật `docs/database.md`, `docs/architecture.md`, `.env.example` và `docker-compose.yml`.
+
+---
+
 ## [2026-12-22] - Đề xuất quy tắc nghiệp vụ còn mở (B1-11: UC-09, UC-23, UC-32, UC-35, UC-41)
 
 ### Tài liệu
