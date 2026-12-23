@@ -1,0 +1,123 @@
+import { ProfileRequestType } from '@prisma/client';
+import { isEmail } from 'class-validator';
+
+/**
+ * Danh sách mã loại thông báo chuẩn (UC-27 / FR-48).
+ */
+export const NOTIFICATION_TYPES = {
+  JOIN_REQUEST_CREATED: 'JOIN_REQUEST_CREATED',
+  JOIN_REQUEST_APPROVED: 'JOIN_REQUEST_APPROVED',
+  JOIN_REQUEST_REJECTED: 'JOIN_REQUEST_REJECTED',
+  INVITATION_RECEIVED: 'INVITATION_RECEIVED',
+  INVITATION_ACCEPTED: 'INVITATION_ACCEPTED',
+  INVITATION_DECLINED: 'INVITATION_DECLINED',
+  PROFILE_REQUEST_CREATED: 'PROFILE_REQUEST_CREATED',
+  PROFILE_REQUEST_ESCALATED: 'PROFILE_REQUEST_ESCALATED',
+  PROFILE_REQUEST_APPROVED: 'PROFILE_REQUEST_APPROVED',
+  PROFILE_REQUEST_REJECTED: 'PROFILE_REQUEST_REJECTED',
+} as const;
+
+export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];
+
+/**
+ * Danh sách loại thực thể tham chiếu (refType) cho thông báo.
+ */
+export const NOTIFICATION_REF_TYPES = {
+  JOIN_REQUEST: 'JOIN_REQUEST',
+  INVITATION: 'INVITATION',
+  PROFILE_UPDATE_REQUEST: 'PROFILE_UPDATE_REQUEST',
+} as const;
+
+export type NotificationRefType =
+  (typeof NOTIFICATION_REF_TYPES)[keyof typeof NOTIFICATION_REF_TYPES];
+
+const PROFILE_REQUEST_TYPE_LABELS: Record<ProfileRequestType, string> = {
+  [ProfileRequestType.ADD_CHILD]: 'thêm con',
+  [ProfileRequestType.ADD_SPOUSE]: 'thêm vợ/chồng',
+  [ProfileRequestType.MARK_DECEASED]: 'ghi nhận qua đời',
+  [ProfileRequestType.EDIT_PROFILE]: 'chỉnh sửa hồ sơ',
+  [ProfileRequestType.ADD_RELATIVE]: 'thêm người thân',
+  [ProfileRequestType.REMOVE_PROFILE]: 'xóa hồ sơ',
+};
+
+/**
+ * Rút gọn mã UUID của yêu cầu thành 8 ký tự đầu in hoa để hiển thị an toàn trong nội dung thông báo.
+ */
+export function formatShortRefId(refId: string): string {
+  return refId.trim().slice(0, 8).toUpperCase();
+}
+
+/**
+ * Tạo nội dung thông báo ngắn gọn theo FR-48:
+ * chỉ chứa mã yêu cầu rút gọn, loại yêu cầu và trạng thái;
+ * tuyệt đối không đưa SĐT, email, địa chỉ hay lý do từ chối vào nội dung.
+ */
+export function buildNotificationContent(
+  type: NotificationType,
+  refId: string,
+  profileRequestType?: ProfileRequestType,
+): string {
+  const shortCode = formatShortRefId(refId);
+  const profileLabel = profileRequestType
+    ? (PROFILE_REQUEST_TYPE_LABELS[profileRequestType] ?? 'cập nhật phả hệ')
+    : 'cập nhật phả hệ';
+
+  switch (type) {
+    case NOTIFICATION_TYPES.JOIN_REQUEST_CREATED:
+      return `Có yêu cầu gia nhập mới (#${shortCode}) đang chờ duyệt.`;
+    case NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED:
+      return `Yêu cầu gia nhập (#${shortCode}) của bạn đã được phê duyệt.`;
+    case NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED:
+      return `Yêu cầu gia nhập (#${shortCode}) của bạn đã bị từ chối.`;
+    case NOTIFICATION_TYPES.INVITATION_RECEIVED:
+      return `Bạn có lời mời gia nhập dòng họ (#${shortCode}) đang chờ xác nhận.`;
+    case NOTIFICATION_TYPES.INVITATION_ACCEPTED:
+      return `Lời mời gia nhập (#${shortCode}) đã được chấp nhận.`;
+    case NOTIFICATION_TYPES.INVITATION_DECLINED:
+      return `Lời mời gia nhập (#${shortCode}) đã bị từ chối.`;
+    case NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED:
+      return `Có yêu cầu phả hệ (${profileLabel}) (#${shortCode}) đang chờ duyệt.`;
+    case NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED:
+      return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) đã được chuyển cấp lên Trưởng họ chờ duyệt.`;
+    case NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED:
+      return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã được phê duyệt.`;
+    case NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED:
+      return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã bị từ chối.`;
+    default:
+      return `Bạn có thông báo mới (#${shortCode}).`;
+  }
+}
+
+/**
+ * Tiêu đề email theo loại thông báo.
+ */
+export function getEmailSubject(type: string): string {
+  switch (type) {
+    case NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED:
+      return '[Gia phả] Yêu cầu gia nhập đã được phê duyệt';
+    case NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED:
+      return '[Gia phả] Yêu cầu gia nhập đã bị từ chối';
+    case NOTIFICATION_TYPES.INVITATION_RECEIVED:
+      return '[Gia phả] Bạn có lời mời gia nhập dòng họ';
+    default:
+      return '[Gia phả] Thông báo từ hệ thống gia phả';
+  }
+}
+
+/**
+ * Kiểm tra chuỗi là đúng một địa chỉ email hợp lệ (không chứa dấu phẩy, xuống dòng hay ký tự điều khiển).
+ */
+export function isSingleValidEmail(value: string | null | undefined): boolean {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 254) {
+    return false;
+  }
+  // Chặn mọi ký tự ngăn cách nhiều địa chỉ hoặc header injection
+  if (/[\s,;<>()[\]\\"'`\r\n]/.test(trimmed)) {
+    return false;
+  }
+  return isEmail(trimmed);
+}

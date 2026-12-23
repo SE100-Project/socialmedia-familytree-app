@@ -19,6 +19,12 @@ import { AuditService } from '../audit/audit.service';
 import { PolicyService } from '../auth/policy.service';
 import { AuthUser } from '../auth/auth.guard';
 import { ProfileService } from '../genealogy/profile.service';
+import { NotificationService } from '../notifications/notification.service';
+import {
+  buildNotificationContent,
+  NOTIFICATION_REF_TYPES,
+  NOTIFICATION_TYPES,
+} from '../notifications/notification.types';
 import {
   ApproveJoinRequestDto,
   CreateJoinRequestDto,
@@ -33,6 +39,7 @@ export class JoinService {
     private readonly audit: AuditService,
     private readonly policy: PolicyService,
     private readonly profileService: ProfileService,
+    private readonly notifications: NotificationService,
   ) {}
 
   /**
@@ -218,26 +225,48 @@ export class JoinService {
     // Nếu chi chưa có Trưởng chi (hoặc không chỉ định chi) -> định tuyến cho Trưởng họ (CLAN_HEAD).
     const routedToRole = await this.resolveRoutedRole(targetClanId, targetBranchId);
 
-    // 6. Tạo bản ghi JoinRequest (lưu bền vững targetClanId + targetBranchId để lọc DB & duyệt theo chi luôn nhất quán)
+    // 6. Tạo bản ghi JoinRequest + thông báo trong cùng transaction (NFR-07 / FR-48)
     // Partial unique index JoinRequest_one_pending_per_requester đảm bảo chống race condition tạo trùng PENDING.
     let joinRequest;
     try {
-      joinRequest = await this.prisma.joinRequest.create({
-        data: {
-          requesterId: requester.id,
-          kind: dto.kind,
-          referenceCode: refCode,
-          declaredRelation,
-          targetClanId,
-          targetBranchId,
-          targetProfileId,
-          status: RequestStatus.PENDING,
-        },
-        include: {
-          requester: {
-            select: { id: true, accountCode: true, displayName: true, phone: true, email: true },
+      joinRequest = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.joinRequest.create({
+          data: {
+            requesterId: requester.id,
+            kind: dto.kind,
+            referenceCode: refCode,
+            declaredRelation,
+            targetClanId,
+            targetBranchId,
+            targetProfileId,
+            status: RequestStatus.PENDING,
           },
-        },
+          include: {
+            requester: {
+              select: { id: true, accountCode: true, displayName: true, phone: true, email: true },
+            },
+          },
+        });
+
+        const approverIds = await this.notifications.resolveApproverIds(tx, {
+          clanId: targetClanId,
+          branchId: targetBranchId,
+          excludeAccountId: requester.id,
+          requestType: NOTIFICATION_TYPES.JOIN_REQUEST_CREATED,
+          requestId: created.id,
+        });
+
+        await this.notifications.notifyInTx(tx, {
+          type: NOTIFICATION_TYPES.JOIN_REQUEST_CREATED,
+          recipientIds: approverIds,
+          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_CREATED, created.id),
+          refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
+          refId: created.id,
+          dedupeScope: created.id,
+          email: false,
+        });
+
+        return created;
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -520,6 +549,16 @@ export class JoinService {
         reason: trimmedReason,
         before: { status: RequestStatus.PENDING },
         after: { status: RequestStatus.REJECTED, reason: trimmedReason },
+      });
+
+      await this.notifications.notifyInTx(tx, {
+        type: NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED,
+        recipientIds: [req.requesterId],
+        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED, requestId),
+        refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
+        refId: requestId,
+        dedupeScope: requestId,
+        email: true,
       });
 
       return {
@@ -816,6 +855,16 @@ export class JoinService {
             profileId: finalProfileId,
             createdNewProfile,
           },
+        });
+
+        await this.notifications.notifyInTx(tx, {
+          type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
+          recipientIds: [req.requesterId],
+          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED, requestId),
+          refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
+          refId: requestId,
+          dedupeScope: requestId,
+          email: true,
         });
 
         return {

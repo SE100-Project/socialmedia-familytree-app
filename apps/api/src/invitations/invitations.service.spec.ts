@@ -25,6 +25,7 @@ import { JoinModule } from '../join/join.module';
 import { JoinService } from '../join/join.service';
 import { InvitationsModule } from './invitations.module';
 import { InvitationsService } from './invitations.service';
+import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from '../notifications/notification.types';
 
 describe('InvitationsService Integration Test (UC-06: Mời gia nhập & liên kết hồ sơ)', () => {
   let moduleRef: TestingModule;
@@ -238,6 +239,16 @@ describe('InvitationsService Integration Test (UC-06: Mời gia nhập & liên k
         }
       });
     }
+
+    await prisma.notification.deleteMany({
+      where: {
+        OR: [
+          { accountId: { in: createdAccountIds } },
+          ...(allInvIds.length > 0 ? [{ refId: { in: allInvIds } }] : []),
+          ...(allJoinIds.length > 0 ? [{ refId: { in: allJoinIds } }] : []),
+        ],
+      },
+    });
 
     if (allJoinIds.length > 0) {
       await prisma.joinRequest.deleteMany({
@@ -801,6 +812,43 @@ describe('InvitationsService Integration Test (UC-06: Mời gia nhập & liên k
         where: { accountId: dualAcc.id },
       });
       expect(links).toHaveLength(1);
+    });
+  });
+
+  describe('UC-27: Tích hợp thông báo cho lời mời gia nhập', () => {
+    it('gửi lời mời -> thông báo người được mời; từ chối -> thông báo người gửi; hủy -> không tạo thông báo mới', async () => {
+      const targetUser = await makeTestAccount('NTF');
+      const targetProf = await makeProfile('Nguyễn Thông Báo Mời', branchTruongId);
+
+      const inv1 = await service.createInvitation(branchHeadUser, {
+        targetAccountCode: targetUser.accountCode!,
+        targetProfileId: targetProf,
+      });
+      createdInvitationIds.push(inv1.data.id);
+
+      const receivedNotifs = await prisma.notification.findMany({
+        where: { refId: inv1.data.id, type: NOTIFICATION_TYPES.INVITATION_RECEIVED },
+      });
+      expect(receivedNotifs.length).toBeGreaterThanOrEqual(1);
+      expect(receivedNotifs.every((n) => n.accountId === targetUser.id && n.refType === NOTIFICATION_REF_TYPES.INVITATION)).toBe(true);
+
+      await service.declineInvitation(targetUser, inv1.data.id);
+      const declinedNotifs = await prisma.notification.findMany({
+        where: { refId: inv1.data.id, type: NOTIFICATION_TYPES.INVITATION_DECLINED },
+      });
+      expect(declinedNotifs).toHaveLength(1);
+      expect(declinedNotifs[0].accountId).toBe(branchHeadUser.id);
+
+      const inv2 = await service.createInvitation(branchHeadUser, {
+        targetAccountCode: targetUser.accountCode!,
+        targetProfileId: targetProf,
+      });
+      createdInvitationIds.push(inv2.data.id);
+
+      const beforeCancel = await prisma.notification.count({ where: { refId: inv2.data.id } });
+      await service.cancelInvitation(branchHeadUser, inv2.data.id);
+      const afterCancel = await prisma.notification.count({ where: { refId: inv2.data.id } });
+      expect(afterCancel).toBe(beforeCancel);
     });
   });
 });
