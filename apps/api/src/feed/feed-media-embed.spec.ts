@@ -203,6 +203,7 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         originalDate: string;
         solarDate: Date | null;
         recurringYearly: boolean;
+        sourceProfileId?: string | null;
         cancelled: boolean;
         branch?: { name: string } | null;
       }
@@ -1401,6 +1402,132 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         title: null,
       });
       expect(JSON.stringify(listed.items[2].embedPayload)).not.toContain('Tên sự kiện lưu cũ');
+    });
+
+    it('BR-13 & recurringYearly: bài viết embed EVENT che tên hồ sơ REMOVED và trả solarDate kỳ kế tiếp cho lịch giỗ', async () => {
+      const removedSourceProfileId = '55555555-5555-4555-8555-555555555588';
+      const removedMemorialEventId = '66666666-6666-4666-8666-666666666688';
+      const staleRecurringEventId = '66666666-6666-4666-8666-666666666689';
+      const postAuthor = {
+        id: memberBranchA.id,
+        displayName: 'Nguyễn Văn A',
+        avatarMediaId: null,
+        profile: {
+          id: 'prof-a',
+          fullName: 'Nguyễn Văn A',
+          status: MemberStatus.ALIVE,
+          branchId: branchA,
+          generation: 3,
+        },
+        accountProfileLinks: [],
+      };
+
+      const { service } = makeHarness({
+        profilesById: {
+          [removedSourceProfileId]: {
+            id: removedSourceProfileId,
+            clanId,
+            branchId: branchA,
+            status: MemberStatus.REMOVED,
+            fullName: 'Nguyễn Văn Bị Xóa Mềm',
+            generation: 2,
+            deathDate: new Date('1990-05-10T00:00:00.000Z'),
+            deathCalendar: CalendarType.SOLAR,
+            branch: { name: 'Chi Trưởng' },
+          },
+        },
+        eventsById: {
+          [removedMemorialEventId]: {
+            id: removedMemorialEventId,
+            clanId,
+            branchId: branchA,
+            title: 'Ngày giỗ Nguyễn Văn Bị Xóa Mềm',
+            description: 'Lịch giỗ tự động của Nguyễn Văn Bị Xóa Mềm (10/05 Dương lịch)',
+            location: 'Nghĩa trang Đồi Thông',
+            calendar: CalendarType.SOLAR,
+            originalDate: '1990-05-10',
+            solarDate: new Date('2020-05-10T00:00:00.000Z'),
+            recurringYearly: true,
+            sourceProfileId: removedSourceProfileId,
+            cancelled: false,
+            branch: { name: 'Chi Trưởng' },
+          },
+          [staleRecurringEventId]: {
+            id: staleRecurringEventId,
+            clanId,
+            branchId: null,
+            title: 'Ngày giỗ Cụ Nguyễn Phúc Khang',
+            description: 'Lịch giỗ tự động của Cụ Nguyễn Phúc Khang',
+            location: 'Nhà thờ Tổ',
+            calendar: CalendarType.SOLAR,
+            originalDate: '1980-01-05',
+            solarDate: new Date('2020-01-05T00:00:00.000Z'),
+            recurringYearly: true,
+            sourceProfileId: memorialProfileId,
+            cancelled: false,
+            branch: null,
+          },
+        },
+        feedPosts: [
+          {
+            id: 'f4444444-4444-4444-8444-444444444444',
+            clanId,
+            branchId: branchA,
+            authorId: memberBranchA.id,
+            category: 'SU_KIEN_THONG_BAO',
+            content: 'Thông báo ngày giỗ chi trưởng',
+            embedType: PostEmbedType.EVENT,
+            embedPayload: { eventId: removedMemorialEventId },
+            pinned: false,
+            official: false,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-22T09:00:00.000Z'),
+            branch: { name: 'Chi Trưởng' },
+            author: postAuthor,
+            attachments: [],
+            _count: { comments: 0 },
+          },
+          {
+            id: 'f5555555-5555-4555-8555-555555555555',
+            clanId,
+            branchId: null,
+            authorId: memberBranchA.id,
+            category: 'SU_KIEN_THONG_BAO',
+            content: 'Thông báo ngày giỗ toàn họ',
+            embedType: PostEmbedType.EVENT,
+            embedPayload: { eventId: staleRecurringEventId },
+            pinned: false,
+            official: false,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-22T08:00:00.000Z'),
+            branch: null,
+            author: postAuthor,
+            attachments: [],
+            _count: { comments: 0 },
+          },
+        ],
+      });
+
+      const listed = await service.listPosts(memberBranchA, {});
+      expect(listed.items).toHaveLength(2);
+
+      // 1) Lịch giỗ của hồ sơ REMOVED -> che title thành "Ngày giỗ (Khuyết danh)" và ẩn description
+      expect(listed.items[0].embedPayload).toMatchObject({
+        eventId: removedMemorialEventId,
+        available: true,
+        cancelled: false,
+        title: 'Ngày giỗ (Khuyết danh)',
+        description: null,
+        location: 'Nghĩa trang Đồi Thông',
+        recurringYearly: true,
+      });
+      expect(JSON.stringify(listed.items[0].embedPayload)).not.toContain('Nguyễn Văn Bị Xóa Mềm');
+
+      // 2) Lịch giỗ recurringYearly lưu solarDate cũ (2020-01-05) -> hiển thị kỳ kế tiếp (>= hôm nay)
+      const recurringEmbed = listed.items[1].embedPayload as { solarDate: string; title: string };
+      expect(recurringEmbed.title).toBe('Ngày giỗ Cụ Nguyễn Phúc Khang');
+      expect(recurringEmbed.solarDate).toMatch(/^\d{4}-01-05$/);
+      expect(recurringEmbed.solarDate).not.toBe('2020-01-05');
     });
   });
 

@@ -791,4 +791,65 @@ describe('EventService (B2-10 / UC-25, UC-26 & Scheduler Contract B1-12)', () =>
     expect(byNormalName.items).toHaveLength(1);
     expect(byNormalName.items[0].id).toBe(activeMemorialId);
   });
+
+  it('listEvents không lọc thời gian tính kỳ kế tiếp cho sự kiện recurringYearly và sắp xếp nhất quán với getEventById', async () => {
+    const pastStoredMemorialId = randomUUID();
+    const upcomingOneTimeId = randomUUID();
+
+    // Giả lập lịch giỗ lưu solarDate cũ ở quá khứ (2020-01-05) chưa được sync lại
+    state.events.push(
+      {
+        id: pastStoredMemorialId,
+        clanId: CLAN_ID,
+        branchId: null,
+        title: 'Ngày giỗ Cụ Nguyễn Phúc Khang',
+        description: 'Lịch giỗ tự động',
+        location: 'Từ đường',
+        calendar: CalendarType.SOLAR,
+        originalDate: '1980-01-05',
+        solarDate: new Date('2020-01-05T00:00:00.000Z'),
+        recurringYearly: true,
+        sourceProfileId: 'prof-ancestor',
+        cancelled: false,
+      },
+      {
+        id: upcomingOneTimeId,
+        clanId: CLAN_ID,
+        branchId: null,
+        title: 'Lễ khánh thành nhà thờ tổ',
+        description: null,
+        location: 'Nhà thờ tổ',
+        calendar: CalendarType.SOLAR,
+        originalDate: '2026-12-30',
+        solarDate: new Date('2026-12-30T00:00:00.000Z'),
+        recurringYearly: false,
+        sourceProfileId: null,
+        cancelled: false,
+      },
+    );
+
+    const detail = await service.getEventById(memberA, pastStoredMemorialId);
+    expect(detail.nextOccurrence).not.toBeNull();
+    expect(detail.occurrenceDate).toBe(detail.nextOccurrence!.solarDate);
+    expect(detail.occurrenceDate).not.toBe('2020-01-05');
+
+    const listed = await service.listEvents(memberA, {});
+    expect(listed.total).toBe(2);
+    const memorialInList = listed.items.find((e) => e.id === pastStoredMemorialId)!;
+    expect(memorialInList.occurrenceDate).toBe(detail.nextOccurrence!.solarDate);
+
+    // Kiểm tra thứ tự sắp xếp theo occurrenceDate tăng dần (không dùng solarDate cũ 2020-01-05)
+    expect(
+      listed.items[0].occurrenceDate!.localeCompare(listed.items[1].occurrenceDate!),
+    ).toBeLessThanOrEqual(0);
+
+    // Phân trang cursor trên nhánh !dateRange vẫn hoạt động chính xác
+    const page1 = await service.listEvents(memberA, { limit: 1 });
+    expect(page1.items).toHaveLength(1);
+    expect(page1.nextCursor).toBe(listed.items[0].id);
+    const page2 = await service.listEvents(memberA, { limit: 1, cursor: page1.nextCursor! });
+    expect(page2.items).toHaveLength(1);
+    expect(page2.items[0].id).toBe(listed.items[1].id);
+    expect(page2.nextCursor).toBeNull();
+  });
 });

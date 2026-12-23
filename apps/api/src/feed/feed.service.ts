@@ -22,6 +22,11 @@ import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
 import { lockMediaForAttach } from '../media/media-lock';
+import {
+  EventSourceProfileSummary,
+  resolveEffectiveEventOccurrence,
+  resolveEventDisplayFields,
+} from '../events/event-display.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AlbumMediaItemDto,
@@ -789,6 +794,7 @@ export class FeedService {
               originalDate: true,
               solarDate: true,
               recurringYearly: true,
+              sourceProfileId: true,
               cancelled: true,
               branch: { select: { name: true } },
             },
@@ -839,6 +845,29 @@ export class FeedService {
     const eventMap = new Map(events.map((e) => [e.id, e]));
     const campaignMap = new Map(campaigns.map((c) => [c.id, c]));
     const sharedPostMap = new Map(sharedPosts.map((p) => [p.id, p]));
+
+    const missingEventSourceProfileIds = Array.from(
+      new Set(
+        events
+          .map((e) => e.sourceProfileId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0 && !profileMap.has(id)),
+      ),
+    );
+    const extraEventSourceProfiles =
+      missingEventSourceProfileIds.length > 0
+        ? await this.prisma.memberProfile.findMany({
+            where: { id: { in: missingEventSourceProfileIds }, clanId: viewer.clanId },
+            select: { id: true, fullName: true, status: true },
+          })
+        : [];
+    const eventSourceProfileMap = new Map<string, EventSourceProfileSummary>();
+    for (const p of [...profiles, ...extraEventSourceProfiles]) {
+      const isRemoved = p.status === MemberStatus.REMOVED;
+      eventSourceProfileMap.set(p.id, {
+        displayName: isRemoved ? ANONYMOUS_AUTHOR_NAME : p.fullName,
+        isRemoved,
+      });
+    }
 
     const canViewBranch = (branchId: string | null) =>
       !branchId || viewer.isClanHead || viewer.allowedBranchIds.includes(branchId);
@@ -927,16 +956,33 @@ export class FeedService {
             });
             break;
           }
+          const display = resolveEventDisplayFields(
+            {
+              title: event.title,
+              description: event.description ?? null,
+              sourceProfileId: event.sourceProfileId ?? null,
+            },
+            eventSourceProfileMap,
+          );
+          const effectiveOccurrence = resolveEffectiveEventOccurrence({
+            calendar: event.calendar,
+            originalDate: event.originalDate,
+            solarDate: event.solarDate,
+            recurringYearly: event.recurringYearly,
+            cancelled: event.cancelled,
+          });
           result.set(post.id, {
             eventId: event.id,
             available: true,
             cancelled: false,
-            title: event.title,
-            description: event.description ?? null,
+            title: display.title,
+            description: display.description,
             location: event.location ?? null,
             calendar: event.calendar,
             originalDate: event.originalDate,
-            solarDate: event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null,
+            solarDate:
+              effectiveOccurrence?.solarDate ??
+              (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
             recurringYearly: event.recurringYearly,
             branchId: event.branchId ?? null,
             branchName: event.branch?.name ?? null,

@@ -30,6 +30,11 @@ import {
   UpdateEventDto,
 } from './dto';
 import {
+  EventSourceProfileSummary,
+  resolveEffectiveEventOccurrence,
+  resolveEventDisplayFields,
+} from './event-display.helper';
+import {
   EventReminderWindow,
   EventScheduleProvider,
   QueryScheduledOccurrencesParams,
@@ -65,11 +70,6 @@ import {
 type EventWithBranch = Event & { branch?: { name: string } | null };
 
 export const MAX_EVENT_QUERY_RANGE_DAYS = 731;
-
-interface SourceProfileSummary {
-  displayName: string;
-  isRemoved: boolean;
-}
 
 export interface EventViewDto {
   id: string;
@@ -542,22 +542,42 @@ export class EventService implements EventScheduleProvider {
     const dateRange = this.resolveQueryDateRange(query);
 
     if (!dateRange) {
-      const [rows, total] = await Promise.all([
-        this.prisma.event.findMany({
-          where,
-          include: { branch: { select: { name: true } } },
-          take: limit + 1,
-          ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
-          orderBy: [{ solarDate: 'asc' }, { id: 'asc' }],
-        }),
-        this.prisma.event.count({ where }),
-      ]);
+      const today = getTodayVietnamDateKey();
+      const rows = await this.prisma.event.findMany({
+        where,
+        include: { branch: { select: { name: true } } },
+        orderBy: [{ solarDate: 'asc' }, { id: 'asc' }],
+      });
 
-      const hasMore = rows.length > limit;
-      const sliced = hasMore ? rows.slice(0, limit) : rows;
-      const profileMap = await this.loadSourceProfiles(sliced.map((r) => r.sourceProfileId));
-      const items = sliced.map((row) => this.toEventView(row, user, profileMap));
-      const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+      const entries = rows
+        .map((row) => ({
+          row,
+          occurrence: resolveEffectiveEventOccurrence(row, today),
+        }))
+        .sort((a, b) => {
+          const dateA = a.occurrence?.solarDate ?? '9999-12-31';
+          const dateB = b.occurrence?.solarDate ?? '9999-12-31';
+          const dateCmp = dateA.localeCompare(dateB);
+          if (dateCmp !== 0) return dateCmp;
+          return a.row.id.localeCompare(b.row.id);
+        });
+
+      const total = entries.length;
+      let startIndex = 0;
+      if (query.cursor) {
+        const cursorIdx = entries.findIndex((entry) => entry.row.id === query.cursor);
+        startIndex = cursorIdx >= 0 ? cursorIdx + 1 : entries.length;
+      }
+
+      const pageEntries = entries.slice(startIndex, startIndex + limit);
+      const hasMore = startIndex + limit < entries.length;
+      const profileMap = await this.loadSourceProfiles(
+        pageEntries.map((e) => e.row.sourceProfileId),
+      );
+      const items = pageEntries.map((entry) =>
+        this.toEventView(entry.row, user, profileMap, entry.occurrence ?? undefined),
+      );
+      const nextCursor = hasMore ? (pageEntries[pageEntries.length - 1]?.row.id ?? null) : null;
       return { items, nextCursor, total };
     }
 
@@ -649,7 +669,6 @@ export class EventService implements EventScheduleProvider {
     this.assertCanViewEventScope(row, viewer);
 
     const profileMap = await this.loadSourceProfiles([row.sourceProfileId]);
-    const base = this.toEventView(row, user, profileMap);
     const today = getTodayVietnamDateKey();
 
     let nextOccurrence: ResolvedOccurrence | null = null;
@@ -679,6 +698,8 @@ export class EventService implements EventScheduleProvider {
         }
       }
     }
+
+    const base = this.toEventView(row, user, profileMap, nextOccurrence ?? undefined);
 
     return {
       ...base,
@@ -1178,7 +1199,7 @@ export class EventService implements EventScheduleProvider {
 
   private async loadSourceProfiles(
     sourceProfileIds: Array<string | null>,
-  ): Promise<Map<string, SourceProfileSummary>> {
+  ): Promise<Map<string, EventSourceProfileSummary>> {
     const uniqueIds = Array.from(
       new Set(sourceProfileIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
     );
@@ -1207,28 +1228,15 @@ export class EventService implements EventScheduleProvider {
 
   private resolveDisplayFields(
     row: Event,
-    sourceProfiles: Map<string, SourceProfileSummary>,
+    sourceProfiles: Map<string, EventSourceProfileSummary>,
   ): { title: string; description: string | null; sourceProfileName: string | null } {
-    const profile = row.sourceProfileId ? sourceProfiles.get(row.sourceProfileId) : undefined;
-    if (row.sourceProfileId && profile?.isRemoved) {
-      return {
-        title: 'Ngày giỗ (Khuyết danh)',
-        description: null,
-        sourceProfileName: 'Khuyết danh',
-      };
-    }
-
-    return {
-      title: row.title,
-      description: row.description,
-      sourceProfileName: row.sourceProfileId ? (profile?.displayName ?? null) : null,
-    };
+    return resolveEventDisplayFields(row, sourceProfiles);
   }
 
   private toEventView(
     row: EventWithBranch,
     user: AuthUser,
-    sourceProfiles: Map<string, SourceProfileSummary>,
+    sourceProfiles: Map<string, EventSourceProfileSummary>,
     projectedOccurrence?: ResolvedOccurrence,
   ): EventViewDto {
     const storedSolarKey = row.solarDate ? toUtcDateKey(row.solarDate) : null;
