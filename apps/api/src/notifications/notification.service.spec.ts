@@ -599,6 +599,27 @@ describe('NotificationService & Nghiệp vụ Integration Test (UC-27 / FR-48)',
       expect(rows).toHaveLength(1);
       expect(rows[0].channel).toBe(NotificationChannel.IN_APP);
     });
+
+    it('truyền createdAt tùy chọn -> ghi đúng mốc createdAt cho cả dòng IN_APP và EMAIL', async () => {
+      const refId = randomUUID();
+      const customCreatedAt = new Date('2026-12-23T15:30:45.123Z');
+      await prisma.$transaction((tx) =>
+        notificationService.notifyInTx(tx, {
+          type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
+          recipientIds: [clanHead.id],
+          content: 'Thông báo có createdAt tùy chọn',
+          refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
+          refId,
+          dedupeScope: refId,
+          email: true,
+          createdAt: customCreatedAt,
+        }),
+      );
+
+      const rows = await prisma.notification.findMany({ where: { refId } });
+      expect(rows).toHaveLength(2);
+      expect(rows.every((r) => r.createdAt.getTime() === customCreatedAt.getTime())).toBe(true);
+    });
   });
 
   describe('Đủ 10 loại thông báo trong bảng — đúng người nhận, đúng refId, người ngoài phạm vi không nhận', () => {

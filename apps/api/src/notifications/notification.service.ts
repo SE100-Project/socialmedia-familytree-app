@@ -30,6 +30,8 @@ export interface NotifyInTxParams {
   refId?: string | null;
   dedupeScope?: string;
   email?: boolean;
+  /** Tùy chọn ấn định mốc createdAt cho mọi dòng IN_APP và EMAIL được tạo (vd: bảo đảm thứ tự khi đối chiếu). */
+  createdAt?: Date;
 }
 
 export interface ResolveApproverIdsParams {
@@ -84,6 +86,7 @@ export class NotificationService {
 
     const scope = params.dedupeScope ?? params.refId ?? 'global';
     const shouldQueueEmail = Boolean(params.email) && this.mailTransport.isConfigured();
+    const createdAtField = params.createdAt !== undefined ? { createdAt: params.createdAt } : {};
 
     const rows: Prisma.NotificationCreateManyInput[] = [];
     for (const account of activeAccounts) {
@@ -95,6 +98,7 @@ export class NotificationService {
         refType: params.refType ?? null,
         refId: params.refId ?? null,
         dedupeKey: `${params.type}:${scope}:${account.id}:${NotificationChannel.IN_APP}`,
+        ...createdAtField,
       });
 
       if (shouldQueueEmail && account.email && account.email.trim().length > 0) {
@@ -106,6 +110,7 @@ export class NotificationService {
           refType: params.refType ?? null,
           refId: params.refId ?? null,
           dedupeKey: `${params.type}:${scope}:${account.id}:${NotificationChannel.EMAIL}`,
+          ...createdAtField,
         });
       }
     }

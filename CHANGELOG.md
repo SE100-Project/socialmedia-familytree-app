@@ -16,6 +16,7 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 - Tạo mới `EventRemindersModule` (`apps/api/src/event-reminders/`) và đăng ký vào `AppModule`:
   - `event-reminder.types.ts`: cặp hàm tạo/đọc khóa `dedupeScope`/`dedupeKey` bằng regex chặt và các hàm định dạng nội dung nhắc (`T7`/`T1`), hủy, đổi ngày (cắt tên 120 ký tự, bỏ ký tự xuống dòng, không lộ mô tả hay lý do hủy).
   - `EventReminderService` và `resolveEventRecipients`: lịch chạy định kỳ qua `setInterval` + `.unref()` (`EVENT_REMINDER_INTERVAL_MINUTES`, mặc định 60, tắt khi `0` hoặc `NODE_ENV=test`), chạy một lần khi `onApplicationBootstrap`, nhắc từ 07:00 giờ Việt Nam (mốc T-7 và T-1, tối đa 500 người nhận/transaction, cô lập lỗi theo cả dòng họ lẫn từng sự kiện với `eventErrors`, thời hạn transaction `maxWait: 10s, timeout: 30s`), đối chiếu hủy/đổi ngày qua cả `EVENT_DOMAIN_EVENT_BUS` lẫn quét định kỳ 60 ngày có khóa `pg_advisory_xact_lock`, và bước kiểm tra trước khi gửi email (hủy, đổi ngày, quá nửa đêm, thu hẹp phạm vi, hồ sơ `REMOVED`).
+  - Hoàn thiện theo góp ý review PR #54: hỗ trợ tài khoản liên kết nhiều dòng họ trong `resolveEventRecipients` (chỉ ưu tiên `MemberProfile.accountId` khi cùng `clanId`, ngược lại dùng `AccountProfileLink` của `clanId`), bổ sung `createdAt` tùy chọn cho `notifyInTx` để giữ thứ tự đơn điệu khi đối chiếu dù lệch đồng hồ, và ngừng xếp hàng/gửi email cho mọi thông báo lịch giỗ có hồ sơ nguồn `REMOVED`.
 
 ### Kiểm thử, Cấu hình & Tài liệu
 

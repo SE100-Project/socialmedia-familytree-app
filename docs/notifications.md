@@ -99,7 +99,7 @@ Mọi truy vấn đều lọc cứng theo `accountId = user.id` và `channel = I
      - Đọc lại `Account`: nếu không còn `ACTIVE`, mất email hoặc không vượt qua kiểm tra một địa chỉ hợp lệ (`isEmail`) → đặt `failedAt`, `lastError = 'SKIPPED_RECIPIENT'`.
      - Với `INVITATION_RECEIVED`: đọc lại `Invitation` theo `refId`; nếu không tồn tại hoặc không còn `PENDING` → đặt `failedAt`, `lastError = 'SKIPPED_STALE'`, không gọi SMTP.
      - Chạy các bước kiểm tra mở rộng đăng ký qua `registerPreSendCheck(types, check)`. Với các loại `EVENT_*`, nếu **chưa có** bước kiểm tra nào đăng ký thì coi như lỗi tạm (`PRE_SEND_CHECK_MISSING`) và đi theo nhánh thử lại, không gửi email. Các mã bỏ qua bổ sung:
-       - `SKIPPED_EVENT_CHANGED`: khóa sai định dạng, sự kiện không còn tồn tại, đã hủy (đối với nhắc/đổi ngày), không còn diễn ra đúng ngày trong khóa, email nhắc chờ qua ngày mới (giờ Việt Nam khác ngày mốc nhắc), hoặc hồ sơ nguồn đã `REMOVED` (đối với nhắc hoặc đối với hủy/đổi ngày mà nội dung chưa che).
+       - `SKIPPED_EVENT_CHANGED`: khóa sai định dạng, sự kiện không còn tồn tại, đã hủy (đối với nhắc/đổi ngày), không còn diễn ra đúng ngày trong khóa, email nhắc chờ qua ngày mới (giờ Việt Nam khác ngày mốc nhắc), hoặc hồ sơ nguồn đã `REMOVED` (áp dụng cho cả ba loại `EVENT_REMINDER`, `EVENT_CANCELLED`, `EVENT_RESCHEDULED`).
        - `SKIPPED_SCOPE`: người nhận không còn thuộc tập `resolveEventRecipients` hiện tại (ví dụ sự kiện thu hẹp từ toàn họ sang chi nhánh, hồ sơ đổi trạng thái, vai trò hết hạn).
      - Gửi văn bản thuần qua `MailTransport` (`disableFileAccess: true`, `disableUrlAccess: true`, timeout kết nối/socket 10 giây, **giới hạn tổng thời gian gửi 60 giây** nhỏ hơn hạn giữ 5 phút — quá hạn sẽ đóng/bỏ transporter hiện tại và ném `MailTransportError('SMTP_SEND_TIMEOUT')`, `to: { name: '', address }`, `messageId: <{notification.id}@giapha.local>`). Nội dung gồm `content` kèm đường dẫn trang chủ `WEB_ORIGIN` (chỉ origin, không tự ghép route).
      - Tách riêng khối gửi SMTP và khối ghi `sentAt`: khi SMTP đã nhận thư, thử ghi `sentAt` tối đa **3 lần** cách nhau ngắn; nếu DB vẫn lỗi sẽ ghi `logger.error` kèm `id` và **không** rơi vào nhánh lỗi gửi/backoff hay đổi `nextAttemptAt`.
@@ -120,17 +120,18 @@ Module `apps/api/src/event-reminders/` tích hợp `EventsModule` và `Notificat
   - Bước tạo nhắc chỉ chạy từ **07:00 giờ Việt Nam (`Asia/Ho_Chi_Minh`)** trở đi, quét theo ngày Việt Nam để không lệch ranh giới UTC. Lỗi được cô lập ở hai tầng: lỗi lấy danh sách ở một dòng họ được ghi log (`clanErrors`) và không chặn các dòng họ khác; lỗi khi phát nhắc một sự kiện được ghi log cảnh báo kèm `eventId` (không kèm tên sự kiện, đếm vào `eventErrors`) và không chặn các sự kiện đứng sau trong cùng dòng họ.
   - Các transaction tạo nhắc và đối chiếu đều cấu hình `{ maxWait: 10_000, timeout: 30_000 }` dùng chung (`EVENT_REMINDER_TX_OPTIONS`) để chịu được chờ khóa và dòng họ đông người.
 - **Người nhận (`resolveEventRecipients`):**
-  - Tài khoản `ACTIVE`, có hồ sơ liên kết thuộc đúng `clanId` (hỗ trợ cả `MemberProfile.accountId` và `AccountProfileLink`, ưu tiên `MemberProfile.accountId` giống `JwtAuthGuard`), và hồ sơ đó phải ở trạng thái `ALIVE`.
+  - Tài khoản `ACTIVE`, có hồ sơ liên kết thuộc đúng `clanId`. Hỗ trợ tài khoản liên kết nhiều dòng họ (ADR-0002): chỉ ưu tiên `MemberProfile.accountId` khi hồ sơ đó thuộc đúng `clanId`, nếu không thì lấy hồ sơ từ `AccountProfileLink` của `clanId`. Hồ sơ được chọn phải thuộc đúng `clanId` và ở trạng thái `ALIVE`.
   - Sự kiện toàn họ (`branchId = null`): toàn bộ thành viên thỏa điều kiện trên.
-  - Sự kiện trong chi (`branchId != null`): thành viên có hồ sơ thuộc chi đó, cộng Trưởng chi còn hiệu lực của chi đó và Trưởng họ còn hiệu lực của dòng họ (`validTo` là `null` hoặc `> now`), vẫn phải thỏa điều kiện hồ sơ ở trên.
+  - Sự kiện trong chi (`branchId != null`): thành viên có hồ sơ thuộc chi đó (theo hồ sơ thuộc đúng `clanId`), cộng Trưởng chi còn hiệu lực của chi đó và Trưởng họ còn hiệu lực của dòng họ (`validTo` là `null` hoặc `> now`), vẫn phải thỏa điều kiện hồ sơ ở trên.
 - **Khóa chống trùng (`dedupeScope`):**
   - `EVENT_REMINDER`: `{eventId}:{YYYY-MM-DD}:T7` hoặc `:T1`.
   - `EVENT_CANCELLED`: `{eventId}:{ngày đã báo}`.
   - `EVENT_RESCHEDULED`: `{eventId}:{ngày đã báo}>{ngày mới}:{ngày VN lúc báo}` (cho phép báo lại khi đổi `A→B→A→B` vào ngày khác).
-- **Đối chiếu hủy / đổi ngày (`reconcileEvents`):**
+- **Đối chiếu hủy / đổi ngày (`reconcileEvents`) & lịch giỗ hồ sơ `REMOVED`:**
   - Chạy định kỳ trong mỗi lượt `runOnce` (độc lập với bước tạo nhắc) và kích hoạt tức thời qua `EVENT_DOMAIN_EVENT_BUS` khi có sự kiện hủy sự kiện, cập nhật sự kiện hoặc cập nhật lịch giỗ.
   - Đọc dòng `IN_APP` mới nhất (`createdAt desc, id desc`) trong 60 ngày gần nhất của từng cặp `(accountId, eventId)`, chỉ xét ngày đã báo `>=` hôm nay (giờ Việt Nam). Kiểm tra ngày sự kiện bằng `projectOccurrencesInRange` (không dựa vào cột `Event.solarDate` cho sự kiện lặp).
-  - Tuần tự hóa đồng thời bằng `acquireTxAdvisoryLock(tx, 'event_reminder', eventId)` cho cả bước tạo nhắc và bước đối chiếu.
+  - Tuần tự hóa đồng thời bằng `acquireTxAdvisoryLock(tx, 'event_reminder', eventId)` cho cả bước tạo nhắc và bước đối chiếu. Khi ghi thông báo hủy/đổi ngày, tính `createdAt = new Date(Math.max(Date.now(), maxExistingCreatedAt + 1))` từ các dòng vừa đọc dưới khóa để bảo đảm dòng mới luôn xếp trên dòng cũ ngay cả khi trùng mili-giây hoặc lệch đồng hồ giữa các máy chủ.
+  - Với lịch giỗ có hồ sơ nguồn đã `REMOVED`: chỉ tạo thông báo `IN_APP` với tên đã che (`Ngày giỗ (Khuyết danh)`), **không** xếp hàng gửi email (`email: false`); mọi email `EVENT_*` đã xếp hàng từ trước đó cũng bị bước kiểm tra trước khi gửi bỏ qua với mã `SKIPPED_EVENT_CHANGED`.
 - **Giới hạn đã biết:**
   - Chỉ nhắc tại đúng hai mốc `T-7` và `T-1`; nếu dịch vụ ngừng hoàn toàn suốt cả ngày của mốc nhắc thì không bù ngược sang ngày hôm sau (email chờ qua nửa đêm cũng bị bỏ qua `SKIPPED_EVENT_CHANGED`).
   - Mỗi transaction ghi tối đa **500** người nhận; lịch sử đối chiếu giới hạn các thông báo trong vòng **60 ngày** gần nhất.
@@ -187,3 +188,4 @@ await this.notifications.notifyInTx(tx, {
 - `resolveApproverIds` chỉ tính các tài khoản đang `ACTIVE` (cùng điều kiện vai trò còn hiệu lực `validTo` là `null` hoặc `> now` và loại trừ người gửi theo BR-12); nếu Trưởng chi bị khóa (`LOCKED`) hoặc hết hạn thì tự động chuyển sang Trưởng họ đang `ACTIVE`.
 - Khóa chống trùng lặp có dạng `"{type}:{dedupeScope}:{accountId}:{channel}"` và ghi bằng `createMany({ skipDuplicates: true })`, đảm bảo gọi lặp không làm hỏng transaction đang mở.
 - Khi cần gửi thông báo kèm email (ví dụ kết quả phê duyệt quan trọng), truyền `email: true`. Hệ thống tự động bỏ qua tạo dòng `EMAIL` nếu SMTP chưa cấu hình hoặc tài khoản không có email.
+- Tham số tùy chọn `createdAt?: Date` của `notifyInTx` cho phép ấn định cùng một mốc thời gian tạo cho mọi dòng `IN_APP` và `EMAIL` sinh ra (khi bỏ trống sẽ dùng thời gian mặc định của CSDL); dùng trong `reconcileSingleEvent` để bảo toàn thứ tự đọc dòng mới nhất.

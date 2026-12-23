@@ -491,6 +491,151 @@ describe('EventReminderService PostgreSQL Integration Test (UC-25, UC-26, UC-27)
         });
       }
     });
+
+    it('ADR-0002 đa dòng họ: tài khoản có MemberProfile.accountId ở họ A và AccountProfileLink ở họ B nhận nhắc đúng phạm vi từng họ/chi và trạng thái hồ sơ', async () => {
+      const otherBranch1 = await prisma.branch.create({
+        data: { clanId: otherClanId, name: `Chi B1 ${runSuffix}` },
+      });
+      const otherBranch2 = await prisma.branch.create({
+        data: { clanId: otherClanId, name: `Chi B2 ${runSuffix}` },
+      });
+      const multiClanAcc = await createAccount({ tag: 'MC' });
+      const profileInClanA = await prisma.memberProfile.create({
+        data: {
+          clanId,
+          branchId: branchAId,
+          accountId: multiClanAcc.id,
+          fullName: 'Thành Viên Đa Họ (Họ A)',
+          gender: Gender.MALE,
+          status: MemberStatus.ALIVE,
+        },
+      });
+      const profileInClanB = await prisma.memberProfile.create({
+        data: {
+          clanId: otherClanId,
+          branchId: otherBranch1.id,
+          accountId: null,
+          fullName: 'Thành Viên Đa Họ (Họ B)',
+          gender: Gender.MALE,
+          status: MemberStatus.ALIVE,
+        },
+      });
+      await prisma.accountProfileLink.create({
+        data: {
+          accountId: multiClanAcc.id,
+          clanId: otherClanId,
+          profileId: profileInClanB.id,
+        },
+      });
+
+      const evClanA = await createRawEvent({
+        targetClanId: clanId,
+        branchId: null,
+        title: 'Sự kiện toàn họ A',
+        originalDate: '2026-12-30',
+        solarDate: '2026-12-30',
+      });
+      const evClanB = await createRawEvent({
+        targetClanId: otherClanId,
+        branchId: null,
+        title: 'Sự kiện toàn họ B',
+        originalDate: '2026-12-30',
+        solarDate: '2026-12-30',
+      });
+      const evBranchB1 = await createRawEvent({
+        targetClanId: otherClanId,
+        branchId: otherBranch1.id,
+        title: 'Sự kiện Chi B1 thuộc họ B',
+        originalDate: '2026-12-30',
+        solarDate: '2026-12-30',
+      });
+      const evBranchB2 = await createRawEvent({
+        targetClanId: otherClanId,
+        branchId: otherBranch2.id,
+        title: 'Sự kiện Chi B2 thuộc họ B',
+        originalDate: '2026-12-30',
+        solarDate: '2026-12-30',
+      });
+
+      try {
+        const now = new Date('2026-12-23T08:00:00+07:00');
+        await reminderService.runOnce(now, [clanId, otherClanId]);
+
+        // Nhận nhắc toàn họ ở cả họ A và họ B
+        expect(
+          await prisma.notification.count({
+            where: {
+              refId: evClanA.id,
+              accountId: multiClanAcc.id,
+              channel: NotificationChannel.IN_APP,
+            },
+          }),
+        ).toBe(1);
+        expect(
+          await prisma.notification.count({
+            where: {
+              refId: evClanB.id,
+              accountId: multiClanAcc.id,
+              channel: NotificationChannel.IN_APP,
+            },
+          }),
+        ).toBe(1);
+
+        // Sự kiện của chi thuộc B chỉ gửi khi hồ sơ ở B thuộc chi đó (không dùng chi của hồ sơ ở A)
+        expect(
+          await prisma.notification.count({
+            where: {
+              refId: evBranchB1.id,
+              accountId: multiClanAcc.id,
+              channel: NotificationChannel.IN_APP,
+            },
+          }),
+        ).toBe(1);
+        expect(
+          await prisma.notification.count({
+            where: {
+              refId: evBranchB2.id,
+              accountId: multiClanAcc.id,
+              channel: NotificationChannel.IN_APP,
+            },
+          }),
+        ).toBe(0);
+
+        // Khi hồ sơ ở B là DECEASED -> không nhận của B nhưng vẫn nhận của A
+        await prisma.memberProfile.update({
+          where: { id: profileInClanB.id },
+          data: { status: MemberStatus.DECEASED },
+        });
+        expect(
+          await resolveEventRecipients(
+            prisma,
+            { clanId: otherClanId, branchId: null },
+            [multiClanAcc.id],
+            now,
+          ),
+        ).toEqual([]);
+        expect(
+          await resolveEventRecipients(
+            prisma,
+            { clanId, branchId: null },
+            [multiClanAcc.id],
+            now,
+          ),
+        ).toEqual([multiClanAcc.id]);
+      } finally {
+        await prisma.notification.deleteMany({ where: { accountId: multiClanAcc.id } });
+        await prisma.event.deleteMany({
+          where: { id: { in: [evClanA.id, evClanB.id, evBranchB1.id, evBranchB2.id] } },
+        });
+        await prisma.accountProfileLink.deleteMany({ where: { accountId: multiClanAcc.id } });
+        await prisma.memberProfile.deleteMany({
+          where: { id: { in: [profileInClanA.id, profileInClanB.id] } },
+        });
+        await prisma.branch.deleteMany({
+          where: { id: { in: [otherBranch1.id, otherBranch2.id] } },
+        });
+      }
+    });
   });
 
   describe('Mốc nhắc T-7 / T-1, giới hạn 07:00 VN và ranh giới ngày VN/UTC', () => {
@@ -950,6 +1095,65 @@ describe('EventReminderService PostgreSQL Integration Test (UC-25, UC-26, UC-27)
         'Sự kiện "Sự kiện dời về quá khứ" đã chuyển từ ngày 30/12/2026 sang ngày 20/12/2026.',
       );
     });
+
+    it('lệch đồng hồ: EVENT_REMINDER có createdAt lớn hơn thời gian thực vài giây -> đổi ngày và đối chiếu sang ngày hôm sau chỉ tạo đúng 1 EVENT_RESCHEDULED', async () => {
+      const dateA = '2026-12-30';
+      const dateB = '2027-01-05';
+
+      const ev = await createRawEvent({
+        branchId: branchAId,
+        title: 'Sự kiện kiểm tra lệch đồng hồ',
+        originalDate: dateA,
+        solarDate: dateA,
+      });
+
+      // Giả lập dòng EVENT_REMINDER được tạo từ máy chủ có đồng hồ chạy nhanh hơn 10 giây
+      const skewedCreatedAt = new Date(Date.now() + 10_000);
+      await prisma.notification.create({
+        data: {
+          accountId: memberBranchA.id,
+          channel: NotificationChannel.IN_APP,
+          type: NOTIFICATION_TYPES.EVENT_REMINDER,
+          content:
+            'Còn 7 ngày: "Sự kiện kiểm tra lệch đồng hồ" vào ngày 30/12/2026 (22/11 Âm lịch).',
+          refType: NOTIFICATION_REF_TYPES.EVENT,
+          refId: ev.id,
+          dedupeKey: `EVENT_REMINDER:${ev.id}:${dateA}:T7:${memberBranchA.id}:IN_APP`,
+          createdAt: skewedCreatedAt,
+        },
+      });
+
+      // Đổi ngày sự kiện sang dateB
+      await prisma.event.update({
+        where: { id: ev.id },
+        data: { originalDate: dateB, solarDate: new Date(`${dateB}T00:00:00.000Z`) },
+      });
+
+      // Đối chiếu lần 1 (ngày 23/12)
+      const reconDay1 = await reminderService.reconcileEvents(
+        new Date('2026-12-23T09:00:00+07:00'),
+        [ev.id],
+      );
+      expect(reconDay1.rescheduledNotificationsCreated).toBe(2); // 1 IN_APP + 1 EMAIL
+
+      // Đối chiếu lại vào ngày hôm sau (24/12): nếu EVENT_RESCHEDULED xếp sau EVENT_REMINDER thì sẽ báo lại lần nữa
+      const reconDay2 = await reminderService.reconcileEvents(
+        new Date('2026-12-24T09:00:00+07:00'),
+        [ev.id],
+      );
+      expect(reconDay2.rescheduledNotificationsCreated).toBe(0);
+
+      const rescheduledInApp = await prisma.notification.findMany({
+        where: {
+          refId: ev.id,
+          accountId: memberBranchA.id,
+          channel: NotificationChannel.IN_APP,
+          type: NOTIFICATION_TYPES.EVENT_RESCHEDULED,
+        },
+      });
+      expect(rescheduledInApp).toHaveLength(1);
+      expect(rescheduledInApp[0].createdAt.getTime()).toBeGreaterThan(skewedCreatedAt.getTime());
+    });
   });
 
   describe('Kiểm tra trước khi gửi email: đổi phạm vi, qua nửa đêm và hồ sơ REMOVED (BR-13)', () => {
@@ -1066,24 +1270,175 @@ describe('EventReminderService PostgreSQL Integration Test (UC-25, UC-26, UC-27)
       });
       expect(emailRows.every((r) => r.lastError === 'SKIPPED_EVENT_CHANGED')).toBe(true);
 
-      // Nếu hủy lịch giỗ sau khi hồ sơ đã REMOVED -> đối chiếu tạo EVENT_CANCELLED với tên đã che
+      // Nếu hủy lịch giỗ sau khi hồ sơ đã REMOVED -> đối chiếu chỉ tạo IN_APP với tên đã che, không tạo dòng EMAIL
       await prisma.event.update({
         where: { id: memorialEv.id },
         data: { cancelled: true },
       });
       await reminderService.reconcileEvents(new Date('2026-12-23T08:15:00+07:00'), [memorialEv.id]);
-      const cancelEmailRow = await prisma.notification.findFirstOrThrow({
+      const cancelInAppRow = await prisma.notification.findFirstOrThrow({
         where: {
           refId: memorialEv.id,
           accountId: memberBranchA.id,
           type: NOTIFICATION_TYPES.EVENT_CANCELLED,
-          channel: NotificationChannel.EMAIL,
+          channel: NotificationChannel.IN_APP,
         },
       });
-      expect(cancelEmailRow.content).toBe(
+      expect(cancelInAppRow.content).toBe(
         'Sự kiện "Ngày giỗ (Khuyết danh)" ngày 30/12/2026 đã bị hủy.',
       );
-      expect(cancelEmailRow.content).not.toContain('Lê Văn Tên Thật');
+      expect(cancelInAppRow.content).not.toContain('Lê Văn Tên Thật');
+      expect(
+        await prisma.notification.count({
+          where: {
+            refId: memorialEv.id,
+            type: NOTIFICATION_TYPES.EVENT_CANCELLED,
+            channel: NotificationChannel.EMAIL,
+          },
+        }),
+      ).toBe(0);
+    });
+
+    it('hồ sơ REMOVED trước khi nhắc và khi đổi ngày -> chỉ tạo IN_APP tên đã che, không tạo dòng EMAIL nào', async () => {
+      const removedProfile = await prisma.memberProfile.create({
+        data: {
+          clanId,
+          branchId: branchAId,
+          fullName: 'Cụ Phạm Văn Đã Xóa Trước',
+          gender: Gender.MALE,
+          status: MemberStatus.REMOVED,
+        },
+      });
+      const memorialEv = await createRawEvent({
+        branchId: branchAId,
+        title: 'Ngày giỗ Cụ Phạm Văn Đã Xóa Trước',
+        originalDate: '2020-12-30',
+        solarDate: '2026-12-30',
+        recurringYearly: true,
+        sourceProfileId: removedProfile.id,
+      });
+
+      try {
+        await reminderService.runOnce(new Date('2026-12-23T08:00:00+07:00'), [clanId]);
+
+        const reminderInApp = await prisma.notification.findMany({
+          where: {
+            refId: memorialEv.id,
+            type: NOTIFICATION_TYPES.EVENT_REMINDER,
+            channel: NotificationChannel.IN_APP,
+          },
+        });
+        expect(reminderInApp).toHaveLength(4);
+        expect(reminderInApp[0].content).toContain('Ngày giỗ (Khuyết danh)');
+        expect(reminderInApp[0].content).not.toContain('Phạm Văn Đã Xóa Trước');
+        expect(
+          await prisma.notification.count({
+            where: { refId: memorialEv.id, channel: NotificationChannel.EMAIL },
+          }),
+        ).toBe(0);
+
+        // Đổi ngày lịch giỗ khi hồ sơ đã REMOVED -> chỉ tạo IN_APP tên đã che, không tạo EMAIL
+        await prisma.event.update({
+          where: { id: memorialEv.id },
+          data: { originalDate: '2020-12-31', solarDate: new Date('2026-12-31T00:00:00.000Z') },
+        });
+        await reminderService.reconcileEvents(
+          new Date('2026-12-23T08:30:00+07:00'),
+          [memorialEv.id],
+        );
+
+        const rescheduledInApp = await prisma.notification.findMany({
+          where: {
+            refId: memorialEv.id,
+            type: NOTIFICATION_TYPES.EVENT_RESCHEDULED,
+            channel: NotificationChannel.IN_APP,
+          },
+        });
+        expect(rescheduledInApp).toHaveLength(4);
+        expect(rescheduledInApp[0].content).toBe(
+          'Sự kiện "Ngày giỗ (Khuyết danh)" đã chuyển từ ngày 30/12/2026 sang ngày 31/12/2026.',
+        );
+        expect(
+          await prisma.notification.count({
+            where: { refId: memorialEv.id, channel: NotificationChannel.EMAIL },
+          }),
+        ).toBe(0);
+      } finally {
+        await prisma.notification.deleteMany({ where: { refId: memorialEv.id } });
+        await prisma.event.deleteMany({ where: { id: memorialEv.id } });
+        await prisma.memberProfile.delete({ where: { id: removedProfile.id } });
+      }
+    });
+
+    it('email hủy (EVENT_CANCELLED) đã xếp hàng trước khi hồ sơ REMOVED -> bị bỏ qua SKIPPED_EVENT_CHANGED, không gọi SMTP', async () => {
+      const memorialProfile = await prisma.memberProfile.create({
+        data: {
+          clanId,
+          branchId: branchAId,
+          fullName: 'Cụ Hoàng Văn Hủy Trước Xóa',
+          gender: Gender.MALE,
+          status: MemberStatus.DECEASED,
+        },
+      });
+      const memorialEv = await createRawEvent({
+        branchId: branchAId,
+        title: 'Ngày giỗ Cụ Hoàng Văn Hủy Trước Xóa',
+        originalDate: '2020-12-30',
+        solarDate: '2026-12-30',
+        recurringYearly: true,
+        sourceProfileId: memorialProfile.id,
+      });
+
+      try {
+        // Nhắc khi hồ sơ vẫn DECEASED
+        await reminderService.runOnce(new Date('2026-12-23T08:00:00+07:00'), [clanId]);
+
+        // Hủy sự kiện khi hồ sơ vẫn DECEASED -> xếp hàng EMAIL EVENT_CANCELLED
+        await prisma.event.update({
+          where: { id: memorialEv.id },
+          data: { cancelled: true },
+        });
+        await reminderService.reconcileEvents(
+          new Date('2026-12-23T08:05:00+07:00'),
+          [memorialEv.id],
+        );
+        expect(
+          await prisma.notification.count({
+            where: {
+              refId: memorialEv.id,
+              type: NOTIFICATION_TYPES.EVENT_CANCELLED,
+              channel: NotificationChannel.EMAIL,
+            },
+          }),
+        ).toBe(4);
+
+        // Chuyển hồ sơ sang REMOVED trước khi worker outbox chạy
+        await prisma.memberProfile.update({
+          where: { id: memorialProfile.id },
+          data: { status: MemberStatus.REMOVED },
+        });
+
+        const batch = await emailOutbox.processBatch(new Date('2026-12-23T08:10:00+07:00'));
+        expect(batch.sent).toBe(0);
+        expect(batch.skipped).toBe(8); // 4 EVENT_REMINDER + 4 EVENT_CANCELLED
+        expect(mockMailTransport.send).not.toHaveBeenCalled();
+
+        const cancelEmails = await prisma.notification.findMany({
+          where: {
+            refId: memorialEv.id,
+            type: NOTIFICATION_TYPES.EVENT_CANCELLED,
+            channel: NotificationChannel.EMAIL,
+          },
+        });
+        expect(cancelEmails).toHaveLength(4);
+        expect(
+          cancelEmails.every((r) => r.sentAt === null && r.lastError === 'SKIPPED_EVENT_CHANGED'),
+        ).toBe(true);
+      } finally {
+        await prisma.notification.deleteMany({ where: { refId: memorialEv.id } });
+        await prisma.event.deleteMany({ where: { id: memorialEv.id } });
+        await prisma.memberProfile.delete({ where: { id: memorialProfile.id } });
+      }
     });
   });
 

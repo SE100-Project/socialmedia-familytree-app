@@ -130,9 +130,11 @@ export function getVietnamDateAndHour(now: Date = new Date()): { dateKey: string
 /**
  * Tìm danh sách tài khoản đủ điều kiện nhận thông báo của một sự kiện (dùng chung cho nhắc,
  * đối chiếu hủy/đổi ngày và kiểm tra trước khi gửi email):
- * - Tài khoản `ACTIVE`, có hồ sơ liên kết thuộc đúng `clanId`.
- * - Hỗ trợ cả `MemberProfile.accountId` và `AccountProfileLink`; nếu có cả hai thì ưu tiên giống
- *   `JwtAuthGuard` (hồ sơ `MemberProfile.accountId` trước). Hồ sơ hiệu lực phải `ALIVE`.
+ * - Tài khoản `ACTIVE`, có hồ sơ liên kết thuộc đúng `scope.clanId`.
+ * - Hỗ trợ cả `MemberProfile.accountId` và `AccountProfileLink` (gồm tài khoản liên kết nhiều dòng họ
+ *   theo ADR-0002): chỉ ưu tiên `MemberProfile.accountId` khi hồ sơ đó thuộc đúng `scope.clanId`;
+ *   nếu không thì dùng hồ sơ từ `AccountProfileLink` thuộc `scope.clanId`. Hồ sơ được chọn phải thuộc
+ *   đúng `scope.clanId` và ở trạng thái `ALIVE`.
  * - `branchId = null`: tất cả người thỏa điều kiện trên.
  * - `branchId` có giá trị: người có hồ sơ thuộc chi, cộng Trưởng chi còn hiệu lực của chi đó và
  *   Trưởng họ còn hiệu lực của họ (`validTo` null hoặc > `now`), vẫn phải thỏa điều kiện hồ sơ trên.
@@ -193,8 +195,11 @@ export async function resolveEventRecipients(
 
   const eligible: Array<{ accountId: string; branchId: string | null }> = [];
   for (const account of accounts) {
-    // Ưu tiên giống JwtAuthGuard: MemberProfile.accountId trước, rồi mới tới AccountProfileLink
-    const effectiveProfile = account.profile ?? account.accountProfileLinks[0]?.profile ?? null;
+    // Chỉ ưu tiên MemberProfile.accountId khi hồ sơ đó thuộc đúng scope.clanId;
+    // với tài khoản liên kết nhiều dòng họ (ADR-0002), dùng hồ sơ của AccountProfileLink thuộc scope.clanId.
+    const directProfileInClan =
+      account.profile && account.profile.clanId === scope.clanId ? account.profile : null;
+    const effectiveProfile = directProfileInClan ?? account.accountProfileLinks[0]?.profile ?? null;
     if (!effectiveProfile) {
       continue;
     }
@@ -578,7 +583,8 @@ export class EventReminderService
           return { created: 0, overflowRecipients: recipients };
         }
 
-        const displayTitle = await this.resolveEventDisplayTitle(tx, event);
+        const isSourceRemoved = await this.isSourceProfileRemoved(tx, event.sourceProfileId);
+        const displayTitle = isSourceRemoved ? MASKED_MEMORIAL_TITLE : event.title;
         const content = buildEventReminderContent({
           title: displayTitle,
           occurrenceDate: candidate.solarDate,
@@ -599,7 +605,7 @@ export class EventReminderService
           refType: NOTIFICATION_REF_TYPES.EVENT,
           refId: event.id,
           dedupeScope,
-          email: true,
+          email: !isSourceRemoved,
         });
         return { created: notified.created, overflowRecipients: null as string[] | null };
       }, EVENT_REMINDER_TX_OPTIONS);
@@ -659,7 +665,8 @@ export class EventReminderService
           return 0;
         }
 
-        const displayTitle = await this.resolveEventDisplayTitle(tx, event);
+        const isSourceRemoved = await this.isSourceProfileRemoved(tx, event.sourceProfileId);
+        const displayTitle = isSourceRemoved ? MASKED_MEMORIAL_TITLE : event.title;
         const content = buildEventReminderContent({
           title: displayTitle,
           occurrenceDate,
@@ -676,7 +683,7 @@ export class EventReminderService
           refType: NOTIFICATION_REF_TYPES.EVENT,
           refId: event.id,
           dedupeScope,
-          email: true,
+          email: !isSourceRemoved,
         });
         return notified.created;
       }, EVENT_REMINDER_TX_OPTIONS);
@@ -721,11 +728,17 @@ export class EventReminderService
           accountId: true,
           type: true,
           dedupeKey: true,
+          createdAt: true,
         },
       });
 
       const latestByAccount = new Map<string, (typeof rows)[number]>();
+      let maxExistingCreatedAtMs = 0;
       for (const row of rows) {
+        const createdAtMs = row.createdAt.getTime();
+        if (createdAtMs > maxExistingCreatedAtMs) {
+          maxExistingCreatedAtMs = createdAtMs;
+        }
         if (!latestByAccount.has(row.accountId)) {
           latestByAccount.set(row.accountId, row);
         }
@@ -775,7 +788,11 @@ export class EventReminderService
         return { cancelledCreated: 0, rescheduledCreated: 0 };
       }
 
-      const displayTitle = await this.resolveEventDisplayTitle(tx, event);
+      const isSourceRemoved = await this.isSourceProfileRemoved(tx, event.sourceProfileId);
+      const displayTitle = isSourceRemoved ? MASKED_MEMORIAL_TITLE : event.title;
+      // Bảo đảm dòng đối chiếu mới luôn có createdAt lớn hơn mọi dòng đã đọc dưới khóa advisory,
+      // tránh đảo thứ tự khi trùng mili-giây hoặc lệch đồng hồ giữa các máy chủ gây báo lặp.
+      const notificationCreatedAt = new Date(Math.max(Date.now(), maxExistingCreatedAtMs + 1));
       let cancelledCreated = 0;
       let rescheduledCreated = 0;
 
@@ -796,7 +813,8 @@ export class EventReminderService
               refType: NOTIFICATION_REF_TYPES.EVENT,
               refId: event.id,
               dedupeScope,
-              email: true,
+              email: !isSourceRemoved,
+              createdAt: notificationCreatedAt,
             });
             cancelledCreated += notified.created;
           }
@@ -829,7 +847,8 @@ export class EventReminderService
             refType: NOTIFICATION_REF_TYPES.EVENT,
             refId: event.id,
             dedupeScope,
-            email: true,
+            email: !isSourceRemoved,
+            createdAt: notificationCreatedAt,
           });
           rescheduledCreated += notified.created;
         }
@@ -865,9 +884,12 @@ export class EventReminderService
     }
 
     const isSourceRemoved = await this.isSourceProfileRemoved(this.prisma, event.sourceProfileId);
+    if (isSourceRemoved) {
+      return 'SKIPPED_EVENT_CHANGED';
+    }
 
     if (parsed.type === NOTIFICATION_TYPES.EVENT_REMINDER) {
-      if (event.cancelled || isSourceRemoved) {
+      if (event.cancelled) {
         return 'SKIPPED_EVENT_CHANGED';
       }
 
@@ -892,28 +914,9 @@ export class EventReminderService
       return null;
     }
 
-    const content =
-      row.content ??
-      (
-        await this.prisma.notification.findUnique({
-          where: { id: row.id },
-          select: { content: true },
-        })
-      )?.content ??
-      '';
-
     if (parsed.type === NOTIFICATION_TYPES.EVENT_CANCELLED) {
       if (!event.cancelled) {
         return 'SKIPPED_EVENT_CHANGED';
-      }
-      if (isSourceRemoved) {
-        const expectedMasked = buildEventCancelledContent(
-          MASKED_MEMORIAL_TITLE,
-          parsed.notifiedDate,
-        );
-        if (content !== expectedMasked) {
-          return 'SKIPPED_EVENT_CHANGED';
-        }
       }
 
       const recipients = await resolveEventRecipients(
@@ -934,16 +937,6 @@ export class EventReminderService
     }
     if (!this.findOccurrenceOnDate(event, parsed.newDate)) {
       return 'SKIPPED_EVENT_CHANGED';
-    }
-    if (isSourceRemoved) {
-      const expectedMasked = buildEventRescheduledContent(
-        MASKED_MEMORIAL_TITLE,
-        parsed.previousDate,
-        parsed.newDate,
-      );
-      if (content !== expectedMasked) {
-        return 'SKIPPED_EVENT_CHANGED';
-      }
     }
 
     const recipients = await resolveEventRecipients(
@@ -1053,15 +1046,5 @@ export class EventReminderService
       select: { status: true },
     });
     return profile?.status === MemberStatus.REMOVED;
-  }
-
-  private async resolveEventDisplayTitle(
-    db: EventRecipientDbClient,
-    event: Pick<Event, 'title' | 'sourceProfileId'>,
-  ): Promise<string> {
-    if (await this.isSourceProfileRemoved(db, event.sourceProfileId)) {
-      return MASKED_MEMORIAL_TITLE;
-    }
-    return event.title;
   }
 }
