@@ -196,6 +196,7 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         id: string;
         clanId: string;
         branchId: string | null;
+        sourceProfileId?: string | null;
         title: string;
         description: string | null;
         location: string | null;
@@ -1698,6 +1699,94 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         category: 'BAO_HY',
         limit: 12,
       });
+    });
+
+    it('BR-13 & recurringYearly trên embed EVENT: che tên thật hồ sơ REMOVED và tính kỳ kế tiếp cho lịch giỗ có solarDate đã qua', async () => {
+      const removedProfileId = '55555555-5555-4555-8555-555555555599';
+      const removedEventId = '66666666-6666-4666-8666-666666666699';
+      const postId = '77777777-7777-4777-8777-777777777799';
+      const todayKey = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const staleYear = Number(todayKey.slice(0, 4)) - 1;
+
+      const { service } = makeHarness({
+        profilesById: {
+          [removedProfileId]: {
+            id: removedProfileId,
+            clanId,
+            branchId: branchA,
+            status: MemberStatus.REMOVED,
+            fullName: 'Nguyễn Văn Bí Mật',
+          },
+        },
+        eventsById: {
+          [removedEventId]: {
+            id: removedEventId,
+            clanId,
+            branchId: null,
+            sourceProfileId: removedProfileId,
+            title: 'Ngày giỗ Nguyễn Văn Bí Mật',
+            description: 'Lịch giỗ tự động của Nguyễn Văn Bí Mật',
+            location: 'Từ đường',
+            calendar: CalendarType.SOLAR,
+            originalDate: '1980-01-05',
+            solarDate: new Date(`${staleYear}-01-05T00:00:00.000Z`),
+            recurringYearly: true,
+            cancelled: false,
+          },
+        },
+        feedPosts: [
+          {
+            id: postId,
+            clanId,
+            branchId: null,
+            authorId: memberBranchA.id,
+            category: 'SINH_HOAT_CHUNG',
+            content: 'Thông báo ngày giỗ',
+            embedType: PostEmbedType.EVENT,
+            embedPayload: { eventId: removedEventId },
+            pinned: false,
+            official: false,
+            status: ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-20T10:00:00.000Z'),
+            branch: null,
+            author: {
+              id: memberBranchA.id,
+              displayName: 'Nguyễn Văn A',
+              profile: {
+                id: 'prof-a',
+                fullName: 'Nguyễn Văn A',
+                status: MemberStatus.ALIVE,
+                branchId: branchA,
+                generation: 3,
+              },
+            },
+            attachments: [],
+            _count: { comments: 0 },
+          },
+        ],
+      });
+
+      const created = await service.createPost(memberBranchA, {
+        content: 'Thông báo ngày giỗ',
+        embedType: PostEmbedType.EVENT,
+        embedPayload: { eventId: removedEventId },
+      });
+      const createdEmbed = created.embedPayload as Record<string, unknown>;
+      expect(createdEmbed.title).toBe('Ngày giỗ (Khuyết danh)');
+      expect(createdEmbed.description).toBeNull();
+      expect(JSON.stringify(createdEmbed)).not.toContain('Nguyễn Văn Bí Mật');
+
+      const res = await service.listPosts(memberBranchA, {});
+      expect(res.items).toHaveLength(1);
+      const embed = res.items[0].embedPayload as Record<string, unknown>;
+      expect(embed.available).toBe(true);
+      expect(embed.title).toBe('Ngày giỗ (Khuyết danh)');
+      expect(embed.description).toBeNull();
+      expect(JSON.stringify(embed)).not.toContain('Nguyễn Văn Bí Mật');
+      // Kỳ giỗ lặp hằng năm trên thẻ bảng tin cũng tự chiếu sang kỳ >= hôm nay
+      expect(typeof embed.solarDate).toBe('string');
+      expect((embed.solarDate as string) >= todayKey).toBe(true);
+      expect(embed.solarDate).toMatch(/^\d{4}-01-05$/);
     });
   });
 });
