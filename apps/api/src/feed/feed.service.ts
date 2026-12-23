@@ -26,6 +26,7 @@ import {
   DEFAULT_PRIVACY_SCOPES,
   isProfileOwner,
 } from '../genealogy/profile-privacy.mapper';
+import {
   resolveEffectiveEventOccurrence,
   resolveEventDisplayFields,
 } from '../events/event-display.helper';
