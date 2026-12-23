@@ -15,6 +15,9 @@ export const NOTIFICATION_TYPES = {
   PROFILE_REQUEST_ESCALATED: 'PROFILE_REQUEST_ESCALATED',
   PROFILE_REQUEST_APPROVED: 'PROFILE_REQUEST_APPROVED',
   PROFILE_REQUEST_REJECTED: 'PROFILE_REQUEST_REJECTED',
+  EVENT_REMINDER: 'EVENT_REMINDER',
+  EVENT_CANCELLED: 'EVENT_CANCELLED',
+  EVENT_RESCHEDULED: 'EVENT_RESCHEDULED',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];
@@ -26,10 +29,16 @@ export const NOTIFICATION_REF_TYPES = {
   JOIN_REQUEST: 'JOIN_REQUEST',
   INVITATION: 'INVITATION',
   PROFILE_UPDATE_REQUEST: 'PROFILE_UPDATE_REQUEST',
+  EVENT: 'EVENT',
 } as const;
 
 export type NotificationRefType =
   (typeof NOTIFICATION_REF_TYPES)[keyof typeof NOTIFICATION_REF_TYPES];
+
+/**
+ * Nội dung cố định thay thế khi đọc thông báo của lịch giỗ có hồ sơ nguồn đã REMOVED (BR-13).
+ */
+export const MASKED_MEMORIAL_NOTIFICATION_CONTENT = 'Thông báo về ngày giỗ (Khuyết danh).';
 
 const PROFILE_REQUEST_TYPE_LABELS: Record<ProfileRequestType, string> = {
   [ProfileRequestType.ADD_CHILD]: 'thêm con',
@@ -99,6 +108,12 @@ export function getEmailSubject(type: string): string {
       return '[Gia phả] Yêu cầu gia nhập đã bị từ chối';
     case NOTIFICATION_TYPES.INVITATION_RECEIVED:
       return '[Gia phả] Bạn có lời mời gia nhập dòng họ';
+    case NOTIFICATION_TYPES.EVENT_REMINDER:
+      return '[Gia phả] Nhắc nhở sự kiện sắp diễn ra';
+    case NOTIFICATION_TYPES.EVENT_CANCELLED:
+      return '[Gia phả] Thông báo hủy sự kiện';
+    case NOTIFICATION_TYPES.EVENT_RESCHEDULED:
+      return '[Gia phả] Thông báo thay đổi ngày sự kiện';
     default:
       return '[Gia phả] Thông báo từ hệ thống gia phả';
   }

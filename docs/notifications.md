@@ -10,7 +10,7 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 
 | `type` | Khi nào phát sinh | Người nhận | `refType` | Gửi Email |
 |---|---|---|---|---|
-| `JOIN_REQUEST_CREATED` | Gửi yêu cầu gia nhập (UC-04) | Người duyệt đúng phạm vi (Trưởng chi còn hiệu lực; nếu chi trống / không gắn chi / Trưởng chi hết hạn thì Trưởng họ) | `JOIN_REQUEST` | Không |
+| `JOIN_REQUEST_CREATED` | Gửi yêu cầu gia nhập (UC-04) | Người duyệt đúng phạm vi (Trưởng chi còn hiệu lực và tài khoản `ACTIVE`; nếu chi trống / không gắn chi / Trưởng chi hết hạn hoặc bị khóa thì Trưởng họ còn hiệu lực và `ACTIVE`) | `JOIN_REQUEST` | Không |
 | `JOIN_REQUEST_APPROVED` | Phê duyệt yêu cầu gia nhập (UC-05) | Người gửi yêu cầu | `JOIN_REQUEST` | Có |
 | `JOIN_REQUEST_REJECTED` | Từ chối yêu cầu gia nhập (UC-05) | Người gửi yêu cầu | `JOIN_REQUEST` | Có |
 | `INVITATION_RECEIVED` | Tạo lời mời gia nhập (UC-06) | Người được mời | `INVITATION` | Có |
@@ -20,8 +20,11 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `PROFILE_REQUEST_ESCALATED` | Chuyển cấp yêu cầu phả hệ lên Trưởng họ (UC-13) | Trưởng họ còn hiệu lực (loại trừ **người tạo yêu cầu** theo BR-12) | `PROFILE_UPDATE_REQUEST` | Không |
 | `PROFILE_REQUEST_APPROVED` | Phê duyệt yêu cầu cập nhật phả hệ (UC-13, UC-14) | Người tạo yêu cầu | `PROFILE_UPDATE_REQUEST` | Không |
 | `PROFILE_REQUEST_REJECTED` | Từ chối yêu cầu cập nhật phả hệ (UC-13, UC-14) | Người tạo yêu cầu | `PROFILE_UPDATE_REQUEST` | Không |
+| `EVENT_REMINDER` | Nhắc sự kiện / lịch giỗ trước 7 ngày (`T7`) và 1 ngày (`T1`) (UC-25, UC-26, UC-27) | Thành viên hợp lệ đúng phạm vi sự kiện (xem mục 4) | `EVENT` | Có |
+| `EVENT_CANCELLED` | Sự kiện đã được nhắc bị hủy (UC-25, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
+| `EVENT_RESCHEDULED` | Sự kiện đã được nhắc thay đổi ngày diễn ra (UC-25, UC-15, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
 
-> **Lưu ý:** Hủy yêu cầu gia nhập, hủy lời mời gia nhập và hủy yêu cầu cập nhật phả hệ **không** tạo thông báo. Nhắc sự kiện / lịch giỗ (UC-25, UC-26) chưa tích hợp trong đợt này (chờ PR #47).
+> **Lưu ý:** Hủy yêu cầu gia nhập, hủy lời mời gia nhập và hủy yêu cầu cập nhật phả hệ **không** tạo thông báo. Tiêu đề email của các loại `EVENT_*` là tiêu đề chung, không chứa tên sự kiện; nội dung không chứa mô tả sự kiện hay lý do hủy. Khi đọc thông báo (`GET /api/notifications`, `PATCH /api/notifications/:id/read`), các dòng `refType = EVENT` thuộc lịch giỗ của hồ sơ `REMOVED` được che tên động thành `Thông báo về ngày giỗ (Khuyết danh).` (BR-13) mà không sửa dữ liệu trong CSDL.
 
 ---
 
@@ -91,10 +94,13 @@ Mọi truy vấn đều lọc cứng theo `accountId = user.id` và `channel = I
 - **Quy trình `processBatch(now)`:**
   - Dùng đồng hồ đơn điệu neo tại mốc đầu `now` (`thời điểm thực tế = now + thời gian đơn điệu đã trôi`) để `sentAt`, `failedAt`, hạn giữ và lịch backoff phản ánh đúng thời điểm xử lý từng dòng. Mọi tham số thời gian trong SQL thô đều ép chuẩn UTC (`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`) để không bị lệch múi giờ phiên PostgreSQL.
   1. Thu hồi các dòng quá hạn giữ ở lần thử cuối (`attempts >= 5`, `sentAt IS NULL`, `failedAt IS NULL`, `nextAttemptAt <= now`) → đặt `failedAt`, `lastError = 'ATTEMPTS_EXHAUSTED'`.
-  2. Vòng lặp tối đa **20** lượt, mỗi lượt nhận **từng dòng một** bằng một câu SQL nguyên tử (`UPDATE ... SET attempts = attempts + 1, "nextAttemptAt" = leaseUntil WHERE id IN (SELECT id ... ORDER BY "createdAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "id", "accountId", "type", "content", "refId", "attempts"`), loại trừ các ID đã xử lý trong cùng lượt `processBatch` và dừng ngay khi hết dòng. Câu lệnh commit xong rồi mới gọi SMTP, **không giữ transaction khi gọi mạng**.
+  2. Vòng lặp tối đa **20** lượt, mỗi lượt nhận **từng dòng một** bằng một câu SQL nguyên tử dùng CTE `MATERIALIZED` (`WITH picked AS MATERIALIZED (SELECT "id" ... ORDER BY "createdAt" ASC, "id" ASC LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE "Notification" AS n SET "attempts" = n."attempts" + 1, "nextAttemptAt" = leaseUntil FROM picked WHERE n."id" = picked."id" RETURNING n."id", n."accountId", n."type", n."content", n."refId", n."dedupeKey", n."attempts"`), nhằm tránh kế hoạch `Nested Loop Semi Join` của PostgreSQL đánh giá lại `LIMIT 1` cho từng dòng ngoài; loại trừ các ID đã xử lý trong cùng lượt `processBatch` và dừng ngay khi hết dòng. Câu lệnh commit xong rồi mới gọi SMTP, **không giữ transaction khi gọi mạng**.
   3. Xử lý độc lập từng email (mọi cập nhật trạng thái sau khi nhận đều dùng `updateMany` có điều kiện `{ id, attempts: row.attempts, sentAt: null, failedAt: null }` để worker cũ hoàn tất muộn không ghi đè worker đã nhận lại):
      - Đọc lại `Account`: nếu không còn `ACTIVE`, mất email hoặc không vượt qua kiểm tra một địa chỉ hợp lệ (`isEmail`) → đặt `failedAt`, `lastError = 'SKIPPED_RECIPIENT'`.
      - Với `INVITATION_RECEIVED`: đọc lại `Invitation` theo `refId`; nếu không tồn tại hoặc không còn `PENDING` → đặt `failedAt`, `lastError = 'SKIPPED_STALE'`, không gọi SMTP.
+     - Chạy các bước kiểm tra mở rộng đăng ký qua `registerPreSendCheck(types, check)`. Với các loại `EVENT_*`, nếu **chưa có** bước kiểm tra nào đăng ký thì coi như lỗi tạm (`PRE_SEND_CHECK_MISSING`) và đi theo nhánh thử lại, không gửi email. Các mã bỏ qua bổ sung:
+       - `SKIPPED_EVENT_CHANGED`: khóa sai định dạng, sự kiện không còn tồn tại, đã hủy (đối với nhắc/đổi ngày), không còn diễn ra đúng ngày trong khóa, email nhắc chờ qua ngày mới (giờ Việt Nam khác ngày mốc nhắc), hoặc hồ sơ nguồn đã `REMOVED` (áp dụng cho cả ba loại `EVENT_REMINDER`, `EVENT_CANCELLED`, `EVENT_RESCHEDULED`).
+       - `SKIPPED_SCOPE`: người nhận không còn thuộc tập `resolveEventRecipients` hiện tại (ví dụ sự kiện thu hẹp từ toàn họ sang chi nhánh, hồ sơ đổi trạng thái, vai trò hết hạn).
      - Gửi văn bản thuần qua `MailTransport` (`disableFileAccess: true`, `disableUrlAccess: true`, timeout kết nối/socket 10 giây, **giới hạn tổng thời gian gửi 60 giây** nhỏ hơn hạn giữ 5 phút — quá hạn sẽ đóng/bỏ transporter hiện tại và ném `MailTransportError('SMTP_SEND_TIMEOUT')`, `to: { name: '', address }`, `messageId: <{notification.id}@giapha.local>`). Nội dung gồm `content` kèm đường dẫn trang chủ `WEB_ORIGIN` (chỉ origin, không tự ghép route).
      - Tách riêng khối gửi SMTP và khối ghi `sentAt`: khi SMTP đã nhận thư, thử ghi `sentAt` tối đa **3 lần** cách nhau ngắn; nếu DB vẫn lỗi sẽ ghi `logger.error` kèm `id` và **không** rơi vào nhánh lỗi gửi/backoff hay đổi `nextAttemptAt`.
      - Khi gửi SMTP thất bại → lưu mã lỗi ngắn (tối đa 200 ký tự, không chứa địa chỉ email) vào `lastError`; lùi `nextAttemptAt` theo lịch **1, 5, 15, 60 phút** tính từ thời điểm lỗi cho các lần thử 1..4; lần thứ 5 lỗi → đặt `failedAt` và ngừng thử lại.
@@ -104,7 +110,36 @@ Do gọi SMTP nằm ngoài transaction CSDL để tránh giữ khóa dài hạn,
 
 ---
 
-## 4. Biến môi trường
+## 4. Nhắc sự kiện & đối chiếu hủy/đổi ngày (`EventRemindersModule`)
+
+Module `apps/api/src/event-reminders/` tích hợp `EventsModule` và `NotificationsModule` (không tạo phụ thuộc vòng) để gửi nhắc sự kiện/lịch giỗ và theo dõi thay đổi lịch.
+
+- **Giờ chạy & vòng đời:**
+  - Dùng `setInterval` + `.unref()` + cờ `isRunning` chống chồng lượt; tự động tắt khi `NODE_ENV=test` hoặc `EVENT_REMINDER_INTERVAL_MINUTES=0` (mặc định `60` phút).
+  - Chạy một lần sau khi khởi động ở `onApplicationBootstrap` (không chặn khởi động, bắt mọi lỗi).
+  - Bước tạo nhắc chỉ chạy từ **07:00 giờ Việt Nam (`Asia/Ho_Chi_Minh`)** trở đi, quét theo ngày Việt Nam để không lệch ranh giới UTC. Lỗi được cô lập ở hai tầng: lỗi lấy danh sách ở một dòng họ được ghi log (`clanErrors`) và không chặn các dòng họ khác; lỗi khi phát nhắc một sự kiện được ghi log cảnh báo kèm `eventId` (không kèm tên sự kiện, đếm vào `eventErrors`) và không chặn các sự kiện đứng sau trong cùng dòng họ.
+  - Các transaction tạo nhắc và đối chiếu đều cấu hình `{ maxWait: 10_000, timeout: 30_000 }` dùng chung (`EVENT_REMINDER_TX_OPTIONS`) để chịu được chờ khóa và dòng họ đông người.
+- **Người nhận (`resolveEventRecipients`):**
+  - Tài khoản `ACTIVE`, có hồ sơ liên kết thuộc đúng `clanId`. Hỗ trợ tài khoản liên kết nhiều dòng họ (ADR-0002): chỉ ưu tiên `MemberProfile.accountId` khi hồ sơ đó thuộc đúng `clanId`, nếu không thì lấy hồ sơ từ `AccountProfileLink` của `clanId`. Hồ sơ được chọn phải thuộc đúng `clanId` và ở trạng thái `ALIVE`.
+  - Sự kiện toàn họ (`branchId = null`): toàn bộ thành viên thỏa điều kiện trên.
+  - Sự kiện trong chi (`branchId != null`): thành viên có hồ sơ thuộc chi đó (theo hồ sơ thuộc đúng `clanId`), cộng Trưởng chi còn hiệu lực của chi đó và Trưởng họ còn hiệu lực của dòng họ (`validTo` là `null` hoặc `> now`), vẫn phải thỏa điều kiện hồ sơ ở trên.
+- **Khóa chống trùng (`dedupeScope`):**
+  - `EVENT_REMINDER`: `{eventId}:{YYYY-MM-DD}:T7` hoặc `:T1`.
+  - `EVENT_CANCELLED`: `{eventId}:{ngày đã báo}`.
+  - `EVENT_RESCHEDULED`: `{eventId}:{ngày đã báo}>{ngày mới}:{ngày VN lúc báo}` (cho phép báo lại khi đổi `A→B→A→B` vào ngày khác).
+- **Đối chiếu hủy / đổi ngày (`reconcileEvents`) & lịch giỗ hồ sơ `REMOVED`:**
+  - Chạy định kỳ trong mỗi lượt `runOnce` (độc lập với bước tạo nhắc) và kích hoạt tức thời qua `EVENT_DOMAIN_EVENT_BUS` khi có sự kiện hủy sự kiện, cập nhật sự kiện hoặc cập nhật lịch giỗ.
+  - Đọc dòng `IN_APP` mới nhất (`createdAt desc, id desc`) trong 60 ngày gần nhất của từng cặp `(accountId, eventId)`, chỉ xét ngày đã báo `>=` hôm nay (giờ Việt Nam). Kiểm tra ngày sự kiện bằng `projectOccurrencesInRange` (không dựa vào cột `Event.solarDate` cho sự kiện lặp).
+  - Tuần tự hóa đồng thời bằng `acquireTxAdvisoryLock(tx, 'event_reminder', eventId)` cho cả bước tạo nhắc và bước đối chiếu. Khi ghi thông báo hủy/đổi ngày, tính `createdAt = new Date(Math.max(Date.now(), maxExistingCreatedAt + 1))` từ các dòng vừa đọc dưới khóa để bảo đảm dòng mới luôn xếp trên dòng cũ ngay cả khi trùng mili-giây hoặc lệch đồng hồ giữa các máy chủ.
+  - Với lịch giỗ có hồ sơ nguồn đã `REMOVED`: chỉ tạo thông báo `IN_APP` với tên đã che (`Ngày giỗ (Khuyết danh)`), **không** xếp hàng gửi email (`email: false`); mọi email `EVENT_*` đã xếp hàng từ trước đó cũng bị bước kiểm tra trước khi gửi bỏ qua với mã `SKIPPED_EVENT_CHANGED`.
+- **Giới hạn đã biết:**
+  - Chỉ nhắc tại đúng hai mốc `T-7` và `T-1`; nếu dịch vụ ngừng hoàn toàn suốt cả ngày của mốc nhắc thì không bù ngược sang ngày hôm sau (email chờ qua nửa đêm cũng bị bỏ qua `SKIPPED_EVENT_CHANGED`).
+  - Mỗi transaction ghi tối đa **500** người nhận; lịch sử đối chiếu giới hạn các thông báo trong vòng **60 ngày** gần nhất.
+  - Sự kiện domain bus là in-process: nếu lỗi hoặc mất tiến trình ngay sau khi sửa/hủy sự kiện, lượt quét định kỳ tiếp theo sẽ tự đối chiếu bù.
+
+---
+
+## 5. Biến môi trường
 
 | Biến | Mặc định | Mô tả |
 |---|---|---|
@@ -115,11 +150,12 @@ Do gọi SMTP nằm ngoài transaction CSDL để tránh giữ khóa dài hạn,
 | `SMTP_PASS` | *(tùy chọn)* | Mật khẩu SMTP (không bao giờ in ra log). |
 | `SMTP_SECURE` | `false` | Đặt `true` nếu dùng TLS trực tiếp (thường cổng `465`). |
 | `EMAIL_OUTBOX_INTERVAL_SECONDS` | `30` | Chu kỳ quét hàng đợi email outbox (giây). Đặt `0` để tắt worker định kỳ. |
+| `EVENT_REMINDER_INTERVAL_MINUTES` | `60` | Chu kỳ quét nhắc sự kiện / lịch giỗ và đối chiếu hủy/đổi ngày (phút). Đặt `0` để tắt lịch định kỳ. |
 | `WEB_ORIGIN` | `http://localhost:5173` | Origin trang chủ gắn ở cuối email thông báo. |
 
 ---
 
-## 5. Cách module khác gọi `NotificationService`
+## 6. Cách module khác gọi `NotificationService`
 
 `NotificationsModule` là module `@Global()`; các module nghiệp vụ nên import tường minh `NotificationsModule` để khai báo rõ phụ thuộc.
 
@@ -149,5 +185,7 @@ await this.notifications.notifyInTx(tx, {
 });
 ```
 
+- `resolveApproverIds` chỉ tính các tài khoản đang `ACTIVE` (cùng điều kiện vai trò còn hiệu lực `validTo` là `null` hoặc `> now` và loại trừ người gửi theo BR-12); nếu Trưởng chi bị khóa (`LOCKED`) hoặc hết hạn thì tự động chuyển sang Trưởng họ đang `ACTIVE`.
 - Khóa chống trùng lặp có dạng `"{type}:{dedupeScope}:{accountId}:{channel}"` và ghi bằng `createMany({ skipDuplicates: true })`, đảm bảo gọi lặp không làm hỏng transaction đang mở.
 - Khi cần gửi thông báo kèm email (ví dụ kết quả phê duyệt quan trọng), truyền `email: true`. Hệ thống tự động bỏ qua tạo dòng `EMAIL` nếu SMTP chưa cấu hình hoặc tài khoản không có email.
+- Tham số tùy chọn `createdAt?: Date` của `notifyInTx` cho phép ấn định cùng một mốc thời gian tạo cho mọi dòng `IN_APP` và `EMAIL` sinh ra (khi bỏ trống sẽ dùng thời gian mặc định của CSDL); dùng trong `reconcileSingleEvent` để bảo toàn thứ tự đọc dòng mới nhất.

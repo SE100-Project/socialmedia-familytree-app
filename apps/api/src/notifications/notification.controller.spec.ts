@@ -6,7 +6,13 @@ import {
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
-import { AccountStatus, NotificationChannel } from '@prisma/client';
+import {
+  AccountStatus,
+  CalendarType,
+  Gender,
+  MemberStatus,
+  NotificationChannel,
+} from '@prisma/client';
 import { AuthModule } from '../auth/auth.module';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -14,7 +20,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { acquireEmailOutboxTestLock } from '../prisma/testing/email-outbox-lock';
 import { ListNotificationsQueryDto } from './dto';
 import { NotificationController } from './notification.controller';
-import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from './notification.types';
+import {
+  MASKED_MEMORIAL_NOTIFICATION_CONTENT,
+  NOTIFICATION_REF_TYPES,
+  NOTIFICATION_TYPES,
+} from './notification.types';
 import { NotificationsModule } from './notifications.module';
 
 describe('NotificationController API Integration Test (UC-27)', () => {
@@ -319,5 +329,130 @@ describe('NotificationController API Integration Test (UC-27)', () => {
     expect(await controller.unreadCount(userB)).toEqual({ count: 1 });
     const emailRowAfter = await prisma.notification.findUniqueOrThrow({ where: { id: emailRow.id } });
     expect(emailRowAfter.read).toBe(false);
+  });
+
+  it('BR-13: che tên lịch giỗ có hồ sơ nguồn REMOVED ở list và markAsRead mà không sửa DB; không có EVENT thì không truy vấn bảng Event', async () => {
+    const clan = await prisma.clan.create({
+      data: {
+        clanCode: `CLAN-MASK-${runSuffix}`,
+        name: `Dòng họ Che Tên ${runSuffix}`,
+      },
+    });
+    const removedProfile = await prisma.memberProfile.create({
+      data: {
+        clanId: clan.id,
+        fullName: 'Cụ Nguyễn Văn Bí Mật',
+        gender: Gender.MALE,
+        status: MemberStatus.REMOVED,
+      },
+    });
+    const deceasedProfile = await prisma.memberProfile.create({
+      data: {
+        clanId: clan.id,
+        fullName: 'Cụ Trần Văn Còn Hiển Thị',
+        gender: Gender.MALE,
+        status: MemberStatus.DECEASED,
+      },
+    });
+    const removedMemorial = await prisma.event.create({
+      data: {
+        clanId: clan.id,
+        title: 'Ngày giỗ Cụ Nguyễn Văn Bí Mật',
+        calendar: CalendarType.SOLAR,
+        originalDate: '2020-12-30',
+        solarDate: new Date('2026-12-30T00:00:00.000Z'),
+        recurringYearly: true,
+        sourceProfileId: removedProfile.id,
+      },
+    });
+    const visibleMemorial = await prisma.event.create({
+      data: {
+        clanId: clan.id,
+        title: 'Ngày giỗ Cụ Trần Văn Còn Hiển Thị',
+        calendar: CalendarType.SOLAR,
+        originalDate: '2020-12-31',
+        solarDate: new Date('2026-12-31T00:00:00.000Z'),
+        recurringYearly: true,
+        sourceProfileId: deceasedProfile.id,
+      },
+    });
+
+    try {
+      // 1. Trang không có dòng EVENT -> không phát sinh truy vấn thêm trên bảng Event
+      await prisma.notification.create({
+        data: {
+          accountId: userB.id,
+          channel: NotificationChannel.IN_APP,
+          type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
+          content: 'Thông báo thường không liên quan sự kiện',
+          refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
+          refId: randomUUID(),
+        },
+      });
+      const eventFindManySpy = jest.spyOn(prisma.event, 'findMany');
+      try {
+        const listNonEvent = await controller.list(userB, { limit: 20 });
+        expect(listNonEvent.items).toHaveLength(1);
+        expect(eventFindManySpy).not.toHaveBeenCalled();
+      } finally {
+        eventFindManySpy.mockRestore();
+      }
+
+      // 2. Trang có dòng EVENT của hồ sơ REMOVED -> trả nội dung che tên, không sửa DB
+      const rawRemovedContent =
+        'Còn 7 ngày: "Ngày giỗ Cụ Nguyễn Văn Bí Mật" vào ngày 30/12/2026 (22/11 Âm lịch).';
+      const rawVisibleContent =
+        'Còn 7 ngày: "Ngày giỗ Cụ Trần Văn Còn Hiển Thị" vào ngày 31/12/2026 (23/11 Âm lịch).';
+
+      const removedNotif = await prisma.notification.create({
+        data: {
+          accountId: userA.id,
+          channel: NotificationChannel.IN_APP,
+          type: NOTIFICATION_TYPES.EVENT_REMINDER,
+          content: rawRemovedContent,
+          refType: NOTIFICATION_REF_TYPES.EVENT,
+          refId: removedMemorial.id,
+        },
+      });
+      const visibleNotif = await prisma.notification.create({
+        data: {
+          accountId: userA.id,
+          channel: NotificationChannel.IN_APP,
+          type: NOTIFICATION_TYPES.EVENT_REMINDER,
+          content: rawVisibleContent,
+          refType: NOTIFICATION_REF_TYPES.EVENT,
+          refId: visibleMemorial.id,
+        },
+      });
+
+      const listRes = await controller.list(userA, { limit: 20 });
+      const removedItem = listRes.items.find((i) => i.id === removedNotif.id)!;
+      const visibleItem = listRes.items.find((i) => i.id === visibleNotif.id)!;
+
+      expect(removedItem.content).toBe(MASKED_MEMORIAL_NOTIFICATION_CONTENT);
+      expect(removedItem.content).not.toContain('Nguyễn Văn Bí Mật');
+      expect(visibleItem.content).toBe(rawVisibleContent);
+
+      // PATCH /:id/read (lần đầu và gọi lại idempotent) đều che tên
+      const read1 = await controller.markAsRead(userA, removedNotif.id);
+      expect(read1.read).toBe(true);
+      expect(read1.content).toBe(MASKED_MEMORIAL_NOTIFICATION_CONTENT);
+      expect(read1.content).not.toContain('Nguyễn Văn Bí Mật');
+
+      const read2 = await controller.markAsRead(userA, removedNotif.id);
+      expect(read2.read).toBe(true);
+      expect(read2.content).toBe(MASKED_MEMORIAL_NOTIFICATION_CONTENT);
+
+      // Nội dung gốc trong DB không bị sửa
+      const dbRow = await prisma.notification.findUniqueOrThrow({ where: { id: removedNotif.id } });
+      expect(dbRow.content).toBe(rawRemovedContent);
+    } finally {
+      await prisma.notification.deleteMany({
+        where: { accountId: { in: createdAccountIds } },
+      });
+      await prisma.event.deleteMany({ where: { clanId: clan.id } });
+      await prisma.memberProfile.deleteMany({ where: { clanId: clan.id } });
+      await prisma.clan.delete({ where: { id: clan.id } });
+    }
   });
 });

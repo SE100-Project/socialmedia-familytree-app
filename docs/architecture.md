@@ -16,7 +16,7 @@ Web (React)  ──REST/JSON──▶  Controller  ▶  Service (nghiệp vụ, 
 | `tree` (đọc cây, tra cứu, chi tiết hồ sơ; CTE) | UC-16, 17, 18, 37 | đã có: API đọc cây (Recursive CTE), tìm kiếm và chi tiết hồ sơ theo phạm vi (UC-16, 17, 18) |
 | `feed` (bài, bình luận, cảm xúc, ghim, kiểm duyệt) | UC-19–24, 38 | đã có nền tảng bài viết, bình luận, cảm xúc (`FeedService`) |
 | `media` (tải lên & quản lý ảnh/video nội bộ) | NFR-08 (dùng chung) | đã có nền tảng media/ảnh (`MediaAsset`, avatar, chân dung, đính kèm — PR #44, #45) |
-| `events` + `notifications` | UC-25, 26, 27 (+ UC-15 sinh giỗ) | đã có `notifications` (UC-27 / FR-48: thông báo trong app + email outbox cho gia nhập, lời mời, cập nhật phả hệ — xem `docs/notifications.md`); phần `events` và nhắc sự kiện chưa có, chờ PR #47 |
+| `events` + `notifications` + `event-reminders` | UC-25, 26, 27 (+ UC-15 sinh giỗ) | đã có `events` (quản lý sự kiện, lịch âm/dương Việt Nam, sinh giỗ tự động UC-15), `notifications` (UC-27 / FR-48: thông báo trong app + email outbox — xem `docs/notifications.md`) và `event-reminders` (nhắc sự kiện/lịch giỗ mốc T-7/T-1, đối chiếu hủy/đổi ngày, kiểm tra trước khi gửi email và che tên BR-13) |
 | `funds` | UC-28–33 | chưa |
 | `reports` | UC-34, 35, 36 | chưa |
 | `audit` + `support` | UC-39, 40 | đã có `AuditService` ghi nhật ký chỉ-thêm và API tra cứu nhật ký (`AuditQueryService`, UC-40 — PR #23); chưa có luồng hỗ trợ xử lý lỗi dữ liệu theo yêu cầu hỗ trợ (UC-39) |

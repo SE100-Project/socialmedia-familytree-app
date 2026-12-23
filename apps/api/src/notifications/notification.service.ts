@@ -1,11 +1,16 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { AccountStatus, NotificationChannel, Prisma, RoleType } from '@prisma/client';
+import { AccountStatus, MemberStatus, NotificationChannel, Prisma, RoleType } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PaginatedResult } from '../common/pagination.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { ListNotificationsQueryDto, NotificationItemDto } from './dto';
 import { MailTransport } from './mail.transport';
-import { NotificationRefType, NotificationType } from './notification.types';
+import {
+  MASKED_MEMORIAL_NOTIFICATION_CONTENT,
+  NOTIFICATION_REF_TYPES,
+  NotificationRefType,
+  NotificationType,
+} from './notification.types';
 
 const NOTIFICATION_PUBLIC_SELECT = {
   id: true,
@@ -25,6 +30,8 @@ export interface NotifyInTxParams {
   refId?: string | null;
   dedupeScope?: string;
   email?: boolean;
+  /** Tùy chọn ấn định mốc createdAt cho mọi dòng IN_APP và EMAIL được tạo (vd: bảo đảm thứ tự khi đối chiếu). */
+  createdAt?: Date;
 }
 
 export interface ResolveApproverIdsParams {
@@ -79,6 +86,7 @@ export class NotificationService {
 
     const scope = params.dedupeScope ?? params.refId ?? 'global';
     const shouldQueueEmail = Boolean(params.email) && this.mailTransport.isConfigured();
+    const createdAtField = params.createdAt !== undefined ? { createdAt: params.createdAt } : {};
 
     const rows: Prisma.NotificationCreateManyInput[] = [];
     for (const account of activeAccounts) {
@@ -90,6 +98,7 @@ export class NotificationService {
         refType: params.refType ?? null,
         refId: params.refId ?? null,
         dedupeKey: `${params.type}:${scope}:${account.id}:${NotificationChannel.IN_APP}`,
+        ...createdAtField,
       });
 
       if (shouldQueueEmail && account.email && account.email.trim().length > 0) {
@@ -101,6 +110,7 @@ export class NotificationService {
           refType: params.refType ?? null,
           refId: params.refId ?? null,
           dedupeKey: `${params.type}:${scope}:${account.id}:${NotificationChannel.EMAIL}`,
+          ...createdAtField,
         });
       }
     }
@@ -115,8 +125,10 @@ export class NotificationService {
 
   /**
    * Tìm danh sách tài khoản người duyệt đúng phạm vi (BR-02):
-   * - Nếu có branchId: tìm Trưởng chi còn hiệu lực (validTo null hoặc > now) của đúng clanId + branchId.
-   * - Nếu không có Trưởng chi (hoặc branchId = null): tìm Trưởng họ còn hiệu lực của clanId.
+   * - Chỉ tính các tài khoản đang ACTIVE.
+   * - Nếu có branchId: tìm Trưởng chi còn hiệu lực (validTo null hoặc > now) có tài khoản ACTIVE của đúng clanId + branchId.
+   * - Nếu không có Trưởng chi hợp lệ (chi trống, branchId = null, Trưởng chi hết hạn hoặc tài khoản bị LOCKED):
+   *   chuyển sang tìm Trưởng họ còn hiệu lực có tài khoản ACTIVE của clanId.
    * - Loại trừ excludeAccountId (BR-12).
    * - Nếu kết quả rỗng: ghi logger.warn kèm loại và id yêu cầu, không ném lỗi.
    */
@@ -133,6 +145,7 @@ export class NotificationService {
           clanId: params.clanId,
           branchId: params.branchId,
           type: RoleType.BRANCH_HEAD,
+          account: { status: AccountStatus.ACTIVE },
           OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
         select: { accountId: true },
@@ -155,6 +168,7 @@ export class NotificationService {
       where: {
         clanId: params.clanId,
         type: RoleType.CLAN_HEAD,
+        account: { status: AccountStatus.ACTIVE },
         OR: [{ validTo: null }, { validTo: { gt: now } }],
       },
       select: { accountId: true },
@@ -231,8 +245,9 @@ export class NotificationService {
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? items[items.length - 1].id : null;
+    const maskedItems = await this.maskRemovedMemorialContents(items);
 
-    return { items, nextCursor };
+    return { items: maskedItems, nextCursor };
   }
 
   /**
@@ -268,14 +283,88 @@ export class NotificationService {
     }
 
     if (existing.read) {
-      return existing;
+      const [masked] = await this.maskRemovedMemorialContents([existing]);
+      return masked;
     }
 
-    return this.prisma.notification.update({
+    const updated = await this.prisma.notification.update({
       where: { id: existing.id },
       data: { read: true },
       select: NOTIFICATION_PUBLIC_SELECT,
     });
+    const [masked] = await this.maskRemovedMemorialContents([updated]);
+    return masked;
+  }
+
+  /**
+   * BR-13: Che tên khi đọc thông báo lịch giỗ có hồ sơ nguồn đã REMOVED.
+   * Không sửa dữ liệu trong DB và không phát sinh truy vấn thêm nếu không có dòng EVENT.
+   */
+  private async maskRemovedMemorialContents(
+    items: NotificationItemDto[],
+  ): Promise<NotificationItemDto[]> {
+    const eventIds = Array.from(
+      new Set(
+        items
+          .filter(
+            (item): item is NotificationItemDto & { refId: string } =>
+              item.refType === NOTIFICATION_REF_TYPES.EVENT &&
+              typeof item.refId === 'string' &&
+              item.refId.length > 0,
+          )
+          .map((item) => item.refId),
+      ),
+    );
+    if (eventIds.length === 0) {
+      return items;
+    }
+
+    const events = await this.prisma.event.findMany({
+      where: {
+        id: { in: eventIds },
+        sourceProfileId: { not: null },
+      },
+      select: { id: true, sourceProfileId: true },
+    });
+    if (events.length === 0) {
+      return items;
+    }
+
+    const sourceProfileIds = Array.from(
+      new Set(
+        events
+          .map((event) => event.sourceProfileId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    );
+    const removedProfiles = await this.prisma.memberProfile.findMany({
+      where: {
+        id: { in: sourceProfileIds },
+        status: MemberStatus.REMOVED,
+      },
+      select: { id: true },
+    });
+    if (removedProfiles.length === 0) {
+      return items;
+    }
+
+    const removedProfileIdSet = new Set(removedProfiles.map((profile) => profile.id));
+    const maskedEventIdSet = new Set(
+      events
+        .filter((event) => event.sourceProfileId && removedProfileIdSet.has(event.sourceProfileId))
+        .map((event) => event.id),
+    );
+    if (maskedEventIdSet.size === 0) {
+      return items;
+    }
+
+    return items.map((item) =>
+      item.refType === NOTIFICATION_REF_TYPES.EVENT &&
+      item.refId &&
+      maskedEventIdSet.has(item.refId)
+        ? { ...item, content: MASKED_MEMORIAL_NOTIFICATION_CONTENT }
+        : item,
+    );
   }
 
   /**
