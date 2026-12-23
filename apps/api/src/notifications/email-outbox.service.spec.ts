@@ -29,6 +29,16 @@ function buildSingleConnectionUrl(baseUrl: string): string {
   return parsed.toString();
 }
 
+function buildNestedLoopPlannerUrl(baseUrl: string): string {
+  const parsed = new URL(baseUrl);
+  parsed.searchParams.set('connection_limit', '1');
+  parsed.searchParams.set(
+    'options',
+    '-c enable_hashjoin=off -c enable_mergejoin=off -c enable_material=off',
+  );
+  return parsed.toString();
+}
+
 describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
   let releaseOutboxLock: (() => Promise<void>) | null = null;
   let moduleRef: TestingModule;
@@ -817,4 +827,182 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
     expect(row2.sentAt!.getTime()).toBeGreaterThanOrEqual(now.getTime());
     expect(row2.lastError).toBeNull();
   });
+
+  it('EVENT_* khi chưa đăng ký bước kiểm tra trước khi gửi -> coi là lỗi tạm, hẹn thử lại và không gửi SMTP', async () => {
+    const eventId = randomUUID();
+    const row = await prisma.notification.create({
+      data: {
+        accountId: activeAccId,
+        channel: NotificationChannel.EMAIL,
+        type: NOTIFICATION_TYPES.EVENT_REMINDER,
+        content: 'Còn 7 ngày: "Họp họ" vào ngày 30/12/2026 (22/11 Âm lịch).',
+        refType: NOTIFICATION_REF_TYPES.EVENT,
+        refId: eventId,
+        dedupeKey: `EVENT_REMINDER:${eventId}:2026-12-30:T7:${activeAccId}:EMAIL`,
+      },
+    });
+
+    const t0 = new Date('2026-12-23T14:15:00.000Z');
+    const res = await outbox.processBatch(t0);
+    expect(res.claimed).toBe(1);
+    expect(res.retried).toBe(1);
+    expect(res.sent).toBe(0);
+    expect(res.skipped).toBe(0);
+    expect(mockMailTransport.send).not.toHaveBeenCalled();
+
+    const after = await prisma.notification.findUniqueOrThrow({ where: { id: row.id } });
+    expect(after.sentAt).toBeNull();
+    expect(after.failedAt).toBeNull();
+    expect(after.attempts).toBe(1);
+    expect(after.lastError).toBe('PRE_SEND_CHECK_MISSING');
+    expect(after.nextAttemptAt!.getTime()).toBeGreaterThanOrEqual(t0.getTime() + 60_000);
+  });
+
+  it('registerPreSendCheck truyền đủ dedupeKey và hỗ trợ SKIPPED_EVENT_CHANGED / SKIPPED_SCOPE', async () => {
+    const eventId = randomUUID();
+    const receivedInputs: Array<{
+      id: string;
+      accountId: string;
+      type: string;
+      refId: string | null;
+      dedupeKey: string | null;
+    }> = [];
+
+    const unregister = outbox.registerPreSendCheck(
+      [NOTIFICATION_TYPES.EVENT_REMINDER, NOTIFICATION_TYPES.EVENT_CANCELLED],
+      (input) => {
+        receivedInputs.push({
+          id: input.id,
+          accountId: input.accountId,
+          type: input.type,
+          refId: input.refId,
+          dedupeKey: input.dedupeKey,
+        });
+        if (input.type === NOTIFICATION_TYPES.EVENT_REMINDER) {
+          return 'SKIPPED_EVENT_CHANGED';
+        }
+        return 'SKIPPED_SCOPE';
+      },
+    );
+
+    try {
+      const rReminder = await prisma.notification.create({
+        data: {
+          accountId: activeAccId,
+          channel: NotificationChannel.EMAIL,
+          type: NOTIFICATION_TYPES.EVENT_REMINDER,
+          content: 'Nhắc sự kiện',
+          refType: NOTIFICATION_REF_TYPES.EVENT,
+          refId: eventId,
+          dedupeKey: `EVENT_REMINDER:${eventId}:2026-12-30:T7:${activeAccId}:EMAIL`,
+        },
+      });
+      const rCancelled = await prisma.notification.create({
+        data: {
+          accountId: activeAccId,
+          channel: NotificationChannel.EMAIL,
+          type: NOTIFICATION_TYPES.EVENT_CANCELLED,
+          content: 'Hủy sự kiện',
+          refType: NOTIFICATION_REF_TYPES.EVENT,
+          refId: eventId,
+          dedupeKey: `EVENT_CANCELLED:${eventId}:2026-12-30:${activeAccId}:EMAIL`,
+        },
+      });
+
+      const now = new Date('2026-12-23T14:25:00.000Z');
+      const res = await outbox.processBatch(now);
+      expect(res.claimed).toBe(2);
+      expect(res.skipped).toBe(2);
+      expect(res.sent).toBe(0);
+      expect(mockMailTransport.send).not.toHaveBeenCalled();
+
+      expect(receivedInputs).toEqual(
+        expect.arrayContaining([
+          {
+            id: rReminder.id,
+            accountId: activeAccId,
+            type: NOTIFICATION_TYPES.EVENT_REMINDER,
+            refId: eventId,
+            dedupeKey: `EVENT_REMINDER:${eventId}:2026-12-30:T7:${activeAccId}:EMAIL`,
+          },
+          {
+            id: rCancelled.id,
+            accountId: activeAccId,
+            type: NOTIFICATION_TYPES.EVENT_CANCELLED,
+            refId: eventId,
+            dedupeKey: `EVENT_CANCELLED:${eventId}:2026-12-30:${activeAccId}:EMAIL`,
+          },
+        ]),
+      );
+
+      const row1 = await prisma.notification.findUniqueOrThrow({ where: { id: rReminder.id } });
+      const row2 = await prisma.notification.findUniqueOrThrow({ where: { id: rCancelled.id } });
+      expect(row1.failedAt).not.toBeNull();
+      expect(row1.lastError).toBe('SKIPPED_EVENT_CHANGED');
+      expect(row2.failedAt).not.toBeNull();
+      expect(row2.lastError).toBe('SKIPPED_SCOPE');
+    } finally {
+      unregister();
+    }
+  });
+
+  it('hồi quy Nested Loop Semi Join: với enable_hashjoin/mergejoin/material=off vẫn gửi đủ 10 email, mỗi dòng attempts = 1, không trùng', async () => {
+    const plannerPrisma = new PrismaClient({
+      datasources: {
+        db: { url: buildNestedLoopPlannerUrl(process.env.DATABASE_URL!) },
+      },
+    });
+    await plannerPrisma.$connect();
+
+    try {
+      const plannerOutbox = new EmailOutboxService(
+        plannerPrisma as unknown as PrismaService,
+        mockMailTransport as unknown as MailTransport,
+        configService,
+      );
+
+      // Cập nhật thống kê lúc bảng ít dòng (trước khi chèn 10 email) để tái hiện chính xác kế hoạch Nested Loop Semi Join trên câu SQL cũ
+      await plannerPrisma.$executeRawUnsafe('ANALYZE "Notification"');
+
+      const baseTime = new Date('2026-12-23T15:00:00.000Z');
+      await plannerPrisma.notification.createMany({
+        data: Array.from({ length: 10 }, (_, idx) => ({
+          accountId: activeAccId,
+          channel: NotificationChannel.EMAIL,
+          type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
+          content: `Hồi quy CTE email số ${idx + 1}`,
+          createdAt: new Date(baseTime.getTime() + idx * 1000),
+        })),
+      });
+
+      const createdRows = await plannerPrisma.notification.findMany({
+        where: { accountId: activeAccId, channel: NotificationChannel.EMAIL },
+        select: { id: true },
+      });
+      expect(createdRows).toHaveLength(10);
+
+      const sentMessageIds: string[] = [];
+      mockMailTransport.send.mockImplementation(async (payload) => {
+        sentMessageIds.push(payload.messageId);
+      });
+
+      const now = new Date('2026-12-23T15:05:00.000Z');
+      const res = await plannerOutbox.processBatch(now);
+
+      expect(res.claimed).toBe(10);
+      expect(res.sent).toBe(10);
+      expect(sentMessageIds).toHaveLength(10);
+      expect(new Set(sentMessageIds).size).toBe(10);
+
+      const afterRows = await plannerPrisma.notification.findMany({
+        where: { id: { in: createdRows.map((r) => r.id) } },
+        select: { id: true, attempts: true, sentAt: true, failedAt: true },
+      });
+      expect(
+        afterRows.every((r) => r.attempts === 1 && r.sentAt !== null && r.failedAt === null),
+      ).toBe(true);
+    } finally {
+      await plannerPrisma.$disconnect();
+    }
+  }, 30_000);
 });

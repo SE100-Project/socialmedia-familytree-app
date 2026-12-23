@@ -12,6 +12,7 @@ import { TreeModule } from './tree/tree.module';
 import { FeedModule } from './feed/feed.module';
 import { MediaModule } from './media/media.module';
 import { EventsModule } from './events/events.module';
+import { EventRemindersModule } from './event-reminders/event-reminders.module';
 
 // Modular monolith: mỗi nhóm use case là một module (xem docs/architecture.md).
 // Thêm module mới (genealogy, tree, feed, events, funds, reports, audit...) vào imports ở đây.
@@ -28,6 +29,7 @@ import { EventsModule } from './events/events.module';
     FeedModule,
     MediaModule,
     EventsModule,
+    EventRemindersModule,
     InvitationsModule,
   ],
   controllers: [HealthController],

@@ -21,12 +21,33 @@ const MAX_LAST_ERROR_LENGTH = 200;
 const SENT_AT_PERSIST_MAX_ATTEMPTS = 3;
 const SENT_AT_PERSIST_RETRY_BASE_MS = 50;
 
+export type EmailOutboxSkipReason =
+  | 'SKIPPED_RECIPIENT'
+  | 'SKIPPED_STALE'
+  | 'SKIPPED_EVENT_CHANGED'
+  | 'SKIPPED_SCOPE';
+
+export interface EmailPreSendCheckInput {
+  id: string;
+  accountId: string;
+  type: string;
+  refId: string | null;
+  dedupeKey: string | null;
+  content?: string;
+  now?: Date;
+}
+
+export type EmailPreSendCheck = (
+  row: EmailPreSendCheckInput,
+) => Promise<EmailOutboxSkipReason | null> | EmailOutboxSkipReason | null;
+
 interface ClaimedEmailRow {
   id: string;
   accountId: string;
   type: string;
   content: string;
   refId: string | null;
+  dedupeKey: string | null;
   attempts: number;
 }
 
@@ -116,6 +137,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private isRunning = false;
   private readonly sendTimeoutMs: number;
+  private readonly preSendChecks = new Map<string, EmailPreSendCheck[]>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -157,6 +179,34 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
       clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  /**
+   * Đăng ký bước kiểm tra nghiệp vụ trước khi gửi email cho các loại thông báo chỉ định.
+   * Trả về hàm hủy đăng ký để phục vụ vòng đời module và kiểm thử.
+   */
+  registerPreSendCheck(types: string[], check: EmailPreSendCheck): () => void {
+    const uniqueTypes = Array.from(new Set(types));
+    for (const type of uniqueTypes) {
+      const checks = this.preSendChecks.get(type) ?? [];
+      checks.push(check);
+      this.preSendChecks.set(type, checks);
+    }
+
+    return () => {
+      for (const type of uniqueTypes) {
+        const checks = this.preSendChecks.get(type);
+        if (!checks) {
+          continue;
+        }
+        const remaining = checks.filter((fn) => fn !== check);
+        if (remaining.length === 0) {
+          this.preSendChecks.delete(type);
+        } else {
+          this.preSendChecks.set(type, remaining);
+        }
+      }
+    };
   }
 
   /**
@@ -247,11 +297,11 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
         ? Prisma.sql`AND NOT ("id" = ANY(${excludeIds}::text[]))`
         : Prisma.empty;
 
+    // Dùng CTE MATERIALIZED để ép PostgreSQL chỉ chạy LIMIT 1 FOR UPDATE SKIP LOCKED đúng một lần;
+    // viết WHERE "id" IN (SELECT ... LIMIT 1) có thể bị planner chọn Nested Loop Semi Join và đánh giá lại
+    // subquery cho từng dòng ngoài, làm một câu UPDATE nhận và giữ hạn nhiều dòng cùng lúc.
     const rows = await this.prisma.$queryRaw<ClaimedEmailRow[]>(Prisma.sql`
-      UPDATE "Notification"
-      SET "attempts" = "attempts" + 1,
-          "nextAttemptAt" = ${leaseUntilUtcSql}
-      WHERE "id" IN (
+      WITH picked AS MATERIALIZED (
         SELECT "id"
         FROM "Notification"
         WHERE "channel" = 'EMAIL'::"NotificationChannel"
@@ -264,7 +314,12 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
         LIMIT 1
         FOR UPDATE SKIP LOCKED
       )
-      RETURNING "id", "accountId", "type", "content", "refId", "attempts"
+      UPDATE "Notification" AS n
+      SET "attempts" = n."attempts" + 1,
+          "nextAttemptAt" = ${leaseUntilUtcSql}
+      FROM picked
+      WHERE n."id" = picked."id"
+      RETURNING n."id", n."accountId", n."type", n."content", n."refId", n."dedupeKey", n."attempts"
     `);
 
     return rows[0] ?? null;
@@ -303,6 +358,30 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
           : null;
         if (!invitation || invitation.status !== RequestStatus.PENDING) {
           await this.markSkipped(row, getCurrentTime(), 'SKIPPED_STALE');
+          return 'skipped';
+        }
+      }
+
+      // Kiểm tra các bước đăng ký thêm (vd: sự kiện / lịch giỗ EVENT_*)
+      const registeredChecks = this.preSendChecks.get(row.type) ?? [];
+      if (row.type.startsWith('EVENT_') && registeredChecks.length === 0) {
+        throw Object.assign(
+          new Error(`Chưa đăng ký bước kiểm tra trước khi gửi cho loại ${row.type}`),
+          { code: 'PRE_SEND_CHECK_MISSING' },
+        );
+      }
+      for (const check of registeredChecks) {
+        const skipReason = await check({
+          id: row.id,
+          accountId: row.accountId,
+          type: row.type,
+          refId: row.refId,
+          dedupeKey: row.dedupeKey,
+          content: row.content,
+          now: getCurrentTime(),
+        });
+        if (skipReason) {
+          await this.markSkipped(row, getCurrentTime(), skipReason);
           return 'skipped';
         }
       }
@@ -370,7 +449,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
   private async markSkipped(
     row: ClaimedEmailRow,
     at: Date,
-    reasonCode: 'SKIPPED_RECIPIENT' | 'SKIPPED_STALE',
+    reasonCode: EmailOutboxSkipReason,
   ): Promise<void> {
     await this.prisma.notification.updateMany({
       where: {

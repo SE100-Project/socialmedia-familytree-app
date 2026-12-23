@@ -4,6 +4,26 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-23] - Nhắc sự kiện, Lịch giỗ & Đối chiếu Hủy/Đổi ngày (UC-25, UC-26, UC-27)
+
+### API & Nghiệp vụ
+
+- Mở rộng `NotificationsModule` (`apps/api/src/notifications/`):
+  - Bổ sung loại thông báo `EVENT_REMINDER`, `EVENT_CANCELLED`, `EVENT_RESCHEDULED`, `NOTIFICATION_REF_TYPES.EVENT` và tiêu đề email tương ứng (không chứa tên sự kiện).
+  - `EmailOutboxService`: bổ sung `registerPreSendCheck(types, check)`, trả về `dedupeKey` trong câu nhận việc SQL, hỗ trợ mã bỏ qua `SKIPPED_EVENT_CHANGED` và `SKIPPED_SCOPE`; mọi dòng `EVENT_*` chưa có bước kiểm tra đăng ký sẽ đi theo nhánh thử lại thay vì gửi. Sửa lỗi nhận nhiều email cùng lúc có từ đợt 1 trong `claimOneEmail` bằng cách chuyển câu nhận việc sang CTE `WITH picked AS MATERIALIZED (...) UPDATE "Notification" AS n ... FROM picked` (tránh kế hoạch `Nested Loop Semi Join` của PostgreSQL đánh giá lại `LIMIT 1 FOR UPDATE SKIP LOCKED` cho từng dòng ngoài).
+  - `NotificationService`: che tên động cho thông báo `refType = EVENT` thuộc lịch giỗ của hồ sơ `REMOVED` (`Thông báo về ngày giỗ (Khuyết danh).`) tại `listNotifications` và `markAsRead` mà không sửa CSDL và không phát sinh truy vấn thêm khi trang không có dòng `EVENT` (BR-13).
+- Tạo mới `EventRemindersModule` (`apps/api/src/event-reminders/`) và đăng ký vào `AppModule`:
+  - `event-reminder.types.ts`: cặp hàm tạo/đọc khóa `dedupeScope`/`dedupeKey` bằng regex chặt và các hàm định dạng nội dung nhắc (`T7`/`T1`), hủy, đổi ngày (cắt tên 120 ký tự, bỏ ký tự xuống dòng, không lộ mô tả hay lý do hủy).
+  - `EventReminderService` và `resolveEventRecipients`: lịch chạy định kỳ qua `setInterval` + `.unref()` (`EVENT_REMINDER_INTERVAL_MINUTES`, mặc định 60, tắt khi `0` hoặc `NODE_ENV=test`), chạy một lần khi `onApplicationBootstrap`, nhắc từ 07:00 giờ Việt Nam (mốc T-7 và T-1, tối đa 500 người nhận/transaction, cô lập lỗi theo cả dòng họ lẫn từng sự kiện với `eventErrors`, thời hạn transaction `maxWait: 10s, timeout: 30s`), đối chiếu hủy/đổi ngày qua cả `EVENT_DOMAIN_EVENT_BUS` lẫn quét định kỳ 60 ngày có khóa `pg_advisory_xact_lock`, và bước kiểm tra trước khi gửi email (hủy, đổi ngày, quá nửa đêm, thu hẹp phạm vi, hồ sơ `REMOVED`).
+
+### Kiểm thử, Cấu hình & Tài liệu
+
+- Bổ sung kiểm thử đơn vị và tích hợp PostgreSQL cho `event-reminder.types`, `EventReminderService`, `EmailOutboxService` và `NotificationController` (BR-13).
+- Thêm biến môi trường `EVENT_REMINDER_INTERVAL_MINUTES` vào `.env.example` và `docker-compose.yml` (service `api`).
+- Cập nhật `docs/notifications.md` và `docs/architecture.md`.
+
+---
+
 ## [2026-12-23] - Hệ thống Thông báo trong ứng dụng & Email Outbox (UC-27 / FR-48)
 
 ### CSDL

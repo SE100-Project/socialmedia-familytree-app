@@ -1,11 +1,16 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { AccountStatus, NotificationChannel, Prisma, RoleType } from '@prisma/client';
+import { AccountStatus, MemberStatus, NotificationChannel, Prisma, RoleType } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PaginatedResult } from '../common/pagination.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { ListNotificationsQueryDto, NotificationItemDto } from './dto';
 import { MailTransport } from './mail.transport';
-import { NotificationRefType, NotificationType } from './notification.types';
+import {
+  MASKED_MEMORIAL_NOTIFICATION_CONTENT,
+  NOTIFICATION_REF_TYPES,
+  NotificationRefType,
+  NotificationType,
+} from './notification.types';
 
 const NOTIFICATION_PUBLIC_SELECT = {
   id: true,
@@ -231,8 +236,9 @@ export class NotificationService {
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? items[items.length - 1].id : null;
+    const maskedItems = await this.maskRemovedMemorialContents(items);
 
-    return { items, nextCursor };
+    return { items: maskedItems, nextCursor };
   }
 
   /**
@@ -268,14 +274,88 @@ export class NotificationService {
     }
 
     if (existing.read) {
-      return existing;
+      const [masked] = await this.maskRemovedMemorialContents([existing]);
+      return masked;
     }
 
-    return this.prisma.notification.update({
+    const updated = await this.prisma.notification.update({
       where: { id: existing.id },
       data: { read: true },
       select: NOTIFICATION_PUBLIC_SELECT,
     });
+    const [masked] = await this.maskRemovedMemorialContents([updated]);
+    return masked;
+  }
+
+  /**
+   * BR-13: Che tên khi đọc thông báo lịch giỗ có hồ sơ nguồn đã REMOVED.
+   * Không sửa dữ liệu trong DB và không phát sinh truy vấn thêm nếu không có dòng EVENT.
+   */
+  private async maskRemovedMemorialContents(
+    items: NotificationItemDto[],
+  ): Promise<NotificationItemDto[]> {
+    const eventIds = Array.from(
+      new Set(
+        items
+          .filter(
+            (item): item is NotificationItemDto & { refId: string } =>
+              item.refType === NOTIFICATION_REF_TYPES.EVENT &&
+              typeof item.refId === 'string' &&
+              item.refId.length > 0,
+          )
+          .map((item) => item.refId),
+      ),
+    );
+    if (eventIds.length === 0) {
+      return items;
+    }
+
+    const events = await this.prisma.event.findMany({
+      where: {
+        id: { in: eventIds },
+        sourceProfileId: { not: null },
+      },
+      select: { id: true, sourceProfileId: true },
+    });
+    if (events.length === 0) {
+      return items;
+    }
+
+    const sourceProfileIds = Array.from(
+      new Set(
+        events
+          .map((event) => event.sourceProfileId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    );
+    const removedProfiles = await this.prisma.memberProfile.findMany({
+      where: {
+        id: { in: sourceProfileIds },
+        status: MemberStatus.REMOVED,
+      },
+      select: { id: true },
+    });
+    if (removedProfiles.length === 0) {
+      return items;
+    }
+
+    const removedProfileIdSet = new Set(removedProfiles.map((profile) => profile.id));
+    const maskedEventIdSet = new Set(
+      events
+        .filter((event) => event.sourceProfileId && removedProfileIdSet.has(event.sourceProfileId))
+        .map((event) => event.id),
+    );
+    if (maskedEventIdSet.size === 0) {
+      return items;
+    }
+
+    return items.map((item) =>
+      item.refType === NOTIFICATION_REF_TYPES.EVENT &&
+      item.refId &&
+      maskedEventIdSet.has(item.refId)
+        ? { ...item, content: MASKED_MEMORIAL_NOTIFICATION_CONTENT }
+        : item,
+    );
   }
 
   /**
