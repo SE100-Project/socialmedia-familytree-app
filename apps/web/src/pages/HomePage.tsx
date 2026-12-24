@@ -29,7 +29,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar, Button, Modal, Spinner, useToast } from '../components/ui';
 import { ApiError, api, isMockMode } from '../lib/api';
@@ -78,7 +78,44 @@ const REACTION_ICONS: Record<FeedReactionKind, typeof Heart> = {
 const MAX_COMPOSER_MEDIA_ITEMS = 10;
 const MAX_COMPOSER_VIDEOS = 1;
 // Presigned URL media có hạn 30 phút -> làm mới định kỳ sau 20 phút
-const FEED_SIGNED_URL_STALE_TIME_MS = 20 * 60 * 1000;
+export const FEED_SIGNED_URL_STALE_TIME_MS = 20 * 60 * 1000;
+const MIN_FEED_REFETCH_INTERVAL_MS = 1_000;
+const MAX_MEDIA_ERROR_REFETCHES = 2;
+const MEDIA_ERROR_REFETCH_COOLDOWN_MS = 3_000;
+
+export type FeedPostsPage = PaginatedResult<FeedPostView> & {
+  fetchedAt: number;
+};
+
+export function getRemainingSignedUrlMs(
+  data: InfiniteData<FeedPostsPage, string | undefined> | undefined,
+  now = Date.now(),
+  ttlMs = FEED_SIGNED_URL_STALE_TIME_MS,
+): number {
+  const pages = data?.pages;
+  if (!pages || pages.length === 0) return ttlMs;
+  let oldestFetchedAt = Infinity;
+  for (const page of pages) {
+    if (typeof page.fetchedAt === 'number' && page.fetchedAt < oldestFetchedAt) {
+      oldestFetchedAt = page.fetchedAt;
+    }
+  }
+  if (!Number.isFinite(oldestFetchedAt)) return ttlMs;
+  const elapsed = Math.max(0, now - oldestFetchedAt);
+  return Math.max(0, ttlMs - elapsed);
+}
+
+export function getFeedSignedUrlStaleTime(
+  data: InfiniteData<FeedPostsPage, string | undefined> | undefined,
+  dataUpdatedAt: number,
+  now = Date.now(),
+  ttlMs = FEED_SIGNED_URL_STALE_TIME_MS,
+): number {
+  const remaining = getRemainingSignedUrlMs(data, now, ttlMs);
+  if (remaining <= 0) return 0;
+  const sinceDataUpdated = dataUpdatedAt > 0 ? Math.max(0, now - dataUpdatedAt) : 0;
+  return sinceDataUpdated + remaining;
+}
 
 interface ComposerMediaDraft {
   localId: string;
@@ -94,6 +131,7 @@ interface ComposerMediaDraft {
 }
 
 interface LightboxItem {
+  mediaKey?: string;
   url: string;
   thumbUrl?: string;
   caption?: string | null;
@@ -102,30 +140,37 @@ interface LightboxItem {
 
 /**
  * Giữ URL phát video ổn định khi `feedQuery` làm mới chữ ký Presigned URL (thả cảm xúc, bình luận, refetch định kỳ),
- * tránh trình phát HTML5 `<video>` tự động reset về 0:00 giữa chừng. Chỉ chuyển sang URL mới khi video đang tạm dừng
- * sau 20 phút hoặc gặp lỗi tải do URL cũ hết hạn.
+ * tránh trình phát HTML5 `<video>` tự động reset về 0:00 giữa chừng. Chỉ chuyển sang URL mới khi trình phát đang ở
+ * trạng thái lỗi, khi video đang tạm dừng sau 20 phút, hoặc khi gặp lỗi tải do URL cũ hết hạn.
  */
 function StableVideoPlayer({
   src,
   ariaLabel,
+  onMediaError,
+  onMediaLoaded,
 }: {
   src: string;
   ariaLabel: string;
+  onMediaError?: () => void;
+  onMediaLoaded?: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [activeSrc, setActiveSrc] = useState(src);
+  const [hasError, setHasError] = useState(false);
   const loadedAtRef = useRef(Date.now());
+  const resumeTimeRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (src === activeSrc) return;
     const el = videoRef.current;
     const isPlaying = Boolean(el && !el.paused && !el.ended);
     const isStale = Date.now() - loadedAtRef.current >= FEED_SIGNED_URL_STALE_TIME_MS;
-    if (!isPlaying && isStale) {
+    if (hasError || (!isPlaying && isStale)) {
       loadedAtRef.current = Date.now();
+      setHasError(false);
       setActiveSrc(src);
     }
-  }, [src, activeSrc]);
+  }, [src, activeSrc, hasError]);
 
   return (
     <video
@@ -136,11 +181,32 @@ function StableVideoPlayer({
       src={activeSrc}
       className="post-video-player"
       aria-label={ariaLabel}
+      onLoadedMetadata={() => {
+        setHasError(false);
+        onMediaLoaded?.();
+        const resumeAt = resumeTimeRef.current;
+        if (resumeAt != null && videoRef.current && resumeAt > 0) {
+          resumeTimeRef.current = null;
+          try {
+            videoRef.current.currentTime = resumeAt;
+          } catch {
+            // Bỏ qua lỗi đặt currentTime sớm trên một số trình duyệt
+          }
+        }
+      }}
       onError={() => {
+        const el = videoRef.current;
+        if (el && Number.isFinite(el.currentTime) && el.currentTime > 0) {
+          resumeTimeRef.current = el.currentTime;
+        }
         if (src !== activeSrc) {
           loadedAtRef.current = Date.now();
+          setHasError(false);
           setActiveSrc(src);
+          return;
         }
+        setHasError(true);
+        onMediaError?.();
       }}
     />
   );
@@ -334,11 +400,14 @@ export function HomePage() {
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const composerMediaRef = useRef<ComposerMediaDraft[]>([]);
   const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const mediaErrorRetryCountsRef = useRef<Map<string, number>>(new Map());
+  const lastMediaErrorRefetchAtRef = useRef(0);
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'SAVED' | FeedPostScope>('ALL');
   const [savedPostIds, setSavedPostIds] = useState<ReadonlySet<string>>(() => new Set());
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
   const [openReactionPostId, setOpenReactionPostId] = useState<string | null>(null);
   const [activeLightbox, setActiveLightbox] = useState<{
+    postId?: string;
     title: string;
     items: LightboxItem[];
     index: number;
@@ -408,17 +477,45 @@ export function HomePage() {
 
   const feedQuery = useInfiniteQuery({
     queryKey: ['feed', 'posts', apiScopeParam],
-    queryFn: ({ pageParam }) =>
-      feedApi.listPosts({
+    queryFn: async ({ pageParam }): Promise<FeedPostsPage> => {
+      const page = await feedApi.listPosts({
         scope: apiScopeParam,
         cursor: pageParam,
         limit: 10,
-      }),
+      });
+      return { ...page, fetchedAt: Date.now() };
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    staleTime: FEED_SIGNED_URL_STALE_TIME_MS,
-    refetchInterval: FEED_SIGNED_URL_STALE_TIME_MS,
+    staleTime: (query) =>
+      getFeedSignedUrlStaleTime(query.state.data, query.state.dataUpdatedAt),
+    refetchInterval: (query) => {
+      const remaining = getRemainingSignedUrlMs(query.state.data);
+      return remaining > 0 ? remaining : MIN_FEED_REFETCH_INTERVAL_MS;
+    },
+    refetchOnWindowFocus: true,
+    refetchOnMount: 'always',
   });
+
+  const requestFeedMediaRefresh = useCallback(
+    (mediaKey: string) => {
+      if (feedQuery.isFetching) return;
+      const attempts = mediaErrorRetryCountsRef.current.get(mediaKey) ?? 0;
+      if (attempts >= MAX_MEDIA_ERROR_REFETCHES) return;
+      const now = Date.now();
+      if (now - lastMediaErrorRefetchAtRef.current < MEDIA_ERROR_REFETCH_COOLDOWN_MS) {
+        return;
+      }
+      mediaErrorRetryCountsRef.current.set(mediaKey, attempts + 1);
+      lastMediaErrorRefetchAtRef.current = now;
+      void feedQuery.refetch();
+    },
+    [feedQuery],
+  );
+
+  const markFeedMediaLoaded = useCallback((mediaKey: string) => {
+    mediaErrorRetryCountsRef.current.delete(mediaKey);
+  }, []);
 
   const isUploadingComposerMedia = composerMedia.some((item) => item.status === 'uploading');
   const hasComposerMediaError = composerMedia.some((item) => item.status === 'error');
@@ -458,7 +555,7 @@ export function HomePage() {
     mutationFn: ({ postId, kind }: { postId: string; kind: FeedReactionKind | null }) =>
       feedApi.putReaction(postId, kind),
     onSuccess: (result) => {
-      queryClient.setQueriesData<InfiniteData<PaginatedResult<FeedPostView>, string | undefined>>(
+      queryClient.setQueriesData<InfiniteData<FeedPostsPage, string | undefined>>(
         { queryKey: ['feed', 'posts'] },
         (old) => {
           if (!old) return old;
@@ -1085,12 +1182,14 @@ export function HomePage() {
                         ? mediaList
                             .filter((m) => m.kind === 'IMAGE' && (m.url || m.thumbnailUrl))
                             .map((m) => ({
+                              mediaKey: `${post.id}:${m.id}`,
                               url: (m.url ?? m.thumbnailUrl)!,
                               thumbUrl: (m.thumbnailUrl ?? m.url)!,
                               caption: m.caption ?? post.content,
                               title: `Ảnh của ${post.authorName}`,
                             }))
-                        : (post.images ?? []).map((url) => ({
+                        : (post.images ?? []).map((url, imgIdx) => ({
+                            mediaKey: `${post.id}:img-${imgIdx}`,
                             url,
                             thumbUrl: url,
                             caption: post.content,
@@ -1110,11 +1209,12 @@ export function HomePage() {
                           <div className={`post-images-grid ${gridMod}`}>
                             {displayedPhotos.map((photo, idx) => (
                               <button
-                                key={idx}
+                                key={photo.mediaKey ?? idx}
                                 type="button"
                                 className="post-image-btn"
                                 onClick={() =>
                                   setActiveLightbox({
+                                    postId: post.id,
                                     title: `Ảnh của ${post.authorName}`,
                                     items: photoItems,
                                     index: idx,
@@ -1128,6 +1228,12 @@ export function HomePage() {
                                     photo.caption ??
                                     `Ảnh ${idx + 1} trong bài viết của ${post.authorName}`
                                   }
+                                  onLoad={() => {
+                                    if (photo.mediaKey) markFeedMediaLoaded(photo.mediaKey);
+                                  }}
+                                  onError={() => {
+                                    if (photo.mediaKey) requestFeedMediaRefresh(photo.mediaKey);
+                                  }}
                                 />
                                 {idx === 3 && extraPhotoCount > 0 && (
                                   <span className="post-image-more-overlay">
@@ -1143,6 +1249,7 @@ export function HomePage() {
                           <div className="post-video-list">
                             {videoItems.map((video) => {
                               const durationLabel = formatDurationBadge(video.durationSec);
+                              const videoKey = `${post.id}:${video.id}`;
                               return (
                                 <div key={video.id} className="post-video-wrap">
                                   <StableVideoPlayer
@@ -1151,6 +1258,8 @@ export function HomePage() {
                                       video.caption ??
                                       `Video ${video.fileName} của ${post.authorName}`
                                     }
+                                    onMediaLoaded={() => markFeedMediaLoaded(videoKey)}
+                                    onMediaError={() => requestFeedMediaRefresh(videoKey)}
                                   />
                                   {(video.caption || durationLabel) && (
                                     <div className="post-video-caption">
@@ -1367,8 +1476,32 @@ export function HomePage() {
         }
       >
         {activeLightbox && (() => {
-          const current = activeLightbox.items[activeLightbox.index];
-          const hasMultiple = activeLightbox.items.length > 1;
+          const livePost = activeLightbox.postId
+            ? loadedPosts.find((p) => p.id === activeLightbox.postId)
+            : undefined;
+          const liveItems: LightboxItem[] = livePost
+            ? (livePost.media ?? []).length > 0
+              ? (livePost.media ?? [])
+                  .filter((m) => m.kind === 'IMAGE' && (m.url || m.thumbnailUrl))
+                  .map((m) => ({
+                    mediaKey: `${livePost.id}:${m.id}`,
+                    url: (m.url ?? m.thumbnailUrl)!,
+                    thumbUrl: (m.thumbnailUrl ?? m.url)!,
+                    caption: m.caption ?? livePost.content,
+                    title: `Ảnh của ${livePost.authorName}`,
+                  }))
+              : (livePost.images ?? []).map((url, imgIdx) => ({
+                  mediaKey: `${livePost.id}:img-${imgIdx}`,
+                  url,
+                  thumbUrl: url,
+                  caption: livePost.content,
+                  title: `Ảnh của ${livePost.authorName}`,
+                }))
+            : activeLightbox.items;
+          const items = liveItems.length > 0 ? liveItems : activeLightbox.items;
+          const safeIndex = Math.min(activeLightbox.index, Math.max(0, items.length - 1));
+          const current = items[safeIndex];
+          const hasMultiple = items.length > 1;
           if (!current) return null;
           return (
             <div className="stack-sm">
@@ -1377,6 +1510,12 @@ export function HomePage() {
                   src={current.url}
                   alt={current.caption ?? activeLightbox.title}
                   className="lightbox-image"
+                  onLoad={() => {
+                    if (current.mediaKey) markFeedMediaLoaded(current.mediaKey);
+                  }}
+                  onError={() => {
+                    if (current.mediaKey) requestFeedMediaRefresh(current.mediaKey);
+                  }}
                 />
                 {hasMultiple && (
                   <>
@@ -1389,7 +1528,7 @@ export function HomePage() {
                           prev
                             ? {
                                 ...prev,
-                                index: (prev.index - 1 + prev.items.length) % prev.items.length,
+                                index: (prev.index - 1 + items.length) % items.length,
                               }
                             : prev,
                         )
@@ -1403,7 +1542,7 @@ export function HomePage() {
                       aria-label="Ảnh tiếp theo"
                       onClick={() =>
                         setActiveLightbox((prev) =>
-                          prev ? { ...prev, index: (prev.index + 1) % prev.items.length } : prev,
+                          prev ? { ...prev, index: (prev.index + 1) % items.length } : prev,
                         )
                       }
                     >
@@ -1414,7 +1553,7 @@ export function HomePage() {
               </div>
               {hasMultiple && (
                 <div className="lightbox-counter">
-                  Ảnh {activeLightbox.index + 1} / {activeLightbox.items.length}
+                  Ảnh {safeIndex + 1} / {items.length}
                 </div>
               )}
               {current.caption && (

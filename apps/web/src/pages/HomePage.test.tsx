@@ -1,0 +1,389 @@
+// @vitest-environment happy-dom
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../components/ui';
+import * as apiModule from '../lib/api';
+import type { FeedPostView } from '../lib/feed-api';
+import { MeProvider, type Me } from '../lib/me';
+import { FEED_SIGNED_URL_STALE_TIME_MS, HomePage } from './HomePage';
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+async function flushMicrotasks(rounds = 8) {
+  for (let i = 0; i < rounds; i++) {
+    await act(async () => {
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+}
+
+const memberMe: Me = {
+  id: 'acc-member-1',
+  accountCode: 'ACC00010',
+  phone: '0901000010',
+  email: 'member@example.com',
+  status: 'ACTIVE',
+  profileId: 'prof-member-1',
+  clanId: 'clan-1',
+  roles: [],
+};
+
+function makePost(overrides: Partial<FeedPostView> = {}): FeedPostView {
+  return {
+    id: 'post-1',
+    clanId: 'clan-1',
+    branchId: 'branch-1',
+    branchName: 'Chi Trưởng',
+    scope: 'TOAN_HO',
+    category: 'GENERAL',
+    authorId: 'acc-member-1',
+    authorName: 'Nguyễn Văn An',
+    author: {
+      id: 'acc-member-1',
+      profileId: 'prof-member-1',
+      displayName: 'Nguyễn Văn An',
+      isAnonymous: false,
+      branchId: 'branch-1',
+      generation: 3,
+      avatarUrl: null,
+    },
+    content: 'Bài viết ban đầu',
+    pinned: false,
+    official: false,
+    myReaction: null,
+    reactionCount: 0,
+    reactionCounts: { LOVE: 0, LIKE: 0, CARE: 0, JOY: 0 },
+    commentCount: 0,
+    media: [],
+    mediaCount: 0,
+    createdAt: '2026-12-20T08:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function createAppQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        refetchOnWindowFocus: false,
+      },
+    },
+  });
+}
+
+describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-25T00:00:00.000Z'));
+    focusManager.setFocused(true);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.stubEnv('VITE_USE_MOCK', 'false');
+    apiModule.setToken('test-token-member');
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  function renderHome(queryClient: QueryClient) {
+    return act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/']}>
+            <ToastProvider>
+              <MeProvider>
+                <HomePage />
+              </MeProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+  }
+
+  function mockBaseApi(getPosts: () => FeedPostView[], onPostsFetch?: () => void) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (rawUrl.endsWith('/api/auth/me')) {
+        return jsonResponse(memberMe);
+      }
+      if (rawUrl.endsWith('/api/health')) {
+        return jsonResponse({ status: 'ok' });
+      }
+      if (rawUrl.endsWith('/api/clans/current')) {
+        return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
+      }
+      if (rawUrl.includes('/api/branches')) {
+        return jsonResponse({ items: [{ id: 'branch-1', name: 'Chi Trưởng' }], nextCursor: null });
+      }
+      if (rawUrl.includes('/api/profiles')) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'prof-member-1',
+              fullName: 'Nguyễn Văn An',
+              status: 'ALIVE',
+              generation: 3,
+              branchId: 'branch-1',
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (rawUrl.includes('/api/relationships')) {
+        return jsonResponse([]);
+      }
+      if (rawUrl.includes('/api/posts/post-1/reaction') && method === 'PUT') {
+        return jsonResponse({
+          postId: 'post-1',
+          myReaction: 'LOVE',
+          reactionCount: 1,
+          reactionCounts: { LOVE: 1, LIKE: 0, CARE: 0, JOY: 0 },
+        });
+      }
+      if (rawUrl.includes('/api/posts') && method === 'GET') {
+        onPostsFetch?.();
+        return jsonResponse({ items: getPosts(), nextCursor: null });
+      }
+
+      return jsonResponse({}, 404);
+    });
+  }
+
+  it('thả cảm xúc xong bảng tin vẫn tự làm mới đúng hạn 20 phút kể từ lúc ký link ban đầu', async () => {
+    let postsFetchCount = 0;
+    mockBaseApi(
+      () => [makePost()],
+      () => {
+        postsFetchCount += 1;
+      },
+    );
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(1);
+    expect(container.textContent).toContain('Bài viết ban đầu');
+
+    // Phút 11: người dùng thả cảm xúc (setQueriesData cập nhật cache tại chỗ)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
+    });
+    expect(postsFetchCount).toBe(1);
+
+    const reactionTrigger = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Cảm xúc'),
+    );
+    expect(reactionTrigger).toBeDefined();
+    await act(async () => {
+      reactionTrigger!.click();
+    });
+
+    const loveChip = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Yêu thích'),
+    );
+    expect(loveChip).toBeDefined();
+    await act(async () => {
+      loveChip!.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('1 cảm xúc');
+    // Thả cảm xúc không gọi lại GET /posts ngay
+    expect(postsFetchCount).toBe(1);
+
+    // Chưa đủ 20 phút kể từ lúc fetch ban đầu (phút 19) -> chưa làm mới
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8 * 60 * 1000);
+    });
+    expect(postsFetchCount).toBe(1);
+
+    // Đúng phút 20 kể từ lúc fetch ban đầu (chỉ 9 phút sau khi thả cảm xúc) -> phải làm mới bảng tin
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1 * 60 * 1000 + 50);
+    });
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(2);
+    queryClient.clear();
+  });
+
+  it('để tab chạy nền quá 20 phút rồi quay lại focus thì bảng tin tự tải lại', async () => {
+    let postsFetchCount = 0;
+    mockBaseApi(
+      () => [makePost()],
+      () => {
+        postsFetchCount += 1;
+      },
+    );
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+    expect(postsFetchCount).toBe(1);
+
+    // Ẩn tab trong 35 phút (refetchInterval không chạy khi ẩn tab)
+    await act(async () => {
+      focusManager.setFocused(false);
+      await vi.advanceTimersByTimeAsync(35 * 60 * 1000);
+    });
+    expect(postsFetchCount).toBe(1);
+
+    // Quay lại tab -> refetchOnWindowFocus: true + staleTime đã hết hạn -> tải lại ngay
+    await act(async () => {
+      focusManager.setFocused(true);
+    });
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(2);
+    queryClient.clear();
+  });
+
+  it('quay lại trang bảng tin thì bảng tin được tải lại và hiển thị bài viết mới của người khác', async () => {
+    let postsFetchCount = 0;
+    let currentPosts: FeedPostView[] = [makePost()];
+    mockBaseApi(
+      () => currentPosts,
+      () => {
+        postsFetchCount += 1;
+      },
+    );
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(1);
+    expect(container.textContent).toContain('Bài viết ban đầu');
+
+    // Rời trang bảng tin (ví dụ sang trang Thành viên) sau 1 phút (chưa hết 20 phút staleTime)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60 * 1000);
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/profiles']}>
+            <ToastProvider>
+              <MeProvider>
+                <div>Trang Thành viên</div>
+              </MeProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+
+    // Tài khoản khác đăng bài mới
+    currentPosts = [
+      makePost({
+        id: 'post-2',
+        authorId: 'acc-member-2',
+        authorName: 'Trần Thị Bình',
+        content: 'Bài viết mới từ người khác',
+      }),
+      makePost(),
+    ];
+
+    // Quay lại trang bảng tin với cùng QueryClient
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(2);
+    expect(container.textContent).toContain('Bài viết mới từ người khác');
+    queryClient.clear();
+  });
+
+  it('video lỗi tải khi link hết hạn sẽ tải lại bảng tin và cập nhật link mới cho trình phát', async () => {
+    let postsFetchCount = 0;
+    mockBaseApi(
+      () => {
+        const version = postsFetchCount;
+        return [
+          makePost({
+            mediaCount: 1,
+            media: [
+              {
+                id: 'att-video-1',
+                postId: 'post-1',
+                mediaAssetId: 'media-video-1',
+                kind: 'VIDEO',
+                fileName: 'clip.mp4',
+                mimeType: 'video/mp4',
+                sizeBytes: 33_000_000,
+                width: 1280,
+                height: 720,
+                durationSec: 45,
+                caption: 'Kỷ niệm họp họ',
+                sortOrder: 0,
+                url: `https://storage.local/clip.mp4?sig=v${version}`,
+                thumbnailUrl: null,
+                expiresInSeconds: 1800,
+                createdAt: '2026-12-20T08:00:00.000Z',
+              },
+            ],
+          }),
+        ];
+      },
+      () => {
+        postsFetchCount += 1;
+      },
+    );
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const videoEl = container.querySelector('video');
+    expect(videoEl).not.toBeNull();
+    expect(videoEl!.getAttribute('src')).toBe('https://storage.local/clip.mp4?sig=v1');
+    expect(postsFetchCount).toBe(1);
+
+    // Giả lập video gặp lỗi khi link v1 hết hạn (src vẫn đang bằng activeSrc)
+    await act(async () => {
+      videoEl!.dispatchEvent(new Event('error'));
+    });
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(2);
+    expect(videoEl!.getAttribute('src')).toBe('https://storage.local/clip.mp4?sig=v2');
+
+    // Kiểm tra đảm bảo hằng số TTL vẫn là 20 phút
+    expect(FEED_SIGNED_URL_STALE_TIME_MS).toBe(20 * 60 * 1000);
+    queryClient.clear();
+  });
+});
