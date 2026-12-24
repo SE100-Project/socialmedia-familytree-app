@@ -27,8 +27,10 @@ import {
 } from '../genealogy/profile-privacy.mapper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  ALLOWED_DOCUMENT_MIMES,
   ALLOWED_IMAGE_MIMES,
   CompleteUploadDto,
+  MAX_DOCUMENT_BYTES,
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
   MediaPurpose,
@@ -36,6 +38,8 @@ import {
 } from './dto';
 import { pendingProfileRequestMediaWhere } from './media-lock';
 import { StorageClient } from './storage.client';
+
+const VOUCHER_FUND_SELECT = { clanId: true, branchId: true } as const;
 
 const UPLOAD_URL_TTL_SECONDS = 300; // 5 phút
 const DOWNLOAD_URL_TTL_SECONDS = 1800; // 30 phút
@@ -46,6 +50,19 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/webp': 'webp',
   'video/mp4': 'mp4',
   'video/webm': 'webm',
+  'application/pdf': 'pdf',
+};
+
+const MAX_BYTES: Record<MediaKind, number> = {
+  [MediaKind.IMAGE]: MAX_IMAGE_BYTES,
+  [MediaKind.VIDEO]: MAX_VIDEO_BYTES,
+  [MediaKind.DOCUMENT]: MAX_DOCUMENT_BYTES,
+};
+
+const KIND_LABELS: Record<MediaKind, string> = {
+  [MediaKind.IMAGE]: 'ảnh',
+  [MediaKind.VIDEO]: 'video',
+  [MediaKind.DOCUMENT]: 'tệp PDF',
 };
 
 export interface MediaAssetUrls {
@@ -84,7 +101,12 @@ export class MediaService {
 
   async presignUpload(user: AuthUser, dto: PresignUploadDto) {
     const isImage = (ALLOWED_IMAGE_MIMES as readonly string[]).includes(dto.mimeType);
-    const kind: MediaKind = isImage ? MediaKind.IMAGE : MediaKind.VIDEO;
+    const isDocument = (ALLOWED_DOCUMENT_MIMES as readonly string[]).includes(dto.mimeType);
+    const kind: MediaKind = isImage
+      ? MediaKind.IMAGE
+      : isDocument
+        ? MediaKind.DOCUMENT
+        : MediaKind.VIDEO;
     const purpose: MediaPurpose = dto.purpose ?? 'POST_MEDIA';
 
     if (!isImage && (purpose === 'AVATAR' || purpose === 'PORTRAIT')) {
@@ -93,11 +115,18 @@ export class MediaService {
       );
     }
 
-    const maxBytes = isImage ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+    if (kind === MediaKind.DOCUMENT && purpose !== 'VOUCHER') {
+      throw new BadRequestException('Tệp PDF chỉ được dùng làm chứng từ');
+    }
+    if (kind === MediaKind.VIDEO && purpose === 'VOUCHER') {
+      throw new BadRequestException('Chứng từ chỉ chấp nhận ảnh (JPEG, PNG, WebP) hoặc PDF');
+    }
+
+    const maxBytes = MAX_BYTES[kind];
     if (dto.sizeBytes > maxBytes) {
       const maxMb = Math.round(maxBytes / (1024 * 1024));
       throw new BadRequestException(
-        `Dung lượng tệp vượt quá giới hạn tối đa ${maxMb}MB cho ${isImage ? 'ảnh' : 'video'}`,
+        `Dung lượng tệp vượt quá giới hạn tối đa ${maxMb}MB cho ${KIND_LABELS[kind]}`,
       );
     }
 
@@ -167,7 +196,7 @@ export class MediaService {
     }
 
     const actualSize = head.contentLength ?? asset.sizeBytes;
-    const maxBytes = asset.kind === MediaKind.IMAGE ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+    const maxBytes = MAX_BYTES[asset.kind];
     if (actualSize <= 0 || actualSize > maxBytes) {
       await this.storage.deleteObject(asset.storageKey);
       throw new BadRequestException('Dung lượng tệp thực tế không hợp lệ hoặc vượt quá giới hạn');
@@ -187,6 +216,8 @@ export class MediaService {
       thumbnailKey = processed.thumbnailKey;
     } else if (asset.kind === MediaKind.VIDEO) {
       await this.verifyVideoSignature(asset.storageKey, asset.mimeType, actualSize);
+    } else {
+      await this.verifyPdfSignature(asset.storageKey, actualSize);
     }
 
     const updated = await this.prisma.mediaAsset.update({
@@ -228,6 +259,14 @@ export class MediaService {
             profile: { select: { status: true } },
           },
         },
+        financialVoucher: {
+          select: {
+            contributionRequest: {
+              select: { campaign: { select: { fund: { select: VOUCHER_FUND_SELECT } } } },
+            },
+            fundTransaction: { select: { fund: { select: VOUCHER_FUND_SELECT } } },
+          },
+        },
         attachments: {
           where: { postId: { not: null } },
           select: {
@@ -248,8 +287,20 @@ export class MediaService {
       throw new NotFoundException('Không tìm thấy tệp media');
     }
 
-    // Kiểm soát phạm vi truy cập theo dòng họ (nội bộ gia tộc, không công khai)
-    if (asset.clanId) {
+    // B1-15: chứng từ tài chính chỉ người tải lên và người quản lý quỹ xem được
+    if (asset.financialVoucher) {
+      const fund =
+        asset.financialVoucher.contributionRequest?.campaign.fund ??
+        asset.financialVoucher.fundTransaction?.fund;
+      const policy = this.policy ?? new PolicyService();
+      const canView =
+        asset.uploaderId === user.id ||
+        (fund && policy.canManageFund(user, fund.clanId, fund.branchId));
+      if (!canView) {
+        throw new ForbiddenException('Bạn không có quyền xem chứng từ này');
+      }
+    } else if (asset.clanId) {
+      // Kiểm soát phạm vi truy cập theo dòng họ (nội bộ gia tộc, không công khai)
       if (user.clanId !== asset.clanId && asset.uploaderId !== user.id) {
         throw new ForbiddenException('Bạn không có quyền truy cập tệp thuộc dòng họ khác');
       }
@@ -419,6 +470,7 @@ export class MediaService {
         select: {
           accountAvatar: { select: { id: true } },
           profilePortrait: { select: { id: true } },
+          financialVoucher: { select: { id: true } },
           _count: { select: { attachments: true } },
         },
       });
@@ -436,6 +488,9 @@ export class MediaService {
       }
       if ((usageInfo?._count?.attachments ?? 0) > 0) {
         usages.push('bài viết hoặc chứng từ');
+      }
+      if (usageInfo?.financialVoucher) {
+        usages.push('chứng từ tài chính');
       }
       if (pendingProfileRequestCount > 0) {
         usages.push('yêu cầu cập nhật hồ sơ đang chờ duyệt');
@@ -574,6 +629,15 @@ export class MediaService {
         height: meta.height ?? null,
         thumbnailKey: null,
       };
+    }
+  }
+
+  private async verifyPdfSignature(storageKey: string, actualSize: number): Promise<void> {
+    const header =
+      actualSize >= 5 ? await this.storage.getObjectRange(storageKey, 0, 4) : Buffer.alloc(0);
+    if (header.toString('latin1') !== '%PDF-') {
+      await this.storage.deleteObject(storageKey);
+      throw new BadRequestException('Nội dung tệp không đúng định dạng PDF');
     }
   }
 

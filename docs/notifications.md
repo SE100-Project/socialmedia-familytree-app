@@ -23,6 +23,9 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `EVENT_REMINDER` | Nhắc sự kiện / lịch giỗ trước 7 ngày (`T7`) và 1 ngày (`T1`) (UC-25, UC-26, UC-27) | Thành viên hợp lệ đúng phạm vi sự kiện (xem mục 4) | `EVENT` | Có |
 | `EVENT_CANCELLED` | Sự kiện đã được nhắc bị hủy (UC-25, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
 | `EVENT_RESCHEDULED` | Sự kiện đã được nhắc thay đổi ngày diễn ra (UC-25, UC-15, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
+| `CONTRIBUTION_CREATED` | Gửi yêu cầu ghi nhận đóng góp (UC-30) | Người quản lý quỹ (loại trừ người gửi) | `CONTRIBUTION_REQUEST` | Không |
+| `CONTRIBUTION_APPROVED` | Xác nhận đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
+| `CONTRIBUTION_REJECTED` | Từ chối đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
 
 > **Lưu ý:** Hủy yêu cầu gia nhập, hủy lời mời gia nhập và hủy yêu cầu cập nhật phả hệ **không** tạo thông báo. Tiêu đề email của các loại `EVENT_*` là tiêu đề chung, không chứa tên sự kiện; nội dung không chứa mô tả sự kiện hay lý do hủy. Khi đọc thông báo (`GET /api/notifications`, `PATCH /api/notifications/:id/read`), các dòng `refType = EVENT` thuộc lịch giỗ của hồ sơ `REMOVED` được che tên động thành `Thông báo về ngày giỗ (Khuyết danh).` (BR-13) mà không sửa dữ liệu trong CSDL.
 

@@ -5,6 +5,7 @@ export const FUND_DOMAIN_EVENT_BUS = Symbol('FUND_DOMAIN_EVENT_BUS');
 export const CAMPAIGN_CREATED = 'funds.campaign.created' as const;
 export const CAMPAIGN_UPDATED = 'funds.campaign.updated' as const;
 export const CAMPAIGN_CLOSED = 'funds.campaign.closed' as const;
+export const CONTRIBUTION_APPROVED = 'funds.contribution.approved' as const;
 
 /** Hợp đồng đầu vào cho thẻ đợt huy động trên bảng tin (B3-17). */
 export interface CampaignDomainEvent {
@@ -28,7 +29,24 @@ export interface CampaignDomainEvent {
   occurredAt: string;
 }
 
-export type FundDomainEvent = CampaignDomainEvent;
+/** Đóng góp đã được xác nhận: cập nhật tiến độ thẻ đợt và ghi nhận người đóng góp (FR-36). */
+export interface ContributionDomainEvent {
+  eventType: typeof CONTRIBUTION_APPROVED;
+  eventId: string;
+  /** Mã yêu cầu đóng góp. */
+  entityId: string;
+  campaignId: string;
+  fundId: string;
+  clanId: string;
+  branchId: string | null;
+  contributorAccountId: string;
+  /** `false`: tuyệt đối không hiện tên người đóng góp. */
+  honorConsent: boolean;
+  actorId: string;
+  occurredAt: string;
+}
+
+export type FundDomainEvent = CampaignDomainEvent | ContributionDomainEvent;
 export type FundEventListener = (event: FundDomainEvent) => void | Promise<void>;
 
 /**

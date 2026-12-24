@@ -41,6 +41,7 @@ export function unreferencedMediaSql(): Prisma.Sql {
     NOT EXISTS (SELECT 1 FROM "Account" a WHERE a."avatarMediaId" = m."id")
     AND NOT EXISTS (SELECT 1 FROM "MemberProfile" p WHERE p."portraitMediaId" = m."id")
     AND NOT EXISTS (SELECT 1 FROM "Attachment" t WHERE t."mediaAssetId" = m."id")
+    AND NOT EXISTS (SELECT 1 FROM "FinancialVoucher" v WHERE v."mediaAssetId" = m."id")
     AND NOT EXISTS (
       SELECT 1
       FROM "ProfileUpdateRequest" r

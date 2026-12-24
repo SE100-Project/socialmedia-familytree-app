@@ -1,0 +1,430 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import * as path from 'node:path';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import { AccountStatus, FundScope, PrismaClient, RoleType } from '@prisma/client';
+import { AuditModule } from '../audit/audit.module';
+import { HttpExceptionFilter } from '../common/http-exception.filter';
+import { MediaCleanupService } from '../media/media-cleanup.service';
+import { MediaModule } from '../media/media.module';
+import { StorageClient } from '../media/storage.client';
+import { PrismaModule } from '../prisma/prisma.module';
+import { PrismaService } from '../prisma/prisma.service';
+import { FundDomainEvent, FundDomainEventBus } from './fund.events';
+import { FundsModule } from './funds.module';
+
+const describePg = process.env.DATABASE_URL ? describe : describe.skip;
+const DAY = 86_400_000;
+const dateKey = (offsetDays: number) =>
+  new Date(Date.now() + 7 * 3_600_000 + offsetDays * DAY).toISOString().slice(0, 10);
+
+/** Kho tệp trong bộ nhớ: đủ cho luồng presign → PUT → complete → đọc. */
+class MemoryStorage {
+  readonly objects = new Map<string, Buffer>();
+  presignPutObject = async ({ key }: { key: string }) => `memory://${key}`;
+  presignGetObject = async ({ key }: { key: string }) => `memory://${key}`;
+  headObject = async (key: string) => {
+    const body = this.objects.get(key);
+    return body ? { contentLength: body.length } : null;
+  };
+  getObjectRange = async (key: string, start: number, end: number) =>
+    this.objects.get(key)!.subarray(start, end + 1);
+  getObjectBuffer = async (key: string) => this.objects.get(key)!;
+  deleteObject = async (key: string) => {
+    this.objects.delete(key);
+  };
+}
+
+type Who = 'clanHead' | 'headA' | 'headB' | 'memberA' | 'memberB' | 'tech';
+
+describePg('Đóng góp trên PostgreSQL (B1-15 / UC-30, UC-31)', () => {
+  const schema = `test_contrib_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const storage = new MemoryStorage();
+  const events: FundDomainEvent[] = [];
+  const tokens = {} as Record<Who, string>;
+  const ids = {} as Record<Who, string>;
+  let prisma: PrismaClient;
+  let app: INestApplication;
+  let baseUrl: string;
+  let clanFund: string;
+  let branchFund: string;
+  let clanCampaign: string;
+  let branchCampaign: string;
+
+  async function call(who: Who, method: string, url: string, body?: unknown) {
+    const res = await fetch(`${baseUrl}/api${url}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens[who]}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  }
+
+  async function upload(who: Who, content = '%PDF-1.7 biên lai', overrides: object = {}) {
+    const bytes = Buffer.from(content);
+    const presigned = await call(who, 'POST', '/media/presign-upload', {
+      fileName: 'bien-lai.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: bytes.length,
+      purpose: 'VOUCHER',
+      ...overrides,
+    });
+    if (presigned.status !== 200) return { status: presigned.status, id: '' };
+    storage.objects.set(presigned.body.storageKey, bytes);
+    const id: string = presigned.body.mediaId;
+    const done = await call(who, 'POST', `/media/${id}/complete`, { purpose: 'VOUCHER' });
+    return { status: done.status, id };
+  }
+
+  async function submit(who: Who, campaignId: string, overrides: object = {}) {
+    return call(who, 'POST', '/contributions', {
+      campaignId,
+      amount: 500_000,
+      transferredDate: dateKey(0),
+      transferContent: 'ung ho',
+      receiptMediaIds: [(await upload(who)).id],
+      ...overrides,
+    });
+  }
+
+  const balance = async (fundId: string) =>
+    (await call('clanHead', 'GET', `/funds/${fundId}`)).body.balance as number;
+
+  beforeAll(async () => {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('schema', schema);
+    const apiRoot = path.resolve(__dirname, '../..');
+    execFileSync(
+      process.execPath,
+      [require.resolve('prisma/build/index.js', { paths: [apiRoot] }), 'migrate', 'deploy'],
+      { cwd: apiRoot, env: { ...process.env, DATABASE_URL: url.toString() }, stdio: 'pipe' },
+    );
+    prisma = new PrismaClient({ datasources: { db: { url: url.toString() } } });
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({
+          isGlobal: true,
+          load: [() => ({ JWT_ACCESS_SECRET: 'contrib-test-secret-1234567890' })],
+        }),
+        PrismaModule,
+        AuditModule,
+        MediaModule,
+        FundsModule,
+      ],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .overrideProvider(StorageClient)
+      .useValue(storage)
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    );
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.listen(0, '127.0.0.1');
+    baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+    moduleRef.get(FundDomainEventBus).onEvent((event) => {
+      events.push(event);
+    });
+
+    const clanId = (await prisma.clan.create({ data: { clanCode: 'CTA', name: 'Họ thử' } })).id;
+    const branchA = (await prisma.branch.create({ data: { clanId, name: 'Chi A' } })).id;
+    const branchB = (await prisma.branch.create({ data: { clanId, name: 'Chi B' } })).id;
+    const jwt = moduleRef.get(JwtService);
+    const people: Array<[Who, string | null, RoleType | null]> = [
+      ['clanHead', null, RoleType.CLAN_HEAD],
+      ['headA', branchA, RoleType.BRANCH_HEAD],
+      ['headB', branchB, RoleType.BRANCH_HEAD],
+      ['memberA', branchA, null],
+      ['memberB', branchB, null],
+      ['tech', null, RoleType.TECH_SUPPORT],
+    ];
+    for (const [index, [key, branchId, role]] of people.entries()) {
+      const account = await prisma.account.create({
+        data: {
+          accountCode: `CT${index}`,
+          phone: `091000000${index}`,
+          passwordHash: 'x',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      ids[key] = account.id;
+      tokens[key] = await jwt.signAsync({ sub: account.id });
+      if (role) {
+        await prisma.roleAssignment.create({
+          data: { accountId: account.id, clanId, branchId, type: role },
+        });
+      }
+      if (role === RoleType.TECH_SUPPORT) continue;
+      const profile = await prisma.memberProfile.create({
+        data: {
+          clanId,
+          branchId,
+          fullName: `Tên ${key}`,
+          gender: 'MALE',
+          generation: 2,
+          accountId: account.id,
+        },
+      });
+      await prisma.accountProfileLink.create({
+        data: { accountId: account.id, clanId, profileId: profile.id },
+      });
+    }
+
+    const makeFund = async (code: string, branchId: string | null) =>
+      (
+        await prisma.fund.create({
+          data: { clanId, branchId, code, name: code, scope: branchId ? FundScope.BRANCH : FundScope.CLAN },
+        })
+      ).id;
+    clanFund = await makeFund('HO', null);
+    branchFund = await makeFund('CHI-A', branchA);
+    const makeCampaign = async (fundId: string) =>
+      (
+        await call('clanHead', 'POST', '/campaigns', {
+          fundId,
+          name: 'Đợt thử',
+          targetAmount: 10_000_000,
+          startDate: dateKey(-5),
+          endDate: dateKey(5),
+        })
+      ).body.id as string;
+    clanCampaign = await makeCampaign(clanFund);
+    branchCampaign = await makeCampaign(branchFund);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    if (prisma) {
+      await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await prisma.$disconnect();
+    }
+  });
+
+  it('gửi yêu cầu: chờ duyệt, chưa cộng tiền, báo đúng người quản lý quỹ', async () => {
+    const before = await balance(branchFund);
+    const res = await submit('memberA', branchCampaign);
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      status: 'PENDING',
+      amount: 500_000,
+      contributorName: 'Tên memberA',
+      honorConsent: false,
+      transferredDate: dateKey(0),
+      transactionId: null,
+      canReview: false,
+    });
+    expect(res.body.receipts).toEqual([
+      expect.objectContaining({ fileName: 'bien-lai.pdf', mimeType: 'application/pdf' }),
+    ]);
+    expect(await balance(branchFund)).toBe(before);
+    const notified = await prisma.notification.findMany({ where: { refId: res.body.id } });
+    expect(notified.map((row) => row.accountId)).toEqual([ids.headA]);
+  });
+
+  it('từ chối dữ liệu sai: tiền, biên lai, ngày chuyển, tệp của người khác', async () => {
+    const receiptOfB = (await upload('memberB')).id;
+    const bad: object[] = [
+      { amount: 0 },
+      { amount: 1.5 },
+      { transferContent: ' ' },
+      { receiptMediaIds: [] },
+      { receiptMediaIds: [receiptOfB] },
+      { receiptMediaIds: [randomUUID()] },
+      { transferredDate: dateKey(1) },
+      { transferredDate: dateKey(-6) },
+    ];
+    for (const overrides of bad) {
+      const res = await submit('memberA', clanCampaign, overrides);
+      expect({ overrides, status: res.status }).toEqual({ overrides, status: 400 });
+    }
+    expect(await prisma.contributionRequest.count({ where: { campaignId: clanCampaign } })).toBe(0);
+    expect((await submit('memberB', branchCampaign)).status).toBe(404);
+  });
+
+  it('tệp chứng từ: PDF giả, PDF dùng sai mục đích và video đều bị từ chối', async () => {
+    expect((await upload('memberA', 'MZ không phải pdf')).status).toBe(400);
+    expect((await upload('memberA', '%PDF-1', { purpose: 'POST_MEDIA' })).status).toBe(400);
+    expect((await upload('memberA', 'x', { mimeType: 'video/mp4' })).status).toBe(400);
+  });
+
+  it('một biên lai không gửi được cho hai yêu cầu, kể cả gửi đồng thời', async () => {
+    const receiptMediaIds = [(await upload('memberA')).id];
+    const results = await Promise.all(
+      [1, 2].map(() => submit('memberA', clanCampaign, { receiptMediaIds })),
+    );
+    expect(results.map((res) => res.status).sort()).toEqual([201, 409]);
+  });
+
+  it('chỉ người gửi và người quản lý quỹ xem được yêu cầu và biên lai', async () => {
+    const { id, receipts } = (await submit('memberA', branchCampaign)).body;
+    const mediaId = receipts[0].mediaId;
+    for (const [who, allowed] of [
+      ['memberA', true],
+      ['headA', true],
+      ['clanHead', true],
+      ['headB', false],
+      ['memberB', false],
+      ['tech', false],
+    ] as const) {
+      expect([who, (await call(who, 'GET', `/contributions/${id}`)).status]).toEqual([
+        who,
+        allowed ? 200 : 404,
+      ]);
+      expect([who, (await call(who, 'GET', `/media/${mediaId}/url`)).status]).toEqual([
+        who,
+        allowed ? 200 : 403,
+      ]);
+    }
+    const managed = await call('headA', 'GET', '/contributions?scope=managed&status=PENDING');
+    expect(managed.body.items.find((item: { id: string }) => item.id === id).canReview).toBe(true);
+    const headB = await call('headB', 'GET', '/contributions?scope=managed');
+    expect(headB.body.items).toEqual([]);
+    expect((await call('memberA', 'GET', '/contributions?scope=managed')).status).toBe(403);
+    const mine = await call('memberA', 'GET', '/contributions?limit=100');
+    expect(mine.body.items.map((item: { id: string }) => item.id)).toContain(id);
+  });
+
+  it('biên lai đang dùng không bị xóa tay hay bị lượt dọn tệp mồ côi xóa', async () => {
+    const mediaId = (await submit('memberA', clanCampaign)).body.receipts[0].mediaId;
+    expect((await call('memberA', 'DELETE', `/media/${mediaId}`)).status).toBe(409);
+    await app.get(MediaCleanupService).cleanupOrphans(new Date(Date.now() + 3 * DAY));
+    const asset = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: mediaId } });
+    expect(asset.status).toBe('READY');
+  });
+
+  it('duyệt đồng thời nhiều lần chỉ ghi một khoản thu và cộng tiền một lần', async () => {
+    const before = await balance(branchFund);
+    const { id } = (await submit('memberA', branchCampaign)).body;
+    const results = await Promise.all(
+      (['headA', 'clanHead', 'headA', 'clanHead'] as const).map((who) =>
+        call(who, 'POST', `/contributions/${id}/approve`),
+      ),
+    );
+    expect(results.map((res) => res.status).sort()).toEqual([200, 409, 409, 409]);
+    expect(await balance(branchFund)).toBe(before + 500_000);
+    expect(await prisma.fundTransaction.count({ where: { contributionRequestId: id } })).toBe(1);
+    expect(await prisma.approvalDecision.count({ where: { contributionRequestId: id } })).toBe(1);
+    expect(
+      await prisma.notification.count({ where: { refId: id, type: 'CONTRIBUTION_APPROVED' } }),
+    ).toBe(1);
+    expect(events.filter((event) => event.entityId === id)).toEqual([
+      expect.objectContaining({ eventType: 'funds.contribution.approved', honorConsent: false }),
+    ]);
+    const rejected = await call('headA', 'POST', `/contributions/${id}/reject`, { reason: 'x' });
+    expect(rejected.status).toBe(409);
+  });
+
+  it('duyệt và từ chối cùng lúc chỉ một kết quả thắng', async () => {
+    const before = await balance(branchFund);
+    const { id } = (await submit('memberA', branchCampaign)).body;
+    const [approve, reject] = await Promise.all([
+      call('headA', 'POST', `/contributions/${id}/approve`),
+      call('clanHead', 'POST', `/contributions/${id}/reject`, { reason: 'x' }),
+    ]);
+    expect([approve.status, reject.status].sort()).toEqual([200, 409]);
+    expect(await balance(branchFund)).toBe(before + (approve.status === 200 ? 500_000 : 0));
+  });
+
+  it('từ chối phải có lý do, không cộng tiền', async () => {
+    const before = await balance(clanFund);
+    const { id } = (await submit('memberB', clanCampaign)).body;
+    expect((await call('clanHead', 'POST', `/contributions/${id}/reject`, {})).status).toBe(400);
+    const res = await call('clanHead', 'POST', `/contributions/${id}/reject`, {
+      reason: 'Không khớp sao kê',
+    });
+    expect(res.body).toMatchObject({
+      status: 'REJECTED',
+      transactionId: null,
+      decision: { approved: false, reason: 'Không khớp sao kê', decidedByName: 'Tên clanHead' },
+    });
+    expect(await balance(clanFund)).toBe(before);
+  });
+
+  it('không tự duyệt; ngoài phạm vi bị từ chối và ghi vết', async () => {
+    const own = (await submit('headA', branchCampaign)).body.id;
+    expect((await call('headA', 'POST', `/contributions/${own}/approve`)).status).toBe(403);
+    expect((await call('clanHead', 'POST', `/contributions/${own}/approve`)).status).toBe(200);
+
+    const clanWide = (await submit('memberA', clanCampaign)).body.id;
+    const inBranchA = (await submit('memberA', branchCampaign)).body.id;
+    expect((await call('headA', 'POST', `/contributions/${clanWide}/approve`)).status).toBe(403);
+    expect((await call('headB', 'POST', `/contributions/${inBranchA}/approve`)).status).toBe(404);
+    expect((await call('tech', 'POST', `/contributions/${clanWide}/approve`)).status).toBe(403);
+    expect(
+      await prisma.auditLog.count({
+        where: { action: 'FUND_ACCESS_DENIED', actorId: ids.headB, entityId: branchFund },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.fundTransaction.count({
+        where: { contributionRequestId: { in: [clanWide, inBranchA] } },
+      }),
+    ).toBe(0);
+  });
+
+  it('đợt đã đóng không nhận thêm, yêu cầu gửi trước đó vẫn duyệt được', async () => {
+    const campaign = (
+      await call('clanHead', 'POST', '/campaigns', {
+        fundId: clanFund,
+        name: 'Đợt sẽ đóng',
+        targetAmount: 1000,
+        startDate: dateKey(0),
+        endDate: dateKey(1),
+      })
+    ).body.id;
+    const { id } = (await submit('memberA', campaign)).body;
+    await call('clanHead', 'POST', `/campaigns/${campaign}/close`, { reason: 'đủ' });
+    expect((await submit('memberA', campaign)).status).toBe(409);
+    expect((await call('clanHead', 'POST', `/contributions/${id}/approve`)).status).toBe(200);
+  });
+
+  it('danh sách ghi nhận chỉ có người đồng ý, đã duyệt, chưa bị đảo và không lộ số tiền', async () => {
+    const honors = async (who: Who = 'memberB') =>
+      (await call(who, 'GET', `/contributions/honors?campaignId=${clanCampaign}`)).body.items;
+    const agreed = (await submit('memberA', clanCampaign, { honorConsent: true })).body.id;
+    const silent = (await submit('memberB', clanCampaign)).body.id;
+    expect(await honors()).toEqual([]);
+    for (const id of [agreed, silent]) await call('clanHead', 'POST', `/contributions/${id}/approve`);
+    expect(await honors()).toEqual([
+      {
+        contributionId: agreed,
+        contributorName: 'Tên memberA',
+        campaignId: clanCampaign,
+        campaignName: 'Đợt thử',
+        transferredDate: dateKey(0),
+      },
+    ]);
+
+    const consent = (who: Who, id: string, honorConsent: boolean) =>
+      call(who, 'PATCH', `/contributions/${id}/honor-consent`, { honorConsent });
+    expect((await consent('memberB', agreed, false)).status).toBe(404);
+    expect((await consent('memberA', agreed, false)).status).toBe(200);
+    expect(await honors()).toEqual([]);
+
+    await consent('memberB', silent, true);
+    expect(await honors()).toHaveLength(1);
+    const income = await prisma.fundTransaction.findUniqueOrThrow({
+      where: { contributionRequestId: silent },
+    });
+    await prisma.fundTransaction.create({
+      data: {
+        fundId: clanFund,
+        type: 'EXPENSE',
+        amount: income.amount,
+        occurredAt: new Date(),
+        description: 'đảo',
+        reversesId: income.id,
+        createdById: ids.clanHead,
+      },
+    });
+    expect(await honors()).toEqual([]);
+  });
+});
