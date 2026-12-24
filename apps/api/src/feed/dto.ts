@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ContentStatus, PostEmbedType } from '@prisma/client';
+import { ContentStatus, MediaKind, PostEmbedType } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -113,12 +113,13 @@ export const POST_EMBED_TYPES = [
 ] as const;
 
 export const MAX_POST_MEDIA_ITEMS = 10;
+export const MAX_POST_VIDEOS = 1;
 export const MAX_COMMENT_DEPTH = 2;
 
 export class CreatePostMediaItemDto {
   @ApiProperty({
     format: 'uuid',
-    description: 'UUID của MediaAsset đã hoàn tất tải lên (status = READY, kind = IMAGE)',
+    description: 'UUID của MediaAsset đã hoàn tất tải lên (status = READY, kind = IMAGE | VIDEO)',
   })
   @IsUUID('all', { message: 'mediaId phải là UUID hợp lệ' })
   mediaId!: string;
@@ -427,6 +428,9 @@ export class PostMediaItemDto {
   @ApiProperty({ example: 'gio-to-2026.jpg' })
   fileName!: string;
 
+  @ApiProperty({ enum: MediaKind, example: MediaKind.IMAGE })
+  kind!: MediaKind;
+
   @ApiProperty({ example: 'image/jpeg' })
   mimeType!: string;
 
@@ -438,6 +442,9 @@ export class PostMediaItemDto {
 
   @ApiPropertyOptional({ type: Number, nullable: true })
   height!: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Thời lượng video (giây)' })
+  durationSec!: number | null;
 
   @ApiProperty({ example: 0, description: 'Thứ tự hiển thị ảnh trong bài viết' })
   sortOrder!: number;
