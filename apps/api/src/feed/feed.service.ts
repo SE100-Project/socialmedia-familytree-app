@@ -33,6 +33,24 @@ import {
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
 import { lockMediaForAttach } from '../media/media-lock';
+import {
+  acquireNotificationGroupLocksInTx,
+  buildGroupedNotificationDedupeKey,
+  NotificationService,
+} from '../notifications/notification.service';
+import {
+  buildFeedNotificationContent,
+  FeedGroupedNotificationType,
+  NOTIFICATION_TYPES,
+  REACTION_RERAISE_COOLDOWN_MS,
+} from '../notifications/notification.types';
+import {
+  buildPostVisibilityScope,
+  buildVisiblePostsBranchFilter,
+  canScopeViewPost,
+  filterActivePostViewersInTx,
+  PostVisibilityTarget,
+} from '../notifications/post-visibility.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AlbumMediaItemDto,
@@ -185,6 +203,7 @@ export class FeedService {
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
     @Optional() private readonly media?: MediaService,
+    @Optional() private readonly notifications?: NotificationService,
   ) {}
 
   private async resolveViewerContext(user: AuthUser) {
@@ -204,16 +223,18 @@ export class FeedService {
         })
       : null;
 
-    const isClanHead = this.policy.isClanHead(user, clanId);
-    const managedBranchIds = user.roles
-      .filter((r) => r.clanId === clanId && r.type === RoleType.BRANCH_HEAD && r.branchId)
-      .map((r) => r.branchId!);
+    const scope = buildPostVisibilityScope({
+      clanId,
+      profileBranchId: profile?.branchId ?? null,
+      roles: user.roles,
+    });
 
-    const allowedBranchIds = Array.from(
-      new Set([...(profile?.branchId ? [profile.branchId] : []), ...managedBranchIds]),
-    );
-
-    return { clanId, isClanHead, profile, allowedBranchIds };
+    return {
+      clanId: scope.clanId,
+      isClanHead: scope.isClanHead,
+      profile,
+      allowedBranchIds: [...scope.allowedBranchIds],
+    };
   }
 
   private assertCanViewPostScope(
@@ -223,7 +244,7 @@ export class FeedService {
     if (post.clanId !== viewer.clanId) {
       throw new NotFoundException('Không tìm thấy bài viết');
     }
-    if (post.branchId && !viewer.isClanHead && !viewer.allowedBranchIds.includes(post.branchId)) {
+    if (!canScopeViewPost(post, viewer)) {
       throw new ForbiddenException(
         'Bạn không có quyền xem hoặc tương tác với bài viết của chi khác',
       );
@@ -243,7 +264,7 @@ export class FeedService {
   ) {
     const post = await db.post.findUnique({
       where: { id: postId },
-      select: { id: true, clanId: true, branchId: true, status: true },
+      select: { id: true, clanId: true, branchId: true, status: true, authorId: true },
     });
     if (!post || post.clanId !== viewer.clanId) {
       throw new NotFoundException('Không tìm thấy bài viết');
@@ -1639,12 +1660,7 @@ export class FeedService {
         return { items: [], nextCursor: null };
       }
     } else if (!viewer.isClanHead) {
-      where.OR = [
-        { branchId: null },
-        ...(viewer.allowedBranchIds.length > 0
-          ? [{ branchId: { in: viewer.allowedBranchIds } }]
-          : []),
-      ];
+      Object.assign(where, buildVisiblePostsBranchFilter(viewer));
     }
 
     const rows = await this.prisma.post.findMany({
@@ -1775,12 +1791,7 @@ export class FeedService {
         return { items: [], nextCursor: null };
       }
     } else if (!viewer.isClanHead) {
-      postWhere.OR = [
-        { branchId: null },
-        ...(viewer.allowedBranchIds.length > 0
-          ? [{ branchId: { in: viewer.allowedBranchIds } }]
-          : []),
-      ];
+      Object.assign(postWhere, buildVisiblePostsBranchFilter(viewer));
     }
 
     const rows = await this.prisma.attachment.findMany({
@@ -1969,11 +1980,12 @@ export class FeedService {
     const created = await this.prisma.$transaction(async (tx) => {
       const post = await this.assertPostInteractable(postId, viewer, tx);
       let depth = 0;
+      let parentComment: { id: string; authorId: string } | null = null;
 
       if (parentCommentId) {
         const parent = await tx.comment.findUnique({
           where: { id: parentCommentId },
-          select: { id: true, postId: true, depth: true, status: true },
+          select: { id: true, postId: true, authorId: true, depth: true, status: true },
         });
         if (!parent || parent.postId !== postId) {
           throw new NotFoundException('Không tìm thấy bình luận cha trong bài viết');
@@ -1989,6 +2001,7 @@ export class FeedService {
           );
         }
         depth = parent.depth + 1;
+        parentComment = { id: parent.id, authorId: parent.authorId };
       }
 
       const comment = await tx.comment.create({
@@ -2020,6 +2033,12 @@ export class FeedService {
           status: ContentStatus.PUBLISHED,
         },
         tx,
+      });
+
+      await this.notifyCommentCreatedInTx(tx, {
+        actorId: user.id,
+        post,
+        parentComment,
       });
 
       return comment;
@@ -2137,7 +2156,7 @@ export class FeedService {
 
       const comment = await tx.comment.findUnique({
         where: { id: commentId },
-        select: { id: true, postId: true, status: true },
+        select: { id: true, postId: true, authorId: true, status: true },
       });
       if (!comment || comment.postId !== postId) {
         throw new NotFoundException('Không tìm thấy bình luận trong bài viết');
@@ -2187,6 +2206,14 @@ export class FeedService {
           },
           tx,
         });
+
+        if (!existing && nextReaction !== null) {
+          await this.notifyCommentReactedInTx(tx, {
+            actorId: user.id,
+            post,
+            comment,
+          });
+        }
       }
 
       const grouped = await tx.commentReaction.groupBy({
@@ -2270,6 +2297,13 @@ export class FeedService {
           },
           tx,
         });
+
+        if (!existing && nextReaction !== null) {
+          await this.notifyPostReactedInTx(tx, {
+            actorId: user.id,
+            post,
+          });
+        }
       }
 
       const grouped = await tx.reaction.groupBy({
@@ -2292,6 +2326,230 @@ export class FeedService {
         reactionCount,
         reactionCounts,
       };
+    });
+  }
+
+  /**
+   * Thông báo gộp khi bình luận / trả lời bài viết (B1-20 / UC-27 mở rộng):
+   * - Bình luận gốc: báo tác giả bài (`POST_COMMENTED`).
+   * - Trả lời: báo tác giả bình luận cha (`COMMENT_REPLIED`, ưu tiên nếu trùng tác giả bài)
+   *   và tác giả bài (`POST_COMMENTED`).
+   * - Không tự báo; chỉ gửi người nhận ACTIVE còn quyền xem bài.
+   * - Lấy khóa `pg_advisory_xact_lock` theo thứ tự sắp xếp của `dedupeKey` TRƯỚC khi đếm từ DB
+   *   để hai hành động đồng thời không đếm thiếu và không tạo deadlock.
+   */
+  private async notifyCommentCreatedInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      actorId: string;
+      post: PostVisibilityTarget & { id: string; authorId?: string };
+      parentComment: { id: string; authorId?: string } | null;
+    },
+  ): Promise<void> {
+    if (!this.notifications) {
+      return;
+    }
+
+    const targets: Array<{
+      type: FeedGroupedNotificationType;
+      recipientId: string;
+      groupKey: string;
+      dedupeKey: string;
+    }> = [];
+
+    const parentAuthorId = params.parentComment?.authorId ?? null;
+    const postAuthorId = params.post.authorId ?? null;
+
+    if (params.parentComment && parentAuthorId && parentAuthorId !== params.actorId) {
+      targets.push({
+        type: NOTIFICATION_TYPES.COMMENT_REPLIED,
+        recipientId: parentAuthorId,
+        groupKey: params.parentComment.id,
+        dedupeKey: buildGroupedNotificationDedupeKey(
+          NOTIFICATION_TYPES.COMMENT_REPLIED,
+          params.parentComment.id,
+          parentAuthorId,
+        ),
+      });
+    }
+
+    if (
+      postAuthorId &&
+      postAuthorId !== params.actorId &&
+      (!params.parentComment || postAuthorId !== parentAuthorId)
+    ) {
+      targets.push({
+        type: NOTIFICATION_TYPES.POST_COMMENTED,
+        recipientId: postAuthorId,
+        groupKey: params.post.id,
+        dedupeKey: buildGroupedNotificationDedupeKey(
+          NOTIFICATION_TYPES.POST_COMMENTED,
+          params.post.id,
+          postAuthorId,
+        ),
+      });
+    }
+
+    if (targets.length === 0) {
+      return;
+    }
+
+    const eligibleIds = await filterActivePostViewersInTx(
+      tx,
+      params.post,
+      targets.map((t) => t.recipientId),
+    );
+    const activeTargets = targets
+      .filter((t) => eligibleIds.has(t.recipientId))
+      .sort((a, b) => (a.dedupeKey < b.dedupeKey ? -1 : a.dedupeKey > b.dedupeKey ? 1 : 0));
+
+    if (activeTargets.length === 0) {
+      return;
+    }
+
+    // Lấy toàn bộ khóa theo thứ tự tăng dần TRƯỚC khi đếm người thao tác
+    await acquireNotificationGroupLocksInTx(
+      tx,
+      activeTargets.map((t) => t.dedupeKey),
+    );
+
+    for (const target of activeTargets) {
+      const distinctActors =
+        target.type === NOTIFICATION_TYPES.COMMENT_REPLIED
+          ? await tx.comment.findMany({
+              where: {
+                parentCommentId: target.groupKey,
+                status: ContentStatus.PUBLISHED,
+                authorId: { not: target.recipientId },
+              },
+              distinct: ['authorId'],
+              select: { authorId: true },
+            })
+          : await tx.comment.findMany({
+              where: {
+                postId: params.post.id,
+                status: ContentStatus.PUBLISHED,
+                authorId: { not: target.recipientId },
+              },
+              distinct: ['authorId'],
+              select: { authorId: true },
+            });
+
+      const actorCount = distinctActors.length;
+      if (actorCount <= 0) {
+        continue;
+      }
+
+      await this.notifications.notifyGroupedInTx(tx, {
+        type: target.type,
+        recipientId: target.recipientId,
+        groupKey: target.groupKey,
+        refId: params.post.id,
+        content: buildFeedNotificationContent(target.type, actorCount),
+      });
+    }
+  }
+
+  /**
+   * Thông báo gộp khi có cảm xúc mới trên bài viết (B1-20 / UC-27 mở rộng):
+   * - Chỉ gọi khi trước đó người thao tác chưa thả cảm xúc; đổi/bỏ cảm xúc không gọi.
+   * - Áp dụng cooldown 10 phút cho dòng đã đọc (`REACTION_RERAISE_COOLDOWN_MS`).
+   */
+  private async notifyPostReactedInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      actorId: string;
+      post: PostVisibilityTarget & { id: string; authorId?: string };
+    },
+  ): Promise<void> {
+    if (!this.notifications || !params.post.authorId || params.post.authorId === params.actorId) {
+      return;
+    }
+
+    const recipientId = params.post.authorId;
+    const eligibleIds = await filterActivePostViewersInTx(tx, params.post, [recipientId]);
+    if (!eligibleIds.has(recipientId)) {
+      return;
+    }
+
+    const dedupeKey = buildGroupedNotificationDedupeKey(
+      NOTIFICATION_TYPES.POST_REACTED,
+      params.post.id,
+      recipientId,
+    );
+    await acquireNotificationGroupLocksInTx(tx, [dedupeKey]);
+
+    const actorCount = await tx.reaction.count({
+      where: {
+        postId: params.post.id,
+        accountId: { not: recipientId },
+      },
+    });
+    if (actorCount <= 0) {
+      return;
+    }
+
+    await this.notifications.notifyGroupedInTx(tx, {
+      type: NOTIFICATION_TYPES.POST_REACTED,
+      recipientId,
+      groupKey: params.post.id,
+      refId: params.post.id,
+      content: buildFeedNotificationContent(NOTIFICATION_TYPES.POST_REACTED, actorCount),
+      reRaiseCooldownMs: REACTION_RERAISE_COOLDOWN_MS,
+    });
+  }
+
+  /**
+   * Thông báo gộp khi có cảm xúc mới trên bình luận (B1-20 / UC-27 mở rộng):
+   * - Chỉ gọi khi trước đó người thao tác chưa thả cảm xúc; đổi/bỏ cảm xúc không gọi.
+   * - `groupKey` là `commentId`, `refType = POST`, `refId = postId`; cooldown 10 phút cho dòng đã đọc.
+   */
+  private async notifyCommentReactedInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      actorId: string;
+      post: PostVisibilityTarget & { id: string; authorId?: string };
+      comment: { id: string; authorId?: string };
+    },
+  ): Promise<void> {
+    if (
+      !this.notifications ||
+      !params.comment.authorId ||
+      params.comment.authorId === params.actorId
+    ) {
+      return;
+    }
+
+    const recipientId = params.comment.authorId;
+    const eligibleIds = await filterActivePostViewersInTx(tx, params.post, [recipientId]);
+    if (!eligibleIds.has(recipientId)) {
+      return;
+    }
+
+    const dedupeKey = buildGroupedNotificationDedupeKey(
+      NOTIFICATION_TYPES.COMMENT_REACTED,
+      params.comment.id,
+      recipientId,
+    );
+    await acquireNotificationGroupLocksInTx(tx, [dedupeKey]);
+
+    const actorCount = await tx.commentReaction.count({
+      where: {
+        commentId: params.comment.id,
+        accountId: { not: recipientId },
+      },
+    });
+    if (actorCount <= 0) {
+      return;
+    }
+
+    await this.notifications.notifyGroupedInTx(tx, {
+      type: NOTIFICATION_TYPES.COMMENT_REACTED,
+      recipientId,
+      groupKey: params.comment.id,
+      refId: params.post.id,
+      content: buildFeedNotificationContent(NOTIFICATION_TYPES.COMMENT_REACTED, actorCount),
+      reRaiseCooldownMs: REACTION_RERAISE_COOLDOWN_MS,
     });
   }
 }

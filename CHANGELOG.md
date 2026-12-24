@@ -4,6 +4,24 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-25] - Thông báo thời gian thực & Thông báo từ bảng tin (B1-20 / UC-27)
+
+### API & Nghiệp vụ
+
+- Thêm `GET /api/notifications/stream` (SSE) và `NotificationStreamService`: chỉ đẩy tín hiệu `{ unreadCount, latestAt }`, một câu truy vấn gộp cho mọi kết nối mỗi 2 giây, tối đa 5 kết nối mỗi tài khoản, đóng luồng khi phiên hết hiệu lực hoặc tài khoản bị khóa. Kênh tắt thì trả `503` để client hỏi định kỳ.
+- Bảng tin tạo thông báo khi có bình luận, trả lời và cảm xúc mới (`POST_COMMENTED`, `COMMENT_REPLIED`, `POST_REACTED`, `COMMENT_REACTED`), gộp theo bài hoặc bình luận, không nêu tên người hay trích nội dung. Chỉ gửi cho người còn quyền xem bài.
+- Khai báo sẵn `POST_MENTIONED`, `POST_SHARED` và `notifyGroupedInTx` cho nhắc tên (B3-16) và chia sẻ (B3-15).
+- Khi đọc thông báo của bài đã ẩn/xóa hoặc ngoài phạm vi, nội dung được che và `refId = null`.
+- Tách quy tắc xem bài viết thành `post-visibility.helper.ts`, dùng chung cho bảng tin và thông báo.
+
+### Kiểm thử, Cấu hình & Tài liệu
+
+- Bổ sung kiểm thử tích hợp HTTP và PostgreSQL cho kênh SSE và thông báo bảng tin.
+- Thêm biến `NOTIFICATION_STREAM_POLL_MS` vào `.env.example` và `docker-compose.yml`.
+- Tạo [ADR-0006](docs/adr/0006-realtime-notifications.md) (*Đề xuất — chờ nhóm xác nhận*) và cập nhật `docs/notifications.md`.
+
+---
+
 ## [2026-12-23] - Nhắc sự kiện, Lịch giỗ & Đối chiếu Hủy/Đổi ngày (UC-25, UC-26, UC-27)
 
 ### API & Nghiệp vụ
