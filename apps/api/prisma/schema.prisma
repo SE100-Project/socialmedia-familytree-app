@@ -679,26 +679,48 @@ model Fund {
   clanId         String
   branchId       String?
   scope          FundScope
+  /// Mã quỹ, viết hoa, duy nhất trong một dòng họ (FR-32).
+  code           String
   name           String
+  purpose        String?
+  /// Chỉ dành cho dữ liệu nhập từ trước; API không cho nhập (BR-09).
   openingBalance Decimal   @default(0) @db.Decimal(18, 0)
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
 
   clan         Clan              @relation(fields: [clanId], references: [id])
-  branch       Branch?           @relation(fields: [branchId], references: [id])
+  branch       Branch?           @relation(fields: [branchId], references: [id], onDelete: Restrict)
   campaigns    Campaign[]
   transactions FundTransaction[]
+
+  @@unique([clanId, code])
+  @@index([clanId, branchId])
 }
 
 /// 3.25 Bảng dot_dong_gop
 model Campaign {
-  id      String    @id @default(uuid())
-  fundId  String
-  name    String
-  purpose String?
-  startAt DateTime?
-  endAt   DateTime?
+  id           String    @id @default(uuid())
+  fundId       String
+  name         String
+  purpose      String?
+  /// Đối tượng được vận động, dạng mô tả; không dùng để phân quyền (FR-33).
+  audience     String?
+  /// Mục tiêu tài chính (VND). NULL chỉ có ở dữ liệu cũ.
+  targetAmount Decimal?  @db.Decimal(18, 0)
+  /// 00:00 ngày bắt đầu, giờ Việt Nam.
+  startAt      DateTime?
+  /// 23:59:59.999 ngày kết thúc, giờ Việt Nam (tính cả ngày cuối).
+  endAt        DateTime?
+  closedAt     DateTime?
+  version      Int       @default(1)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @default(now()) @updatedAt
 
   fund     Fund                  @relation(fields: [fundId], references: [id])
   requests ContributionRequest[]
+
+  @@index([fundId, createdAt])
 }
 
 /// 3.26 Bảng yeu_cau_dong_gop
@@ -727,12 +749,21 @@ model FundTransaction {
   occurredAt            DateTime
   description           String
   contributionRequestId String?         @unique
-  reversesId            String?
+  /// Bút toán đảo trỏ về giao dịch gốc; mỗi giao dịch chỉ bị đảo một lần.
+  reversesId            String?         @unique
+  /// Khoản chi thay thế trỏ về giao dịch gốc khi điều chỉnh một bước.
+  adjustmentOfId        String?         @unique
+  /// Người thụ hưởng, bắt buộc với khoản chi (kiểm ở tầng service).
+  beneficiaryName       String?
   createdById           String
   createdAt             DateTime        @default(now())
 
   fund                Fund                 @relation(fields: [fundId], references: [id])
   contributionRequest ContributionRequest? @relation(fields: [contributionRequestId], references: [id])
+  reverses            FundTransaction?     @relation("FundTransactionReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversedBy          FundTransaction?     @relation("FundTransactionReversal")
+  adjustmentOf        FundTransaction?     @relation("FundTransactionAdjustment", fields: [adjustmentOfId], references: [id], onDelete: Restrict)
+  adjustedBy          FundTransaction?     @relation("FundTransactionAdjustment")
   attachments         Attachment[]
   financialVouchers   FinancialVoucher[]
 
