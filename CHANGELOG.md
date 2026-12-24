@@ -49,6 +49,20 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-22] - Đề xuất quy tắc nghiệp vụ còn mở (B1-11: UC-09, UC-23, UC-32, UC-35, UC-41)
+
+### Tài liệu
+
+- Tạo [ADR-0004](docs/adr/0004-open-business-rules.md) ghi nhận 5 đề xuất quy tắc nghiệp vụ còn mở (kế nhiệm Trưởng họ UC-09, quyền kiểm duyệt của KTV UC-23, chặn chi vượt số dư và bút toán đảo UC-32, báo cáo theo cá nhân chưa gồm hộ gia đình UC-35, xuất/ẩn danh dữ liệu cá nhân UC-41), kèm ràng buộc kỹ thuật theo `schema.prisma`, hệ quả cho các task phụ thuộc, ca kiểm thử tối thiểu và mục câu hỏi còn mở. Toàn bộ 5 điểm mang trạng thái **Đề xuất — chờ nhóm xác nhận**.
+- Thêm liên kết tới `docs/adr/0004-open-business-rules.md` trong `docs/architecture.md` và `docs/project-resources.md`.
+- Cập nhật ADR-0004 ngày 2026-12-23 theo rà soát của BE-2 (PR #51): điều kiện tiên quyết ở UC-14 cho kế nhiệm Trưởng họ, kiểm tra phạm vi KTV và danh sách chi đồng ý (UC-09); migration ràng buộc quỹ ở `B1-14`, chặn đảo bút toán đảo và điều chỉnh khoản chi một bước (UC-32); chặn Trưởng họ đang đương nhiệm tự xóa dữ liệu (UC-41). Trạng thái 5 điểm không đổi.
+- Cập nhật ADR-0004 ngày 2026-12-23 theo góp ý lần 2 của BE-2 (PR #51): xử lý UC-14 khi chỉ có một Trưởng chi, người nhận thông báo và loại thông báo `CLAN_HEAD_TRANSFERRED` kèm email (UC-09); bắt buộc người thụ hưởng (`beneficiaryName`), chuỗi điều chỉnh khoản chi và `ON DELETE RESTRICT` trong migration `B1-14` (UC-32); ghi nhận đề nghị chốt nhánh mẫu số = 0 ở câu hỏi còn mở 1 chờ dẫn nguồn. Trạng thái 5 điểm không đổi.
+- Cập nhật ADR-0004 ngày 2026-12-24 theo góp ý lần 3 của BE-2 (PR #51): chuyển trường hợp không còn Trưởng chi nào (mẫu số = 0) từ câu hỏi còn mở thành quyết định đề xuất của UC-09 (nhánh ngoại lệ `fallbackNoBranchHeads`), dẫn nguồn trả lời của khách hàng và thêm ca kiểm thử T09-15 đến T09-19. Trạng thái 5 điểm không đổi.
+- Cập nhật ADR-0004 ngày 2026-12-24 theo góp ý lần 4 của BE-2 (PR #51): bổ sung phạm vi người nhận thông báo ở nhánh ngoại lệ UC-09 (mọi thành viên `ACTIVE` trong dòng họ kèm email, trừ Trưởng họ cũ và KTV, không chứa `evidenceNote`), điều kiện chỉ phát `genealogy.member.deceased` khi chuyển hồ sơ từ `ALIVE` sang `DECEASED`, cập nhật T09-15, T09-17 và thêm ca kiểm thử T09-20. Trạng thái 5 điểm không đổi.
+- Cập nhật ADR-0004 ngày 2026-12-24 theo góp ý của BE-3 (PR #51): bổ sung điều kiện hồ sơ `ALIVE` khi lấy người nhận thông báo ở nhánh ngoại lệ UC-09 (tránh gửi tới hồ sơ `REMOVED` còn tài khoản `ACTIVE`), nêu rõ các điểm cần cập nhật trong `notification.types.ts` gồm tiêu đề email `getEmailSubject()` cho `CLAN_HEAD_TRANSFERRED`, làm rõ điều kiện tạo email (`email: true` khi có `email` và SMTP đã cấu hình) và cập nhật T09-20. Trạng thái 5 điểm không đổi.
+
+---
+
 ## [2026-12-21] - Ràng buộc toàn vẹn CSDL & đồng bộ tài liệu theo Prisma
 
 ### CSDL

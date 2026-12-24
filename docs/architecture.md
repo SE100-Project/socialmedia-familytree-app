@@ -40,3 +40,4 @@ Lát cắt dọc đầu tiên nên là *UC-07 Khởi tạo phả hệ → UC-08 
 - Nên tập trung vào một `PolicyService` (ví dụ `canManageBranch(user, branchId)`) để tránh mỗi nơi tự viết một kiểu, và viết test bảng cho nó trước.
 - Chưa duyệt gia nhập ⇒ không có `MemberProfile` ⇒ mọi API dữ liệu nội bộ trả 403.
 - Duyệt: người duyệt ≠ người tạo; duyệt trùng đồng thời chỉ tạo 1 kết quả (update có điều kiện `status = PENDING` trong transaction).
+- Các quy tắc nghiệp vụ còn mở cho kế nhiệm Trưởng họ (UC-09), giới hạn kiểm duyệt của KTV (UC-23), chặn chi vượt số dư và bút toán đảo (UC-32), phạm vi báo cáo theo cá nhân chưa gồm hộ gia đình (UC-35) và xuất/ẩn danh dữ liệu cá nhân (UC-41) xem tại [ADR-0004](./adr/0004-open-business-rules.md) (*Đề xuất — chờ nhóm xác nhận*).
