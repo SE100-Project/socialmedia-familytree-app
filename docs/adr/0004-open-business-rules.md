@@ -21,7 +21,7 @@ ADR này chỉ ghi nhận **đề xuất tài liệu hóa quy tắc nghiệp v�
 
 | # | Điểm (UC) | Quyết định đề xuất | Người cần xác nhận | Trạng thái | Ngày xác nhận |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| 1 | Kế nhiệm Trưởng họ (UC-09) | Các Trưởng chi thống nhất ngoài hệ thống; KTV thực hiện chuyển quyền và ghi căn cứ khi Trưởng họ cũ `DECEASED`, người kế nhiệm `ALIVE` có tài khoản `ACTIVE` liên kết hồ sơ cùng họ, có đồng ý của **quá nửa (> 50%)** số Trưởng chi đương nhiệm (tính theo chi đang có Trưởng chi). Không làm bỏ phiếu trực tuyến; giữ `ElectionSession`/`ElectionVote` trong schema nhưng chưa dùng. Trường hợp không còn Trưởng chi nào: xem câu hỏi còn mở 1. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
+| 1 | Kế nhiệm Trưởng họ (UC-09) | Các Trưởng chi thống nhất ngoài hệ thống; KTV thực hiện chuyển quyền và ghi căn cứ khi Trưởng họ cũ `DECEASED`, người kế nhiệm `ALIVE` có tài khoản `ACTIVE` liên kết hồ sơ cùng họ, có đồng ý của **quá nửa (> 50%)** số Trưởng chi đương nhiệm (tính theo chi đang có Trưởng chi). Không làm bỏ phiếu trực tuyến; giữ `ElectionSession`/`ElectionVote` trong schema nhưng chưa dùng. Dòng họ không còn Trưởng chi nào: KTV chuyển quyền theo biên bản họp họ qua nhánh ngoại lệ `fallbackNoBranchHeads`. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
 | 2 | Quyền kiểm duyệt của KTV (UC-23) | KTV **không** được ẩn/xóa nội dung. Chỉ Trưởng họ (toàn họ) và Trưởng chi (chi mình) được kiểm duyệt, bắt buộc lý do và audit. Tác giả vẫn tự sửa/xóa bài của mình. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
 | 3 | Chi vượt số dư (UC-32) | **Chặn**, trả `409`. Kiểm tra số dư trong cùng transaction có khóa dòng `Fund`. Sai phiếu dùng bút toán đảo (`reversesId`), không sửa/xóa; người quản lý quỹ đó được lập bút toán đảo, bắt buộc lý do và audit. Đảo khoản **thu** làm số dư âm cũng bị chặn (`409`). Không đảo bút toán đảo; khoản **chi** sai được điều chỉnh trong một bước. Khoản chi bắt buộc có chứng từ và người thụ hưởng. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
 | 4 | Hộ gia đình (UC-35) | Bản đầu **chỉ báo cáo theo cá nhân**; ghi rõ báo cáo theo hộ là phần chưa làm của UC-35. Không suy hộ từ địa chỉ, chi hay quan hệ. Báo cáo theo hộ để sau khi khách hàng định nghĩa hộ. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất — chờ nhóm xác nhận | |
@@ -32,7 +32,8 @@ ADR này chỉ ghi nhận **đề xuất tài liệu hóa quy tắc nghiệp v�
 | Thành viên | Ý kiến | Ngày | Nguồn |
 | :--- | :--- | :--- | :--- |
 | BE-2 (SealKhoa) | Đồng ý cả 5 đề xuất, kèm yêu cầu bổ sung cho UC-09, UC-32, UC-35 và UC-41 (đã đưa vào bản này, một số điểm điều chỉnh theo mã nguồn và hồ sơ OOAD) | 2026-12-23 | Bình luận tại [PR #51](https://github.com/SE100-Project/socialmedia-familytree-app/pull/51) |
-| BE-2 (SealKhoa), lần 2 | Đồng ý các điểm BE-1 đã điều chỉnh. Bổ sung cách xử lý UC-14 khi chỉ có một Trưởng chi, người nhận thông báo, chuỗi điều chỉnh khoản chi và cột người thụ hưởng (đã đưa vào bản này). Đề nghị chốt luôn nhánh ngoại lệ khi mẫu số = 0: chưa đưa vào quyết định, xem câu hỏi còn mở 1 | 2026-12-23 | Bình luận tại [PR #51](https://github.com/SE100-Project/socialmedia-familytree-app/pull/51) |
+| BE-2 (SealKhoa), lần 2 | Đồng ý các điểm BE-1 đã điều chỉnh. Bổ sung cách xử lý UC-14 khi chỉ có một Trưởng chi, người nhận thông báo, chuỗi điều chỉnh khoản chi và cột người thụ hưởng (đã đưa vào bản này). Đề nghị chốt luôn nhánh ngoại lệ khi mẫu số = 0 (đưa vào ở lần 3) | 2026-12-23 | Bình luận tại [PR #51](https://github.com/SE100-Project/socialmedia-familytree-app/pull/51) |
+| BE-2 (SealKhoa), lần 3 | Dẫn hai câu trả lời của khách hàng và đề nghị chốt nhánh `fallbackNoBranchHeads` khi mẫu số = 0, kèm điều kiện kích hoạt (đã đưa vào mục UC-09; BE-1 bổ sung cách tính khi Trưởng họ cũ kiêm Trưởng chi và việc tạo lịch giỗ) | 2026-12-23 | Bình luận tại [PR #51](https://github.com/SE100-Project/socialmedia-familytree-app/pull/51) |
 | BE-3, FE-1, FE-2 | Chưa phản hồi | | |
 
 ---
@@ -49,17 +50,29 @@ ADR này chỉ ghi nhận **đề xuất tài liệu hóa quy tắc nghiệp v�
 #### Bối cảnh
 Hiện có mâu thuẫn giữa tài liệu nghiệp vụ (không làm bỏ phiếu trực tuyến; `B2-12` mô tả KTV chuyển quyền và ghi căn cứ) và lược đồ Prisma (có sẵn hai bảng `ElectionSession` và `ElectionVote`). Ngoài ra, tài liệu nghiệp vụ chỉ nêu các Trưởng chi "thống nhất" mà chưa nêu ngưỡng tỷ lệ cụ thể; đề xuất chọn ngưỡng "quá nửa" (do BE-1 đề xuất ngày 2026-12-22) để một người phản đối hoặc vắng mặt không khiến dòng họ thiếu Trưởng họ, trong khi dòng họ có 2 chi vẫn cần cả hai chi đồng ý.
 
+Khách hàng đã trả lời trên diễn đàn (ảnh chụp do BE-2 gửi tại [PR #51](https://github.com/SE100-Project/socialmedia-familytree-app/pull/51)):
+- Trả lời ngày 2026-09-18, câu 1: khi Trưởng họ mất thì các Trưởng chi biểu quyết, hoặc tốt hơn là thêm vai trò Kỹ thuật viên để chọn người kế nhiệm **theo ý kiến thống nhất của các Trưởng chi**. Vai trò này có thể mở rộng để can thiệp kỹ thuật vào dữ liệu khi sửa lỗi.
+- Một trả lời khác (ảnh không hiện ngày): chi có thể trống Trưởng chi, khi đó Trưởng họ xử lý yêu cầu của chi. Nhóm được đề xuất và thực hiện cách xử lý khác nếu tốt hơn.
+- Khách hàng **chưa trả lời trực tiếp** trường hợp dòng họ không còn Trưởng chi nào. Nhánh ngoại lệ ở dưới là đề xuất của nhóm, dựa trên việc khách hàng cho phép nhóm tự đề xuất cách xử lý.
+
 #### Quyết định đề xuất
 - Các Trưởng chi thống nhất **ngoài hệ thống**; Kỹ thuật viên (KTV) là người thực hiện thao tác chuyển quyền và ghi nhận căn cứ trên hệ thống.
 - KTV phải có vai trò `TECH_SUPPORT` hiệu lực ở **đúng dòng họ đó**; KTV của dòng họ khác bị từ chối (`403`).
 - Điều kiện bắt buộc để chuyển quyền:
-  1. Trưởng họ cũ đã được ghi nhận qua đời theo UC-14 (hồ sơ `DECEASED`), và dòng họ không còn `CLAN_HEAD` hiệu lực nào của người chưa `DECEASED` (nếu còn: `409`).
+  1. Trưởng họ cũ đã được ghi nhận qua đời theo UC-14 (hồ sơ `DECEASED`), và dòng họ không còn `CLAN_HEAD` hiệu lực nào của người chưa `DECEASED` (nếu còn: `409`). Riêng nhánh ngoại lệ bên dưới cho phép ghi nhận qua đời ngay trong cùng transaction.
   2. Người kế nhiệm có trạng thái hồ sơ là `ALIVE`, có tài khoản ở trạng thái `ACTIVE` đã liên kết hồ sơ trong **cùng dòng họ**.
   3. Có căn cứ đồng ý của **quá nửa số Trưởng chi đương nhiệm**:
-     - Tính theo chi: mỗi chi đang có Trưởng chi hiệu lực là 1 ý kiến; chi khuyết Trưởng chi không tính vào mẫu số.
+     - Tính theo chi: mỗi chi đang có Trưởng chi hiệu lực là 1 ý kiến; chi khuyết Trưởng chi không tính vào mẫu số. Vai trò Trưởng chi do **chính Trưởng họ cũ** nắm giữ cũng không tính (UC-08 hiện cho phép Trưởng họ kiêm Trưởng chi).
      - Tỷ lệ đồng ý phải **lớn hơn 50%** (đúng một nửa là chưa đủ; ví dụ 2/4 là chưa đủ, 2/2 ở họ có 2 chi mới đủ).
      - KTV ghi rõ danh sách chi nào đã đồng ý (`agreedBranchIds`). Hệ thống khử trùng danh sách; mỗi chi phải thuộc đúng dòng họ và đang có Trưởng chi hiệu lực, sai thì trả `400`.
-     - Nếu chưa đủ quá nửa, kết quả hòa, hoặc dòng họ không còn Trưởng chi nào đương nhiệm: **chưa thực hiện chuyển quyền** (`409`). Hướng xử lý khi không còn Trưởng chi nào: xem câu hỏi còn mở 1.
+     - Nếu chưa đủ quá nửa hoặc kết quả hòa: **chưa thực hiện chuyển quyền** (`409`). Nếu dòng họ không còn Trưởng chi nào đương nhiệm (mẫu số = 0) thì theo nhánh ngoại lệ bên dưới.
+- **Nhánh ngoại lệ khi không còn Trưởng chi nào (mẫu số = 0)**, kể cả khi dòng họ chưa có chi:
+  - Lý do: chỉ Trưởng họ bổ nhiệm được Trưởng chi (UC-08), và không còn ai duyệt được ghi nhận qua đời của Trưởng họ (UC-14), nên dòng họ sẽ bế tắc.
+  - KTV gửi `fallbackNoBranchHeads = true`. Hệ thống tự tính mẫu số trong transaction và chỉ tiếp tục khi bằng 0; còn Trưởng chi thì trả `400`. Mẫu số = 0 mà không gửi cờ thì trả `409`, kèm hướng dẫn dùng nhánh này.
+  - Bắt buộc `evidenceNote` ghi căn cứ là biên bản họp họ; bỏ trống thì trả `400`. Nhánh này không dùng `agreedBranchIds`.
+  - Nếu Trưởng họ cũ chưa được ghi nhận qua đời, KTV gửi kèm ngày mất và loại lịch (thiếu thì trả `400`). Hệ thống ghi nhận qua đời, khóa tài khoản, đóng vai trò cũ và chuyển quyền trong **cùng một transaction**. Nếu hồ sơ đã `DECEASED` thì chỉ chuyển quyền.
+  - Điều kiện của người kế nhiệm và yêu cầu KTV thuộc đúng dòng họ giữ nguyên.
+  - Nhánh này không có người duyệt thứ hai như `BR-12`, nên phải đánh dấu rõ trên `AuditLog`. KTV không được ghi nhận qua đời ngoài nhánh này. Các giới hạn khác của KTV không đổi: không ẩn/xóa nội dung (UC-23), không ghi hay sửa sổ quỹ.
 - Người kế nhiệm **được phép đang là Trưởng chi**. Khi đó hệ thống đóng vai trò `BRANCH_HEAD` cũ của người này trong cùng transaction và ghi `AuditLog`; mẫu số được tính **trước** khi đóng. Chi đó trở thành chi khuyết Trưởng chi, yêu cầu của chi do Trưởng họ xử lý (`BR-02`) cho tới khi có Trưởng chi mới.
 - Sau khi chuyển quyền, hệ thống thông báo cho người kế nhiệm và các Trưởng chi đang hiệu lực.
 - Không xây dựng luồng bỏ phiếu trực tuyến; hai bảng `ElectionSession` và `ElectionVote` giữ nguyên trong `schema.prisma` nhưng chưa sử dụng.
@@ -68,9 +81,10 @@ Hiện có mâu thuẫn giữa tài liệu nghiệp vụ (không làm bỏ phi�
 Theo UC-14 (bước 5 và 5a), `BP-05` và `BP-06`, ghi nhận qua đời của Trưởng họ phải thu hồi quyền cũ trước, sau đó mới chuyển quyền theo UC-09. Mã nguồn hiện **chặn tạm** việc này để chờ UC-09 (PR #25), nên điều kiện `DECEASED` ở trên **hiện chưa thể đạt**. `B2-12` cần xử lý trước:
 - Gỡ chặn ghi nhận qua đời cho `CLAN_HEAD` đang đương nhiệm ở lúc tạo yêu cầu (`ProfileUpdateRequestService.prepareMarkDeceasedInTx`) và lúc duyệt (`ProfileService.applyDeathRecordInTx`). Giữ nguyên chặn **xóa mềm** hồ sơ Trưởng họ đang đương nhiệm.
 - Bước thu hồi vai trò trong `applyDeathRecordInTx` hiện loại trừ `CLAN_HEAD`; cần đóng cả `CLAN_HEAD` (`validTo = now`) kèm `AuditLog`, cùng transaction với khóa tài khoản.
-- Người duyệt yêu cầu ghi nhận qua đời của Trưởng họ là **một Trưởng chi đương nhiệm bất kỳ trong dòng họ, khác người tạo yêu cầu** (`BR-12`). Cần sửa định tuyến (`resolveRoutingInTx`) và bước kiểm quyền duyệt theo chi (`assertApproverCanManageBranches`), vì hiện yêu cầu bị chuyển về `CLAN_HEAD` (chính người đã mất) khi hồ sơ không thuộc chi nào hoặc chi khuyết Trưởng chi.
-- Khi dòng họ chỉ có **đúng một** Trưởng chi đương nhiệm, người đó không được tạo yêu cầu ghi nhận qua đời cho Trưởng họ (`409`), vì `BR-12` sẽ khiến không còn ai duyệt. Thông báo lỗi hướng dẫn để một thành viên khác tạo, Trưởng chi này duyệt.
+- Người duyệt yêu cầu ghi nhận qua đời của Trưởng họ là **một Trưởng chi đương nhiệm bất kỳ trong dòng họ, khác người tạo yêu cầu** (`BR-12`) và khác chính người được ghi nhận qua đời. Cần sửa định tuyến (`resolveRoutingInTx`) và bước kiểm quyền duyệt theo chi (`assertApproverCanManageBranches`), vì hiện yêu cầu bị chuyển về `CLAN_HEAD` (chính người đã mất) khi hồ sơ không thuộc chi nào hoặc chi khuyết Trưởng chi.
+- Khi dòng họ chỉ có **đúng một** Trưởng chi đương nhiệm (không tính Trưởng họ kiêm Trưởng chi), người đó không được tạo yêu cầu ghi nhận qua đời cho Trưởng họ (`409`), vì `BR-12` sẽ khiến không còn ai duyệt. Thông báo lỗi hướng dẫn để một thành viên khác tạo, Trưởng chi này duyệt.
 - Thông báo có yêu cầu mới gửi trực tiếp tới **mọi Trưởng chi đương nhiệm có tài khoản `ACTIVE`, trừ người tạo yêu cầu**. Không dùng `NotificationService.resolveApproverIds` với `branchId = null` cho trường hợp này, vì hàm đó trả về chính Trưởng họ đang được ghi nhận qua đời.
+- Khi dòng họ không còn Trưởng chi nào đương nhiệm, không ai duyệt được yêu cầu này; KTV ghi nhận qua đời theo nhánh ngoại lệ ở trên.
 - Từ lúc UC-14 được duyệt tới khi UC-09 hoàn tất, dòng họ tạm thời không có Trưởng họ; các yêu cầu cấp dòng họ giữ trạng thái `PENDING`.
 
 #### Ràng buộc kỹ thuật (theo `schema.prisma` và migrations)
@@ -82,14 +96,16 @@ Theo UC-14 (bước 5 và 5a), `BP-05` và `BP-06`, ghi nhận qua đời của 
 - `MemberProfile`: kiểm tra `status = MemberStatus.DECEASED` với Trưởng họ cũ và `status = MemberStatus.ALIVE`, `clanId` trùng dòng họ, `accountId != null` (kèm đối chiếu `AccountProfileLink` theo [ADR-0002](./0002-account-profile-link-and-roles.md)) với người kế nhiệm. Không làm thay đổi `Relationship` và `MemberProfile.generation`.
 - `Account`: kiểm tra `status = AccountStatus.ACTIVE` đối với tài khoản người kế nhiệm; kiểm tra người thao tác có vai trò `RoleType.TECH_SUPPORT` hiệu lực của đúng `clanId`.
 - `PolicyService.isTechSupport(user)` hiện **chưa nhận `clanId`**; `B2-12` cần thêm tham số tùy chọn `isTechSupport(user, clanId?)`. Khi không truyền `clanId` phải giữ hành vi cũ, vì các luồng gia nhập, lời mời và khởi tạo dòng họ đang dùng hàm này để chặn KTV của mọi dòng họ.
-- Khóa đồng thời: dùng chung khóa `acquireTxAdvisoryLock(tx, 'branch_head', clanId)` với UC-08 để tập Trưởng chi (mẫu số) không đổi giữa chừng, và `acquireProfileLifecycleLocks` cho hồ sơ người kế nhiệm.
-- `Branch` + `RoleAssignment`: mẫu số = số `Branch` thuộc `clanId` hiện có bản ghi `RoleAssignment` loại `BRANCH_HEAD` với `validTo IS NULL` (chi không có bản ghi hiệu lực bị loại khỏi mẫu số).
+- Khóa đồng thời: dùng chung khóa `acquireTxAdvisoryLock(tx, 'branch_head', clanId)` với UC-08 để tập Trưởng chi (mẫu số) không đổi giữa chừng; sau đó gọi `acquireProfileLifecycleLocks` một lần cho cả hồ sơ Trưởng họ cũ và hồ sơ người kế nhiệm.
+- `Branch` + `RoleAssignment`: mẫu số = số `Branch` thuộc `clanId` hiện có bản ghi `RoleAssignment` loại `BRANCH_HEAD` với `validTo IS NULL` (loại chi không có bản ghi hiệu lực và chi do chính tài khoản Trưởng họ cũ làm Trưởng chi).
 - `ElectionSession` & `ElectionVote`: giữ nguyên trong schema, không đọc/ghi trong luồng UC-09 bản đầu.
 - Thông báo: gọi `NotificationService.notifyInTx` trong cùng transaction chuyển quyền (xem [notifications.md](../notifications.md)), không phát domain event riêng. Hiện **chưa có** mã loại thông báo và `refType` cho chuyển quyền; `B2-12` thêm loại `CLAN_HEAD_TRANSFERRED` và `refType` `ROLE_ASSIGNMENT` vào `notification.types.ts` và tài liệu thông báo, gửi kèm email (`email: true`) vì đây là thay đổi quản trị cấp dòng họ.
-- **Lưu ý đối chiếu schema**: `RoleAssignment` hiện không có cột riêng lưu căn cứ chuyển quyền hay danh sách `branchId` đồng ý; do đó căn cứ và danh sách chi đồng ý cần được ghi đầy đủ vào `AuditLog` (`reason`, `before`, `after`, `actorId` — được bảo vệ chỉ-thêm bởi trigger `trg_audit_log_append_only`).
+- Nhánh ngoại lệ dùng lại `ProfileService.applyDeathRecordInTx` (sau khi gỡ chặn ở UC-14) với `actorId` là KTV. Sau khi commit phải phát sự kiện `genealogy.member.deceased` như luồng duyệt UC-14; thiếu bước này thì lịch giỗ (UC-15) không được tạo.
+- **Lưu ý đối chiếu schema**: `RoleAssignment` hiện không có cột riêng lưu căn cứ chuyển quyền hay danh sách `branchId` đồng ý; do đó căn cứ và danh sách chi đồng ý cần được ghi đầy đủ vào `AuditLog` (`reason`, `before`, `after`, `actorId` — được bảo vệ chỉ-thêm bởi trigger `trg_audit_log_append_only`). Với nhánh ngoại lệ, `evidenceNote` lưu vào `reason` và `after` có `mode: 'NO_ACTIVE_BRANCH_HEADS_FALLBACK'`.
 
 #### Hệ quả cho task phụ thuộc
-- **`B2-12` (BE-2)** và giao diện liên quan **`F1-16`**: hoàn thành điều kiện tiên quyết ở UC-14 nêu trên; triển khai API/service chuyển quyền Trưởng họ cho `TECH_SUPPORT` đúng dòng họ với kiểm tra điều kiện hồ sơ/tài khoản, kiểm tra `agreedBranchIds` và ngưỡng `> 50%` theo danh sách chi có `BRANCH_HEAD` hiệu lực, đóng `BRANCH_HEAD` cũ của người kế nhiệm (nếu có), ghi `AuditLog` chứa rõ các chi đồng ý, gửi thông báo, và không xây UI/API phiên bầu trên `ElectionSession`/`ElectionVote`.
+- **`B2-12` (BE-2)** và giao diện liên quan **`F1-16`**: hoàn thành điều kiện tiên quyết ở UC-14 nêu trên; triển khai API/service chuyển quyền Trưởng họ cho `TECH_SUPPORT` đúng dòng họ với kiểm tra điều kiện hồ sơ/tài khoản, kiểm tra `agreedBranchIds` và ngưỡng `> 50%` theo danh sách chi có `BRANCH_HEAD` hiệu lực, đóng `BRANCH_HEAD` cũ của người kế nhiệm (nếu có), ghi `AuditLog` chứa rõ các chi đồng ý, gửi thông báo, triển khai nhánh ngoại lệ khi mẫu số = 0, và không xây UI/API phiên bầu trên `ElectionSession`/`ElectionVote`.
+- **`B1-00` (BE-1)**: sau khi nhóm xác nhận, cập nhật `BP-06`, `GL-22`, `EL-23` và UC-09 trong hồ sơ OOAD (hiện ghi trường hợp không còn Trưởng chi là chờ khách hàng xác nhận), bổ sung ngoại lệ ghi nhận qua đời của KTV vào [ADR-0002](./0002-account-profile-link-and-roles.md) mục 4, và báo khách hàng cách xử lý nhóm đã chọn.
 - Không cần tạo migration xóa hay sửa `ElectionSession`/`ElectionVote` ở giai đoạn hiện tại.
 
 #### Ca kiểm thử
@@ -101,7 +117,7 @@ Theo UC-14 (bước 5 và 5a), `BP-05` và `BP-06`, ghi nhận qua đời của 
 | T09-3 | Dòng họ có 4 chi đang có Trưởng chi hiệu lực; KTV ghi nhận 2 chi đồng ý (2/4 = 50%) | Trả `409 Conflict` vì đúng một nửa chưa lớn hơn 50% |
 | T09-4 | Dòng họ có 4 chi đang có Trưởng chi hiệu lực; KTV ghi nhận 3 chi đồng ý (3/4 = 75%) với Trưởng họ cũ `DECEASED` và người kế nhiệm hợp lệ | Chuyển quyền thành công; tạo `CLAN_HEAD` mới và ghi `AuditLog` gồm 3 chi đồng ý |
 | T09-5 | Dòng họ có 5 chi, trong đó 2 chi khuyết Trưởng chi (mẫu số = 3); KTV ghi nhận 2/3 chi đang có Trưởng chi đồng ý (> 50%) | Chuyển quyền thành công; chi khuyết Trưởng chi không tính vào mẫu số |
-| T09-6 | Dòng họ không còn chi nào có Trưởng chi hiệu lực (mẫu số = 0) | Trả `409 Conflict`; chưa thực hiện chuyển quyền (áp dụng cho tới khi nhánh ngoại lệ ở câu hỏi còn mở 1 được xác nhận) |
+| T09-6 | Dòng họ không còn chi nào có Trưởng chi hiệu lực (mẫu số = 0); KTV không gửi `fallbackNoBranchHeads` | Trả `409 Conflict` kèm hướng dẫn dùng nhánh ngoại lệ; không thay đổi `RoleAssignment` |
 | T09-7 | Hai yêu cầu chuyển quyền hợp lệ chạy đồng thời trên cùng dòng họ | Chỉ một yêu cầu thành công; còn đúng một `CLAN_HEAD` có `validTo IS NULL` (bảo vệ bởi `uq_role_clan_head_active`); toàn bộ `Relationship` và `MemberProfile.generation` không đổi |
 | T09-8 | KTV chỉ có vai trò `TECH_SUPPORT` ở dòng họ khác gửi yêu cầu chuyển quyền | Trả `403 Forbidden`; không thay đổi `RoleAssignment` |
 | T09-9 | `agreedBranchIds` chứa chi lặp lại; hoặc chứa chi thuộc dòng họ khác, chi khuyết Trưởng chi | Chi lặp lại chỉ tính một ý kiến; chi khác họ hoặc khuyết Trưởng chi thì trả `400 Bad Request` |
@@ -110,6 +126,11 @@ Theo UC-14 (bước 5 và 5a), `BP-05` và `BP-06`, ghi nhận qua đời của 
 | T09-12 | Chuyển quyền thành công; và trường hợp transaction bị rollback | Thành công: người kế nhiệm và các Trưởng chi đang hiệu lực có thông báo; rollback: không có thông báo nào được tạo |
 | T09-13 | Dòng họ có đúng một Trưởng chi đương nhiệm; người này tự tạo yêu cầu ghi nhận qua đời của Trưởng họ | Trả `409 Conflict`; thành viên khác tạo yêu cầu thì Trưởng chi này duyệt được |
 | T09-14 | Tạo yêu cầu ghi nhận qua đời của Trưởng họ khi dòng họ có nhiều Trưởng chi, trong đó một người có tài khoản `LOCKED` | Các Trưởng chi có tài khoản `ACTIVE` (trừ người tạo) nhận thông báo; Trưởng họ đang được ghi nhận qua đời và tài khoản `LOCKED` không nhận |
+| T09-15 | Mẫu số = 0 (kể cả dòng họ chưa có chi), Trưởng họ cũ đã `DECEASED`; KTV gửi `fallbackNoBranchHeads = true` kèm `evidenceNote`, người kế nhiệm hợp lệ | Chuyển quyền thành công; `AuditLog` có `evidenceNote` và `mode: 'NO_ACTIVE_BRANCH_HEADS_FALLBACK'` |
+| T09-16 | Dòng họ còn ít nhất một Trưởng chi hiệu lực (không phải Trưởng họ cũ); KTV gửi `fallbackNoBranchHeads = true` | Trả `400 Bad Request`; không thay đổi `RoleAssignment` |
+| T09-17 | Mẫu số = 0, hồ sơ Trưởng họ cũ còn `ALIVE`; KTV gửi cờ, `evidenceNote`, ngày mất và loại lịch; và trường hợp transaction lỗi giữa chừng | Thành công: hồ sơ cũ `DECEASED`, tài khoản cũ `LOCKED`, `CLAN_HEAD` cũ có `validTo`, có `CLAN_HEAD` mới và lịch giỗ; lỗi: không thay đổi nào được lưu |
+| T09-18 | Mẫu số = 0, KTV gửi cờ nhưng bỏ trống `evidenceNote`; hoặc Trưởng họ cũ chưa `DECEASED` mà thiếu ngày mất hay loại lịch | Trả `400 Bad Request`; không thay đổi hồ sơ và `RoleAssignment` |
+| T09-19 | Trưởng chi hiệu lực duy nhất chính là Trưởng họ cũ, chưa được ghi nhận qua đời | Mẫu số = 0; nhánh ngoại lệ thực hiện được và vai trò `BRANCH_HEAD` đó cũng được đóng |
 
 ---
 
@@ -314,14 +335,9 @@ Hệ thống cần bảo đảm quyền kiểm soát dữ liệu cá nhân của
 
 ## Câu hỏi còn mở
 
-Các nội dung sau chưa có trong bảng quyết định đề xuất và cần nhóm / khách hàng làm rõ thêm trước hoặc song song quá trình triển khai chi tiết:
+Trừ mục 1, các nội dung sau chưa có trong bảng quyết định đề xuất và cần nhóm / khách hàng làm rõ thêm trước hoặc song song quá trình triển khai chi tiết:
 
-1. **UC-09 — Không còn Trưởng chi nào đương nhiệm**: Ai là người có thẩm quyền quyết định người kế nhiệm Trưởng họ khi dòng họ không còn bất kỳ Trưởng chi nào đang hiệu lực (mẫu số = 0)?
-   - Đây là tình huống bế tắc: chỉ `CLAN_HEAD` bổ nhiệm được Trưởng chi (UC-08), đồng thời không còn ai duyệt được ghi nhận qua đời của Trưởng họ (UC-14).
-   - Đề xuất của BE-2: nhánh ngoại lệ có kiểm soát `fallbackNoBranchHeads = true`, bắt buộc căn cứ là biên bản họp họ và đánh dấu rõ trên `AuditLog`.
-   - Bổ sung của BE-1 nếu chọn hướng này: hệ thống phải tự tính được mẫu số = 0 (còn Trưởng chi mà gửi cờ thì trả `400`); KTV ghi nhận qua đời và chuyển quyền trong cùng một transaction, vì không còn ai duyệt UC-14.
-   - BE-2 cho biết trường hợp này đã được xác nhận trên diễn đàn khoảng ba tháng trước và đề nghị chốt luôn. Cần dẫn nguồn (liên kết hoặc nội dung trả lời của khách hàng) trước khi chuyển thành quyết định.
-   - **Chưa triển khai khi khách hàng chưa xác nhận**, vì `BP-06` yêu cầu khách hàng xác nhận trường hợp này và [ADR-0002](./0002-account-profile-link-and-roles.md) không cho KTV sửa dữ liệu nghiệp vụ.
+1. **UC-09 — Không còn Trưởng chi nào đương nhiệm**: đã chuyển thành quyết định đề xuất (nhánh ngoại lệ khi mẫu số = 0 ở mục UC-09). Giữ số thứ tự để khớp với các trích dẫn tại PR #51.
 2. **UC-09 — Kết quả hòa kéo dài**: Cách xử lý khi ý kiến giữa các Trưởng chi bị hòa kéo dài (ví dụ tỷ lệ đúng 50/50, hoặc dòng họ có 2 chi nhưng chỉ 1 chi đồng ý)? BE-1 và BE-2 thống nhất hệ thống từ chối (`409`); vẫn cần khách hàng cho biết cách xử lý khi hòa kéo dài.
 3. **UC-35 — Định nghĩa hộ gia đình**: Khách hàng định nghĩa "hộ gia đình" như thế nào (cấu trúc thành viên trong hộ, trường hợp kết hôn/tách hộ, một cá nhân thuộc một hay nhiều hộ) để làm cơ sở thiết kế dữ liệu và báo cáo theo hộ ở giai đoạn sau?
 4. **UC-41 — Thời hạn và quy trình xử lý yêu cầu xóa**: Thời hạn xử lý (SLA) đối với yêu cầu xóa/ẩn danh dữ liệu cá nhân là bao lâu, và cần bước phê duyệt/xác minh nào hay không? Danh sách cụ thể các trường chủ hồ sơ được phép tự sửa và định dạng tệp xuất dữ liệu?
