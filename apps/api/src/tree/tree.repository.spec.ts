@@ -174,6 +174,40 @@ describe('TreeRepository (unit)', () => {
     expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
   });
 
+  it('getConnectedProfileIds dùng Recursive CTE với UNION (không xét chiều, giữ nút REMOVED) và hỗ trợ tx', async () => {
+    const mockPrisma = createMockPrisma();
+    const mockTx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'root-1' }, { id: 'child-1' }]),
+    };
+    const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
+
+    await expect(repo.getConnectedProfileIds('', 'root-1')).rejects.toThrow(
+      'clanId không được để trống',
+    );
+    await expect(repo.getConnectedProfileIds('clan-1', '  ')).rejects.toThrow(
+      'rootId không được để trống',
+    );
+
+    const connected = await repo.getConnectedProfileIds(
+      ' clan-1 ',
+      ' root-1 ',
+      mockTx as unknown as Prisma.TransactionClient,
+    );
+    expect(connected).toEqual(new Set(['root-1', 'child-1']));
+    expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+    expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
+
+    const query = mockTx.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(query.sql).toContain('WITH RECURSIVE connected AS');
+    expect(query.sql).toMatch(/\bUNION\b/);
+    expect(query.sql).not.toContain('UNION ALL');
+    expect(query.sql).toContain(`'PARENT_CHILD'::"RelationType"`);
+    expect(query.sql).toContain(`'SPOUSE'::"RelationType"`);
+    expect(query.sql).toContain('r."active" = true');
+    expect(query.sql).not.toContain('REMOVED');
+    expect(query.values).toEqual(['root-1', 'clan-1', 'clan-1']);
+  });
+
   it('khử trùng lặp phòng thủ, ánh xạ đúng TreeMemberNode và che tên nút REMOVED thành Khuyết danh', async () => {
     const mockPrisma = createMockPrisma();
     mockPrisma.$queryRaw.mockResolvedValue([

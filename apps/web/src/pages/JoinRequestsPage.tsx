@@ -1,4 +1,4 @@
-import { Check, Inbox, RefreshCw, UserPlus, X } from 'lucide-react';
+import { ArrowUpRight, Check, Inbox, RefreshCw, UserPlus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SendInvitation } from '../components/Invitations';
@@ -14,20 +14,57 @@ import {
   tabPanelProps,
   useToast,
 } from '../components/ui';
+import { api } from '../lib/api';
 import {
+  computeExpectedGeneration,
   genealogyApi,
+  PLACEMENT_RELATION_LABELS,
+  type BranchView,
   type Gender,
+  type JoinPlacementPayload,
   type JoinRequestInboxItem,
   type MemberProfile,
+  type PaginatedResult,
+  type PlacementMode,
+  type PlacementRelation,
   type RequestStatus,
 } from '../lib/genealogy-api';
 import { invitationsEnabled } from '../lib/invitations';
 import { getManagedBranchIds, isClanHead, useMe } from '../lib/me';
 import { normalizeSearchText } from '../lib/text';
+import { clearTreeFallbackCache, treeApi } from '../lib/tree-api';
 
-type DecisionMode = 'approve' | 'reject' | null;
+type DecisionMode = 'approve' | 'reject' | 'escalate' | null;
 type ApprovalMode = 'existing' | 'new';
 type PageTab = 'requests' | 'invite';
+
+const PLACEMENT_RELATION_OPTIONS: Array<{ value: PlacementRelation; label: string }> = [
+  { value: 'CHILD_OF', label: PLACEMENT_RELATION_LABELS.CHILD_OF },
+  { value: 'PARENT_OF', label: PLACEMENT_RELATION_LABELS.PARENT_OF },
+  { value: 'SPOUSE_OF', label: PLACEMENT_RELATION_LABELS.SPOUSE_OF },
+];
+
+function formatStructuredRelation(request: JoinRequestInboxItem): string {
+  const kind = request.relationKind;
+  if (kind && kind !== 'OTHER') {
+    const prefix = PLACEMENT_RELATION_LABELS[kind];
+    if (request.relativeProfile) {
+      const genText =
+        request.relativeProfile.generation != null
+          ? ` (Đời ${request.relativeProfile.generation})`
+          : '';
+      return `${prefix} ${request.relativeProfile.fullName}${genText}`;
+    }
+    if (request.relativeName) {
+      return `${prefix} ${request.relativeName}`;
+    }
+    if (request.kind === 'BY_ACCOUNT_CODE') {
+      return `${prefix} người thân (${request.referenceCode})`;
+    }
+    return prefix;
+  }
+  return request.declaredRelation || 'Không khai quan hệ';
+}
 
 const STATUS_OPTIONS: Array<{ value: RequestStatus | ''; label: string }> = [
   { value: 'PENDING', label: 'Chờ duyệt' },
@@ -75,11 +112,37 @@ function matchScore(request: JoinRequestInboxItem, profile: MemberProfile): numb
   return score;
 }
 
+async function listAllBranches(): Promise<BranchView[]> {
+  const all: BranchView[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+
+  for (let page = 0; page < 200; page++) {
+    const qs = new URLSearchParams();
+    qs.set('limit', '100');
+    if (cursor) qs.set('cursor', cursor);
+    const res = await api<PaginatedResult<BranchView>>(`/branches?${qs.toString()}`);
+    for (const item of res.items ?? []) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        all.push(item);
+      }
+    }
+    if (!res.nextCursor || seenCursors.has(res.nextCursor)) break;
+    seenCursors.add(res.nextCursor);
+    cursor = res.nextCursor;
+  }
+  return all;
+}
+
 export function JoinRequestsPage() {
   const { user } = useMe();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const canReview = isClanHead(user) || getManagedBranchIds(user).length > 0;
+  const clanHead = isClanHead(user);
+  const managedBranchIds = useMemo(() => getManagedBranchIds(user), [user]);
+  const canReview = clanHead || managedBranchIds.length > 0;
   const [tab, setTab] = useState<PageTab>('requests');
   const [statusFilter, setStatusFilter] = useState<RequestStatus | ''>('PENDING');
   const [selectedRequestId, setSelectedRequestId] = useState('');
@@ -91,6 +154,11 @@ export function JoinRequestsPage() {
   const [newProfileGender, setNewProfileGender] = useState<Gender>('MALE');
   const [newProfileBirthDate, setNewProfileBirthDate] = useState('');
   const [newProfileGeneration, setNewProfileGeneration] = useState('');
+  const [branchManuallyChosen, setBranchManuallyChosen] = useState(false);
+  const [manualBranchId, setManualBranchId] = useState('');
+  const [placementMode, setPlacementMode] = useState<PlacementMode | ''>('');
+  const [placementRelation, setPlacementRelation] = useState<PlacementRelation>('CHILD_OF');
+  const [placementRelativeId, setPlacementRelativeId] = useState('');
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState('');
 
@@ -107,8 +175,8 @@ export function JoinRequestsPage() {
     enabled: canReview,
   });
   const branchesQuery = useQuery({
-    queryKey: ['branches'],
-    queryFn: () => genealogyApi.listBranches(50),
+    queryKey: ['branches', 'all'],
+    queryFn: listAllBranches,
     enabled: canReview,
   });
 
@@ -132,8 +200,7 @@ export function JoinRequestsPage() {
       requestBranchId,
     ],
     queryFn: () =>
-      genealogyApi.listProfiles({
-        limit: 100,
+      genealogyApi.listAllProfiles({
         status: 'ALIVE',
         unlinkedOnly: true,
         ...(requestBranchId ? { branchId: requestBranchId } : {}),
@@ -141,9 +208,26 @@ export function JoinRequestsPage() {
     enabled: Boolean(canReview && decisionRequest && decisionMode === 'approve'),
   });
 
+  const allProfilesQuery = useQuery({
+    queryKey: ['profiles', 'join-request-relatives', decisionRequest?.targetScope.clanId],
+    queryFn: () => genealogyApi.listAllProfiles(),
+    enabled: Boolean(canReview && decisionRequest && decisionMode === 'approve'),
+  });
+
+  const unplacedQuery = useQuery({
+    queryKey: ['tree-unplaced', 'join-approve', user?.id, decisionRequest?.targetScope.clanId],
+    queryFn: () => treeApi.listAllUnplacedProfiles(),
+    enabled: Boolean(canReview && decisionRequest && decisionMode === 'approve'),
+  });
+
+  const unplacedIdSet = useMemo(
+    () => new Set((unplacedQuery.data ?? []).map((p) => p.id)),
+    [unplacedQuery.data],
+  );
+
   const eligibleProfiles = useMemo(() => {
     const list =
-      profilesQuery.data?.items.filter(
+      profilesQuery.data?.filter(
         (profile) =>
           profile.clanId === decisionRequest?.targetScope.clanId &&
           (!requestBranchId || profile.branchId === requestBranchId) &&
@@ -157,6 +241,46 @@ export function JoinRequestsPage() {
     );
   }, [profilesQuery.data, decisionRequest, requestBranchId]);
 
+  const relativeCandidates = useMemo(() => {
+    const list = allProfilesQuery.data ?? [];
+    return list.filter((profile) => {
+      if (profile.status === 'REMOVED') return false;
+      if (decisionRequest && profile.clanId !== decisionRequest.targetScope.clanId) return false;
+      if (!clanHead) {
+        return Boolean(profile.branchId && managedBranchIds.includes(profile.branchId));
+      }
+      return true;
+    });
+  }, [allProfilesQuery.data, decisionRequest, clanHead, managedBranchIds]);
+
+  const selectedRelative = useMemo(
+    () => relativeCandidates.find((p) => p.id === placementRelativeId) ?? null,
+    [relativeCandidates, placementRelativeId],
+  );
+
+  const expectedGeneration = useMemo(
+    () =>
+      selectedRelative
+        ? computeExpectedGeneration(placementRelation, selectedRelative.generation)
+        : null,
+    [placementRelation, selectedRelative],
+  );
+
+  // Chỉ ẩn bước chọn vị trí khi danh sách GET /tree/unplaced đã tải thành công
+  // và hồ sơ có sẵn KHÔNG nằm trong danh sách chờ xếp vị trí.
+  // Khi chưa tải xong hoặc lỗi thì KHÔNG đoán: vẫn hiện bước chọn vị trí.
+  const existingProfileAlreadyPlaced =
+    approvalMode === 'existing' &&
+    Boolean(profileId) &&
+    unplacedQuery.isSuccess &&
+    !unplacedIdSet.has(profileId);
+
+  const prefilledRelativeOutOfBranch =
+    !clanHead &&
+    Boolean(decisionRequest?.relativeProfile) &&
+    (!decisionRequest?.relativeProfile?.branchId ||
+      !managedBranchIds.includes(decisionRequest.relativeProfile.branchId));
+
   const suggestedProfiles = useMemo(
     () =>
       decisionRequest
@@ -165,10 +289,38 @@ export function JoinRequestsPage() {
     [eligibleProfiles, decisionRequest],
   );
 
+  const allBranches = useMemo(() => branchesQuery.data ?? [], [branchesQuery.data]);
+
   const branchNameById = useMemo(
-    () => new Map((branchesQuery.data?.items ?? []).map((b) => [b.id, b.name])),
-    [branchesQuery.data],
+    () => new Map(allBranches.map((b) => [b.id, b.name])),
+    [allBranches],
   );
+
+  const activeRelative =
+    selectedRelative ??
+    (placementRelativeId &&
+    decisionRequest?.relativeProfile &&
+    decisionRequest.relativeProfile.id === placementRelativeId
+      ? decisionRequest.relativeProfile
+      : null);
+  const activeRelativeBranchId = activeRelative?.branchId ?? null;
+
+  const defaultNewProfileBranchId = requestBranchId
+    ? requestBranchId
+    : placementMode === 'CONNECT' && activeRelativeBranchId
+      ? activeRelativeBranchId
+      : '';
+  const isBranchFromRelative =
+    !requestBranchId && placementMode === 'CONNECT' && Boolean(activeRelativeBranchId);
+  const effectiveNewProfileBranchId = branchManuallyChosen
+    ? manualBranchId
+    : defaultNewProfileBranchId;
+  const showRelativeBranchHint = !branchManuallyChosen && isBranchFromRelative;
+  const blockSubmitForBranches =
+    decisionMode === 'approve' &&
+    clanHead &&
+    approvalMode === 'new' &&
+    !branchesQuery.isSuccess;
 
   const branchNameOf = (request: JoinRequestInboxItem | null) =>
     request?.targetScope.branchId
@@ -189,10 +341,13 @@ export function JoinRequestsPage() {
       return genealogyApi.approveJoinRequest(decisionTargetId, payload);
     },
     onSuccess: async (result) => {
+      clearTreeFallbackCache();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['join-requests'] }),
         queryClient.invalidateQueries({ queryKey: ['profiles'] }),
         queryClient.invalidateQueries({ queryKey: ['branches'] }),
+        queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
+        queryClient.invalidateQueries({ queryKey: ['tree-unplaced'] }),
       ]);
       toast.show('success', result.message);
       setDecisionMode(null);
@@ -206,6 +361,21 @@ export function JoinRequestsPage() {
     mutationFn: () => {
       if (!decisionTargetId) throw new Error('Vui lòng chọn yêu cầu cần từ chối.');
       return genealogyApi.rejectJoinRequest(decisionTargetId, reason.trim());
+    },
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ['join-requests'] });
+      toast.show('info', result.message);
+      setDecisionMode(null);
+      setDecisionTargetId('');
+      setSelectedRequestId('');
+    },
+    onError: (error: Error) => setFormError(error.message),
+  });
+
+  const escalateMutation = useMutation({
+    mutationFn: () => {
+      if (!decisionTargetId) throw new Error('Vui lòng chọn yêu cầu cần chuyển cấp.');
+      return genealogyApi.escalateJoinRequest(decisionTargetId, reason.trim());
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['join-requests'] });
@@ -233,7 +403,59 @@ export function JoinRequestsPage() {
       setNewProfileGender(r.gender ?? 'MALE');
       setNewProfileBirthDate(r.birthDate ? r.birthDate.slice(0, 10) : '');
       setNewProfileGeneration('');
+      setBranchManuallyChosen(false);
+      setManualBranchId('');
+
+      // Điền sẵn quan hệ & người thân từ yêu cầu nếu người xin đã khai có cấu trúc.
+      const relKind = selectedRequest.relationKind;
+      if (relKind && relKind !== 'OTHER') {
+        setPlacementMode('CONNECT');
+        setPlacementRelation(relKind);
+        const relProf = selectedRequest.relativeProfile;
+        const canUsePrefilledRelative =
+          Boolean(selectedRequest.relativeProfileId) &&
+          relProf?.status !== 'REMOVED' &&
+          (clanHead ||
+            Boolean(relProf?.branchId && managedBranchIds.includes(relProf.branchId)));
+        setPlacementRelativeId(
+          canUsePrefilledRelative && selectedRequest.relativeProfileId
+            ? selectedRequest.relativeProfileId
+            : '',
+        );
+      } else {
+        setPlacementMode('');
+        setPlacementRelation('CHILD_OF');
+        setPlacementRelativeId('');
+      }
     }
+  }
+
+  function buildPlacementForSubmit(): JoinPlacementPayload | undefined | null {
+    if (existingProfileAlreadyPlaced) {
+      return undefined;
+    }
+    if (!placementMode) {
+      setFormError('Vui lòng chọn "Nối vào cây" hoặc "Chưa xác định vị trí".');
+      return null;
+    }
+    if (placementMode === 'UNDETERMINED') {
+      return { mode: 'UNDETERMINED' };
+    }
+    if (!placementRelativeId) {
+      setFormError('Vui lòng chọn hồ sơ người thân để nối vào cây.');
+      document.getElementById('join-placement-relative')?.focus();
+      return null;
+    }
+    if (approvalMode === 'existing' && placementRelativeId === profileId) {
+      setFormError('Hồ sơ người thân phải khác hồ sơ được liên kết.');
+      document.getElementById('join-placement-relative')?.focus();
+      return null;
+    }
+    return {
+      mode: 'CONNECT',
+      relation: placementRelation,
+      relativeProfileId: placementRelativeId,
+    };
   }
 
   function submitApproval(event: React.FormEvent<HTMLFormElement>) {
@@ -245,7 +467,22 @@ export function JoinRequestsPage() {
         document.getElementById('join-request-profile')?.focus();
         return;
       }
-      approveMutation.mutate({ profileId, ...(reason.trim() ? { reason: reason.trim() } : {}) });
+      const placement = buildPlacementForSubmit();
+      if (placement === null) return;
+      approveMutation.mutate({
+        profileId,
+        ...(placement ? { placement } : {}),
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+      });
+      return;
+    }
+
+    if (clanHead && !branchesQuery.isSuccess) {
+      setFormError(
+        branchesQuery.isError
+          ? 'Không tải được danh sách chi nên chưa thể duyệt tạo hồ sơ mới. Vui lòng thử tải lại.'
+          : 'Đang tải danh sách chi, vui lòng đợi tải xong rồi thử lại.',
+      );
       return;
     }
 
@@ -261,7 +498,12 @@ export function JoinRequestsPage() {
       return;
     }
 
-    const generation = newProfileGeneration.trim() ? Number(newProfileGeneration) : undefined;
+    const placement = buildPlacementForSubmit();
+    if (placement === null) return;
+
+    const isConnect = placement?.mode === 'CONNECT';
+    const generation =
+      !isConnect && newProfileGeneration.trim() ? Number(newProfileGeneration) : undefined;
     if (
       generation !== undefined &&
       (!Number.isInteger(generation) || generation < 1 || generation > 50)
@@ -271,16 +513,20 @@ export function JoinRequestsPage() {
       return;
     }
 
+    const resolvedBranchId = clanHead
+      ? effectiveNewProfileBranchId || undefined
+      : (decisionRequest?.targetScope.branchId ?? undefined);
+
     approveMutation.mutate({
       newProfileData: {
         fullName,
         gender: newProfileGender,
         ...(newProfileBirthDate ? { birthDate: newProfileBirthDate } : {}),
-        ...(generation !== undefined ? { generation } : {}),
-        ...(decisionRequest?.targetScope.branchId
-          ? { branchId: decisionRequest.targetScope.branchId }
-          : {}),
+        // CONNECT: không gửi generation, server tự tính theo người thân
+        ...(!isConnect && generation !== undefined ? { generation } : {}),
+        ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}),
       },
+      ...(placement ? { placement } : {}),
       ...(reason.trim() ? { reason: reason.trim() } : {}),
     });
   }
@@ -294,6 +540,17 @@ export function JoinRequestsPage() {
       return;
     }
     rejectMutation.mutate();
+  }
+
+  function submitEscalation(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormError('');
+    if (!reason.trim()) {
+      setFormError('Vui lòng nhập lý do chuyển lên Trưởng họ.');
+      document.getElementById('join-request-escalate-reason')?.focus();
+      return;
+    }
+    escalateMutation.mutate();
   }
 
   if (!canReview) {
@@ -422,9 +679,7 @@ export function JoinRequestsPage() {
                         onClick={() => setSelectedRequestId(request.id)}
                       >
                         <strong>{requesterName(request)}</strong>
-                        <span className="list-row-meta">
-                          {request.declaredRelation || 'Không khai quan hệ'}
-                        </span>
+                        <span className="list-row-meta">{formatStructuredRelation(request)}</span>
                       </button>
                     ),
                   },
@@ -520,9 +775,17 @@ export function JoinRequestsPage() {
                 <h3 className="detail-group-title">Yêu cầu</h3>
                 <dl className="detail-grid">
                   <div>
-                    <dt>Quan hệ / vai vế</dt>
-                    <dd>{selectedRequest.declaredRelation || 'Không cung cấp'}</dd>
+                    <dt>Quan hệ khai báo</dt>
+                    <dd>{formatStructuredRelation(selectedRequest)}</dd>
                   </div>
+                  {selectedRequest.relationKind &&
+                    selectedRequest.relationKind !== 'OTHER' &&
+                    selectedRequest.declaredRelation && (
+                      <div>
+                        <dt>Mô tả thêm</dt>
+                        <dd>{selectedRequest.declaredRelation}</dd>
+                      </div>
+                    )}
                   <div>
                     <dt>Cách gửi</dt>
                     <dd>
@@ -546,6 +809,12 @@ export function JoinRequestsPage() {
 
                 {selectedRequest.status === 'PENDING' && (
                   <div className="form-actions">
+                    {!clanHead && selectedRequest.targetScope.branchId && (
+                      <Button variant="ghost" onClick={() => openDecision('escalate')}>
+                        <ArrowUpRight size={16} aria-hidden="true" />
+                        Chuyển lên Trưởng họ
+                      </Button>
+                    )}
                     <Button variant="secondary" onClick={() => openDecision('reject')}>
                       <X size={16} aria-hidden="true" />
                       Từ chối
@@ -568,14 +837,20 @@ export function JoinRequestsPage() {
         title={
           decisionMode === 'approve'
             ? `Chấp thuận: ${decisionRequest ? requesterName(decisionRequest) : ''}`
-            : 'Từ chối yêu cầu'
+            : decisionMode === 'escalate'
+              ? 'Chuyển yêu cầu lên Trưởng họ'
+              : 'Từ chối yêu cầu'
         }
         footer={
           <div className="form-actions form-actions--plain">
             <Button
               variant="secondary"
               onClick={() => setDecisionMode(null)}
-              disabled={approveMutation.isPending || rejectMutation.isPending}
+              disabled={
+                approveMutation.isPending ||
+                rejectMutation.isPending ||
+                escalateMutation.isPending
+              }
             >
               Hủy
             </Button>
@@ -583,9 +858,18 @@ export function JoinRequestsPage() {
               type="submit"
               form="join-request-decision-form"
               variant={decisionMode === 'reject' ? 'danger' : 'primary'}
-              isLoading={approveMutation.isPending || rejectMutation.isPending}
+              disabled={blockSubmitForBranches}
+              isLoading={
+                approveMutation.isPending ||
+                rejectMutation.isPending ||
+                escalateMutation.isPending
+              }
             >
-              {decisionMode === 'approve' ? 'Xác nhận chấp thuận' : 'Xác nhận từ chối'}
+              {decisionMode === 'approve'
+                ? 'Xác nhận chấp thuận'
+                : decisionMode === 'escalate'
+                  ? 'Xác nhận chuyển cấp'
+                  : 'Xác nhận từ chối'}
             </Button>
           </div>
         }
@@ -749,7 +1033,7 @@ export function JoinRequestsPage() {
                     }}
                   />
                 </FormField>
-                <div className="grid-3">
+                <div className={placementMode === 'CONNECT' ? 'grid-2' : 'grid-3'}>
                   <FormField label="Giới tính" htmlFor="join-new-profile-gender">
                     <select
                       id="join-new-profile-gender"
@@ -771,21 +1055,208 @@ export function JoinRequestsPage() {
                       onChange={(event) => setNewProfileBirthDate(event.target.value)}
                     />
                   </FormField>
-                  <FormField label="Đời / thế hệ" htmlFor="join-new-profile-generation">
-                    <Input
-                      id="join-new-profile-generation"
-                      type="number"
-                      min={1}
-                      max={50}
-                      placeholder="Tùy chọn"
-                      value={newProfileGeneration}
-                      onChange={(event) => setNewProfileGeneration(event.target.value)}
-                    />
-                  </FormField>
+                  {placementMode !== 'CONNECT' && (
+                    <FormField label="Đời / thế hệ" htmlFor="join-new-profile-generation">
+                      <Input
+                        id="join-new-profile-generation"
+                        type="number"
+                        min={1}
+                        max={50}
+                        placeholder="Tùy chọn"
+                        value={newProfileGeneration}
+                        onChange={(event) => setNewProfileGeneration(event.target.value)}
+                      />
+                    </FormField>
+                  )}
                 </div>
-                <small className="muted-text">
-                  Hồ sơ mới sẽ thuộc {branchNameOf(decisionRequest)}.
-                </small>
+                {clanHead ? (
+                  <div className="stack-xs">
+                    <FormField
+                      label="Chi của hồ sơ mới"
+                      htmlFor="join-new-profile-branch"
+                      errorId={branchesQuery.isError ? 'join-new-profile-branch-error' : undefined}
+                      error={
+                        branchesQuery.isError
+                          ? `Không tải được danh sách chi: ${(branchesQuery.error as Error).message}`
+                          : undefined
+                      }
+                      hint={
+                        branchesQuery.isLoading
+                          ? 'Đang tải danh sách chi...'
+                          : showRelativeBranchHint
+                            ? 'Điền theo chi của người thân, bạn có thể đổi.'
+                            : undefined
+                      }
+                    >
+                      <select
+                        id="join-new-profile-branch"
+                        className="select-input"
+                        value={effectiveNewProfileBranchId}
+                        disabled={!branchesQuery.isSuccess}
+                        aria-invalid={branchesQuery.isError || undefined}
+                        aria-describedby={
+                          branchesQuery.isError ? 'join-new-profile-branch-error' : undefined
+                        }
+                        onChange={(event) => {
+                          setBranchManuallyChosen(true);
+                          setManualBranchId(event.target.value);
+                          if (formError) setFormError('');
+                        }}
+                      >
+                        {!requestBranchId && (
+                          <option value="">Không thuộc chi nào (toàn họ)</option>
+                        )}
+                        {allBranches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>
+                            {branch.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    {branchesQuery.isError && (
+                      <div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          isLoading={branchesQuery.isFetching}
+                          onClick={() => void branchesQuery.refetch()}
+                        >
+                          Thử tải lại chi
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <small className="muted-text">
+                    Hồ sơ mới sẽ thuộc {branchNameOf(decisionRequest)}.
+                  </small>
+                )}
+              </div>
+            )}
+
+            {existingProfileAlreadyPlaced ? (
+              <div role="status" className="alert alert-info">
+                Hồ sơ đã chọn hiện đã có vị trí trên cây gia phả.
+              </div>
+            ) : (
+              <div className="stack-sm">
+                <fieldset className="ui-fieldset">
+                  <legend className="ui-field-label">
+                    Xếp vị trí trên cây gia phả <span aria-hidden="true">*</span>
+                  </legend>
+                  <div className="choice-card-grid">
+                    <button
+                      type="button"
+                      className="choice-card"
+                      aria-pressed={placementMode === 'CONNECT'}
+                      onClick={() => {
+                        setPlacementMode('CONNECT');
+                        if (formError) setFormError('');
+                      }}
+                    >
+                      <strong>Nối vào cây</strong>
+                      <span>Nối quan hệ với người thân ngay khi duyệt</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="choice-card"
+                      aria-pressed={placementMode === 'UNDETERMINED'}
+                      onClick={() => {
+                        setPlacementMode('UNDETERMINED');
+                        if (formError) setFormError('');
+                      }}
+                    >
+                      <strong>Chưa xác định vị trí</strong>
+                      <span>Duyệt gia nhập trước, xếp vị trí trên cây sau</span>
+                    </button>
+                  </div>
+                </fieldset>
+
+                {approvalMode === 'existing' && profileId && unplacedQuery.isError && (
+                  <small role="status" className="muted-text">
+                    Chưa kiểm tra được trạng thái vị trí hiện tại của hồ sơ; vui lòng chọn phương án
+                    xếp vị trí bên trên.
+                  </small>
+                )}
+
+                {placementMode === 'CONNECT' && (
+                  <div className="stack-sm">
+                    {decisionRequest?.relativeName && !decisionRequest.relativeProfileId && (
+                      <small className="muted-text">
+                        Người xin khai người thân: <strong>{decisionRequest.relativeName}</strong>.
+                      </small>
+                    )}
+
+                    {prefilledRelativeOutOfBranch && (
+                      <div role="status" className="alert alert-info">
+                        Người thân người xin khai thuộc chi khác hoặc chưa thuộc chi. Vui lòng
+                        chuyển yêu cầu lên Trưởng họ để duyệt.
+                      </div>
+                    )}
+
+                    <FormField
+                      label="Quan hệ với người thân"
+                      htmlFor="join-placement-relation"
+                      required
+                    >
+                      <select
+                        id="join-placement-relation"
+                        className="select-input"
+                        value={placementRelation}
+                        onChange={(event) =>
+                          setPlacementRelation(event.target.value as PlacementRelation)
+                        }
+                      >
+                        {PLACEMENT_RELATION_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+
+                    <ProfilePicker
+                      id="join-placement-relative"
+                      label="Người thân trên cây"
+                      required
+                      profiles={relativeCandidates}
+                      branchNameById={branchNameById}
+                      value={placementRelativeId}
+                      excludeId={approvalMode === 'existing' ? profileId : undefined}
+                      hint={
+                        !clanHead
+                          ? 'Chỉ hiển thị hồ sơ trong chi bạn quản lý. Nếu người thân ở chi khác, hãy chuyển yêu cầu lên Trưởng họ.'
+                          : undefined
+                      }
+                      onChange={(val) => {
+                        setPlacementRelativeId(val);
+                        if (formError) setFormError('');
+                      }}
+                    />
+
+                    {allProfilesQuery.isLoading && (
+                      <small className="muted-text">Đang tải danh sách người thân...</small>
+                    )}
+                    {allProfilesQuery.isError && (
+                      <small role="alert" className="ui-field-error">
+                        Không tải được danh sách người thân:{' '}
+                        {(allProfilesQuery.error as Error).message}
+                      </small>
+                    )}
+
+                    {selectedRelative && (
+                      <p className="muted-text" role="status">
+                        Đời dự kiến:{' '}
+                        <strong>
+                          {expectedGeneration !== null
+                            ? `Đời ${expectedGeneration}`
+                            : 'chưa xác định'}
+                        </strong>
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -800,6 +1271,40 @@ export function JoinRequestsPage() {
             </FormField>
             {formError && (
               <div role="alert" className="alert alert-error">
+                {formError}
+              </div>
+            )}
+          </form>
+        ) : decisionMode === 'escalate' ? (
+          <form
+            id="join-request-decision-form"
+            onSubmit={submitEscalation}
+            noValidate
+            className="stack-md"
+          >
+            <FormField
+              label="Lý do chuyển lên Trưởng họ"
+              htmlFor="join-request-escalate-reason"
+              required
+              hint="Ví dụ: Người thân thuộc chi khác hoặc chưa thuộc chi."
+            >
+              <textarea
+                id="join-request-escalate-reason"
+                className="textarea-input"
+                rows={4}
+                maxLength={500}
+                required
+                value={reason}
+                onChange={(event) => {
+                  setReason(event.target.value);
+                  if (formError) setFormError('');
+                }}
+                aria-invalid={Boolean(formError)}
+                aria-describedby={formError ? 'join-request-escalate-error' : undefined}
+              />
+            </FormField>
+            {formError && (
+              <div id="join-request-escalate-error" role="alert" className="alert alert-error">
                 {formError}
               </div>
             )}

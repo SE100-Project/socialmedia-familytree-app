@@ -101,10 +101,17 @@ function createVerticalSliceDb() {
           id: randomUUID(),
           clanCode: data.clanCode,
           name: data.name,
+          rootProfileId: data.rootProfileId ?? null,
           createdAt: nextDate(),
         };
         store.clans.push(row);
         return { ...row };
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const idx = store.clans.findIndex((c) => c.id === where.id);
+        if (idx === -1) throw new Error('Clan not found');
+        store.clans[idx] = { ...store.clans[idx], ...data };
+        return { ...store.clans[idx] };
       }),
       findUnique: jest.fn(
         async ({ where }: any) => store.clans.find((c) => c.id === where.id) ?? null,

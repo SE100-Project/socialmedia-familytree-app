@@ -42,14 +42,28 @@ export interface TreeBranchSummary {
   name: string;
 }
 
+export type ViewerPlacementStatus = 'PLACED' | 'WAITING';
+
 export interface TreeRootResponse {
   clanId: string;
+  rootId?: string | null;
   totalProfiles: number;
   connectedProfiles?: number;
   unconnectedCount?: number;
+  viewerPlacement?: ViewerPlacementStatus | null;
   root: TreeFamilyUnit | null;
   childrenByFamilyId: Record<string, TreeFamilyUnit[]>;
   branches: TreeBranchSummary[];
+}
+
+export interface UnplacedProfileItem {
+  id: string;
+  fullName: string;
+  gender: Gender;
+  generation: number | null;
+  branchId: string | null;
+  branchName: string | null;
+  hasAccount: boolean;
 }
 
 export interface TreeBranchChildrenResponse {
@@ -144,6 +158,7 @@ export function buildClanTreeIndex(
   relationships: readonly Relationship[],
   branches: readonly Pick<BranchView, 'id' | 'name'>[],
   clanId = profiles[0]?.clanId ?? '',
+  fixedRootId?: string | null,
 ): ClanTreeIndex {
   const branchSummaries: TreeBranchSummary[] = branches.map((b) => ({ id: b.id, name: b.name }));
   const branchNameById = new Map(branches.map((b) => [b.id, b.name]));
@@ -217,7 +232,8 @@ export function buildClanTreeIndex(
     return a.createdAt.localeCompare(b.createdAt);
   });
 
-  const primaryRootId = sortedCandidates[0].id;
+  const primaryRootId =
+    fixedRootId && profileById.has(fixedRootId) ? fixedRootId : sortedCandidates[0].id;
   const unitsById: Record<string, TreeFamilyUnit> = {};
   const childrenByFamilyId: Record<string, TreeFamilyUnit[]> = {};
   const placedProfileIds = new Set<string>();
@@ -450,5 +466,36 @@ export const treeApi = {
       }
       throw error;
     }
+  },
+
+  async getUnplacedProfiles(
+    params: { limit?: number; cursor?: string } = {},
+  ): Promise<PaginatedResult<UnplacedProfileItem>> {
+    const qs = new URLSearchParams();
+    qs.set('limit', String(params.limit ?? 50));
+    if (params.cursor) qs.set('cursor', params.cursor);
+    return api<PaginatedResult<UnplacedProfileItem>>(`/tree/unplaced?${qs.toString()}`);
+  },
+
+  /** Đọc hết mọi trang của GET /tree/unplaced để đối chiếu chính xác trạng thái xếp vị trí. */
+  async listAllUnplacedProfiles(): Promise<UnplacedProfileItem[]> {
+    const all: UnplacedProfileItem[] = [];
+    const seenIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+
+    for (let page = 0; page < 200; page++) {
+      const res = await treeApi.getUnplacedProfiles({ limit: 100, cursor });
+      for (const item of res.items ?? []) {
+        if (!seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          all.push(item);
+        }
+      }
+      if (!res.nextCursor || seenCursors.has(res.nextCursor)) break;
+      seenCursors.add(res.nextCursor);
+      cursor = res.nextCursor;
+    }
+    return all;
   },
 };

@@ -1,16 +1,17 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Clan, MemberProfile, MemberStatus, RoleType } from '@prisma/client';
+import { Clan, MemberProfile, MemberStatus, RelationType, RoleType } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateClanDto } from './dto';
+import { CreateClanDto, CreatorRelationToAncestor } from './dto';
 import {
   acquireTxAdvisoryLock,
   AUDIT_ENTITY_TYPES,
@@ -18,11 +19,15 @@ import {
   resolveMemberClanId,
 } from './genealogy.helpers';
 import { ProfileService } from './profile.service';
+import { RelationshipService } from './relationship.service';
+
+const MAX_INTERMEDIATES = 20;
 
 export interface InitClanResult {
   clan: Clan;
   ancestorProfile: MemberProfile;
   creatorProfile: MemberProfile;
+  intermediateProfiles?: MemberProfile[];
   role: RoleType;
 }
 
@@ -43,6 +48,7 @@ export class ClanService {
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
     private readonly profileService: ProfileService,
+    private readonly relationshipService: RelationshipService,
   ) {}
 
   /**
@@ -96,6 +102,35 @@ export class ClanService {
       throw new ConflictException('Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm');
     }
 
+    const relationToAncestor =
+      dto.creator.relationToAncestor ?? CreatorRelationToAncestor.UNKNOWN;
+    const intermediates = dto.creator.intermediates;
+
+    if (
+      relationToAncestor !== CreatorRelationToAncestor.CHILD &&
+      relationToAncestor !== CreatorRelationToAncestor.DESCENDANT &&
+      relationToAncestor !== CreatorRelationToAncestor.UNKNOWN
+    ) {
+      throw new BadRequestException('relationToAncestor phải là CHILD, DESCENDANT hoặc UNKNOWN');
+    }
+
+    if (relationToAncestor === CreatorRelationToAncestor.DESCENDANT) {
+      if (!Array.isArray(intermediates) || intermediates.length === 0) {
+        throw new BadRequestException(
+          'Khi chọn hậu duệ nhiều đời (DESCENDANT), vui lòng cung cấp danh sách các đời trung gian hoặc chọn UNKNOWN',
+        );
+      }
+      if (intermediates.length > MAX_INTERMEDIATES) {
+        throw new BadRequestException(
+          `Tối đa ${MAX_INTERMEDIATES} đời trung gian khi khởi tạo dòng họ`,
+        );
+      }
+    } else if (intermediates !== undefined) {
+      throw new BadRequestException(
+        'Chỉ được gửi danh sách đời trung gian (intermediates) khi chọn DESCENDANT',
+      );
+    }
+
     const clanName = dto.name.trim();
     const clanCode = dto.clanCode?.trim().toUpperCase() || this.generateClanCode(clanName);
 
@@ -146,6 +181,39 @@ export class ClanService {
         tx,
       );
 
+      // Luôn gán gốc cây cố định của dòng họ là Cụ Tổ
+      clan = await tx.clan.update({
+        where: { id: clan.id },
+        data: { rootProfileId: ancestorProfile.id },
+      });
+
+      const intermediateProfiles: MemberProfile[] = [];
+      if (relationToAncestor === CreatorRelationToAncestor.DESCENDANT && intermediates) {
+        for (let i = 0; i < intermediates.length; i++) {
+          const item = intermediates[i];
+          const midProfile = await this.profileService.createUnlinkedProfile(
+            {
+              clanId: clan.id,
+              branchId: null,
+              fullName: item.fullName,
+              gender: item.gender,
+              birthDate: item.birthDate,
+              status: item.status,
+              generation: i + 2,
+            },
+            tx,
+          );
+          intermediateProfiles.push(midProfile);
+        }
+      }
+
+      const creatorGeneration =
+        relationToAncestor === CreatorRelationToAncestor.CHILD
+          ? 2
+          : relationToAncestor === CreatorRelationToAncestor.DESCENDANT
+            ? intermediateProfiles.length + 2
+            : (dto.creator.generation ?? null);
+
       const creatorProfile = await this.profileService.createUnlinkedProfile(
         {
           clanId: clan.id,
@@ -155,11 +223,36 @@ export class ClanService {
           gender: dto.creator.gender,
           birthDate: dto.creator.birthDate,
           status: MemberStatus.ALIVE,
-          generation: dto.creator.generation ?? 2,
+          generation: creatorGeneration,
           bio: dto.creator.bio,
         },
         tx,
       );
+
+      if (relationToAncestor === CreatorRelationToAncestor.CHILD) {
+        await this.relationshipService.applyCreateRelationshipInTx(tx, {
+          clanId: clan.id,
+          actorId: user.id,
+          dto: {
+            type: RelationType.PARENT_CHILD,
+            fromId: ancestorProfile.id,
+            toId: creatorProfile.id,
+          },
+        });
+      } else if (relationToAncestor === CreatorRelationToAncestor.DESCENDANT) {
+        const chain = [ancestorProfile, ...intermediateProfiles, creatorProfile];
+        for (let i = 0; i < chain.length - 1; i++) {
+          await this.relationshipService.applyCreateRelationshipInTx(tx, {
+            clanId: clan.id,
+            actorId: user.id,
+            dto: {
+              type: RelationType.PARENT_CHILD,
+              fromId: chain[i].id,
+              toId: chain[i + 1].id,
+            },
+          });
+        }
+      }
 
       await tx.accountProfileLink.create({
         data: {
@@ -188,6 +281,8 @@ export class ClanService {
           clan,
           ancestorProfileId: ancestorProfile.id,
           creatorProfileId: creatorProfile.id,
+          relationToAncestor,
+          intermediateProfileIds: intermediateProfiles.map((p) => p.id),
           role: RoleType.CLAN_HEAD,
         },
         tx,
@@ -197,6 +292,7 @@ export class ClanService {
         clan,
         ancestorProfile,
         creatorProfile,
+        ...(intermediateProfiles.length > 0 ? { intermediateProfiles } : {}),
         role: RoleType.CLAN_HEAD,
       };
     });

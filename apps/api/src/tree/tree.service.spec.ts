@@ -194,6 +194,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
     profiles?: TestProfile[];
     relationships?: TestRelationship[];
     branches?: { id: string; name: string }[];
+    clanRootProfileId?: string | null;
     media?: Partial<Pick<MediaService, 'resolveSignedUrls' | 'resolvePreferredSignedUrl'>>;
   }) {
     const profiles = opts?.profiles ?? [];
@@ -247,9 +248,20 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       if (typeof where.clanId === 'string' && p.clanId !== where.clanId) return false;
       if (typeof where.id === 'string' && p.id !== where.id) return false;
       if (where.id && typeof where.id === 'object') {
-        const idFilter = where.id as { in?: string[]; not?: string };
+        const idFilter = where.id as { in?: string[]; not?: string; notIn?: string[] };
         if (idFilter.in && !idFilter.in.includes(p.id)) return false;
         if (idFilter.not && p.id === idFilter.not) return false;
+        if (idFilter.notIn && idFilter.notIn.includes(p.id)) return false;
+      }
+      if (where.status && typeof where.status === 'object') {
+        const statusFilter = where.status as { not?: MemberStatus };
+        if (statusFilter.not && p.status === statusFilter.not) return false;
+      }
+      if (where.branchId && typeof where.branchId === 'object') {
+        const branchFilter = where.branchId as { in?: string[] };
+        if (branchFilter.in && (!p.branchId || !branchFilter.in.includes(p.branchId))) {
+          return false;
+        }
       }
       if (where.relationsTo && typeof where.relationsTo === 'object') {
         const relFilter = where.relationsTo as {
@@ -306,7 +318,15 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
         return a.id.localeCompare(b.id);
       });
 
+    const branchById = new Map(branches.map((b) => [b.id, b]));
+    const clanRootProfileId = opts?.clanRootProfileId ?? null;
+
     const prisma = {
+      clan: {
+        findUnique: jest.fn(async (args?: { where?: { id?: string } }) =>
+          args?.where?.id === clanId ? { id: clanId, rootProfileId: clanRootProfileId } : null,
+        ),
+      },
       memberProfile: {
         count: jest.fn(
           async (args?: { where?: Record<string, unknown> }) =>
@@ -319,8 +339,40 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
         findUnique: jest.fn(async (args: { where: { id: string } }) => {
           return profileById.get(args.where.id) ?? null;
         }),
-        findMany: jest.fn(async (args?: { where?: Record<string, unknown> }) =>
-          sortProfiles(profiles.filter((p) => matchesProfileWhere(p, args?.where))),
+        findMany: jest.fn(
+          async (args?: {
+            where?: Record<string, unknown>;
+            take?: number;
+            cursor?: { id: string };
+            skip?: number;
+            orderBy?: Array<Record<string, 'asc' | 'desc'>>;
+          }) => {
+            let list = profiles.filter((p) => matchesProfileWhere(p, args?.where));
+            const firstOrder = args?.orderBy?.[0];
+            if (firstOrder && 'createdAt' in firstOrder && firstOrder.createdAt === 'desc') {
+              list = [...list].sort((a, b) => {
+                const td = b.createdAt.getTime() - a.createdAt.getTime();
+                if (td !== 0) return td;
+                return b.id.localeCompare(a.id);
+              });
+            } else {
+              list = sortProfiles(list);
+            }
+            if (args?.cursor?.id) {
+              const idx = list.findIndex((p) => p.id === args.cursor!.id);
+              if (idx >= 0) {
+                list = list.slice(idx + (args.skip ?? 0));
+              }
+            }
+            if (typeof args?.take === 'number') {
+              list = list.slice(0, args.take);
+            }
+            return list.map((p) => ({
+              ...p,
+              branch: p.branchId ? (branchById.get(p.branchId) ?? null) : null,
+              accountProfileLink: p.accountId ? { id: `link-${p.id}` } : null,
+            }));
+          },
         ),
       },
       relationship: {
@@ -391,11 +443,42 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       },
     );
 
+    const getConnectedProfileIdsMock = jest.fn(
+      async (filterClanId: string, startRootId: string): Promise<Set<string>> => {
+        const start = profileById.get(startRootId);
+        if (!start || start.clanId !== filterClanId) return new Set<string>();
+        const visited = new Set<string>([start.id]);
+        const queue = [start.id];
+        while (queue.length > 0) {
+          const curr = queue.shift()!;
+          for (const rel of relationships) {
+            if (!rel.active) continue;
+            if (rel.type !== RelationType.PARENT_CHILD && rel.type !== RelationType.SPOUSE) {
+              continue;
+            }
+            const nextId =
+              rel.fromId === curr ? rel.toId : rel.toId === curr ? rel.fromId : null;
+            if (!nextId || visited.has(nextId)) continue;
+            const nextProfile = profileById.get(nextId);
+            if (!nextProfile || nextProfile.clanId !== filterClanId) continue;
+            visited.add(nextId);
+            queue.push(nextId);
+          }
+        }
+        return visited;
+      },
+    );
+
+    const realTreeRepo = new TreeRepository(prisma);
     const treeRepo = {
       getDescendants: jest.fn((startId: string, maxDepth?: number, filterClanId?: string) =>
         getDescendantsForRootsMock([startId], maxDepth, filterClanId),
       ),
       getDescendantsForRoots: getDescendantsForRootsMock,
+      getConnectedProfileIds: getConnectedProfileIdsMock,
+      resolveClanRootProfileId: jest.fn((targetClanId: string) =>
+        realTreeRepo.resolveClanRootProfileId(targetClanId),
+      ),
     } as unknown as TreeRepository;
 
     const policy = new PolicyService();
@@ -458,6 +541,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
         totalProfiles: 0,
         connectedProfiles: 0,
         unconnectedCount: 0,
+        viewerPlacement: null,
         root: null,
         childrenByFamilyId: {},
         branches: [],
@@ -1112,6 +1196,178 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
         'https://signed.local/private.thumb.webp',
       );
       expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ───────────────────────── Gốc cây cố định, viewerPlacement & GET /tree/unplaced (1.2) ─────────────────────────
+
+  describe('Gốc cây cố định, unconnectedCount/connectedProfiles, viewerPlacement và GET /api/tree/unplaced', () => {
+    const branch2Id = '22222222-2222-4222-8222-222222222229';
+    const clusterParentId = 'aaaaaaaa-1111-4111-8111-111111111111';
+    const clusterChildId = 'aaaaaaaa-2222-4222-8222-222222222222';
+    const waitingBranch2Id = 'aaaaaaaa-3333-4333-8333-333333333333';
+    const removedUnplacedId = 'aaaaaaaa-4444-4444-8444-444444444444';
+
+    const extraProfiles: TestProfile[] = [
+      ...sampleProfiles,
+      {
+        id: clusterParentId,
+        clanId,
+        branchId,
+        accountId: 'acc-cluster-parent',
+        fullName: 'Cụm Rời Cha',
+        gender: Gender.MALE,
+        birthDate: null,
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+        generation: 3,
+        createdAt: new Date(now.getTime() + 100),
+      },
+      {
+        id: clusterChildId,
+        clanId,
+        branchId,
+        accountId: null,
+        fullName: 'Cụm Rời Con',
+        gender: Gender.FEMALE,
+        birthDate: null,
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+        generation: 4,
+        createdAt: new Date(now.getTime() + 101),
+      },
+      {
+        id: waitingBranch2Id,
+        clanId,
+        branchId: branch2Id,
+        accountId: 'acc-waiting-b2',
+        fullName: 'Chờ Xếp Chi Hai',
+        gender: Gender.MALE,
+        birthDate: null,
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+        generation: null,
+        createdAt: new Date(now.getTime() + 102),
+      },
+      {
+        id: removedUnplacedId,
+        clanId,
+        branchId,
+        accountId: null,
+        fullName: 'Đã Xóa Rời',
+        gender: Gender.MALE,
+        birthDate: null,
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.REMOVED,
+        generation: null,
+        createdAt: new Date(now.getTime() + 103),
+      },
+    ];
+
+    const extraRelationships: TestRelationship[] = [
+      ...sampleRelationships,
+      {
+        type: RelationType.PARENT_CHILD,
+        fromId: clusterParentId,
+        toId: clusterChildId,
+        active: true,
+      },
+    ];
+
+    it('ưu tiên query.rootId > Clan.rootProfileId > heuristic và luôn tính connected/unconnected/viewerPlacement theo gốc của dòng họ', async () => {
+      const { service } = createHarness({
+        profiles: extraProfiles,
+        relationships: extraRelationships,
+        branches: [...sampleBranches, { id: branch2Id, name: 'Chi Thứ' }],
+        clanRootProfileId: rootId,
+      });
+
+      // Khi xem từ gốc mặc định: 6 hồ sơ nối với rootId, 3 hồ sơ không REMOVED chờ xếp (gồm cả cụm rời 2 người + 1 người chi 2; loại removedUnplacedId)
+      const defaultRes = await service.getTreeRoot(memberUser, { depth: 3 });
+      expect(defaultRes.rootId).toBe(rootId);
+      expect(defaultRes.connectedProfiles).toBe(6);
+      expect(defaultRes.unconnectedCount).toBe(3);
+      expect(defaultRes.viewerPlacement).toBe('PLACED');
+
+      // Khi xem từ query.rootId là một nhánh con (grandChildId): rootId đổi theo query, nhưng connectedProfiles/unconnectedCount vẫn tính theo gốc dòng họ (rootId)
+      const subRes = await service.getTreeRoot(memberUser, { rootId: grandChildId, depth: 2 });
+      expect(subRes.rootId).toBe(grandChildId);
+      expect(subRes.connectedProfiles).toBe(6);
+      expect(subRes.unconnectedCount).toBe(3);
+      expect(subRes.viewerPlacement).toBe('PLACED');
+
+      // Người xem thuộc cụm rời nhận viewerPlacement = 'WAITING'
+      const waitingViewer: AuthUser = {
+        id: 'acc-cluster-parent',
+        profileId: clusterParentId,
+        clanId,
+        profileLinks: [{ clanId, profileId: clusterParentId }],
+        roles: [],
+      };
+      const waitingRes = await service.getTreeRoot(waitingViewer, { depth: 2 });
+      expect(waitingRes.viewerPlacement).toBe('WAITING');
+    });
+
+    it('GET /api/tree/unplaced: Trưởng họ thấy toàn họ (có phân trang cursor), Trưởng chi chỉ thấy chi mình, người thường và KTV bị 403', async () => {
+      const { controller } = createHarness({
+        profiles: extraProfiles,
+        relationships: extraRelationships,
+        branches: [...sampleBranches, { id: branch2Id, name: 'Chi Thứ' }],
+        clanRootProfileId: rootId,
+      });
+
+      // Trưởng họ thấy đủ 3 hồ sơ chờ xếp vị trí (loại REMOVED), hỗ trợ phân trang cursor
+      const page1 = await controller.getUnplaced(memberUser, { limit: 2 });
+      expect(page1.items).toHaveLength(2);
+      expect(page1.nextCursor).toBe(page1.items[1].id);
+      expect(page1.items[0]).toEqual({
+        id: waitingBranch2Id,
+        fullName: 'Chờ Xếp Chi Hai',
+        gender: Gender.MALE,
+        generation: null,
+        branchId: branch2Id,
+        branchName: 'Chi Thứ',
+        hasAccount: true,
+      });
+
+      const page2 = await controller.getUnplaced(memberUser, {
+        limit: 2,
+        cursor: page1.nextCursor!,
+      });
+      expect(page2.items).toHaveLength(1);
+      expect(page2.nextCursor).toBeNull();
+      expect([...page1.items, ...page2.items].map((i) => i.id).sort()).toEqual(
+        [clusterParentId, clusterChildId, waitingBranch2Id].sort(),
+      );
+
+      // Trưởng chi Chi Trưởng chỉ thấy 2 hồ sơ thuộc Chi Trưởng
+      const branchHeadUser: AuthUser = {
+        id: 'acc-branch-head',
+        profileId: grandChildId,
+        clanId,
+        profileLinks: [{ clanId, profileId: grandChildId }],
+        roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId }],
+      };
+      const branchRes = await controller.getUnplaced(branchHeadUser, {});
+      expect(branchRes.items.map((i) => i.id).sort()).toEqual(
+        [clusterParentId, clusterChildId].sort(),
+      );
+
+      // Thành viên thường và KTV bị 403
+      const regularMember: AuthUser = {
+        id: 'acc-reg',
+        profileId: grandChildId,
+        clanId,
+        profileLinks: [{ clanId, profileId: grandChildId }],
+        roles: [],
+      };
+      await expect(controller.getUnplaced(regularMember, {})).rejects.toThrow(ForbiddenException);
+      await expect(controller.getUnplaced(techSupportUser, {})).rejects.toThrow(ForbiddenException);
+      await expect(controller.getUnplaced(unlinkedUser, {})).rejects.toThrow(ForbiddenException);
     });
   });
 });

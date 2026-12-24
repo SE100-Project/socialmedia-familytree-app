@@ -59,6 +59,7 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
     expect(doc.paths['/join-requests/me']?.get).toBeDefined();
     expect(doc.paths['/join-requests/{id}/approve']?.post).toBeDefined();
     expect(doc.paths['/join-requests/{id}/reject']?.post).toBeDefined();
+    expect(doc.paths['/join-requests/{id}/escalate']?.post).toBeDefined();
     expect(doc.paths['/join-requests/{id}/cancel']?.post).toBeDefined();
 
     // Kiểm tra Swagger schemas đã có đủ thuộc tính (không bị rỗng {})
@@ -73,13 +74,19 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
       expect.arrayContaining(['identifier', 'phone', 'password']),
     );
     expect(Object.keys(schemas?.CreateJoinRequestDto?.properties ?? {})).toEqual(
-      expect.arrayContaining(['kind', 'referenceCode', 'declaredRelation']),
+      expect.arrayContaining([
+        'kind',
+        'referenceCode',
+        'declaredRelation',
+        'relationKind',
+        'relativeName',
+      ]),
     );
     expect(schemas?.CreateJoinRequestDto?.required).toEqual(
-      expect.arrayContaining(['kind', 'referenceCode', 'declaredRelation']),
+      expect.arrayContaining(['kind', 'referenceCode']),
     );
     expect(Object.keys(schemas?.ApproveJoinRequestDto?.properties ?? {})).toEqual(
-      expect.arrayContaining(['profileId', 'newProfileData', 'reason']),
+      expect.arrayContaining(['profileId', 'newProfileData', 'placement', 'reason']),
     );
     expect(Object.keys(schemas?.RejectJoinRequestDto?.properties ?? {})).toEqual(
       expect.arrayContaining(['reason']),
@@ -233,6 +240,65 @@ describe('BE-1 Modules Swagger & DTO Validation Contract (B1-04, B1-05, B1-06..0
     // RejectJoinRequestDto: lý do toàn khoảng trắng bị từ chối ngay tại pipe
     await expect(
       pipe.transform({ reason: '    ' }, { type: 'body', metatype: RejectJoinRequestDto }),
+    ).rejects.toThrow();
+
+    // UC-04 (1.3): quan hệ có cấu trúc CHILD_OF với BY_CLAN_CODE bắt buộc relativeName, không bắt buộc declaredRelation
+    const structuredClanOk = await pipe.transform(
+      {
+        kind: 'BY_CLAN_CODE',
+        referenceCode: 'CLAN-NGUYEN-DG',
+        relationKind: 'CHILD_OF',
+        relativeName: '  Nguyễn Văn An  ',
+      },
+      { type: 'body', metatype: CreateJoinRequestDto },
+    );
+    expect(structuredClanOk.relativeName).toBe('Nguyễn Văn An');
+    expect(structuredClanOk.declaredRelation).toBeUndefined();
+
+    await expect(
+      pipe.transform(
+        {
+          kind: 'BY_CLAN_CODE',
+          referenceCode: 'CLAN-NGUYEN-DG',
+          relationKind: 'CHILD_OF',
+        },
+        { type: 'body', metatype: CreateJoinRequestDto },
+      ),
+    ).rejects.toThrow();
+
+    // UC-04 (1.3): quan hệ có cấu trúc với BY_ACCOUNT_CODE không bắt buộc relativeName hay declaredRelation
+    const structuredAccOk = await pipe.transform(
+      {
+        kind: 'BY_ACCOUNT_CODE',
+        referenceCode: 'ACC00003',
+        relationKind: 'SPOUSE_OF',
+      },
+      { type: 'body', metatype: CreateJoinRequestDto },
+    );
+    expect(structuredAccOk.relationKind).toBe('SPOUSE_OF');
+
+    // UC-05 (1.4): ApproveJoinRequestDto validate placement CONNECT & UNDETERMINED
+    const approveConnectOk = await pipe.transform(
+      {
+        newProfileData: { fullName: 'Nguyễn Văn Mới', gender: 'MALE' },
+        placement: {
+          mode: 'CONNECT',
+          relation: 'CHILD_OF',
+          relativeProfileId: '550e8400-e29b-41d4-a716-446655440001',
+        },
+      },
+      { type: 'body', metatype: ApproveJoinRequestDto },
+    );
+    expect(approveConnectOk.placement?.mode).toBe('CONNECT');
+
+    await expect(
+      pipe.transform(
+        {
+          newProfileData: { fullName: 'Nguyễn Văn Mới', gender: 'MALE' },
+          placement: { mode: 'CONNECT', relation: 'CHILD_OF' },
+        },
+        { type: 'body', metatype: ApproveJoinRequestDto },
+      ),
     ).rejects.toThrow();
   });
 });

@@ -8,6 +8,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  AccountStatus,
   ApprovalDecision,
   CalendarType,
   Gender,
@@ -42,15 +43,21 @@ import {
   MemberDeceasedEvent,
 } from './death-record.events';
 import {
+  acquireProfileLifecycleLocks,
   acquireTxAdvisoryLock,
   assertDateNotFutureVietnam,
   AUDIT_ENTITY_TYPES,
   isPrismaUniqueError,
+  mapPlacementRelationToEdge,
   parseOptionalDate,
   parseStrictIsoDate,
+  PlacementRelation,
   resolveMemberClanId,
+  syncProfileGenerationBeforePlacementInTx,
   toUtcDateKey,
 } from './genealogy.helpers';
+import { PlaceProfileDto } from './dto';
+import { TreeRepository } from '../tree/tree.repository';
 import {
   ApproveProfileUpdateRequestDto,
   CreateDeathRecordRequestDto,
@@ -152,6 +159,17 @@ export interface EscalateProfileUpdateResult {
   routing: ProfileUpdateRequestRouting;
 }
 
+export type PlaceProfileResult =
+  | {
+      mode: 'DIRECT';
+      relationship: Relationship;
+      placed: boolean;
+    }
+  | {
+      mode: 'REQUEST';
+      requestId: string;
+    };
+
 interface NormalizedProfilePayload {
   branchId?: string | null;
   fullName: string;
@@ -212,6 +230,8 @@ export class ProfileUpdateRequestService {
     @Inject(GENEALOGY_DOMAIN_EVENT_BUS)
     private readonly domainEvents: GenealogyDomainEventPublisher | undefined,
     private readonly notifications: NotificationService,
+    @Optional()
+    private readonly treeRepo?: TreeRepository,
   ) {}
 
   /**
@@ -265,82 +285,255 @@ export class ProfileUpdateRequestService {
       throw new BadRequestException('Vui lòng nhập lý do đề nghị cập nhật phả hệ');
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, requester, dto);
+    return this.prisma.$transaction((tx) =>
+      this.createRequestInTx(tx, requester, clanId, dto, reason),
+    );
+  }
 
-      if (prepared.dedupKey) {
-        await acquireTxAdvisoryLock(tx, 'profile_update_request_dedup', prepared.dedupKey);
-        await this.assertNoDuplicatePendingInTx(tx, clanId, prepared.duplicateCheck);
-      }
+  private async createRequestInTx(
+    tx: Prisma.TransactionClient,
+    requester: AuthUser,
+    clanId: string,
+    dto: CreateProfileUpdateRequestDto,
+    reason: string,
+  ): Promise<ProfileUpdateRequestDetail> {
+    const prepared = await this.prepareAndValidateCreationInTx(tx, clanId, requester, dto);
 
-      const routing = await this.resolveRoutingInTx(
-        tx,
-        clanId,
-        requester.id,
-        prepared.affectedBranchIds,
-        prepared.targetAccountId ?? null,
-      );
+    if (prepared.dedupKey) {
+      await acquireTxAdvisoryLock(tx, 'profile_update_request_dedup', prepared.dedupKey);
+      await this.assertNoDuplicatePendingInTx(tx, clanId, prepared.duplicateCheck);
+    }
 
-      const created = await tx.profileUpdateRequest.create({
-        data: {
-          clanId,
-          branchId: routing.branchId,
-          requesterId: requester.id,
-          type: dto.type,
-          subjectId: prepared.subjectId,
-          before: prepared.before ? this.toJson(prepared.before) : Prisma.DbNull,
-          proposed: this.toJson(prepared.proposed),
-          reason,
-          status: RequestStatus.PENDING,
-        },
-        include: {
-          decision: true,
-          messages: { orderBy: { createdAt: 'asc' } },
-        },
-      });
+    const routing = await this.resolveRoutingInTx(
+      tx,
+      clanId,
+      requester.id,
+      prepared.affectedBranchIds,
+      prepared.targetAccountId ?? null,
+    );
 
-      await this.audit.log({
-        actorId: requester.id,
-        action: 'CREATE_PROFILE_UPDATE_REQUEST',
-        entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
-        entityId: created.id,
-        before: null,
-        after: {
-          id: created.id,
-          clanId: created.clanId,
-          branchId: created.branchId,
-          type: created.type,
-          subjectId: created.subjectId,
-          status: created.status,
-          routing,
-        },
-        reason,
-        tx,
-      });
-
-      const approverIds = await this.notifications.resolveApproverIds(tx, {
+    const created = await tx.profileUpdateRequest.create({
+      data: {
         clanId,
         branchId: routing.branchId,
-        excludeAccountId: requester.id,
-        requestType: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
-        requestId: created.id,
-      });
+        requesterId: requester.id,
+        type: dto.type,
+        subjectId: prepared.subjectId,
+        before: prepared.before ? this.toJson(prepared.before) : Prisma.DbNull,
+        proposed: this.toJson(prepared.proposed),
+        reason,
+        status: RequestStatus.PENDING,
+      },
+      include: {
+        decision: true,
+        messages: { orderBy: { createdAt: 'asc' } },
+      },
+    });
 
-      await this.notifications.notifyInTx(tx, {
-        type: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
-        recipientIds: approverIds,
-        content: buildNotificationContent(
-          NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
-          created.id,
-          created.type,
-        ),
-        refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
-        refId: created.id,
-        dedupeScope: created.id,
-        email: false,
-      });
+    await this.audit.log({
+      actorId: requester.id,
+      action: 'CREATE_PROFILE_UPDATE_REQUEST',
+      entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
+      entityId: created.id,
+      before: null,
+      after: {
+        id: created.id,
+        clanId: created.clanId,
+        branchId: created.branchId,
+        type: created.type,
+        subjectId: created.subjectId,
+        status: created.status,
+        routing,
+      },
+      reason,
+      tx,
+    });
 
-      return { ...created, routing };
+    const approverIds = await this.notifications.resolveApproverIds(tx, {
+      clanId,
+      branchId: routing.branchId,
+      excludeAccountId: requester.id,
+      requestType: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
+      requestId: created.id,
+    });
+
+    await this.notifications.notifyInTx(tx, {
+      type: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
+      recipientIds: approverIds,
+      content: buildNotificationContent(
+        NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
+        created.id,
+        created.type,
+      ),
+      refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
+      refId: created.id,
+      dedupeScope: created.id,
+      email: false,
+    });
+
+    return { ...created, routing };
+  }
+
+  /**
+   * UC-16 / UC-05: Nối hồ sơ đang chờ xếp vị trí vào cây gia phả (`POST /api/relationships/place`).
+   * - Chỉ cho Trưởng họ hoặc Trưởng chi quản lý được cả hai hồ sơ; `reason` bắt buộc.
+   * - `profileId` phải đang chờ xếp vị trí, nếu đã có vị trí thì trả `409 ConflictException`.
+   * - Dùng khóa `branch_head` của dòng họ trong cùng transaction để kiểm tra xem có người khác đủ quyền duyệt hay không.
+   * - Trưởng họ và không có người khác đủ quyền duyệt → nối trực tiếp + AuditLog `PLACE_PROFILE_DIRECT` (`br12Exception: true`).
+   * - Ngược lại → tạo yêu cầu `ADD_RELATIVE` / `CREATE_RELATIONSHIP` qua `createRequestInTx`.
+   */
+  async placeProfile(user: AuthUser, dto: PlaceProfileDto): Promise<PlaceProfileResult> {
+    const clanId = resolveMemberClanId(this.policy, user);
+    const reason = dto.reason?.trim() ?? '';
+    if (!reason) {
+      throw new BadRequestException('Vui lòng nhập lý do nối hồ sơ vào cây gia phả');
+    }
+
+    const validRelations = new Set<string>(Object.values(PlacementRelation));
+    if (!dto.relation || !validRelations.has(dto.relation)) {
+      throw new BadRequestException('Quan hệ phải là CHILD_OF, PARENT_OF hoặc SPOUSE_OF');
+    }
+
+    if (dto.profileId === dto.relativeProfileId) {
+      throw new BadRequestException('Không thể nối quan hệ với chính hồ sơ này');
+    }
+
+    if (!this.treeRepo) {
+      throw new Error('TreeRepository chưa được cấu hình cho ProfileUpdateRequestService');
+    }
+    const treeRepo = this.treeRepo;
+
+    return this.prisma.$transaction(async (tx) => {
+      await acquireTxAdvisoryLock(tx, 'branch_head', clanId);
+      await acquireProfileLifecycleLocks(tx, [dto.profileId, dto.relativeProfileId]);
+
+      const profiles = await tx.memberProfile.findMany({
+        where: { id: { in: [dto.profileId, dto.relativeProfileId] } },
+      });
+      const targetProfile = profiles.find((p) => p.id === dto.profileId);
+      const relativeProfile = profiles.find((p) => p.id === dto.relativeProfileId);
+
+      if (!targetProfile || !relativeProfile) {
+        throw new NotFoundException('Không tìm thấy hồ sơ thành viên được chọn');
+      }
+      if (targetProfile.clanId !== clanId || relativeProfile.clanId !== clanId) {
+        throw new BadRequestException('Hai hồ sơ phải thuộc cùng một dòng họ');
+      }
+      if (
+        targetProfile.status === MemberStatus.REMOVED ||
+        relativeProfile.status === MemberStatus.REMOVED
+      ) {
+        throw new BadRequestException('Không thể nối quan hệ cho hồ sơ đã xóa mềm');
+      }
+
+      // Chỉ cho Trưởng họ/Trưởng chi quản lý được cả hai hồ sơ
+      this.policy.assertCanManageMember(user, clanId, targetProfile.branchId);
+      this.policy.assertCanManageMember(user, clanId, relativeProfile.branchId);
+
+      // profileId phải đang chờ xếp vị trí; nếu đã có vị trí thì 409
+      const clanRootId = await treeRepo.resolveClanRootProfileId(clanId, tx);
+      const connectedIds = clanRootId
+        ? await treeRepo.getConnectedProfileIds(clanId, clanRootId, tx)
+        : new Set<string>();
+      if (connectedIds.has(targetProfile.id)) {
+        throw new ConflictException('Hồ sơ này đã có vị trí trên cây gia phả');
+      }
+
+      // Kiểm tra "Có người khác đủ quyền duyệt":
+      // hai hồ sơ cùng một chi và chi đó có Trưởng chi hiệu lực, tài khoản ACTIVE, khác người gọi.
+      const isClanHead = this.policy.isClanHead(user, clanId);
+      let hasOtherApprover = false;
+      if (
+        targetProfile.branchId !== null &&
+        targetProfile.branchId === relativeProfile.branchId
+      ) {
+        const now = new Date();
+        const otherBranchHead = await tx.roleAssignment.findFirst({
+          where: {
+            clanId,
+            branchId: targetProfile.branchId,
+            type: RoleType.BRANCH_HEAD,
+            accountId: { not: user.id },
+            account: { status: AccountStatus.ACTIVE },
+            OR: [{ validTo: null }, { validTo: { gt: now } }],
+          },
+          select: { id: true },
+        });
+        hasOtherApprover = Boolean(otherBranchHead);
+      }
+
+      const edge = mapPlacementRelationToEdge(
+        targetProfile.id,
+        dto.relation,
+        relativeProfile.id,
+      );
+
+      if (isClanHead && !hasOtherApprover) {
+        await syncProfileGenerationBeforePlacementInTx(tx, {
+          profileId: targetProfile.id,
+          currentGeneration: targetProfile.generation,
+          relation: dto.relation,
+          relativeGeneration: relativeProfile.generation,
+        });
+
+        const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
+          clanId,
+          actorId: user.id,
+          dto: edge,
+        });
+
+        // Xác định lại gốc cây sau khi nối (vì nối cha/mẹ cho gốc sẽ chuyển gốc) để tính `placed` trong cùng transaction
+        const finalClanRootId = await treeRepo.resolveClanRootProfileId(clanId, tx);
+        const connectedAfter = finalClanRootId
+          ? await treeRepo.getConnectedProfileIds(clanId, finalClanRootId, tx)
+          : new Set<string>();
+        const placed = connectedAfter.has(targetProfile.id);
+
+        await this.audit.log({
+          actorId: user.id,
+          action: 'PLACE_PROFILE_DIRECT',
+          entityType: AUDIT_ENTITY_TYPES.MEMBER_PROFILE,
+          entityId: targetProfile.id,
+          reason,
+          before: null,
+          after: {
+            profileId: targetProfile.id,
+            relativeProfileId: relativeProfile.id,
+            relation: dto.relation,
+            relationshipId: createdRel.id,
+            placed,
+            br12Exception: true,
+          },
+          tx,
+        });
+
+        return {
+          mode: 'DIRECT',
+          relationship: createdRel,
+          placed,
+        };
+      }
+
+      const createdReq = await this.createRequestInTx(
+        tx,
+        user,
+        clanId,
+        {
+          type: ProfileRequestType.ADD_RELATIVE,
+          subjectId: targetProfile.id,
+          proposed: {
+            operation: 'CREATE_RELATIONSHIP',
+            relationship: edge,
+          },
+          reason,
+        },
+        reason,
+      );
+
+      return {
+        mode: 'REQUEST',
+        requestId: createdReq.id,
+      };
     });
   }
 

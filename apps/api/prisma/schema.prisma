@@ -92,6 +92,13 @@ enum JoinRequestKind {
   BY_CLAN_CODE
 }
 
+enum JoinRelationKind {
+  CHILD_OF
+  PARENT_OF
+  SPOUSE_OF
+  OTHER
+}
+
 enum ProfileRequestType {
   ADD_CHILD
   ADD_SPOUSE
@@ -134,11 +141,13 @@ enum TransactionType {
 
 /// 3.1 Bảng dong_ho
 model Clan {
-  id        String   @id @default(uuid())
-  clanCode  String   @unique
-  name      String
-  createdAt DateTime @default(now())
+  id            String   @id @default(uuid())
+  clanCode      String   @unique
+  name          String
+  rootProfileId String?  @unique
+  createdAt     DateTime @default(now())
 
+  rootProfile         MemberProfile?       @relation("ClanRoot", fields: [rootProfileId], references: [id], onDelete: SetNull)
   branches            Branch[]
   members             MemberProfile[]
   roles               RoleAssignment[]
@@ -196,16 +205,18 @@ model MemberProfile {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  clan                 Clan                @relation(fields: [clanId], references: [id])
-  branch               Branch?             @relation(fields: [branchId], references: [id])
-  account              Account?            @relation(fields: [accountId], references: [id])
-  portraitMedia        MediaAsset?         @relation("ProfilePortrait", fields: [portraitMediaId], references: [id], onDelete: SetNull)
-  privacy              PrivacySetting?
-  relationsFrom        Relationship[]      @relation("RelFrom")
-  relationsTo          Relationship[]      @relation("RelTo")
-  accountProfileLink   AccountProfileLink?
-  selectedForElections ElectionSession[]   @relation("SelectedCandidate")
-  candidateVotes       ElectionVote[]      @relation("CandidateProfile")
+  clan                   Clan                @relation(fields: [clanId], references: [id])
+  rootOfClan             Clan?               @relation("ClanRoot")
+  branch                 Branch?             @relation(fields: [branchId], references: [id])
+  account                Account?            @relation(fields: [accountId], references: [id])
+  portraitMedia          MediaAsset?         @relation("ProfilePortrait", fields: [portraitMediaId], references: [id], onDelete: SetNull)
+  privacy                PrivacySetting?
+  relationsFrom          Relationship[]      @relation("RelFrom")
+  relationsTo            Relationship[]      @relation("RelTo")
+  accountProfileLink     AccountProfileLink?
+  selectedForElections   ElectionSession[]   @relation("SelectedCandidate")
+  candidateVotes         ElectionVote[]      @relation("CandidateProfile")
+  joinRequestsAsRelative JoinRequest[]       @relation("JoinRequestRelative")
 
   @@index([clanId, fullName])
   @@index([branchId])
@@ -334,25 +345,30 @@ model PrivacySetting {
 
 /// 3.9 Bảng yeu_cau_gia_nhap
 model JoinRequest {
-  id               String          @id @default(uuid())
-  requesterId      String
-  kind             JoinRequestKind
-  referenceCode    String
-  declaredRelation String?
-  targetClanId     String?
-  targetBranchId   String?
-  targetProfileId  String?
-  status           RequestStatus   @default(PENDING)
-  createdAt        DateTime        @default(now())
+  id                String            @id @default(uuid())
+  requesterId       String
+  kind              JoinRequestKind
+  referenceCode     String
+  declaredRelation  String?
+  relationKind      JoinRelationKind?
+  relativeName      String?
+  relativeProfileId String?
+  targetClanId      String?
+  targetBranchId    String?
+  targetProfileId   String?
+  status            RequestStatus     @default(PENDING)
+  createdAt         DateTime          @default(now())
 
-  requester    Account           @relation(fields: [requesterId], references: [id])
-  targetClan   Clan?             @relation(fields: [targetClanId], references: [id], onDelete: Restrict)
-  targetBranch Branch?           @relation(fields: [targetBranchId], references: [id], onDelete: Restrict)
-  decision     ApprovalDecision?
+  requester       Account           @relation(fields: [requesterId], references: [id])
+  targetClan      Clan?             @relation(fields: [targetClanId], references: [id], onDelete: Restrict)
+  targetBranch    Branch?           @relation(fields: [targetBranchId], references: [id], onDelete: Restrict)
+  relativeProfile MemberProfile?    @relation("JoinRequestRelative", fields: [relativeProfileId], references: [id], onDelete: SetNull)
+  decision        ApprovalDecision?
 
   @@index([targetClanId, status, createdAt])
   @@index([targetBranchId, status])
   @@index([requesterId, createdAt])
+  @@index([relativeProfileId])
 }
 
 /// 3.10 Bảng loi_moi_gia_nhap

@@ -2,6 +2,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CalendarType, Gender, MemberStatus, RelationType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import { CursorPaginationDto } from '../common/pagination.dto';
+
+export type ViewerPlacementStatus = 'PLACED' | 'WAITING';
 
 /**
  * Độ sâu khởi tạo mặc định cho màn hình cây gia phả UI-09 (gốc + 2 đời hậu duệ = 3 tầng).
@@ -204,15 +207,21 @@ export class TreeRootResponseDto {
 
   @ApiProperty({
     description:
-      'Số hồ sơ trong dòng họ đã có ít nhất 1 quan hệ active (bao gồm cả cụm liên thông độc lập nếu có, không chỉ riêng nhánh nối với rootId)',
+      'Số hồ sơ đã có vị trí trên cây (đi tới được gốc cố định của dòng họ qua quan hệ active)',
   })
   connectedProfiles!: number;
 
   @ApiProperty({
-    description:
-      'Số hồ sơ hoàn toàn rời rạc chưa gắn bất kỳ quan hệ active nào trong dòng họ (không tính nút gốc)',
+    description: 'Số hồ sơ chờ xếp vị trí (không REMOVED và chưa nối tới gốc cố định của dòng họ)',
   })
   unconnectedCount!: number;
+
+  @ApiPropertyOptional({
+    enum: ['PLACED', 'WAITING'],
+    nullable: true,
+    description: 'Trạng thái vị trí của hồ sơ người đang xem so với gốc dòng họ',
+  })
+  viewerPlacement!: ViewerPlacementStatus | null;
 
   @ApiPropertyOptional({ type: () => TreeFamilyUnitDto, nullable: true })
   root!: TreeFamilyUnitDto | null;
@@ -268,4 +277,37 @@ export class TreeBranchChildrenResponseDto {
     description: 'Danh sách cạnh PARENT_CHILD (cha/mẹ → con) và SPOUSE (con ↔ vợ/chồng)',
   })
   edges!: TreeGraphEdgeDto[];
+}
+
+export class GetUnplacedProfilesQueryDto extends CursorPaginationDto {}
+
+export class UnplacedProfileItemDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'Nguyễn Văn Chờ' })
+  fullName!: string;
+
+  @ApiProperty({ enum: Gender })
+  gender!: Gender;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 4 })
+  generation!: number | null;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  branchId!: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'Chi Trưởng' })
+  branchName!: string | null;
+
+  @ApiProperty({ description: 'Hồ sơ đã liên kết tài khoản đăng nhập hay chưa' })
+  hasAccount!: boolean;
+}
+
+export class UnplacedProfilesResponseDto {
+  @ApiProperty({ type: () => [UnplacedProfileItemDto] })
+  items!: UnplacedProfileItemDto[];
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  nextCursor!: string | null;
 }

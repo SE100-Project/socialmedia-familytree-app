@@ -187,6 +187,30 @@ export class RelationshipService {
 
     await this.syncMissingGenerationsInTx(tx, dto.type, fromProfile, toProfile);
 
+    // UC-16: Khi thêm quan hệ cha/mẹ–con mà con đang là gốc cây cố định của dòng họ,
+    // chuyển gốc sang người cha/mẹ trong cùng transaction và ghi AuditLog CHANGE_TREE_ROOT.
+    if (dto.type === RelationType.PARENT_CHILD && tx.clan) {
+      const clan = await tx.clan.findUnique({
+        where: { id: clanId },
+        select: { id: true, rootProfileId: true },
+      });
+      if (clan && clan.rootProfileId === dto.toId) {
+        await tx.clan.update({
+          where: { id: clanId },
+          data: { rootProfileId: dto.fromId },
+        });
+        await this.audit.log({
+          actorId,
+          action: 'CHANGE_TREE_ROOT',
+          entityType: AUDIT_ENTITY_TYPES.CLAN,
+          entityId: clanId,
+          before: { rootProfileId: dto.toId },
+          after: { rootProfileId: dto.fromId, relationshipId: created.id },
+          tx,
+        });
+      }
+    }
+
     await this.audit.log({
       actorId,
       action: 'CREATE_RELATIONSHIP',
