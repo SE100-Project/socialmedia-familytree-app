@@ -1,0 +1,386 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import * as path from 'node:path';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import { AccountStatus, PrismaClient, RoleType } from '@prisma/client';
+import { AuditModule } from '../audit/audit.module';
+import { HttpExceptionFilter } from '../common/http-exception.filter';
+import { GenealogyDomainEventBus } from '../genealogy/death-record.events';
+import { PrismaModule } from '../prisma/prisma.module';
+import { PrismaService } from '../prisma/prisma.service';
+import { SupportModule } from './support.module';
+
+const describePg = process.env.DATABASE_URL ? describe : describe.skip;
+
+type Who = 'clanHead' | 'headA' | 'headB' | 'memberA' | 'memberB' | 'tech1' | 'tech2' | 'otherTech';
+
+describePg('Phiếu hỗ trợ trên PostgreSQL (B1-17 / UC-39)', () => {
+  const schema = `test_support_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const tokens = {} as Record<Who, string>;
+  const ids = {} as Record<Who, string>;
+  const profiles = {} as Record<string, string>;
+  let prisma: PrismaClient;
+  let app: INestApplication;
+  let baseUrl: string;
+  let clanId: string;
+  let branchA: string;
+
+  async function call(who: Who, method: string, url: string, body?: unknown) {
+    const res = await fetch(`${baseUrl}/api${url}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens[who]}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  }
+
+  const act = (who: Who, id: string, action: string, body?: unknown) =>
+    call(who, 'POST', `/support-tickets/${id}/${action}`, body);
+
+  const submit = (who: Who, overrides: object = {}) =>
+    call(who, 'POST', '/support-tickets', {
+      category: 'PROFILE_DATA',
+      title: 'Sai ngày mất',
+      description: 'Ngày mất ghi nhầm năm',
+      reason: 'Hồ sơ đã mất không tự sửa được',
+      targetProfileId: profiles.deceased,
+      ...overrides,
+    });
+
+  async function inProgress(overrides: object = {}) {
+    const { id } = (await submit('memberA', overrides)).body;
+    expect((await act('headA', id, 'confirm')).status).toBe(200);
+    const accepted = await act('tech1', id, 'accept');
+    expect(accepted.status).toBe(200);
+    return accepted.body;
+  }
+
+  beforeAll(async () => {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('schema', schema);
+    const apiRoot = path.resolve(__dirname, '../..');
+    execFileSync(
+      process.execPath,
+      [require.resolve('prisma/build/index.js', { paths: [apiRoot] }), 'migrate', 'deploy'],
+      { cwd: apiRoot, env: { ...process.env, DATABASE_URL: url.toString() }, stdio: 'pipe' },
+    );
+    prisma = new PrismaClient({ datasources: { db: { url: url.toString() } } });
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({
+          isGlobal: true,
+          load: [() => ({ JWT_ACCESS_SECRET: 'support-test-secret-1234567890' })],
+        }),
+        PrismaModule,
+        AuditModule,
+        SupportModule,
+      ],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    );
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.listen(0, '127.0.0.1');
+    baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+
+    clanId = (await prisma.clan.create({ data: { clanCode: 'SPA', name: 'Họ thử' } })).id;
+    const otherClan = (await prisma.clan.create({ data: { clanCode: 'SPB', name: 'Họ khác' } })).id;
+    branchA = (await prisma.branch.create({ data: { clanId, name: 'Chi A' } })).id;
+    const branchB = (await prisma.branch.create({ data: { clanId, name: 'Chi B' } })).id;
+    const jwt = moduleRef.get(JwtService);
+    const people: Array<[Who, string | null, RoleType | null]> = [
+      ['clanHead', null, RoleType.CLAN_HEAD],
+      ['headA', branchA, RoleType.BRANCH_HEAD],
+      ['headB', branchB, RoleType.BRANCH_HEAD],
+      ['memberA', branchA, null],
+      ['memberB', branchB, null],
+      ['tech1', null, RoleType.TECH_SUPPORT],
+      ['tech2', null, RoleType.TECH_SUPPORT],
+      ['otherTech', null, RoleType.TECH_SUPPORT],
+    ];
+    for (const [index, [key, branchId, role]] of people.entries()) {
+      const account = await prisma.account.create({
+        data: {
+          accountCode: `SP${index}`,
+          phone: `092000000${index}`,
+          passwordHash: 'x',
+          status: AccountStatus.ACTIVE,
+        },
+      });
+      ids[key] = account.id;
+      tokens[key] = await jwt.signAsync({ sub: account.id });
+      if (role) {
+        await prisma.roleAssignment.create({
+          data: {
+            accountId: account.id,
+            clanId: key === 'otherTech' ? otherClan : clanId,
+            branchId,
+            type: role,
+          },
+        });
+      }
+      if (role === RoleType.TECH_SUPPORT) continue;
+      const profile = await prisma.memberProfile.create({
+        data: { clanId, branchId, fullName: `Tên ${key}`, gender: 'MALE', accountId: account.id },
+      });
+      profiles[key] = profile.id;
+      await prisma.accountProfileLink.create({
+        data: { accountId: account.id, clanId, profileId: profile.id },
+      });
+    }
+    profiles.deceased = (
+      await prisma.memberProfile.create({
+        data: {
+          clanId,
+          branchId: branchA,
+          fullName: 'Cụ Tổ',
+          gender: 'MALE',
+          status: 'DECEASED',
+          birthDate: new Date('1920-01-01'),
+          deathDate: new Date('2000-05-05'),
+          deathCalendar: 'SOLAR',
+        },
+      })
+    ).id;
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    if (prisma) {
+      await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await prisma.$disconnect();
+    }
+  });
+
+  it('luồng đầy đủ: gửi, xác nhận, tiếp nhận, sửa hồ sơ, hoàn tất và báo kết quả', async () => {
+    const deaths: unknown[] = [];
+    app.get(GenealogyDomainEventBus).onMemberDeceased((event) => {
+      deaths.push(event);
+    });
+    const created = await submit('memberA');
+    expect(created.status).toBe(201);
+    const { id } = created.body;
+    expect(created.body).toMatchObject({
+      status: 'PENDING',
+      requesterName: 'Tên memberA',
+      targetProfileName: 'Cụ Tổ',
+      availableActions: ['cancel'],
+      correctableProfile: null,
+    });
+    expect((await call('tech1', 'GET', `/support-tickets/${id}`)).status).toBe(404);
+
+    expect((await act('headA', id, 'confirm')).body.status).toBe('CONFIRMED');
+    const accepted = (await act('tech1', id, 'accept')).body;
+    expect(accepted.availableActions).toEqual([
+      'profile-correction',
+      'resolve',
+      'needs-further',
+      'reject',
+    ]);
+    expect(accepted.correctableProfile).toMatchObject({ deathDate: '2000-05-05' });
+
+    const corrected = await act('tech1', id, 'profile-correction', {
+      deathDate: '2001-05-05',
+      note: 'Theo giấy chứng tử',
+      expectedUpdatedAt: accepted.correctableProfile.updatedAt,
+    });
+    expect(corrected.status).toBe(200);
+    expect(corrected.body.correctableProfile.deathDate).toBe('2001-05-05');
+    expect(deaths).toEqual([
+      expect.objectContaining({ deathDate: '2001-05-05', previousDeathDate: '2000-05-05' }),
+    ]);
+
+    const stale = await act('tech1', id, 'profile-correction', {
+      fullName: 'Tên khác',
+      note: 'x',
+      expectedUpdatedAt: accepted.correctableProfile.updatedAt,
+    });
+    expect(stale.status).toBe(409);
+
+    expect((await act('tech1', id, 'resolve', { note: 'Đã sửa năm mất' })).body.status).toBe(
+      'RESOLVED',
+    );
+    const view = (await call('memberA', 'GET', `/support-tickets/${id}`)).body;
+    expect(view.entries.map((e: { action: string; actorName: string }) => [e.action, e.actorName])).toEqual([
+      ['CREATED', 'Tên memberA'],
+      ['CONFIRMED', 'Tên headA'],
+      ['ACCEPTED', 'Kỹ thuật viên'],
+      ['PROFILE_CORRECTED', 'Kỹ thuật viên'],
+      ['RESOLVED', 'Kỹ thuật viên'],
+    ]);
+
+    const audit = await prisma.auditLog.findFirstOrThrow({
+      where: { entityId: id, action: 'SUPPORT_PROFILE_CORRECTION' },
+    });
+    expect(audit).toMatchObject({ actorId: ids.tech1, reason: 'Theo giấy chứng tử' });
+    expect(JSON.stringify(audit.before)).toContain('2000-05-05');
+    expect(JSON.stringify(audit.after)).toContain('2001-05-05');
+    expect(
+      await prisma.auditLog.count({
+        where: { entityId: profiles.deceased, action: 'UPDATE_PROFILE', actorId: ids.tech1 },
+      }),
+    ).toBe(1);
+    const notified = await prisma.notification.findMany({ where: { refId: id } });
+    const received = notified.map((row) => `${row.type}:${row.accountId}`);
+    expect(received.sort()).toEqual(
+      [
+        `SUPPORT_TICKET_CREATED:${ids.headA}`,
+        `SUPPORT_TICKET_CONFIRMED:${ids.memberA}`,
+        `SUPPORT_TICKET_CONFIRMED:${ids.tech1}`,
+        `SUPPORT_TICKET_CONFIRMED:${ids.tech2}`,
+        `SUPPORT_TICKET_RESOLVED:${ids.memberA}`,
+      ].sort(),
+    );
+  });
+
+  it('không cho Kỹ thuật viên sửa quan hệ, chi, đời, giới tính hay trạng thái sống', async () => {
+    const ticket = await inProgress();
+    const expectedUpdatedAt = ticket.correctableProfile.updatedAt;
+    for (const forbidden of [
+      { status: 'ALIVE' },
+      { branchId: null },
+      { generation: 3 },
+      { gender: 'FEMALE' },
+      { fatherId: randomUUID() },
+      { fullName: '' },
+      { birthDate: null },
+      { deathDate: '1900-01-01' },
+      { deathDate: '2999-01-01' },
+      {},
+    ]) {
+      const res = await act('tech1', ticket.id, 'profile-correction', {
+        ...forbidden,
+        note: 'x',
+        expectedUpdatedAt,
+      });
+      expect({ forbidden, status: res.status }).toEqual({ forbidden, status: 400 });
+    }
+    const entries = await prisma.supportTicketEntry.count({
+      where: { ticketId: ticket.id, action: 'PROFILE_CORRECTED' },
+    });
+    expect(entries).toBe(0);
+  });
+
+  it('hồ sơ còn sống không sửa được qua phiếu', async () => {
+    const ticket = await inProgress({ targetProfileId: profiles.memberA });
+    expect(ticket.correctableProfile).toBeNull();
+    const res = await act('tech1', ticket.id, 'profile-correction', {
+      fullName: 'x',
+      note: 'x',
+      expectedUpdatedAt: new Date().toISOString(),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('chỉ đúng người được xác nhận và xem phiếu', async () => {
+    const { id } = (await submit('memberA')).body;
+    for (const who of ['headB', 'memberB', 'tech1', 'otherTech'] as const) {
+      expect([who, (await call(who, 'GET', `/support-tickets/${id}`)).status]).toEqual([who, 404]);
+      expect([who, (await act(who, id, 'confirm')).status]).toEqual([who, 404]);
+    }
+    expect((await act('memberA', id, 'confirm')).status).toBe(403);
+    expect((await act('headA', id, 'accept')).status).toBe(403);
+    expect((await act('clanHead', id, 'confirm')).status).toBe(200);
+    expect((await act('otherTech', id, 'accept')).status).toBe(404);
+
+    const own = (await submit('headA')).body.id;
+    expect((await act('headA', own, 'confirm')).status).toBe(403);
+    expect((await act('clanHead', own, 'confirm')).status).toBe(200);
+  });
+
+  it('phiếu của Trưởng họ chuyển thẳng tới Kỹ thuật viên', async () => {
+    const res = await submit('clanHead');
+    expect(res.body.status).toBe('CONFIRMED');
+    expect((await act('tech1', res.body.id, 'accept')).status).toBe(200);
+  });
+
+  it('kiêm nhiệm: người gửi hoặc người xác nhận không được tự xử lý', async () => {
+    const role = await prisma.roleAssignment.create({
+      data: { accountId: ids.headA, clanId, branchId: null, type: RoleType.TECH_SUPPORT },
+    });
+    const { id } = (await submit('memberA')).body;
+    expect((await act('headA', id, 'confirm')).status).toBe(200);
+    expect((await act('headA', id, 'accept')).status).toBe(403);
+    await prisma.roleAssignment.update({ where: { id: role.id }, data: { validTo: new Date() } });
+  });
+
+  it('hai Kỹ thuật viên cùng tiếp nhận: không ghi đè ngầm, lượt sau chỉ có thể là tiếp quản có ghi diễn biến', async () => {
+    const { id } = (await submit('memberA')).body;
+    await act('headA', id, 'confirm');
+    const results = await Promise.all([act('tech1', id, 'accept'), act('tech2', id, 'accept')]);
+    const ok = results.filter((res) => res.status === 200);
+    const ticket = await prisma.supportTicket.findUniqueOrThrow({ where: { id } });
+    const accepted = await prisma.supportTicketEntry.count({
+      where: { ticketId: id, action: 'ACCEPTED' },
+    });
+    // Nếu hai lượt chạy nối tiếp, lượt sau là một lần tiếp quản hợp lệ và có ghi diễn biến
+    expect(accepted).toBe(ok.length);
+    expect(ok.length).toBeGreaterThanOrEqual(1);
+    expect([ids.tech1, ids.tech2]).toContain(ticket.assigneeId);
+  });
+
+  it('cần xử lý thêm nhiều lần: người gửi bổ sung, người khác tiếp quản, lần nào cũng báo', async () => {
+    const { id } = await inProgress({ category: 'ACCOUNT_LINK', targetProfileId: undefined });
+    for (let round = 0; round < 2; round += 1) {
+      expect((await act('tech1', id, 'needs-further', { note: 'Thiếu giấy tờ' })).status).toBe(200);
+      expect((await act('memberA', id, 'supplement', { note: 'Đã gửi' })).status).toBe(200);
+      expect((await act('tech1', id, 'accept')).status).toBe(200);
+    }
+    const count = (type: string) => prisma.notification.count({ where: { refId: id, type } });
+    expect(await count('SUPPORT_TICKET_NEEDS_FURTHER')).toBe(2);
+    expect(await count('SUPPORT_TICKET_SUPPLEMENTED')).toBe(2);
+    expect((await act('tech2', id, 'resolve', { note: 'x' })).status).toBe(403);
+    expect((await act('tech2', id, 'accept')).status).toBe(200);
+    expect((await act('tech1', id, 'resolve', { note: 'x' })).status).toBe(403);
+    expect((await act('tech2', id, 'resolve', { note: 'Xong' })).status).toBe(200);
+  });
+
+  it('từ chối cần lý do; phiếu đã kết thúc không thao tác được nữa', async () => {
+    const { id } = (await submit('memberA')).body;
+    expect((await act('headA', id, 'reject', {})).status).toBe(400);
+    expect((await act('headA', id, 'reject', { note: 'Không đủ căn cứ' })).status).toBe(200);
+    expect((await act('headA', id, 'confirm')).status).toBe(409);
+    expect((await call('tech1', 'GET', `/support-tickets/${id}`)).status).toBe(404);
+
+    const cancelled = (await submit('memberA')).body.id;
+    expect((await act('memberA', cancelled, 'cancel')).body.status).toBe('CANCELLED');
+    expect((await act('headA', cancelled, 'confirm')).status).toBe(409);
+  });
+
+  it('dữ liệu gửi sai bị từ chối; danh sách đúng phạm vi', async () => {
+    expect((await submit('memberA', { targetProfileId: undefined })).status).toBe(400);
+    expect((await submit('memberA', { targetProfileId: randomUUID() })).status).toBe(400);
+    expect((await submit('memberA', { reason: ' ' })).status).toBe(400);
+    expect((await submit('tech1')).status).toBe(403);
+
+    const list = async (who: Who, scope: string) =>
+      call(who, 'GET', `/support-tickets?scope=${scope}&limit=100`);
+    expect((await list('memberA', 'managed')).status).toBe(403);
+    expect((await list('headA', 'technical')).status).toBe(403);
+    expect((await list('headB', 'managed')).body.items).toEqual([]);
+    expect((await list('otherTech', 'technical')).body.items).toEqual([]);
+    const technical = (await list('tech1', 'technical')).body.items as Array<{ status: string }>;
+    expect(technical.length).toBeGreaterThan(0);
+    expect(technical.map((item) => item.status)).not.toContain('PENDING');
+    expect((await list('headA', 'managed')).body.items.length).toBeGreaterThan(technical.length);
+  });
+
+  it('diễn biến phiếu là chỉ thêm ở CSDL', async () => {
+    const entry = await prisma.supportTicketEntry.findFirstOrThrow();
+    await expect(
+      prisma.supportTicketEntry.update({ where: { id: entry.id }, data: { note: 'sửa' } }),
+    ).rejects.toThrow();
+    await expect(
+      prisma.supportTicketEntry.delete({ where: { id: entry.id } }),
+    ).rejects.toThrow();
+  });
+});

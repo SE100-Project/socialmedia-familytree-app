@@ -31,6 +31,8 @@ async function main() {
     await tx.$queryRaw`SELECT set_config('app.allow_append_only_purge', 'on', true)`;
     await tx.auditLog.deleteMany({});
     await tx.approvalDecision.deleteMany({});
+    await tx.supportTicketEntry.deleteMany({});
+    await tx.supportTicket.deleteMany({});
   });
   await prisma.financialVoucher.deleteMany({});
   await prisma.fundTransaction.deleteMany({});

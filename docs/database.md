@@ -63,6 +63,9 @@ Quy ước của schema `public`:
 | `ContributionRequest`                                                  | `yeu_cau_dong_gop`           | Khai báo đóng góp chờ đối chiếu                                                                                                        |
 | `FundTransaction`                                                      | `giao_dich_quy`              | Giao dịch thu/chi đã hoàn tất; điều chỉnh bằng bút toán đảo (`reversesId`)                                                             |
 | `FinancialVoucher`                                                     | `chung_tu`                   | Chứng từ của giao dịch / yêu cầu đóng góp                                                                                              |
+| **Hỗ trợ kỹ thuật (2 bảng — bổ sung ngoài Báo cáo CSDL v1.2)** | | |
+| `SupportTicket` | — | Phiếu hỗ trợ: loại lỗi, lý do, trạng thái, người xác nhận, KTV xử lý (UC-39) |
+| `SupportTicketEntry` | — | Diễn biến phiếu, chỉ-thêm |
 | **Bảo mật phiên (2 bảng — bổ sung ngoài Báo cáo CSDL v1.2)**           |                              |                                                                                                                                        |
 | `RevokedToken`                                                         | —                            | Hash JWT đã đăng xuất (FR-02 / NFR-02)                                                                                                 |
 | `LoginRateLimit`                                                       | —                            | Bộ đếm giới hạn đăng nhập sai chia sẻ giữa các instance (NFR-02)                                                                       |
@@ -99,7 +102,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 13 migration trên schema `public`
+### 4.1. Toàn bộ 14 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -116,6 +119,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 11 | `20261220153000_profile_personal_info_and_privacy_7_fields` | Mở rộng thông tin cá nhân trên `MemberProfile` và 7 phạm vi riêng tư trên `PrivacySetting`                        |
 | 12 | `20261221000000_integrity_constraints`                | Pre-check trùng vai trò hiệu lực; `uq_role_clan_head_active`, `uq_role_branch_head_active`; trigger chuyển trạng thái `JoinRequest`/`ProfileUpdateRequest`; trigger chỉ-thêm `AuditLog`/`ApprovalDecision` |
 | 13 | `20261223090000_notification_outbox`                  | Thêm `dedupeKey` (unique), `attempts`, `nextAttemptAt`, `failedAt`, `lastError` trên `Notification`; cập nhật partial index `Notification_email_pending_idx` theo `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL` |
+| 14 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -137,6 +141,7 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `uq_role_branch_head_active`                                                                                 | `RoleAssignment`                      | Tối đa 1 `BRANCH_HEAD` hiệu lực (`validTo IS NULL`) / chi                                 | `20261221000000_integrity_constraints`                 |
 | `trg_join_request_status_transition`, `trg_profile_update_request_status_transition`                         | `JoinRequest`, `ProfileUpdateRequest` | Chỉ cho phép `PENDING → APPROVED/REJECTED/CANCELLED`                                      | `20261221000000_integrity_constraints`                 |
 | `trg_audit_log_append_only`, `trg_approval_decision_append_only`                                             | `AuditLog`, `ApprovalDecision`        | Chặn mọi `UPDATE`/`DELETE` theo dòng (chỉ-thêm)                                           | `20261221000000_integrity_constraints`                 |
+| `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
 
 **Lối thoát chỉ-thêm cho seed/test:** trong một transaction gọi `SELECT set_config('app.allow_append_only_purge', 'on', true)` (hoặc dùng helper `withAppendOnlyPurge` trong `apps/api/src/prisma/testing/append-only-purge.ts`) rồi mới xóa. Tham số `is_local = true` bảo đảm lối thoát tự động tắt khi kết thúc transaction. **Cấm dùng trong code nghiệp vụ.**
 

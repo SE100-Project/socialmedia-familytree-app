@@ -23,6 +23,12 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `EVENT_REMINDER` | Nhắc sự kiện / lịch giỗ trước 7 ngày (`T7`) và 1 ngày (`T1`) (UC-25, UC-26, UC-27) | Thành viên hợp lệ đúng phạm vi sự kiện (xem mục 4) | `EVENT` | Có |
 | `EVENT_CANCELLED` | Sự kiện đã được nhắc bị hủy (UC-25, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
 | `EVENT_RESCHEDULED` | Sự kiện đã được nhắc thay đổi ngày diễn ra (UC-25, UC-15, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
+| `SUPPORT_TICKET_CREATED` | Gửi phiếu hỗ trợ (UC-39) | Trưởng chi của chi liên quan, không có thì Trưởng họ | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_CONFIRMED` | Phiếu được xác nhận | Người gửi và các KTV của dòng họ | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_NEEDS_FURTHER` | Phiếu cần xử lý thêm | Người gửi | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_SUPPLEMENTED` | Người gửi bổ sung thông tin | KTV đang xử lý | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_RESOLVED` | Phiếu xử lý xong | Người gửi | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_REJECTED` | Phiếu bị từ chối | Người gửi | `SUPPORT_TICKET` | Không |
 
 > **Lưu ý:** Hủy yêu cầu gia nhập, hủy lời mời gia nhập và hủy yêu cầu cập nhật phả hệ **không** tạo thông báo. Tiêu đề email của các loại `EVENT_*` là tiêu đề chung, không chứa tên sự kiện; nội dung không chứa mô tả sự kiện hay lý do hủy. Khi đọc thông báo (`GET /api/notifications`, `PATCH /api/notifications/:id/read`), các dòng `refType = EVENT` thuộc lịch giỗ của hồ sơ `REMOVED` được che tên động thành `Thông báo về ngày giỗ (Khuyết danh).` (BR-13) mà không sửa dữ liệu trong CSDL.
 
