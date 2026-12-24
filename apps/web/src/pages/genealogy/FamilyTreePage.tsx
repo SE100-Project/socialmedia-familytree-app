@@ -266,6 +266,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     queryKey: ['family-tree', viewerKey, 'root'],
     queryFn: () => treeApi.getTreeRoot({ depth: 2 }),
     staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
+    refetchInterval: TREE_SIGNED_URL_STALE_TIME_MS,
   });
 
   const rootUnit = rootQuery.data?.root ?? null;
@@ -306,6 +307,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       queryKey: ['family-tree', viewerKey, 'branch', familyId] as const,
       queryFn: () => treeApi.getTreeChildren(familyId),
       staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
+      refetchInterval: TREE_SIGNED_URL_STALE_TIME_MS,
     })),
     combine: combineBranches,
   });
