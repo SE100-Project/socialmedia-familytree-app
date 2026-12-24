@@ -1,6 +1,12 @@
 import 'reflect-metadata';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ContentStatus, MediaStatus, MemberStatus, RoleType } from '@prisma/client';
+import {
+  ContentStatus,
+  MediaStatus,
+  MemberStatus,
+  RoleType,
+  VisibilityScope,
+} from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuditService } from '../audit/audit.service';
@@ -955,6 +961,63 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
       expect(res.items[2].author.avatarUrl).toBeNull();
       // 2 bài cùng tác giả + 1 bài broken -> chỉ ký tổng cộng 2 lần (đã dedupe Promise.all)
       expect(resolveSignedUrls).toHaveBeenCalledTimes(2);
+    });
+
+    it('không rò rỉ ảnh chân dung fallback khi tác giả đặt avatarScope = PRIVATE (chỉ chủ hồ sơ / Trưởng họ thấy)', async () => {
+      const resolveSignedUrls = jest.fn().mockResolvedValue({
+        url: 'https://signed.local/private-portrait.jpg',
+        thumbnailUrl: 'https://signed.local/private-portrait.thumb.webp',
+        expiresInSeconds: 1800,
+      });
+
+      const privateAuthorPost = {
+        id: 'post-private-portrait',
+        clanId,
+        branchId: null,
+        authorId: 'acc-private',
+        category: 'SINH_HOAT_CHUNG',
+        content: 'Bài đăng toàn họ của thành viên đặt ảnh chân dung riêng tư',
+        status: ContentStatus.PUBLISHED,
+        pinned: false,
+        official: false,
+        createdAt: new Date('2026-12-16T05:00:00.000Z'),
+        branch: null,
+        author: {
+          id: 'acc-private',
+          displayName: 'Nguyễn Văn Riêng Tư',
+          avatarMedia: null,
+          profile: {
+            id: 'prof-private',
+            accountId: 'acc-private',
+            fullName: 'Nguyễn Văn Riêng Tư',
+            status: MemberStatus.ALIVE,
+            branchId: branchA,
+            generation: 3,
+            portraitMedia: portraitAsset,
+            privacy: { avatarScope: VisibilityScope.PRIVATE },
+          },
+        },
+        _count: { comments: 0 },
+        reactions: [],
+      };
+
+      const { service } = makeService({
+        media: { resolveSignedUrls },
+        storedPosts: [privateAuthorPost],
+        profileBranchId: branchA,
+      });
+
+      // Thành viên khác không được nhận URL ảnh chân dung fallback
+      const forOther = await service.listPosts(memberBranchA, {});
+      expect(forOther.items[0].author.avatarUrl).toBeNull();
+      expect(resolveSignedUrls).not.toHaveBeenCalled();
+
+      // Trưởng họ vẫn xem được
+      const forClanHead = await service.listPosts(clanHead, {});
+      expect(forClanHead.items[0].author.avatarUrl).toBe(
+        'https://signed.local/private-portrait.thumb.webp',
+      );
+      expect(resolveSignedUrls).toHaveBeenCalledTimes(1);
     });
   });
 });

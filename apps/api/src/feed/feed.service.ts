@@ -15,11 +15,17 @@ import {
   PostEmbedType,
   Prisma,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import {
+  canViewerSeeScope,
+  DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
+} from '../genealogy/profile-privacy.mapper';
 import {
   resolveEffectiveEventOccurrence,
   resolveEventDisplayFields,
@@ -133,11 +139,13 @@ interface AuthorSource {
   avatarMedia?: MediaRef | null;
   profile?: {
     id?: string;
+    accountId?: string | null;
     fullName: string;
     status?: MemberStatus;
     branchId?: string | null;
     generation?: number | null;
     portraitMedia?: MediaRef | null;
+    privacy?: { avatarScope: VisibilityScope } | null;
   } | null;
 }
 
@@ -148,11 +156,13 @@ const SAFE_AUTHOR_SELECT = {
   profile: {
     select: {
       id: true,
+      accountId: true,
       fullName: true,
       status: true,
       branchId: true,
       generation: true,
       portraitMedia: { select: SAFE_MEDIA_SELECT },
+      privacy: { select: { avatarScope: true } },
     },
   },
 } as const;
@@ -253,16 +263,51 @@ export class FeedService {
 
   private resolveAuthorAvatarUrl(
     author?: AuthorSource | null,
+    viewerCtx?: {
+      user: AuthUser;
+      clanId: string;
+      isClanHead: boolean;
+      viewerBranchId: string | null;
+    },
     cache?: Map<string, Promise<string | null>>,
   ): Promise<string | null> {
     if (!this.media || !author) return Promise.resolve(null);
     if (author.profile?.status === MemberStatus.REMOVED) return Promise.resolve(null);
 
-    const chosen =
-      (author.avatarMedia?.status === MediaStatus.READY ? author.avatarMedia : null) ??
-      (author.profile?.portraitMedia?.status === MediaStatus.READY
-        ? author.profile.portraitMedia
-        : null);
+    let chosen: MediaRef | null = null;
+    if (author.avatarMedia?.status === MediaStatus.READY) {
+      chosen = author.avatarMedia;
+    } else if (author.profile?.portraitMedia?.status === MediaStatus.READY) {
+      const profile = author.profile;
+      let canUsePortrait = true;
+      if (viewerCtx) {
+        const accountId = profile.accountId ?? author.id ?? null;
+        const hasPrivacyOwner = accountId !== null || profile.privacy != null;
+        if (hasPrivacyOwner) {
+          const isOwner = isProfileOwner(
+            { id: profile.id ?? '', accountId },
+            viewerCtx.user,
+          );
+          const avatarScope = profile.privacy?.avatarScope ?? DEFAULT_PRIVACY_SCOPES.avatarScope;
+          if (!isOwner && !viewerCtx.isClanHead && avatarScope !== VisibilityScope.CLAN) {
+            canUsePortrait = canViewerSeeScope(
+              avatarScope,
+              profile.branchId ?? null,
+              false,
+              {
+                user: viewerCtx.user,
+                clanId: viewerCtx.clanId,
+                viewerBranchId: viewerCtx.viewerBranchId,
+                policy: this.policy,
+              },
+            ).allowed;
+          }
+        }
+      }
+      if (canUsePortrait) {
+        chosen = profile.portraitMedia ?? null;
+      }
+    }
     if (!chosen) return Promise.resolve(null);
 
     const cacheKey = chosen.thumbnailKey ?? chosen.storageKey;
@@ -720,6 +765,12 @@ export class FeedService {
     }>,
     viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
     avatarCache?: Map<string, Promise<string | null>>,
+    avatarViewer?: {
+      user: AuthUser;
+      clanId: string;
+      isClanHead: boolean;
+      viewerBranchId: string | null;
+    },
   ): Promise<Map<string, Record<string, unknown> | null>> {
     const result = new Map<string, Record<string, unknown> | null>();
     const memorialProfileIds = new Set<string>();
@@ -1077,7 +1128,11 @@ export class FeedService {
             });
             break;
           }
-          const sharedAvatarUrl = await this.resolveAuthorAvatarUrl(shared.author, avatarCache);
+          const sharedAvatarUrl = await this.resolveAuthorAvatarUrl(
+            shared.author,
+            avatarViewer,
+            avatarCache,
+          );
           const safeAuthor = this.mapSafeAuthor(shared.authorId, shared.author, sharedAvatarUrl);
           result.set(post.id, {
             targetPostId: shared.id,
@@ -1534,9 +1589,15 @@ export class FeedService {
     });
 
     const avatarCache = new Map<string, Promise<string | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
     const [avatarUrl, hydratedEmbeds] = await Promise.all([
-      this.resolveAuthorAvatarUrl(created.author, avatarCache),
-      this.hydrateEmbedPayloads([created], viewer, avatarCache),
+      this.resolveAuthorAvatarUrl(created.author, avatarViewer, avatarCache),
+      this.hydrateEmbedPayloads([created], viewer, avatarCache, avatarViewer),
     ]);
     return this.mapPostView(
       created,
@@ -1612,11 +1673,17 @@ export class FeedService {
 
     const avatarCache = new Map<string, Promise<string | null>>();
     const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
-    const hydratedEmbeds = await this.hydrateEmbedPayloads(sliced, viewer, avatarCache);
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
+    const hydratedEmbeds = await this.hydrateEmbedPayloads(sliced, viewer, avatarCache, avatarViewer);
 
     const items = await Promise.all(
       sliced.map(async (row) => {
-        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarCache);
+        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache);
         return this.mapPostView(
           row,
           reactionSummaries.get(row.id),
@@ -1751,6 +1818,12 @@ export class FeedService {
 
     const avatarCache = new Map<string, Promise<string | null>>();
     const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
 
     const items = (
       await Promise.all(
@@ -1758,7 +1831,7 @@ export class FeedService {
           if (!row.post) return null;
           const [mediaItem, avatarUrl] = await Promise.all([
             this.mapPostMediaItem(row, mediaUrlCache),
-            this.resolveAuthorAvatarUrl(row.post.author, avatarCache),
+            this.resolveAuthorAvatarUrl(row.post.author, avatarViewer, avatarCache),
           ]);
           if (!mediaItem) return null;
           return {
@@ -1838,11 +1911,17 @@ export class FeedService {
     const reactionSummaries = await this.aggregateReactionsForComments(publishedIds, user.id);
 
     const avatarCache = new Map<string, Promise<string | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
     const items = await Promise.all(
       sliced.map(async (row) => {
         const isPublished = (row.status ?? ContentStatus.PUBLISHED) === ContentStatus.PUBLISHED;
         const avatarUrl = isPublished
-          ? await this.resolveAuthorAvatarUrl(row.author, avatarCache)
+          ? await this.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache)
           : null;
         return this.mapCommentView(row, reactionSummaries.get(row.id), avatarUrl);
       }),
@@ -1946,7 +2025,12 @@ export class FeedService {
       return comment;
     });
 
-    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author);
+    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author, {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    });
     return this.mapCommentView(created, undefined, avatarUrl);
   }
 

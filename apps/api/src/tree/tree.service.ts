@@ -1,7 +1,27 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { CalendarType, Gender, MemberStatus, RelationType } from '@prisma/client';
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import {
+  CalendarType,
+  Gender,
+  MediaStatus,
+  MemberStatus,
+  RelationType,
+  VisibilityScope,
+} from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import {
+  canViewerSeeScope,
+  DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
+  ProfileViewerContext,
+} from '../genealogy/profile-privacy.mapper';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_INITIAL_TREE_DEPTH,
@@ -38,6 +58,14 @@ interface ProfileRow {
   status: MemberStatus;
   generation: number | null;
   createdAt: Date;
+  portraitMedia?: {
+    storageKey: string;
+    thumbnailKey: string | null;
+    status: MediaStatus;
+  } | null;
+  privacy?: {
+    avatarScope: VisibilityScope;
+  } | null;
 }
 
 interface RelationshipRow {
@@ -59,6 +87,18 @@ const PROFILE_SELECT = {
   status: true,
   generation: true,
   createdAt: true,
+  portraitMedia: {
+    select: {
+      storageKey: true,
+      thumbnailKey: true,
+      status: true,
+    },
+  },
+  privacy: {
+    select: {
+      avatarScope: true,
+    },
+  },
 } as const;
 
 function extractYear(date: Date | null): number | null {
@@ -98,6 +138,7 @@ function sanitizeMember(
       deathYear: null,
       deathCalendar: null,
       hasAccount: false,
+      portraitUrl: null,
     };
   }
 
@@ -116,6 +157,7 @@ function sanitizeMember(
     deathYear: extractYear(profile.deathDate),
     deathCalendar: profile.deathCalendar,
     hasAccount: profile.accountId !== null,
+    portraitUrl: null,
   };
 }
 
@@ -188,11 +230,110 @@ function buildGraphEdges(
  */
 @Injectable()
 export class TreeService {
+  private readonly logger = new Logger(TreeService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
     private readonly treeRepo: TreeRepository,
+    @Optional() private readonly media?: MediaService,
   ) {}
+
+  private async attachPortraitUrls(
+    units: Iterable<TreeFamilyUnitDto>,
+    profileById: ReadonlyMap<string, ProfileRow>,
+    user: AuthUser,
+    clanId: string,
+  ): Promise<void> {
+    if (!this.media) return;
+    const isClanHead = this.policy.isClanHead(user, clanId);
+    let cachedViewer: ProfileViewerContext | null = null;
+    const getViewerContext = async (): Promise<ProfileViewerContext> => {
+      if (cachedViewer) return cachedViewer;
+      let viewerBranchId: string | null = null;
+      if (!isClanHead) {
+        const viewerProfile = await this.prisma.memberProfile.findFirst({
+          where: {
+            clanId,
+            OR: [
+              { accountId: user.id },
+              { accountProfileLink: { is: { accountId: user.id } } },
+            ],
+          },
+          select: { branchId: true },
+        });
+        viewerBranchId = viewerProfile?.branchId ?? null;
+      }
+      cachedViewer = {
+        user,
+        clanId,
+        viewerBranchId,
+        policy: this.policy,
+      };
+      return cachedViewer;
+    };
+
+    const urlByProfileId = new Map<string, string | null>();
+    const pendingByKey = new Map<string, Promise<string | null>>();
+    const tasks: Promise<void>[] = [];
+
+    for (const unit of units) {
+      for (const member of unit.members) {
+        if (member.isAnonymous || urlByProfileId.has(member.id)) continue;
+        urlByProfileId.set(member.id, null);
+        const row = profileById.get(member.id);
+        if (
+          row?.status === MemberStatus.REMOVED ||
+          row?.portraitMedia?.status !== MediaStatus.READY
+        ) {
+          continue;
+        }
+        const hasPrivacyOwner = row.accountId !== null || row.privacy != null;
+        if (hasPrivacyOwner) {
+          const isOwner = isProfileOwner(row, user);
+          const avatarScope = row.privacy?.avatarScope ?? DEFAULT_PRIVACY_SCOPES.avatarScope;
+          if (!isOwner && !isClanHead && avatarScope !== VisibilityScope.CLAN) {
+            const viewer = await getViewerContext();
+            if (!canViewerSeeScope(avatarScope, row.branchId, false, viewer).allowed) {
+              continue;
+            }
+          }
+        }
+        const media = row.portraitMedia;
+        const key = media.thumbnailKey ?? media.storageKey;
+        let pending = pendingByKey.get(key);
+        if (!pending) {
+          const resolveFn =
+            typeof this.media.resolvePreferredSignedUrl === 'function'
+              ? this.media.resolvePreferredSignedUrl(media, 'thumb')
+              : this.media
+                  .resolveSignedUrls(media)
+                  .then((urls) => urls?.thumbnailUrl ?? urls?.url ?? null);
+          pending = resolveFn.catch((err) => {
+            this.logger.warn(
+              `Không thể ký URL ảnh chân dung cho hồ sơ ${member.id}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            return null;
+          });
+          pendingByKey.set(key, pending);
+        }
+        const memberId = member.id;
+        tasks.push(
+          pending.then((resolved) => {
+            urlByProfileId.set(memberId, resolved);
+          }),
+        );
+      }
+    }
+
+    await Promise.all(tasks);
+
+    for (const unit of units) {
+      for (const member of unit.members) {
+        member.portraitUrl = member.isAnonymous ? null : (urlByProfileId.get(member.id) ?? null);
+      }
+    }
+  }
 
   /**
    * Kiểm tra tài khoản đã liên kết hồ sơ thành viên (`assertMember`) và xác định `clanId` hợp lệ.
@@ -590,6 +731,13 @@ export class TreeService {
       childrenByFamilyId[unit.id] = childUnits;
     }
 
+    await this.attachPortraitUrls(
+      [...(root ? [root] : []), ...Object.values(childrenByFamilyId).flat()],
+      profileById,
+      user,
+      clanId,
+    );
+
     // 5. Dựng cấu trúc { nodes, edges } chuẩn hóa cho React Flow + dagre.
     const nodes: TreeGraphNodeDto[] = [];
     for (const unitId of orderedUnitIds) {
@@ -865,8 +1013,12 @@ export class TreeService {
         parentMemberIds: Array.from(parentsByChild.get(cid) ?? []),
       };
       children.push(unit);
+    }
 
-      // Dùng spousesMap 2 chiều để tránh gán nhầm 2 vợ/chồng tái hôn của cùng 1 người thành vợ/chồng của nhau.
+    await this.attachPortraitUrls(children, profileById, user, clanId);
+
+    // Dùng spousesMap 2 chiều để tránh gán nhầm 2 vợ/chồng tái hôn của cùng 1 người thành vợ/chồng của nhau.
+    for (const unit of children) {
       for (const member of unit.members) {
         const partnerIds = Array.from(spousesMap.get(member.id) ?? []).filter(
           (sid) => claimed.has(sid) && sid !== member.id,

@@ -24,6 +24,7 @@ export interface TreeMember {
   deathYear: number | null;
   deathCalendar: CalendarType | null;
   hasAccount: boolean;
+  portraitUrl?: string | null;
 }
 
 export interface TreeFamilyUnit {

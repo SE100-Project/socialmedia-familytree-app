@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ContentStatus,
@@ -14,9 +15,16 @@ import {
   MediaStatus,
   MemberStatus,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import sharp, { type Metadata } from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
+import { PolicyService } from '../auth/policy.service';
+import {
+  canViewerSeeScope,
+  DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
+} from '../genealogy/profile-privacy.mapper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   ALLOWED_IMAGE_MIMES,
@@ -71,6 +79,7 @@ export class MediaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageClient,
+    @Optional() private readonly policy?: PolicyService,
   ) {}
 
   async presignUpload(user: AuthUser, dto: PresignUploadDto) {
@@ -203,7 +212,16 @@ export class MediaService {
     const asset = await this.prisma.mediaAsset.findUnique({
       where: { id: mediaId },
       include: {
-        profilePortrait: { select: { id: true, status: true } },
+        profilePortrait: {
+          select: {
+            id: true,
+            clanId: true,
+            branchId: true,
+            accountId: true,
+            status: true,
+            privacy: { select: { avatarScope: true } },
+          },
+        },
         accountAvatar: {
           select: {
             id: true,
@@ -245,6 +263,45 @@ export class MediaService {
       asset.accountAvatar?.profile?.status === MemberStatus.REMOVED
     ) {
       throw new NotFoundException('Không tìm thấy tệp media');
+    }
+
+    // UC-18 / UC-41: Kiểm soát quyền xem ảnh chân dung theo PrivacySetting.avatarScope
+    if (asset.profilePortrait) {
+      const portrait = asset.profilePortrait;
+      const hasPrivacyOwner = portrait.accountId !== null || portrait.privacy != null;
+      if (hasPrivacyOwner) {
+        const policy = this.policy ?? new PolicyService();
+        const isOwner = isProfileOwner(portrait, user);
+        const isClanHead = policy.isClanHead(user, portrait.clanId);
+        const avatarScope = portrait.privacy?.avatarScope ?? DEFAULT_PRIVACY_SCOPES.avatarScope;
+        if (!isOwner && !isClanHead && avatarScope !== VisibilityScope.CLAN) {
+          let viewerBranchId: string | null = null;
+          if (avatarScope === VisibilityScope.BRANCH) {
+            const viewerProfile = await this.prisma.memberProfile.findFirst({
+              where: {
+                clanId: portrait.clanId,
+                OR: [
+                  { accountId: user.id },
+                  { accountProfileLink: { is: { accountId: user.id } } },
+                ],
+              },
+              select: { branchId: true },
+            });
+            viewerBranchId = viewerProfile?.branchId ?? null;
+          }
+          const check = canViewerSeeScope(avatarScope, portrait.branchId, false, {
+            user,
+            clanId: portrait.clanId,
+            viewerBranchId,
+            policy,
+          });
+          if (!check.allowed) {
+            throw new ForbiddenException(
+              check.deniedMessage ?? 'Ảnh chân dung đang được giới hạn theo cài đặt riêng tư',
+            );
+          }
+        }
+      }
     }
 
     // B3-13: Kiểm soát quyền truy cập ảnh gắn với bài viết (chặn ngoài phạm vi chi và bài đã ẩn/xóa)
@@ -426,6 +483,23 @@ export class MediaService {
         : Promise.resolve(null),
     ]);
     return { url, thumbnailUrl, expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS };
+  }
+
+  /**
+   * Chỉ ký đúng 1 key ưu tiên (thumbnail hoặc ảnh gốc) để giảm 50% chi phí ký S3
+   * trên các API danh sách lớn như cây gia phả.
+   */
+  async resolvePreferredSignedUrl(
+    asset: Pick<MediaAsset, 'storageKey' | 'thumbnailKey' | 'status'> | null | undefined,
+    prefer: 'thumb' | 'original' = 'thumb',
+  ): Promise<string | null> {
+    if (!asset || asset.status !== MediaStatus.READY) return null;
+    const key =
+      prefer === 'thumb' ? (asset.thumbnailKey ?? asset.storageKey) : asset.storageKey;
+    return this.storage.presignGetObject({
+      key,
+      expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
+    });
   }
 
   private async toMediaAssetView(asset: MediaAsset): Promise<MediaAssetView> {

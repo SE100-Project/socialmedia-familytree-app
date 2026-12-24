@@ -8,7 +8,7 @@ import {
   type SensitiveFieldView,
   type VisibilityScope,
 } from '../../lib/profile-detail-api';
-import { Button, Spinner } from '../ui';
+import { Avatar, Button, Spinner } from '../ui';
 import './profile-detail-drawer.css';
 
 export interface ProfileDetailDrawerProps {
@@ -221,9 +221,14 @@ export function ProfileDetailDrawer({
       >
         <header className="profile-drawer-header">
           <div className="profile-drawer-identity">
-            <div className={avatarClass} aria-hidden="true">
-              {detail ? getInitials(detail.displayName, detail.isAnonymous) : '…'}
-            </div>
+            <Avatar
+              src={detail && !detail.isAnonymous ? (detail.portraitUrl ?? null) : null}
+              name={detail?.displayName ?? 'Thành viên'}
+              fallbackText={detail ? getInitials(detail.displayName, detail.isAnonymous) : '…'}
+              size="lg"
+              className={avatarClass}
+              decorative
+            />
             <div className="profile-drawer-title-wrap">
               <h2 id="profile-drawer-heading" className="profile-drawer-title">
                 {detail ? detail.displayName : 'Đang tải hồ sơ…'}

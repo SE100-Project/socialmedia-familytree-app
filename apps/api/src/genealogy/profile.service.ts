@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -12,6 +13,8 @@ import {
   AccountStatus,
   CalendarType,
   Gender,
+  MediaKind,
+  MediaStatus,
   MemberProfile,
   MemberStatus,
   Prisma,
@@ -22,6 +25,8 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { lockMediaForAttach } from '../media/media-lock';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateProfileDto,
@@ -39,8 +44,10 @@ import {
 } from './death-record.events';
 import {
   acquireProfileLifecycleLocks,
+  acquireTxAdvisoryLock,
   assertDateNotFutureVietnam,
   AUDIT_ENTITY_TYPES,
+  isPrismaUniqueError,
   parseOptionalDate,
   parseStrictIsoDate,
   resolveMemberClanId,
@@ -108,6 +115,9 @@ export interface CreateUnlinkedProfileInput {
   generation?: number | null;
   bio?: string | null;
   accountId?: string | null;
+  portraitMediaId?: string | null;
+  /** Người tải ảnh lên (dùng kiểm tra quyền sở hữu khi `MediaAsset.clanId === null`). */
+  portraitUploaderId?: string;
 }
 
 export interface ApplyDeathRecordInTxParams {
@@ -128,11 +138,89 @@ export interface ApplyDeathRecordResult {
 }
 
 /**
+ * Kiểm tra tính hợp lệ của `MediaAsset` khi gắn làm ảnh chân dung hồ sơ phả hệ:
+ * - Khóa advisory lock theo `mediaId` (chống race condition `@unique` `P2002`) và khóa dòng
+ *   `MediaAsset` ở mức `FOR SHARE` qua `lockMediaForAttach` (tuần tự hóa với `deleteMedia` / cleanup).
+ * - Tồn tại, `status === READY`, `kind === IMAGE`.
+ * - Đúng phạm vi dòng họ (`clanId`) và bắt buộc đúng chủ tải ảnh (`uploaderId`) khi gắn ảnh mới.
+ * - Không đang được dùng làm ảnh đại diện tài khoản (`Account.avatarMediaId`), đính kèm bài viết (`Attachment`)
+ *   hoặc ảnh chân dung của hồ sơ thành viên khác (`MemberProfile.portraitMediaId`).
+ */
+export async function assertPortraitMediaValidInTx(
+  tx: Prisma.TransactionClient,
+  clanId: string,
+  mediaId: string,
+  options?: { uploaderId?: string; currentProfileId?: string | null },
+): Promise<void> {
+  await acquireTxAdvisoryLock(tx, 'portrait_media', mediaId);
+
+  // Khóa dòng MediaAsset ở mức FOR SHARE trong transaction để chống race với deleteMedia / MediaCleanupService.
+  const locked =
+    typeof tx.$queryRaw === 'function' ? await lockMediaForAttach(tx, mediaId) : null;
+
+  const assetRecord = await tx.mediaAsset.findUnique({
+    where: { id: mediaId },
+    include: {
+      profilePortrait: { select: { id: true } },
+      accountAvatar: { select: { id: true } },
+      _count: { select: { attachments: true } },
+    },
+  });
+
+  const asset = locked ?? assetRecord;
+  if (!asset || asset.status !== MediaStatus.READY) {
+    throw new BadRequestException('Tệp ảnh chân dung chưa sẵn sàng hoặc không tồn tại');
+  }
+  if (asset.kind !== MediaKind.IMAGE) {
+    throw new BadRequestException('Ảnh chân dung hồ sơ phải là tệp ảnh');
+  }
+
+  const alreadyAttachedToCurrent =
+    Boolean(options?.currentProfileId) &&
+    assetRecord?.profilePortrait?.id === options?.currentProfileId;
+
+  if (assetRecord?.accountAvatar) {
+    throw new ConflictException(
+      'Tệp ảnh này đang được dùng làm ảnh đại diện tài khoản, vui lòng tải ảnh chân dung riêng',
+    );
+  }
+  if ((assetRecord?._count?.attachments ?? 0) > 0) {
+    throw new ConflictException(
+      'Tệp ảnh này đang được đính kèm trong bài viết hoặc chứng từ, vui lòng tải ảnh chân dung riêng',
+    );
+  }
+  if (
+    assetRecord?.profilePortrait &&
+    assetRecord.profilePortrait.id !== (options?.currentProfileId ?? null)
+  ) {
+    throw new ConflictException(
+      'Ảnh chân dung này đã được gắn cho một hồ sơ thành viên khác',
+    );
+  }
+
+  if (asset.clanId !== null && asset.clanId !== clanId) {
+    throw new ForbiddenException('Không thể dùng ảnh thuộc dòng họ khác');
+  }
+  if (!alreadyAttachedToCurrent && (!options?.uploaderId || asset.uploaderId !== options.uploaderId)) {
+    throw new ForbiddenException('Bạn chỉ có thể gắn ảnh chân dung do chính mình tải lên');
+  }
+
+  if (asset.clanId === null && typeof tx.mediaAsset.update === 'function') {
+    await tx.mediaAsset.update({
+      where: { id: mediaId },
+      data: { clanId },
+    });
+  }
+}
+
+/**
  * Domain service managing MemberProfile lifecycle, branch-scoped RBAC, optimistic locking,
  * suspected duplicate checks (UC-10), soft-delete preservation (BR-13), and deceased account locking (BR-16).
  */
 @Injectable()
 export class ProfileService {
+  private readonly logger = new Logger(ProfileService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
@@ -140,6 +228,7 @@ export class ProfileService {
     @Optional()
     @Inject(GENEALOGY_DOMAIN_EVENT_BUS)
     private readonly domainEvents?: GenealogyDomainEventPublisher,
+    @Optional() private readonly media?: MediaService,
   ) {}
 
   /**
@@ -162,22 +251,42 @@ export class ProfileService {
     if (input.branchId) {
       await this.assertBranchBelongsToClan(db, input.clanId, input.branchId);
     }
+    if (input.portraitMediaId) {
+      await assertPortraitMediaValidInTx(db, input.clanId, input.portraitMediaId, {
+        uploaderId: input.portraitUploaderId,
+        currentProfileId: null,
+      });
+    }
 
-    return db.memberProfile.create({
-      data: {
-        clanId: input.clanId,
-        branchId: input.branchId ?? null,
-        accountId: input.accountId ?? null,
-        fullName: input.fullName.trim(),
-        gender: input.gender,
-        birthDate,
-        deathDate,
-        deathCalendar: status === MemberStatus.DECEASED ? (input.deathCalendar ?? null) : null,
-        status,
-        generation: input.generation ?? null,
-        bio: input.bio?.trim() || null,
-      },
-    });
+    try {
+      return await db.memberProfile.create({
+        data: {
+          clanId: input.clanId,
+          branchId: input.branchId ?? null,
+          accountId: input.accountId ?? null,
+          fullName: input.fullName.trim(),
+          gender: input.gender,
+          birthDate,
+          deathDate,
+          deathCalendar: status === MemberStatus.DECEASED ? (input.deathCalendar ?? null) : null,
+          status,
+          generation: input.generation ?? null,
+          bio: input.bio?.trim() || null,
+          ...(input.portraitMediaId !== undefined ? { portraitMediaId: input.portraitMediaId } : {}),
+        },
+      });
+    } catch (err) {
+      if (isPrismaUniqueError(err) && input.portraitMediaId) {
+        const target = (err as Prisma.PrismaClientKnownRequestError).meta?.target;
+        const targetText = Array.isArray(target) ? target.join(',') : String(target ?? '');
+        if (!targetText || targetText.includes('portrait')) {
+          throw new ConflictException(
+            'Ảnh chân dung này đã được gắn cho một hồ sơ thành viên khác',
+          );
+        }
+      }
+      throw err;
+    }
   }
 
   /**
@@ -371,7 +480,10 @@ export class ProfileService {
     const [profile, viewer] = await Promise.all([
       this.prisma.memberProfile.findUnique({
         where: { id: profileId },
-        include: PROFILE_PRIVACY_INCLUDE,
+        include: {
+          ...PROFILE_PRIVACY_INCLUDE,
+          portraitMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
+        },
       }),
       this.resolveViewerContext(user, clanId),
     ]);
@@ -404,7 +516,31 @@ export class ProfileService {
    */
   async getProfileDetail(user: AuthUser, profileId: string): Promise<ProfileDetailDto> {
     const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
-    return mapProfileDetail(profile, relationships, viewer);
+    const detail = mapProfileDetail(profile, relationships, viewer);
+    if (!detail.isAnonymous && detail.portraitMediaId !== null && this.media) {
+      const portraitMedia = (
+        profile as unknown as {
+          portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: 'PENDING' | 'READY' | 'DELETED' } | null;
+        }
+      ).portraitMedia;
+      try {
+        const resolved =
+          typeof this.media.resolvePreferredSignedUrl === 'function'
+            ? await this.media.resolvePreferredSignedUrl(portraitMedia, 'original')
+            : await this.media
+                .resolveSignedUrls(portraitMedia)
+                .then((urls) => urls?.url ?? urls?.thumbnailUrl ?? null);
+        detail.portraitUrl = resolved;
+      } catch (err) {
+        this.logger.warn(
+          `Không thể ký URL ảnh chân dung cho hồ sơ ${profileId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        detail.portraitUrl = null;
+      }
+    } else {
+      detail.portraitUrl = null;
+    }
+    return detail;
   }
 
   /**
@@ -737,13 +873,14 @@ export class ProfileService {
         this.policy.assertCanManageMember(user, clanId, dto.branchId);
       }
 
-      // Chặn mất dữ liệu birthDate / bio khi Trưởng chi lưu form lấy từ danh sách đã che trường PRIVATE (CHI_TOI).
+      // Chặn mất dữ liệu birthDate / bio / portraitMediaId khi Trưởng chi lưu form lấy từ danh sách đã che trường PRIVATE (CHI_TOI).
       const canSeePrivateFields =
         isProfileOwner(existing, user) || this.policy.isClanHead(user, clanId);
       let effectiveDto = dto;
       if (!canSeePrivateFields && existingPrivacy) {
         const isBirthDatePrivate = existingPrivacy.birthDateScope === VisibilityScope.PRIVATE;
         const isBioPrivate = existingPrivacy.bioScope === VisibilityScope.PRIVATE;
+        const isAvatarPrivate = existingPrivacy.avatarScope === VisibilityScope.PRIVATE;
 
         if (isBirthDatePrivate && dto.birthDate !== undefined && dto.birthDate !== null) {
           throw new ForbiddenException(
@@ -755,16 +892,29 @@ export class ProfileService {
             'Không thể chỉnh sửa tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
           );
         }
+        if (
+          isAvatarPrivate &&
+          dto.portraitMediaId !== undefined &&
+          dto.portraitMediaId !== null
+        ) {
+          throw new ForbiddenException(
+            'Không thể chỉnh sửa ảnh chân dung đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)',
+          );
+        }
 
         if (
           (isBirthDatePrivate && dto.birthDate === null) ||
-          (isBioPrivate && (dto.bio === null || dto.bio?.trim() === ''))
+          (isBioPrivate && (dto.bio === null || dto.bio?.trim() === '')) ||
+          (isAvatarPrivate && dto.portraitMediaId === null)
         ) {
           effectiveDto = {
             ...dto,
             ...(isBirthDatePrivate && dto.birthDate === null ? { birthDate: undefined } : {}),
             ...(isBioPrivate && (dto.bio === null || dto.bio?.trim() === '')
               ? { bio: undefined }
+              : {}),
+            ...(isAvatarPrivate && dto.portraitMediaId === null
+              ? { portraitMediaId: undefined }
               : {}),
           };
         }
@@ -777,6 +927,7 @@ export class ProfileService {
         dto: effectiveDto,
         expectedUpdatedAt,
         existing,
+        portraitUploaderId: user.id,
       });
 
       return { before: existing, after: updated };
@@ -830,6 +981,8 @@ export class ProfileService {
       dto: UpdateProfileDto;
       expectedUpdatedAt?: Date;
       existing?: MemberProfile;
+      /** Người tải ảnh chân dung (khác actorId khi Trưởng họ/chi duyệt đề nghị của người khác). */
+      portraitUploaderId?: string;
     },
   ): Promise<MemberProfile> {
     const { clanId, profileId, actorId, dto } = params;
@@ -871,6 +1024,17 @@ export class ProfileService {
       await this.assertBranchBelongsToClan(tx, clanId, dto.branchId);
     }
 
+    if (
+      dto.portraitMediaId !== undefined &&
+      dto.portraitMediaId !== null &&
+      dto.portraitMediaId !== existing.portraitMediaId
+    ) {
+      await assertPortraitMediaValidInTx(tx, clanId, dto.portraitMediaId, {
+        uploaderId: params.portraitUploaderId ?? actorId,
+        currentProfileId: profileId,
+      });
+    }
+
     const linkedAccountId = branchChanged
       ? await this.resolveLinkedAccountIdInTx(tx, clanId, existing)
       : existing.accountId;
@@ -894,6 +1058,7 @@ export class ProfileService {
 
     const updateData: Prisma.MemberProfileUncheckedUpdateManyInput = {
       ...(dto.branchId !== undefined ? { branchId: dto.branchId } : {}),
+      ...(dto.portraitMediaId !== undefined ? { portraitMediaId: dto.portraitMediaId } : {}),
       ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
       ...(dto.gender !== undefined ? { gender: dto.gender } : {}),
       ...(parsedBirth !== undefined ? { birthDate: parsedBirth } : {}),
@@ -909,15 +1074,25 @@ export class ProfileService {
       version: { increment: 1 },
     };
 
-    const result = await tx.memberProfile.updateMany({
-      where: {
-        id: profileId,
-        clanId,
-        updatedAt: expectedUpdatedAt,
-        status: { not: MemberStatus.REMOVED },
-      },
-      data: updateData,
-    });
+    let result: Prisma.BatchPayload;
+    try {
+      result = await tx.memberProfile.updateMany({
+        where: {
+          id: profileId,
+          clanId,
+          updatedAt: expectedUpdatedAt,
+          status: { not: MemberStatus.REMOVED },
+        },
+        data: updateData,
+      });
+    } catch (err) {
+      if (isPrismaUniqueError(err)) {
+        throw new ConflictException(
+          'Ảnh chân dung này đã được gắn cho một hồ sơ thành viên khác',
+        );
+      }
+      throw err;
+    }
 
     if (result.count === 0) {
       throw new ConflictException(

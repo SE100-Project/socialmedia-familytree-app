@@ -11,6 +11,8 @@ import {
   Branch,
   CalendarType,
   Gender,
+  MediaKind,
+  MediaStatus,
   MemberProfile,
   MemberStatus,
   ProfileRequestType,
@@ -81,6 +83,14 @@ interface InMemoryStore {
       avatarScope: VisibilityScope;
     }
   >;
+  mediaAssets: Array<{
+    id: string;
+    clanId: string | null;
+    uploaderId: string;
+    kind: MediaKind;
+    status: MediaStatus;
+    accountAvatarId?: string | null;
+  }>;
 }
 
 function createInMemoryHarness() {
@@ -99,9 +109,28 @@ function createInMemoryHarness() {
     auditLogs: [],
     accountStatuses: new Map(),
     privacySettings: new Map(),
+    mediaAssets: [],
   };
 
   const prisma: any = {
+    mediaAsset: {
+      findUnique: jest.fn(async ({ where }: any) => {
+        const asset = store.mediaAssets.find((m) => m.id === where.id);
+        if (!asset) return null;
+        const linkedProfile = store.profiles.find((p) => p.portraitMediaId === asset.id) ?? null;
+        return {
+          ...asset,
+          profilePortrait: linkedProfile ? { id: linkedProfile.id } : null,
+          accountAvatar: asset.accountAvatarId ? { id: asset.accountAvatarId } : null,
+        };
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const idx = store.mediaAssets.findIndex((m) => m.id === where.id);
+        if (idx === -1) throw new Error('MediaAsset not found');
+        store.mediaAssets[idx] = { ...store.mediaAssets[idx], ...data };
+        return { ...store.mediaAssets[idx] };
+      }),
+    },
     branch: {
       findUnique: jest.fn(
         async ({ where }: any) => store.branches.find((b) => b.id === where.id) ?? null,
@@ -463,6 +492,7 @@ function createInMemoryHarness() {
         privacySettings: new Map(
           Array.from(store.privacySettings.entries()).map(([k, v]) => [k, { ...v }]),
         ),
+        mediaAssets: store.mediaAssets.map((x) => ({ ...x })),
       };
       try {
         return await cb(prisma);
@@ -2210,6 +2240,170 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     expect((historicalForClanHead.before as Record<string, unknown>).birthDate).toBeNull();
     expect((historicalForClanHead.before as Record<string, unknown>).bio).toBeNull();
     expect((historicalForClanHead.before as Record<string, unknown>).gender).toBeNull();
+  });
+
+  it('UC-12 & UC-13: tạo và duyệt đề nghị EDIT_PROFILE / ADD_RELATIVE với portraitMediaId (gắn mới, gỡ về null, giữ uploaderId của người đề nghị)', async () => {
+    const { store, service } = harness;
+    const portraitEditId = randomUUID();
+    const portraitNewProfileId = randomUUID();
+    store.mediaAssets.push(
+      {
+        id: portraitEditId,
+        clanId: null, // Ảnh chưa gắn clanId do requester tải lên -> tự gắn clanId khi tạo đề nghị
+        uploaderId: memberA.id,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+      },
+      {
+        id: portraitNewProfileId,
+        clanId,
+        uploaderId: memberA.id,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+      },
+    );
+
+    // 1. Thành viên tạo đề nghị EDIT_PROFILE gắn ảnh chân dung mới -> Trưởng họ duyệt
+    const editReq = await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      reason: 'Bổ sung ảnh chân dung rõ nét',
+      proposed: {
+        expectedUpdatedAt: profileA.updatedAt.toISOString(),
+        portraitMediaId: portraitEditId,
+      },
+    });
+    expect(store.mediaAssets.find((m) => m.id === portraitEditId)?.clanId).toBe(clanId);
+
+    await service.approveRequest(clanHead, editReq.id, { reason: 'Ảnh hợp lệ' });
+    const updatedAfterAttach = store.profiles.find((p) => p.id === profileA.id)!;
+    expect(updatedAfterAttach.portraitMediaId).toBe(portraitEditId);
+
+    // 2. Thành viên đề nghị gỡ ảnh chân dung (portraitMediaId = null) -> Trưởng họ duyệt
+    const removePortraitReq = await service.createRequest(memberA, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      reason: 'Gỡ ảnh cũ để thay ảnh khác',
+      proposed: {
+        expectedUpdatedAt: updatedAfterAttach.updatedAt.toISOString(),
+        portraitMediaId: null,
+      },
+    });
+    await service.approveRequest(clanHead, removePortraitReq.id, { reason: 'Đồng ý gỡ' });
+    expect(store.profiles.find((p) => p.id === profileA.id)?.portraitMediaId).toBeNull();
+
+    // 3. Tạo và duyệt đề nghị ADD_RELATIVE (hồ sơ mới) kèm portraitMediaId
+    const addReq = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      reason: 'Thêm hồ sơ thành viên mới kèm ảnh chân dung',
+      proposed: {
+        fullName: 'Nguyễn Văn Cháu',
+        gender: Gender.MALE,
+        branchId: branchA,
+        portraitMediaId: portraitNewProfileId,
+      },
+    });
+    await service.approveRequest(clanHead, addReq.id, { reason: 'Duyệt hồ sơ mới' });
+    const createdProfile = store.profiles.find((p) => p.fullName === 'Nguyễn Văn Cháu');
+    expect(createdProfile?.portraitMediaId).toBe(portraitNewProfileId);
+  });
+
+  it('UC-12/UC-13 + avatarScope PRIVATE: chặn người khác đề nghị đổi ảnh chân dung, bảo toàn ảnh khi gửi null kèm trường khác và ẩn portraitMediaId trong req.before', async () => {
+    const { store, service } = harness;
+    const existingPortraitId = randomUUID();
+    const newPortraitId = randomUUID();
+
+    store.mediaAssets.push(
+      {
+        id: existingPortraitId,
+        clanId,
+        uploaderId: memberA.id,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+      },
+      {
+        id: newPortraitId,
+        clanId,
+        uploaderId: memberB.id,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+      },
+    );
+
+    // Gắn ảnh chân dung hiện có cho profileA và đặt avatarScope = PRIVATE
+    const targetIdx = store.profiles.findIndex((p) => p.id === profileA.id);
+    store.profiles[targetIdx] = { ...store.profiles[targetIdx], portraitMediaId: existingPortraitId };
+    store.privacySettings.set(profileA.id, {
+      id: 'priv-avatar-a',
+      profileId: profileA.id,
+      phoneScope: VisibilityScope.CLAN,
+      emailScope: VisibilityScope.CLAN,
+      addressScope: VisibilityScope.CLAN,
+      hometownScope: VisibilityScope.CLAN,
+      birthDateScope: VisibilityScope.CLAN,
+      bioScope: VisibilityScope.CLAN,
+      avatarScope: VisibilityScope.PRIVATE,
+    });
+
+    // 1. Thành viên khác (memberB) không được đề nghị đổi sang ảnh chân dung mới -> 403
+    await expect(
+      service.createRequest(memberB, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileA.id,
+        reason: 'Đề nghị đổi ảnh chân dung riêng tư',
+        proposed: {
+          expectedUpdatedAt: store.profiles[targetIdx].updatedAt.toISOString(),
+          portraitMediaId: newPortraitId,
+        },
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // 2. Thành viên khác gửi portraitMediaId: null kèm trường fullName -> bỏ qua portraitMediaId, ẩn portraitMediaId trong before và bảo toàn ảnh cũ khi duyệt
+    const req = await service.createRequest(memberB, {
+      type: ProfileRequestType.EDIT_PROFILE,
+      subjectId: profileA.id,
+      reason: 'Sửa tên hiển thị',
+      proposed: {
+        expectedUpdatedAt: store.profiles[targetIdx].updatedAt.toISOString(),
+        fullName: 'Thành Viên Chi A (Đã sửa)',
+        portraitMediaId: null,
+      },
+    });
+    expect((req.before as Record<string, unknown>).portraitMediaId).toBeNull();
+    expect((req.proposed as Record<string, unknown>).portraitMediaId).toBeUndefined();
+
+    // Trưởng chi A đọc yêu cầu cũng bị ẩn before.portraitMediaId (vì avatarScope = PRIVATE)
+    const detailForBranchHead = await service.getRequestById(branchHeadA, req.id);
+    expect((detailForBranchHead.before as Record<string, unknown>).portraitMediaId).toBeNull();
+
+    // Trưởng họ duyệt -> ảnh chân dung cũ vẫn được bảo toàn nguyên vẹn
+    await service.approveRequest(clanHead, req.id, { reason: 'Duyệt sửa tên' });
+    const afterApprove = store.profiles.find((p) => p.id === profileA.id)!;
+    expect(afterApprove.fullName).toBe('Thành Viên Chi A (Đã sửa)');
+    expect(afterApprove.portraitMediaId).toBe(existingPortraitId);
+
+    // 3. Snapshot lồng nhau (before.subject trong ADD_CHILD) cũng phải che portraitMediaId khi avatarScope = PRIVATE
+    const addChildReq = await service.createRequest(memberB, {
+      type: ProfileRequestType.ADD_CHILD,
+      subjectId: profileA.id,
+      reason: 'Thêm con cho hồ sơ có ảnh riêng tư',
+      proposed: {
+        profile: {
+          fullName: 'Con Của Thành Viên A',
+          gender: Gender.MALE,
+        },
+      },
+    });
+    const nestedBeforeOnCreate = (addChildReq.before as Record<string, Record<string, unknown>>)
+      .subject;
+    expect(nestedBeforeOnCreate.portraitMediaId).toBeNull();
+
+    // Khi Trưởng chi A đọc lại yêu cầu qua getRequestById, nested before.subject.portraitMediaId vẫn bị che
+    const fetchedByBranchHead = await service.getRequestById(branchHeadA, addChildReq.id);
+    const nestedBeforeOnRead = (
+      fetchedByBranchHead.before as Record<string, Record<string, unknown>>
+    ).subject;
+    expect(nestedBeforeOnRead.portraitMediaId).toBeNull();
   });
 
   it('UC-27: gọi NotificationService cho create/escalate/approve/reject (kể cả MARK_DECEASED) và không thông báo khi hủy', async () => {

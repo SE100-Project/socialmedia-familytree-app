@@ -14,6 +14,7 @@ import {
 import { FormEvent, useMemo, useRef, useState } from 'react';
 import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
 import {
+  Avatar,
   Button,
   FormField,
   Input,
@@ -27,6 +28,7 @@ import {
 import { ApiError } from '../../lib/api';
 import { genealogyApi, type CalendarType, type MemberProfile } from '../../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
+import { mediaApi } from '../../lib/media-api';
 import {
   updateRequestsApi,
   type ProfileRequestType,
@@ -57,7 +59,30 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
   status: 'Tình trạng',
   generation: 'Đời / Thế hệ',
   branchId: 'Chi phái',
+  portraitMediaId: 'Ảnh chân dung',
 };
+
+const PREVIEWABLE_MEDIA_ID_RE =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mock-media-[\w-]+)$/i;
+
+function PortraitDiffPreview({ mediaId }: { mediaId: string | null }) {
+  const validId = mediaId && PREVIEWABLE_MEDIA_ID_RE.test(mediaId) ? mediaId : null;
+  const urlQuery = useQuery({
+    queryKey: ['media-thumb', validId],
+    queryFn: () => mediaApi.getDownloadUrl(validId!, 'thumb'),
+    enabled: Boolean(validId),
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+  });
+
+  if (!mediaId) return <span className="muted-text">Chưa có ảnh</span>;
+  if (!validId) return <span className="muted-text">Ảnh đã tải lên</span>;
+  if (urlQuery.isLoading) return <span className="muted-text">Đang tải ảnh…</span>;
+  if (urlQuery.isError || !urlQuery.data?.url) {
+    return <span className="muted-text">Ảnh đã tải lên</span>;
+  }
+  return <Avatar src={urlQuery.data.url} name="Ảnh chân dung" size="lg" />;
+}
 
 function formatApiError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -304,6 +329,7 @@ export function UpdateRequestsPage() {
       void queryClient.invalidateQueries({ queryKey: ['profile-update-request', selectedId] });
     }
     void queryClient.invalidateQueries({ queryKey: ['profiles'] });
+    void queryClient.invalidateQueries({ queryKey: ['profile-detail'] });
     void queryClient.invalidateQueries({ queryKey: ['family-tree'] });
   }
 
@@ -744,9 +770,27 @@ export function UpdateRequestsPage() {
                         {getDiffRows(activeRequest, profileById, branchNameById).map((row) => (
                           <tr key={row.field} className={row.changed ? 'is-diff' : undefined}>
                             <th scope="row">{row.label}</th>
-                            <td className="muted-text">{row.beforeVal}</td>
+                            <td className="muted-text">
+                              {row.field === 'portraitMediaId' ? (
+                                <PortraitDiffPreview
+                                  mediaId={
+                                    row.beforeVal !== '—' && !row.beforeVal.startsWith('—')
+                                      ? row.beforeVal
+                                      : null
+                                  }
+                                />
+                              ) : (
+                                row.beforeVal
+                              )}
+                            </td>
                             <td style={{ color: 'var(--brand-primary)', fontWeight: 600 }}>
-                              {row.afterVal}
+                              {row.field === 'portraitMediaId' ? (
+                                <PortraitDiffPreview
+                                  mediaId={row.afterVal !== '—' ? row.afterVal : null}
+                                />
+                              ) : (
+                                row.afterVal
+                              )}
                             </td>
                           </tr>
                         ))}

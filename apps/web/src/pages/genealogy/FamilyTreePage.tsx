@@ -23,10 +23,11 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  UserRound,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
-import { Button, Spinner } from '../../components/ui';
+import { Avatar, Button, Spinner } from '../../components/ui';
 import { useMe } from '../../lib/me';
 import {
   clearTreeFallbackCache,
@@ -51,6 +52,7 @@ type FamilyMemberNodeData = {
   expanded: boolean;
   selected: boolean;
   dimmed: boolean;
+  showPortrait: boolean;
   branchStatus?: BranchStatus;
   toggleBranch: (familyId: string) => void;
   retryBranch: (familyId: string) => void;
@@ -80,6 +82,7 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
     expanded,
     selected,
     dimmed,
+    showPortrait,
     branchStatus,
     toggleBranch,
     retryBranch,
@@ -147,11 +150,26 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
         ) : null}
       </div>
 
-      <strong className="family-tree-node-name">{member.displayName}</strong>
-
-      <div className="family-tree-node-meta">
-        {lifespanText}
-        {subLabel ? ` · ${subLabel}` : ''}
+      <div className="family-tree-node-body">
+        {showPortrait && (
+          <Avatar
+            src={member.isAnonymous ? null : (member.portraitUrl ?? null)}
+            name={member.displayName}
+            fallbackText={member.isAnonymous ? '?' : undefined}
+            size="md"
+            className={`family-tree-portrait${
+              member.isAnonymous ? ' is-removed' : member.status === 'DECEASED' ? ' is-deceased' : ''
+            }`}
+            decorative
+          />
+        )}
+        <div className="family-tree-node-text">
+          <strong className="family-tree-node-name">{member.displayName}</strong>
+          <div className="family-tree-node-meta">
+            {lifespanText}
+            {subLabel ? ` · ${subLabel}` : ''}
+          </div>
+        </div>
       </div>
 
       <div className="family-tree-node-actions">
@@ -234,15 +252,21 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const [rootCollapsed, setRootCollapsed] = useState(false);
   const [branchFilter, setBranchFilter] = useState<string>('');
   const [treeSearch, setTreeSearch] = useState<string>('');
+  const [showPortraits, setShowPortraits] = useState(true);
   const [legendOpen, setLegendOpen] = useState(false);
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
 
   const isControlled = selectedProfileId !== undefined;
   const activeSelectedId = isControlled ? selectedProfileId : internalSelectedId;
 
+  // Presigned URL ảnh chân dung có hạn 30 phút -> đặt staleTime 20 phút để tự làm mới trước khi hết hạn.
+  const TREE_SIGNED_URL_STALE_TIME_MS = 20 * 60 * 1000;
+
   const rootQuery = useQuery({
     queryKey: ['family-tree', viewerKey, 'root'],
     queryFn: () => treeApi.getTreeRoot({ depth: 2 }),
+    staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
+    refetchInterval: TREE_SIGNED_URL_STALE_TIME_MS,
   });
 
   const rootUnit = rootQuery.data?.root ?? null;
@@ -282,7 +306,8 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     queries: observedBranchIds.map((familyId) => ({
       queryKey: ['family-tree', viewerKey, 'branch', familyId] as const,
       queryFn: () => treeApi.getTreeChildren(familyId),
-      staleTime: Infinity,
+      staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
+      refetchInterval: TREE_SIGNED_URL_STALE_TIME_MS,
     })),
     combine: combineBranches,
   });
@@ -372,6 +397,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             expanded: effectiveExpandedIds.has(family.id),
             selected: activeSelectedId === member.id,
             dimmed: !matchesBranch || !matchesSearch,
+            showPortrait: showPortraits,
             branchStatus: statusById[family.id],
             toggleBranch,
             retryBranch,
@@ -385,6 +411,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       activeSelectedId,
       branchFilter,
       normalizedSearch,
+      showPortraits,
       statusById,
       toggleBranch,
       retryBranch,
@@ -532,6 +559,16 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           <Button size="sm" variant="secondary" onClick={handleResetToRoot} disabled={!layout}>
             <RotateCcw size={15} aria-hidden="true" />
             Về mặc định
+          </Button>
+
+          <Button
+            size="sm"
+            variant={showPortraits ? 'secondary' : 'ghost'}
+            aria-pressed={showPortraits}
+            onClick={() => setShowPortraits((prev) => !prev)}
+          >
+            <UserRound size={15} aria-hidden="true" />
+            {showPortraits ? 'Ẩn ảnh' : 'Hiện ảnh'}
           </Button>
 
           <Button size="sm" variant="ghost" onClick={() => void handleRefresh()}>

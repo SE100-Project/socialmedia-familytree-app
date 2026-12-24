@@ -133,9 +133,11 @@ export interface MemberProfile {
   deathCalendar: CalendarType | null;
   status: MemberStatus;
   generation: number | null;
+  portraitMediaId?: string | null;
   personalFields?: {
     birthDate?: { isPrivate: boolean };
     bio?: { isPrivate: boolean };
+    portraitMediaId?: { isPrivate: boolean };
   };
   createdAt: string;
   updatedAt: string;

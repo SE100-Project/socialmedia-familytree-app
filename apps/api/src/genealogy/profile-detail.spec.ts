@@ -9,6 +9,7 @@ import {
 import {
   CalendarType,
   Gender,
+  MediaStatus,
   MemberStatus,
   RelationType,
   RoleType,
@@ -17,6 +18,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateMyPersonalInfoDto, UpdateMyPrivacySettingsDto } from './dto';
 import { evaluateSensitiveField } from './profile-privacy.mapper';
@@ -125,9 +127,12 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
   }
 
   function makeStatefulService(opts?: {
-    targetOverrides?: Partial<ReturnType<typeof createBaseTarget>>;
+    targetOverrides?: Partial<ReturnType<typeof createBaseTarget>> & {
+      portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+    };
     viewerBranchId?: string | null;
     relationships?: unknown[];
+    media?: Partial<Pick<MediaService, 'resolveSignedUrls' | 'resolvePreferredSignedUrl'>>;
   }) {
     let targetState: ReturnType<typeof createBaseTarget> | null = opts?.targetOverrides
       ? { ...createBaseTarget(), ...opts.targetOverrides }
@@ -214,7 +219,13 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
 
     const prisma = makeClient() as unknown as PrismaService;
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-    const service = new ProfileService(prisma, new PolicyService(), audit);
+    const service = new ProfileService(
+      prisma,
+      new PolicyService(),
+      audit,
+      undefined,
+      opts?.media as MediaService | undefined,
+    );
     return {
       service,
       prisma,
@@ -899,6 +910,97 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         isPrivate: true,
         scope: VisibilityScope.PRIVATE,
       });
+    });
+  });
+
+  describe('Ảnh chân dung trên GET /api/profiles/:id/detail (portraitUrl, avatarScope, BR-13, chịu lỗi storage)', () => {
+    const portraitMedia = {
+      storageKey: 'clans/c1/portraits/an.jpg',
+      thumbnailKey: 'clans/c1/portraits/an.thumb.webp',
+      status: MediaStatus.READY,
+    };
+
+    it('trả portraitUrl khi hồ sơ còn hiển thị và ẩn về null khi hồ sơ REMOVED (BR-13)', async () => {
+      const resolveSignedUrls = jest.fn().mockResolvedValue({
+        url: 'https://signed.local/an.jpg',
+        thumbnailUrl: 'https://signed.local/an.thumb.webp',
+        expiresInSeconds: 1800,
+      });
+
+      const alive = makeStatefulService({
+        targetOverrides: { portraitMediaId: 'media-portrait-1', portraitMedia },
+        viewerBranchId: branchA,
+        media: { resolveSignedUrls },
+      });
+      const aliveDetail = await alive.service.getProfileDetail(ownerUser, targetId);
+      expect(aliveDetail.portraitUrl).toBe('https://signed.local/an.jpg');
+
+      const removed = makeStatefulService({
+        targetOverrides: {
+          status: MemberStatus.REMOVED,
+          portraitMediaId: 'media-portrait-1',
+          portraitMedia,
+        },
+        viewerBranchId: branchA,
+        media: { resolveSignedUrls },
+      });
+      const removedDetail = await removed.service.getProfileDetail(clanHeadUser, targetId);
+      expect(removedDetail.isAnonymous).toBe(true);
+      expect(removedDetail.portraitUrl).toBeNull();
+      expect(resolveSignedUrls).toHaveBeenCalledTimes(1);
+    });
+
+    it('ẩn cả portraitMediaId và portraitUrl (không ký URL) khi avatarScope = PRIVATE với thành viên khác', async () => {
+      const resolveSignedUrls = jest.fn().mockResolvedValue({
+        url: 'https://signed.local/an.jpg',
+        thumbnailUrl: 'https://signed.local/an.thumb.webp',
+        expiresInSeconds: 1800,
+      });
+
+      const { service } = makeStatefulService({
+        targetOverrides: {
+          portraitMediaId: 'media-portrait-1',
+          portraitMedia,
+          privacy: {
+            id: 'priv-1',
+            profileId: targetId,
+            phoneScope: VisibilityScope.CLAN,
+            emailScope: VisibilityScope.CLAN,
+            addressScope: VisibilityScope.CLAN,
+            hometownScope: VisibilityScope.CLAN,
+            birthDateScope: VisibilityScope.CLAN,
+            bioScope: VisibilityScope.CLAN,
+            avatarScope: VisibilityScope.PRIVATE,
+            updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        },
+        viewerBranchId: branchA,
+        media: { resolveSignedUrls },
+      });
+
+      const forOther = await service.getProfileDetail(sameBranchUser, targetId);
+      expect(forOther.portraitMediaId).toBeNull();
+      expect(forOther.personalFields.portraitMediaId.isPrivate).toBe(true);
+      expect(forOther.portraitUrl).toBeNull();
+      expect(resolveSignedUrls).not.toHaveBeenCalled();
+
+      const forOwner = await service.getProfileDetail(ownerUser, targetId);
+      expect(forOwner.portraitMediaId).toBe('media-portrait-1');
+      expect(forOwner.portraitUrl).toBe('https://signed.local/an.jpg');
+      expect(resolveSignedUrls).toHaveBeenCalledTimes(1);
+    });
+
+    it('không làm sập GET /profiles/:id/detail khi Storage/MinIO lỗi ký URL', async () => {
+      const resolveSignedUrls = jest.fn().mockRejectedValue(new Error('Storage offline'));
+      const { service } = makeStatefulService({
+        targetOverrides: { portraitMediaId: 'media-portrait-1', portraitMedia },
+        viewerBranchId: branchA,
+        media: { resolveSignedUrls },
+      });
+
+      const detail = await service.getProfileDetail(ownerUser, targetId);
+      expect(detail.id).toBe(targetId);
+      expect(detail.portraitUrl).toBeNull();
     });
   });
 });

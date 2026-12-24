@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { MediaModule } from '../media/media.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TreeModule } from '../tree/tree.module';
 import { BranchService } from './branch.service';
@@ -18,7 +19,7 @@ import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
 
 @Module({
-  imports: [AuthModule, TreeModule, NotificationsModule],
+  imports: [AuthModule, MediaModule, TreeModule, NotificationsModule],
   controllers: [
     ClansController,
     BranchesController,

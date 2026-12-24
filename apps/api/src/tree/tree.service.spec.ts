@@ -1,10 +1,19 @@
 import 'reflect-metadata';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { CalendarType, Gender, MemberStatus, RelationType, RoleType } from '@prisma/client';
+import {
+  CalendarType,
+  Gender,
+  MediaStatus,
+  MemberStatus,
+  RelationType,
+  RoleType,
+  VisibilityScope,
+} from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DEFAULT_INITIAL_TREE_DEPTH, GetTreeQueryDto, MAX_INITIAL_TREE_DEPTH } from './dto';
 import { TreeController } from './tree.controller';
@@ -25,6 +34,8 @@ interface TestProfile {
   status: MemberStatus;
   generation: number | null;
   createdAt: Date;
+  portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+  privacy?: { avatarScope: VisibilityScope } | null;
 }
 
 interface TestRelationship {
@@ -183,6 +194,7 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
     profiles?: TestProfile[];
     relationships?: TestRelationship[];
     branches?: { id: string; name: string }[];
+    media?: Partial<Pick<MediaService, 'resolveSignedUrls' | 'resolvePreferredSignedUrl'>>;
   }) {
     const profiles = opts?.profiles ?? [];
     const relationships = (opts?.relationships ?? []).map((r) => ({
@@ -387,7 +399,12 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
     } as unknown as TreeRepository;
 
     const policy = new PolicyService();
-    const service = new TreeService(prisma, policy, treeRepo);
+    const service = new TreeService(
+      prisma,
+      policy,
+      treeRepo,
+      opts?.media as MediaService | undefined,
+    );
     const controller = new TreeController(service);
     return {
       service,
@@ -929,6 +946,172 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       });
       const errors = await validate(invalidDto);
       expect(errors.map((e) => e.property).sort()).toEqual(['depth', 'rootId']);
+    });
+  });
+
+  // ───────────────────────── Ảnh chân dung phả hệ (Phase 3) ─────────────────────────
+
+  describe('Ảnh chân dung trên cây gia phả (portraitUrl, chịu lỗi storage)', () => {
+    const readyPortrait = {
+      storageKey: 'clans/c1/portraits/root.jpg',
+      thumbnailKey: 'clans/c1/portraits/root.thumb.webp',
+      status: MediaStatus.READY,
+    };
+
+    const profilesWithPortraits = (): TestProfile[] =>
+      sampleProfiles.map((p) =>
+        p.id === rootId || p.id === childRemovedId
+          ? { ...p, portraitMedia: readyPortrait }
+          : p,
+      );
+
+    it('gắn portraitUrl (ưu tiên thumbnail) cho hồ sơ READY và ẩn về null với hồ sơ REMOVED', async () => {
+      const resolveSignedUrls = jest
+        .fn()
+        .mockResolvedValue({
+          url: 'https://signed.local/root.jpg',
+          thumbnailUrl: 'https://signed.local/root.thumb.webp',
+          expiresInSeconds: 1800,
+        });
+
+      const { service } = createHarness({
+        profiles: profilesWithPortraits(),
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolveSignedUrls },
+      });
+
+      const res = await service.getTreeRoot(memberUser, { depth: 3 });
+      const rootMember = res.root?.members.find((m) => m.id === rootId);
+      expect(rootMember?.portraitUrl).toBe('https://signed.local/root.thumb.webp');
+      const rootNode = res.nodes.find((n) => n.id === rootId);
+      expect(rootNode?.data.portraitUrl).toBe('https://signed.local/root.thumb.webp');
+
+      const removedMember = res.childrenByFamilyId[res.root!.id]?.[0]?.members.find(
+        (m) => m.id === childRemovedId,
+      );
+      expect(removedMember?.isAnonymous).toBe(true);
+      expect(removedMember?.portraitUrl).toBeNull();
+      const removedNode = res.nodes.find((n) => n.id === childRemovedId);
+      expect(removedNode?.data.isAnonymous).toBe(true);
+      expect(removedNode?.data.portraitUrl).toBeNull();
+      // Chỉ ký 1 lần cho root (hồ sơ REMOVED bị bỏ qua hoàn toàn)
+      expect(resolveSignedUrls).toHaveBeenCalledTimes(1);
+    });
+
+    it('gắn portraitUrl đồng nhất vào cả children[].members và nodes[].data khi gọi getTreeChildren', async () => {
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/child-spouse.thumb.webp');
+
+      const profilesWithChildPortrait = sampleProfiles.map((p) =>
+        p.id === childSpouseId || p.id === childRemovedId
+          ? { ...p, portraitMedia: readyPortrait }
+          : p,
+      );
+
+      const { service } = createHarness({
+        profiles: profilesWithChildPortrait,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolvePreferredSignedUrl },
+      });
+
+      const res = await service.getTreeChildren(memberUser, rootId);
+      const childSpouseMember = res.children
+        .flatMap((u) => u.members)
+        .find((m) => m.id === childSpouseId);
+      const childSpouseNode = res.nodes.find((n) => n.id === childSpouseId);
+      const removedNode = res.nodes.find((n) => n.id === childRemovedId);
+
+      expect(childSpouseMember?.portraitUrl).toBe('https://signed.local/child-spouse.thumb.webp');
+      expect(childSpouseNode?.data.portraitUrl).toBe('https://signed.local/child-spouse.thumb.webp');
+      expect(removedNode?.data.portraitUrl).toBeNull();
+      expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it('không làm sập GET /tree khi Storage/MinIO lỗi ký URL, trả portraitUrl = null an toàn', async () => {
+      const resolveSignedUrls = jest.fn().mockRejectedValue(new Error('MinIO down'));
+
+      const { service } = createHarness({
+        profiles: profilesWithPortraits(),
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolveSignedUrls },
+      });
+
+      const res = await service.getTreeRoot(memberUser, { depth: 2 });
+      const rootMember = res.root?.members.find((m) => m.id === rootId);
+      expect(rootMember?.id).toBe(rootId);
+      expect(rootMember?.portraitUrl).toBeNull();
+    });
+
+    it('ưu tiên dùng resolvePreferredSignedUrl (1 lần ký thumbnail thay vì 2) khi MediaService hỗ trợ', async () => {
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/root.thumb.webp');
+      const resolveSignedUrls = jest.fn();
+
+      const { service } = createHarness({
+        profiles: profilesWithPortraits(),
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolvePreferredSignedUrl, resolveSignedUrls },
+      });
+
+      const res = await service.getTreeRoot(memberUser, { depth: 2 });
+      const rootMember = res.root?.members.find((m) => m.id === rootId);
+      expect(rootMember?.portraitUrl).toBe('https://signed.local/root.thumb.webp');
+      expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
+      expect(resolvePreferredSignedUrl).toHaveBeenCalledWith(readyPortrait, 'thumb');
+      expect(resolveSignedUrls).not.toHaveBeenCalled();
+    });
+
+    it('ẩn portraitUrl trên cây gia phả khi chủ hồ sơ đặt avatarScope = PRIVATE (chỉ chủ hồ sơ và Trưởng họ xem được)', async () => {
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/private.thumb.webp');
+
+      const profilesWithPrivatePortrait: TestProfile[] = sampleProfiles.map((p) =>
+        p.id === rootId
+          ? {
+              ...p,
+              accountId: 'acc-owner',
+              portraitMedia: readyPortrait,
+              privacy: { avatarScope: VisibilityScope.PRIVATE },
+            }
+          : p,
+      );
+
+      const { service } = createHarness({
+        profiles: profilesWithPrivatePortrait,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolvePreferredSignedUrl },
+      });
+
+      const regularMember: AuthUser = {
+        id: 'acc-regular',
+        profileId: grandChildId,
+        clanId,
+        profileLinks: [{ clanId, profileId: grandChildId }],
+        roles: [],
+      };
+
+      const forOther = await service.getTreeRoot(regularMember, { depth: 2 });
+      expect(forOther.root?.members.find((m) => m.id === rootId)?.portraitUrl).toBeNull();
+      expect(forOther.nodes.find((n) => n.id === rootId)?.data.portraitUrl).toBeNull();
+      expect(resolvePreferredSignedUrl).not.toHaveBeenCalled();
+
+      // Trưởng họ vẫn xem được
+      const forClanHead = await service.getTreeRoot(memberUser, { depth: 2 });
+      expect(forClanHead.root?.members.find((m) => m.id === rootId)?.portraitUrl).toBe(
+        'https://signed.local/private.thumb.webp',
+      );
+      expect(forClanHead.nodes.find((n) => n.id === rootId)?.data.portraitUrl).toBe(
+        'https://signed.local/private.thumb.webp',
+      );
+      expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
     });
   });
 });

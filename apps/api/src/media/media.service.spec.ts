@@ -11,6 +11,7 @@ import {
   MemberStatus,
   RequestStatus,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import sharp from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
@@ -45,6 +46,7 @@ describe('MediaService', () => {
     };
     memberProfile: {
       findUnique: jest.Mock;
+      findFirst: jest.Mock;
     };
     profileUpdateRequest: {
       count: jest.Mock;
@@ -71,6 +73,7 @@ describe('MediaService', () => {
       },
       memberProfile: {
         findUnique: jest.fn().mockResolvedValue({ branchId: 'branch-a' }),
+        findFirst: jest.fn().mockResolvedValue(null),
       },
       profileUpdateRequest: {
         count: jest.fn().mockResolvedValue(0),
@@ -516,6 +519,109 @@ describe('MediaService', () => {
 
       expect(res.mimeType).toBe('image/webp');
       expect(res.url).toContain('media-5.thumb.webp');
+    });
+
+    it('chặn 403 khi ảnh chân dung đặt avatarScope = PRIVATE với thành viên khác và cho phép chủ hồ sơ / Trưởng họ', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-priv',
+        clanId: 'clan-1',
+        uploaderId: 'acc-1',
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/media-priv.jpg',
+        thumbnailKey: null,
+        mimeType: 'image/jpeg',
+        profilePortrait: {
+          id: 'prof-1',
+          clanId: 'clan-1',
+          branchId: 'branch-a',
+          accountId: 'acc-owner',
+          status: MemberStatus.ALIVE,
+          privacy: { avatarScope: VisibilityScope.PRIVATE },
+        },
+        accountAvatar: null,
+      });
+
+      await expect(
+        service.getSignedDownloadUrl(
+          makeUser({
+            id: 'acc-other',
+            profileId: 'prof-other',
+            profileLinks: [{ clanId: 'clan-1', profileId: 'prof-other' }],
+            clanId: 'clan-1',
+            roles: [],
+          }),
+          'media-priv',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Chủ hồ sơ vẫn xem được
+      const ownerRes = await service.getSignedDownloadUrl(
+        makeUser({ id: 'acc-owner', clanId: 'clan-1' }),
+        'media-priv',
+      );
+      expect(ownerRes.url).toContain('media-priv.jpg');
+
+      // Trưởng họ vẫn xem được
+      const headRes = await service.getSignedDownloadUrl(
+        makeUser({
+          id: 'acc-head',
+          clanId: 'clan-1',
+          roles: [{ type: RoleType.CLAN_HEAD, clanId: 'clan-1', branchId: null }],
+        }),
+        'media-priv',
+      );
+      expect(headRes.url).toContain('media-priv.jpg');
+    });
+
+    it('kiểm soát avatarScope = BRANCH theo chi của người xem', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-branch',
+        clanId: 'clan-1',
+        uploaderId: 'acc-1',
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/media-branch.jpg',
+        thumbnailKey: null,
+        mimeType: 'image/jpeg',
+        profilePortrait: {
+          id: 'prof-1',
+          clanId: 'clan-1',
+          branchId: 'branch-a',
+          accountId: 'acc-owner',
+          status: MemberStatus.ALIVE,
+          privacy: { avatarScope: VisibilityScope.BRANCH },
+        },
+        accountAvatar: null,
+      });
+      // Thành viên khác chi bị chặn 403
+      prisma.memberProfile.findFirst.mockResolvedValueOnce({ branchId: 'branch-b' });
+      await expect(
+        service.getSignedDownloadUrl(
+          makeUser({
+            id: 'acc-b',
+            profileId: 'prof-b',
+            profileLinks: [{ clanId: 'clan-1', profileId: 'prof-b' }],
+            clanId: 'clan-1',
+            roles: [],
+          }),
+          'media-branch',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Thành viên cùng chi được phép xem
+      prisma.memberProfile.findFirst.mockResolvedValueOnce({ branchId: 'branch-a' });
+      const res = await service.getSignedDownloadUrl(
+        makeUser({
+          id: 'acc-a',
+          profileId: 'prof-a',
+          profileLinks: [{ clanId: 'clan-1', profileId: 'prof-a' }],
+          clanId: 'clan-1',
+          roles: [],
+        }),
+        'media-branch',
+      );
+      expect(res.url).toContain('media-branch.jpg');
     });
 
     it('chặn truy cập trực tiếp ảnh đính kèm bài viết TRONG_CHI của chi khác (403) và bài đã ẩn/xóa (404) (B3-13)', async () => {

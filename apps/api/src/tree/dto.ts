@@ -97,6 +97,13 @@ export class TreeMemberDto {
 
   @ApiProperty({ description: 'Hồ sơ đã liên kết tài khoản đăng nhập hay chưa' })
   hasAccount!: boolean;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'URL ảnh chân dung hồ sơ phả hệ (thu nhỏ WebP; luôn null khi REMOVED)',
+  })
+  portraitUrl?: string | null;
 }
 
 export class TreeFamilyUnitDto {

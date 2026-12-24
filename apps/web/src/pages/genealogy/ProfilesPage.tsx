@@ -1,9 +1,9 @@
-import { FileEdit, Flower2 } from 'lucide-react';
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FileEdit, Flower2, Trash2, Upload } from 'lucide-react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
-import { Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
+import { Avatar, Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import {
   genealogyApi,
@@ -13,6 +13,7 @@ import {
   type MemberStatus,
 } from '../../lib/genealogy-api';
 import { isClanHead, useMe } from '../../lib/me';
+import { mediaApi, validateImageFile } from '../../lib/media-api';
 import { updateRequestsApi } from '../../lib/update-requests-api';
 
 function formatDateInput(iso: string | null): string {
@@ -71,7 +72,13 @@ export function ProfilesPage() {
   const [deathDate, setDeathDate] = useState('');
   const [deathCalendar, setDeathCalendar] = useState<CalendarType>('LUNAR');
   const [bio, setBio] = useState('');
+  const [portraitMediaId, setPortraitMediaId] = useState<string | null | undefined>(undefined);
+  const [portraitPreviewUrl, setPortraitPreviewUrl] = useState<string | null>(null);
+  const [existingPortraitUrl, setExistingPortraitUrl] = useState<string | null>(null);
+  const [uploadingPortrait, setUploadingPortrait] = useState(false);
   const [proposalReason, setProposalReason] = useState('');
+  const portraitInputRef = useRef<HTMLInputElement>(null);
+  const modalSessionRef = useRef(0);
   const [nameError, setNameError] = useState<string | undefined>();
   const [reasonError, setReasonError] = useState<string | undefined>();
   const [conflictDetected, setConflictDetected] = useState(false);
@@ -152,6 +159,7 @@ export function ProfilesPage() {
             ...(birthDate ? { birthDate } : {}),
             ...(status === 'DECEASED' && deathDate ? { deathDate, deathCalendar } : {}),
             ...(bio.trim() ? { bio: bio.trim() } : {}),
+            ...(portraitMediaId ? { portraitMediaId } : {}),
           },
         },
         reason: proposalReason.trim(),
@@ -171,6 +179,8 @@ export function ProfilesPage() {
     modalMode === 'edit' && Boolean(editingProfile?.personalFields?.birthDate?.isPrivate);
   const isBioPrivateOnEdit =
     modalMode === 'edit' && Boolean(editingProfile?.personalFields?.bio?.isPrivate);
+  const isPortraitPrivateOnEdit =
+    modalMode === 'edit' && Boolean(editingProfile?.personalFields?.portraitMediaId?.isPrivate);
 
   const proposeEditMutation = useMutation({
     mutationFn: () => {
@@ -204,6 +214,10 @@ export function ProfilesPage() {
       if (!isBioPrivateOnEdit) {
         const nextBio = bio.trim() || null;
         if (nextBio !== (editingProfile.bio ?? null)) proposed.bio = nextBio;
+      }
+
+      if (!isPortraitPrivateOnEdit && portraitMediaId !== undefined) {
+        proposed.portraitMediaId = portraitMediaId;
       }
 
       if (Object.keys(proposed).length <= 1) {
@@ -288,6 +302,8 @@ export function ProfilesPage() {
   });
 
   function openCreate() {
+    modalSessionRef.current += 1;
+    setUploadingPortrait(false);
     setFormError('');
     setNameError(undefined);
     setReasonError(undefined);
@@ -302,11 +318,16 @@ export function ProfilesPage() {
     setDeathDate('');
     setDeathCalendar('LUNAR');
     setBio('');
+    setPortraitMediaId(undefined);
+    setPortraitPreviewUrl(null);
+    setExistingPortraitUrl(null);
     setProposalReason('');
     setModalMode('create');
   }
 
   function openEdit(profile: MemberProfile) {
+    modalSessionRef.current += 1;
+    setUploadingPortrait(false);
     setFormError('');
     setNameError(undefined);
     setReasonError(undefined);
@@ -321,8 +342,68 @@ export function ProfilesPage() {
     setDeathDate(formatDateInput(profile.deathDate));
     setDeathCalendar(profile.deathCalendar ?? 'LUNAR');
     setBio(profile.bio ?? '');
+    setPortraitMediaId(undefined);
+    setPortraitPreviewUrl(null);
+    setExistingPortraitUrl(null);
     setProposalReason('');
     setModalMode('edit');
+  }
+
+  useEffect(() => {
+    if (modalMode === null) {
+      modalSessionRef.current += 1;
+      setUploadingPortrait(false);
+    }
+  }, [modalMode]);
+
+  useEffect(() => {
+    if (modalMode !== 'edit' || !editingProfile?.portraitMediaId) {
+      setExistingPortraitUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void mediaApi
+      .getDownloadUrl(editingProfile.portraitMediaId, 'thumb')
+      .then((res) => {
+        if (!cancelled) setExistingPortraitUrl(res.url);
+      })
+      .catch(() => {
+        if (!cancelled) setExistingPortraitUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modalMode, editingProfile?.portraitMediaId]);
+
+  async function onSelectPortraitFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFormError('');
+    const err = validateImageFile(file);
+    if (err) {
+      setFormError(err);
+      return;
+    }
+    const sessionId = modalSessionRef.current;
+    setUploadingPortrait(true);
+    try {
+      const uploaded = await mediaApi.uploadImage(file, 'PORTRAIT');
+      if (modalSessionRef.current !== sessionId) return;
+      setPortraitMediaId(uploaded.id);
+      setPortraitPreviewUrl(uploaded.thumbnailUrl ?? uploaded.url);
+    } catch (uploadErr) {
+      if (modalSessionRef.current !== sessionId) return;
+      setFormError(
+        uploadErr instanceof Error && uploadErr.message
+          ? uploadErr.message
+          : 'Không thể tải ảnh chân dung. Vui lòng thử lại.',
+      );
+    } finally {
+      if (modalSessionRef.current === sessionId) {
+        setUploadingPortrait(false);
+      }
+    }
   }
 
   function openDeathModal(profile: MemberProfile) {
@@ -649,6 +730,7 @@ export function ProfilesPage() {
             <Button
               type="submit"
               form="profile-proposal-form"
+              disabled={uploadingPortrait}
               isLoading={proposeCreateMutation.isPending || proposeEditMutation.isPending}
             >
               Gửi đề nghị duyệt
@@ -854,6 +936,90 @@ export function ProfilesPage() {
               value={bio}
               onChange={(e) => setBio(e.target.value)}
             />
+          </FormField>
+
+          <FormField
+            label="Ảnh chân dung trên cây gia phả (tùy chọn)"
+            hint={
+              isPortraitPrivateOnEdit
+                ? 'Đang ẩn theo cài đặt riêng tư của thành viên — giữ nguyên khi gửi đề nghị'
+                : 'Ảnh chân dung hiển thị trên nút cây gia phả và chi tiết hồ sơ (JPEG, PNG, WebP ≤ 5MB).'
+            }
+          >
+            <div className="avatar-upload-row">
+              <Avatar
+                src={
+                  isPortraitPrivateOnEdit || portraitMediaId === null
+                    ? null
+                    : (portraitPreviewUrl ?? existingPortraitUrl)
+                }
+                name={fullName || editingProfile?.fullName || 'Thành viên'}
+                size="lg"
+              />
+              <div className="row-wrap">
+                <input
+                  ref={portraitInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="visually-hidden"
+                  aria-label="Chọn ảnh chân dung hồ sơ"
+                  disabled={isPortraitPrivateOnEdit}
+                  onChange={(e) => void onSelectPortraitFile(e)}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={isPortraitPrivateOnEdit}
+                  isLoading={uploadingPortrait}
+                  onClick={() => portraitInputRef.current?.click()}
+                >
+                  <Upload size={14} aria-hidden="true" />
+                  {portraitPreviewUrl || (existingPortraitUrl && portraitMediaId !== null)
+                    ? 'Chọn ảnh khác'
+                    : 'Tải ảnh chân dung'}
+                </Button>
+                {!isPortraitPrivateOnEdit &&
+                  ((modalMode === 'edit' &&
+                    Boolean(editingProfile?.portraitMediaId) &&
+                    portraitMediaId !== null) ||
+                    (modalMode === 'create' && Boolean(portraitMediaId))) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={uploadingPortrait}
+                      onClick={() => {
+                        setPortraitMediaId(modalMode === 'edit' ? null : undefined);
+                        setPortraitPreviewUrl(null);
+                      }}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      {modalMode === 'edit' ? 'Đề nghị gỡ ảnh' : 'Bỏ ảnh đã chọn'}
+                    </Button>
+                  )}
+                {!isPortraitPrivateOnEdit &&
+                  modalMode === 'edit' &&
+                  portraitMediaId !== undefined && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={uploadingPortrait}
+                      onClick={() => {
+                        setPortraitMediaId(undefined);
+                        setPortraitPreviewUrl(null);
+                      }}
+                    >
+                      {portraitMediaId === null
+                        ? 'Hoàn tác gỡ ảnh'
+                        : editingProfile?.portraitMediaId
+                          ? 'Giữ ảnh hiện tại'
+                          : 'Bỏ ảnh đã chọn'}
+                    </Button>
+                  )}
+              </div>
+            </div>
           </FormField>
 
           <FormField
