@@ -953,6 +953,18 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         }),
       ).rejects.toThrow(ConflictException);
 
+      // Ảnh đang nằm trong đề nghị cập nhật hồ sơ PENDING -> 409 Conflict
+      const pendingReqHarness = makeHarness({ assets: [makeAsset(media1Id)] });
+      (pendingReqHarness.prisma as any).profileUpdateRequest = {
+        count: jest.fn().mockResolvedValue(1),
+      };
+      await expect(
+        pendingReqHarness.service.createPost(memberBranchA, {
+          content: 'Dùng ảnh đang chờ duyệt chân dung',
+          mediaItems: [{ mediaId: media1Id }],
+        }),
+      ).rejects.toThrow(ConflictException);
+
       // Ảnh của người tải khác -> 403
       await expect(
         service.createPost(memberBranchA, {

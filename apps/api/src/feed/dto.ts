@@ -199,12 +199,12 @@ export class CreatePostDto {
   @ApiPropertyOptional({
     type: () => [CreatePostMediaItemDto],
     maxItems: MAX_POST_MEDIA_ITEMS,
-    description: `Danh sách ảnh đính kèm theo bài (tối đa ${MAX_POST_MEDIA_ITEMS} ảnh, mỗi ảnh là MediaAsset đã READY từ B1-13)`,
+    description: `Danh sách tệp đính kèm theo bài (tối đa ${MAX_POST_MEDIA_ITEMS} tệp, gồm ảnh và tối đa ${MAX_POST_VIDEOS} video ở trạng thái READY)`,
   })
   @IsOptional()
-  @IsArray({ message: 'mediaItems phải là một mảng ảnh đính kèm' })
+  @IsArray({ message: 'mediaItems phải là một mảng tệp đính kèm' })
   @ArrayMaxSize(MAX_POST_MEDIA_ITEMS, {
-    message: `Mỗi bài viết tối đa ${MAX_POST_MEDIA_ITEMS} ảnh đính kèm`,
+    message: `Mỗi bài viết tối đa ${MAX_POST_MEDIA_ITEMS} tệp đính kèm`,
   })
   @ValidateNested({ each: true })
   @Type(() => CreatePostMediaItemDto)

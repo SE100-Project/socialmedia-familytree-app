@@ -131,7 +131,8 @@ function readVideoDurationSec(file: File): Promise<number | null> {
     const timer = window.setTimeout(() => finish(null), 5000);
     video.preload = 'metadata';
     video.onloadedmetadata = () => {
-      const secs = Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : null;
+      const raw = Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : null;
+      const secs = raw !== null && raw <= 86400 ? raw : null;
       finish(secs);
     };
     video.onerror = () => finish(null);
@@ -139,16 +140,29 @@ function readVideoDurationSec(file: File): Promise<number | null> {
   });
 }
 
+export class UploadAbortedError extends Error {
+  constructor() {
+    super('Đã hủy tải tệp lên.');
+    this.name = 'AbortError';
+  }
+}
+
 function putFileWithProgress(
   url: string,
   file: File,
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new UploadAbortedError());
+  }
+
   if (typeof XMLHttpRequest === 'undefined') {
     return fetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': file.type },
       body: file,
+      signal,
     }).then((res) => {
       if (!res.ok) {
         throw new Error('Không thể tải tệp lên kho lưu trữ. Vui lòng thử lại.');
@@ -159,6 +173,14 @@ function putFileWithProgress(
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const onAbort = () => {
+      xhr.abort();
+    };
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
     xhr.open('PUT', url, true);
     xhr.setRequestHeader('Content-Type', file.type);
     xhr.upload.onprogress = (event) => {
@@ -168,6 +190,7 @@ function putFileWithProgress(
       }
     };
     xhr.onload = () => {
+      cleanup();
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress?.(100);
         resolve();
@@ -176,10 +199,12 @@ function putFileWithProgress(
       }
     };
     xhr.onerror = () => {
+      cleanup();
       reject(new Error('Lỗi kết nối khi tải tệp lên kho lưu trữ. Vui lòng thử lại.'));
     };
     xhr.onabort = () => {
-      reject(new Error('Đã hủy tải tệp lên.'));
+      cleanup();
+      reject(new UploadAbortedError());
     };
     xhr.send(file);
   });
@@ -284,13 +309,16 @@ export const mediaApi = {
   async uploadPostMedia(
     file: File,
     onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
   ): Promise<MediaAssetView> {
     const err = validatePostMediaFile(file);
     if (err) throw new Error(err);
+    if (signal?.aborted) throw new UploadAbortedError();
 
     const isVideo = (ALLOWED_VIDEO_TYPES as readonly string[]).includes(file.type);
     const kind: 'IMAGE' | 'VIDEO' = isVideo ? 'VIDEO' : 'IMAGE';
     const durationSec = isVideo ? await readVideoDurationSec(file) : null;
+    if (signal?.aborted) throw new UploadAbortedError();
 
     if (isMockMode()) {
       const url = isVideo
@@ -298,6 +326,7 @@ export const mediaApi = {
           ? URL.createObjectURL(file)
           : `mock://video/${encodeURIComponent(file.name)}`
         : await readFileAsDataUrl(file);
+      if (signal?.aborted) throw new UploadAbortedError();
       const id = `mock-media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       mockMediaUrlRegistry.set(id, url);
       mockMediaMetaRegistry.set(id, {
@@ -334,8 +363,10 @@ export const mediaApi = {
       sizeBytes: file.size,
       purpose: 'POST_MEDIA',
     });
+    if (signal?.aborted) throw new UploadAbortedError();
 
-    await putFileWithProgress(presigned.uploadUrl, file, onProgress);
+    await putFileWithProgress(presigned.uploadUrl, file, onProgress, signal);
+    if (signal?.aborted) throw new UploadAbortedError();
 
     return this.completeUpload(presigned.mediaId, {
       purpose: 'POST_MEDIA',

@@ -32,7 +32,7 @@ import {
 } from '../events/event-display.helper';
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
-import { lockMediaForAttach } from '../media/media-lock';
+import { lockMediaForAttach, pendingProfileRequestMediaWhere } from '../media/media-lock';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AlbumMediaItemDto,
@@ -1465,6 +1465,21 @@ export class FeedService {
         caption: item.caption,
       };
     });
+
+    if (typeof tx.profileUpdateRequest?.count === 'function') {
+      const pendingCounts = await Promise.all(
+        sortedUniqueIds.map((mediaId) =>
+          tx.profileUpdateRequest.count({
+            where: pendingProfileRequestMediaWhere(mediaId),
+          }),
+        ),
+      );
+      if (pendingCounts.some((count) => count > 0)) {
+        throw new ConflictException(
+          'Tệp này đang nằm trong một đề nghị cập nhật hồ sơ chờ duyệt, vui lòng tải tệp riêng cho bài viết',
+        );
+      }
+    }
 
     if (unboundClanAssetIds.length > 0 && typeof tx.mediaAsset.updateMany === 'function') {
       await tx.mediaAsset.updateMany({

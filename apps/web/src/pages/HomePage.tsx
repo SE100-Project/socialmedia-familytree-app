@@ -45,6 +45,7 @@ import { genealogyApi, type PaginatedResult } from '../lib/genealogy-api';
 import {
   ALLOWED_VIDEO_TYPES,
   mediaApi,
+  UploadAbortedError,
   validatePostMediaFile,
 } from '../lib/media-api';
 import {
@@ -94,8 +95,55 @@ interface ComposerMediaDraft {
 
 interface LightboxItem {
   url: string;
+  thumbUrl?: string;
   caption?: string | null;
   title?: string;
+}
+
+/**
+ * Giữ URL phát video ổn định khi `feedQuery` làm mới chữ ký Presigned URL (thả cảm xúc, bình luận, refetch định kỳ),
+ * tránh trình phát HTML5 `<video>` tự động reset về 0:00 giữa chừng. Chỉ chuyển sang URL mới khi video đang tạm dừng
+ * sau 20 phút hoặc gặp lỗi tải do URL cũ hết hạn.
+ */
+function StableVideoPlayer({
+  src,
+  ariaLabel,
+}: {
+  src: string;
+  ariaLabel: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [activeSrc, setActiveSrc] = useState(src);
+  const loadedAtRef = useRef(Date.now());
+
+  useEffect(() => {
+    if (src === activeSrc) return;
+    const el = videoRef.current;
+    const isPlaying = Boolean(el && !el.paused && !el.ended);
+    const isStale = Date.now() - loadedAtRef.current >= FEED_SIGNED_URL_STALE_TIME_MS;
+    if (!isPlaying && isStale) {
+      loadedAtRef.current = Date.now();
+      setActiveSrc(src);
+    }
+  }, [src, activeSrc]);
+
+  return (
+    <video
+      ref={videoRef}
+      controls
+      preload="metadata"
+      playsInline
+      src={activeSrc}
+      className="post-video-player"
+      aria-label={ariaLabel}
+      onError={() => {
+        if (src !== activeSrc) {
+          loadedAtRef.current = Date.now();
+          setActiveSrc(src);
+        }
+      }}
+    />
+  );
 }
 
 function formatDurationBadge(durationSec?: number | null): string | null {
@@ -285,6 +333,7 @@ export function HomePage() {
   const [composerMedia, setComposerMedia] = useState<ComposerMediaDraft[]>([]);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const composerMediaRef = useRef<ComposerMediaDraft[]>([]);
+  const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'SAVED' | FeedPostScope>('ALL');
   const [savedPostIds, setSavedPostIds] = useState<ReadonlySet<string>>(() => new Set());
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
@@ -300,7 +349,12 @@ export function HomePage() {
   }, [composerMedia]);
 
   useEffect(() => {
+    const controllers = uploadControllersRef.current;
     return () => {
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
       for (const item of composerMediaRef.current) {
         if (item.previewUrl?.startsWith('blob:')) {
           URL.revokeObjectURL(item.previewUrl);
@@ -367,6 +421,7 @@ export function HomePage() {
   });
 
   const isUploadingComposerMedia = composerMedia.some((item) => item.status === 'uploading');
+  const hasComposerMediaError = composerMedia.some((item) => item.status === 'error');
 
   const createPostMutation = useMutation({
     mutationFn: () => {
@@ -402,8 +457,29 @@ export function HomePage() {
   const reactionMutation = useMutation({
     mutationFn: ({ postId, kind }: { postId: string; kind: FeedReactionKind | null }) =>
       feedApi.putReaction(postId, kind),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['feed', 'posts'] });
+    onSuccess: (result) => {
+      queryClient.setQueriesData<InfiniteData<PaginatedResult<FeedPostView>, string | undefined>>(
+        { queryKey: ['feed', 'posts'] },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: old.pages.map((page) => ({
+              ...page,
+              items: page.items.map((post) =>
+                post.id === result.postId
+                  ? {
+                      ...post,
+                      myReaction: result.myReaction,
+                      reactionCount: result.reactionCount,
+                      reactionCounts: result.reactionCounts,
+                    }
+                  : post,
+              ),
+            })),
+          };
+        },
+      );
     },
     onError: (err) => {
       toast.show('error', formatFeedError(err));
@@ -500,13 +576,21 @@ export function HomePage() {
       };
       setComposerMedia((prev) => [...prev, draft]);
 
+      const controller = new AbortController();
+      uploadControllersRef.current.set(localId, controller);
+
       void mediaApi
-        .uploadPostMedia(file, (pct) => {
-          setComposerMedia((prev) =>
-            prev.map((item) => (item.localId === localId ? { ...item, progress: pct } : item)),
-          );
-        })
+        .uploadPostMedia(
+          file,
+          (pct) => {
+            setComposerMedia((prev) =>
+              prev.map((item) => (item.localId === localId ? { ...item, progress: pct } : item)),
+            );
+          },
+          controller.signal,
+        )
         .then((uploaded) => {
+          uploadControllersRef.current.delete(localId);
           setComposerMedia((prev) => {
             const exists = prev.some((item) => item.localId === localId);
             if (!exists) {
@@ -529,6 +613,13 @@ export function HomePage() {
           });
         })
         .catch((uploadErr) => {
+          uploadControllersRef.current.delete(localId);
+          if (
+            uploadErr instanceof UploadAbortedError ||
+            (uploadErr instanceof Error && uploadErr.name === 'AbortError')
+          ) {
+            return;
+          }
           const msg =
             uploadErr instanceof Error && uploadErr.message
               ? uploadErr.message
@@ -543,6 +634,11 @@ export function HomePage() {
   }
 
   function onRemoveComposerMedia(localId: string) {
+    const controller = uploadControllersRef.current.get(localId);
+    if (controller) {
+      controller.abort();
+      uploadControllersRef.current.delete(localId);
+    }
     const target = composerMediaRef.current.find((item) => item.localId === localId);
     setComposerMedia((prev) => prev.filter((item) => item.localId !== localId));
     if (target?.previewUrl?.startsWith('blob:')) {
@@ -555,7 +651,7 @@ export function HomePage() {
 
   function onPublishPost(e: FormEvent) {
     e.preventDefault();
-    if (!composerText.trim() || isUploadingComposerMedia) return;
+    if (!composerText.trim() || isUploadingComposerMedia || hasComposerMediaError) return;
     createPostMutation.mutate();
   }
 
@@ -863,10 +959,19 @@ export function HomePage() {
               type="submit"
               size="sm"
               isLoading={createPostMutation.isPending}
-              disabled={!composerText.trim() || isUploadingComposerMedia}
+              disabled={!composerText.trim() || isUploadingComposerMedia || hasComposerMediaError}
+              title={
+                hasComposerMediaError
+                  ? 'Vui lòng gỡ các tệp tải lên thất bại trước khi đăng bài'
+                  : undefined
+              }
             >
               <Send size={15} aria-hidden="true" />
-              {isUploadingComposerMedia ? 'Đang tải tệp...' : 'Đăng bài'}
+              {isUploadingComposerMedia
+                ? 'Đang tải tệp...'
+                : hasComposerMediaError
+                  ? 'Gỡ tệp lỗi để đăng'
+                  : 'Đăng bài'}
             </Button>
           </div>
         </form>
@@ -981,11 +1086,13 @@ export function HomePage() {
                             .filter((m) => m.kind === 'IMAGE' && (m.url || m.thumbnailUrl))
                             .map((m) => ({
                               url: (m.url ?? m.thumbnailUrl)!,
+                              thumbUrl: (m.thumbnailUrl ?? m.url)!,
                               caption: m.caption ?? post.content,
                               title: `Ảnh của ${post.authorName}`,
                             }))
                         : (post.images ?? []).map((url) => ({
                             url,
+                            thumbUrl: url,
                             caption: post.content,
                             title: `Ảnh của ${post.authorName}`,
                           }));
@@ -1015,7 +1122,7 @@ export function HomePage() {
                                 }
                               >
                                 <img
-                                  src={photo.url}
+                                  src={photo.thumbUrl ?? photo.url}
                                   loading="lazy"
                                   alt={
                                     photo.caption ??
@@ -1038,13 +1145,9 @@ export function HomePage() {
                               const durationLabel = formatDurationBadge(video.durationSec);
                               return (
                                 <div key={video.id} className="post-video-wrap">
-                                  <video
-                                    controls
-                                    preload="metadata"
-                                    playsInline
+                                  <StableVideoPlayer
                                     src={video.url!}
-                                    className="post-video-player"
-                                    aria-label={
+                                    ariaLabel={
                                       video.caption ??
                                       `Video ${video.fileName} của ${post.authorName}`
                                     }
