@@ -279,6 +279,11 @@ describePg('Quỹ và đợt huy động trên PostgreSQL (B1-14 / UC-28, UC-29)
     expect(asMember.body.canManage).toBe(false);
     expect((await call('memberA', 'POST', '/campaigns', campaignBody(fund.id))).status).toBe(403);
     expect((await call('memberB', 'POST', '/campaigns', campaignBody(fund.id))).status).toBe(404);
+    expect((await call('otherClan', 'POST', '/campaigns', campaignBody(fund.id))).status).toBe(404);
+    const denials = await prisma.auditLog.findMany({
+      where: { action: 'FUND_ACCESS_DENIED', entityId: fund.id },
+    });
+    expect(denials.map((row) => row.actorId).sort()).toEqual([ids.memberA, ids.memberB].sort());
   });
 
   it('mã quỹ không trùng trong một dòng họ, không phân biệt hoa thường', async () => {

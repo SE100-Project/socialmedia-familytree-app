@@ -92,4 +92,24 @@ export class FundAccessService {
     });
     throw new ForbiddenException('Bạn không có quyền quản lý quỹ này');
   }
+
+  /**
+   * Kiểm quyền thao tác trên quỹ đã có: quỹ không xem được vẫn trả 404 để không lộ,
+   * nhưng lần thử trong cùng dòng họ luôn được ghi vết (BR-10).
+   */
+  async assertCanOperate(
+    user: AuthUser,
+    viewer: FundViewer,
+    fund: FundScopeRef | null | undefined,
+    action: string,
+    notFoundMessage = 'Không tìm thấy quỹ',
+  ): Promise<void> {
+    if (!fund || fund.clanId !== viewer.clanId) throw new NotFoundException(notFoundMessage);
+    try {
+      await this.assertCanManage(user, fund, action);
+    } catch (error) {
+      this.assertCanView(viewer, fund, notFoundMessage);
+      throw error;
+    }
+  }
 }

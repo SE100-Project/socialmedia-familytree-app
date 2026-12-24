@@ -9,7 +9,7 @@ Phân hệ là **sổ ghi nhận thu chi**; tiền được chuyển ngoài hệ
 | Xem quỹ, số dư, đợt huy động | Mọi thành viên đã liên kết hồ sơ | Người trong chi, Trưởng chi đó, Trưởng họ |
 | Tạo, sửa quỹ; tạo, sửa, đóng đợt | Trưởng họ | Trưởng chi đó, Trưởng họ |
 
-Quỹ ngoài phạm vi xem trả `404`. Xem được nhưng không quản lý được trả `403` và ghi `AuditLog` với hành động `FUND_ACCESS_DENIED` (BR-10).
+Quỹ ngoài phạm vi xem trả `404`; xem được nhưng không quản lý được trả `403`. Mọi thao tác quản lý bị từ chối trong cùng dòng họ đều ghi `AuditLog` với hành động `FUND_ACCESS_DENIED` (BR-10).
 
 ## 2. API
 

@@ -83,8 +83,7 @@ export class CampaignService {
   async createCampaign(user: AuthUser, dto: CreateCampaignDto): Promise<CampaignViewDto> {
     const viewer = await this.access.resolveViewer(user);
     const fund = await this.prisma.fund.findUnique({ where: { id: dto.fundId } });
-    this.access.assertCanView(viewer, fund);
-    await this.access.assertCanManage(user, fund, 'CREATE_CAMPAIGN');
+    await this.access.assertCanOperate(user, viewer, fund, 'CREATE_CAMPAIGN');
 
     const startAt = startOfVietnamDay(dto.startDate);
     const endAt = endOfVietnamDay(dto.endDate);
@@ -218,18 +217,23 @@ export class CampaignService {
 
   private async loadVisible(user: AuthUser, campaignId: string): Promise<CampaignRow> {
     const viewer = await this.access.resolveViewer(user);
-    const campaign = await this.prisma.campaign.findUnique({
-      where: { id: campaignId },
-      include: { fund: true },
-    });
+    const campaign = await this.findCampaign(campaignId);
     this.access.assertCanView(viewer, campaign?.fund, NOT_FOUND);
     return campaign!;
   }
 
   private async loadManaged(user: AuthUser, campaignId: string, action: string) {
-    const campaign = await this.loadVisible(user, campaignId);
-    await this.access.assertCanManage(user, campaign.fund, action);
-    return campaign;
+    const viewer = await this.access.resolveViewer(user);
+    const campaign = await this.findCampaign(campaignId);
+    await this.access.assertCanOperate(user, viewer, campaign?.fund, action, NOT_FOUND);
+    return campaign!;
+  }
+
+  private findCampaign(campaignId: string): Promise<CampaignRow | null> {
+    return this.prisma.campaign.findUnique({
+      where: { id: campaignId },
+      include: { fund: true },
+    });
   }
 
   private assertDateRange(startAt: Date | null, endAt: Date | null): void {

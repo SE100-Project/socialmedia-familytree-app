@@ -70,8 +70,7 @@ export class FundService {
   async updateFund(user: AuthUser, fundId: string, dto: UpdateFundDto): Promise<FundViewDto> {
     const viewer = await this.access.resolveViewer(user);
     const scope = await this.prisma.fund.findUnique({ where: { id: fundId } });
-    this.access.assertCanView(viewer, scope);
-    await this.access.assertCanManage(user, scope, 'UPDATE_FUND');
+    await this.access.assertCanOperate(user, viewer, scope, 'UPDATE_FUND');
 
     const fund = await this.rejectDuplicateCode(() =>
       this.prisma.$transaction(async (tx) => {
