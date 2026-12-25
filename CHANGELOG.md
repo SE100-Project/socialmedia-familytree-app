@@ -54,6 +54,8 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 - Không chuyển cấp được yêu cầu gia nhập khi không có Trưởng họ nào khác người gửi (`409`).
 - `POST /relationships/place` bắt buộc người thân đã có vị trí trên cây; hộp thoại nối không còn liệt kê hồ sơ đang chờ.
 - Nối cụm rời thì điền đời cho các hồ sơ thiếu đời trong cụm; không xóa đời cũ khi không tính được đời mới.
+- Trưởng họ nối hồ sơ của một Trưởng chi thì nối trực tiếp, thay vì tạo yêu cầu không ai duyệt được. Duyệt yêu cầu nối hồ sơ chờ tính đời giống nối trực tiếp.
+- `POST /join-requests` kiểm tra kiểu và độ dài của `relativeName`, `declaredRelation` với mọi loại quan hệ; không còn trả mã hồ sơ người thân cho người xin gia nhập qua `targetProfileId`.
 - `GET /tree/unplaced` trả `400` với con trỏ không hợp lệ. Trưởng chi thấy số hồ sơ chờ nằm ngoài chi mình.
 
 ---

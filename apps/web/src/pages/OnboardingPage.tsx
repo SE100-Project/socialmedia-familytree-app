@@ -211,6 +211,7 @@ export function OnboardingPage() {
     }
   }
 
+  const prefilledRejectedIdRef = useRef<string | null>(null);
   const syncMyJoinRequests = useCallback(
     async (options?: { showFeedback?: boolean }) => {
       if (!user?.id) return;
@@ -251,11 +252,15 @@ export function OnboardingPage() {
         if (latest?.status === 'REJECTED') {
           setLatestRejected(latest);
           // Điền sẵn thông tin yêu cầu cũ để người dùng sửa và gửi lại
-          setJoinKind(latest.kind);
-          setReferenceCode((prev) => prev || latest.referenceCode);
-          setRelationKind(latest.relationKind ?? 'OTHER');
-          setRelativeName((prev) => prev || (latest.relativeName ?? ''));
-          setDeclaredRelation((prev) => prev || (latest.declaredRelation ?? ''));
+          // (chỉ một lần cho mỗi yêu cầu, để lần đồng bộ sau không ghi đè nội dung đang sửa)
+          if (prefilledRejectedIdRef.current !== latest.id) {
+            prefilledRejectedIdRef.current = latest.id;
+            setJoinKind(latest.kind);
+            setReferenceCode((prev) => prev || latest.referenceCode);
+            setRelationKind(latest.relationKind ?? 'OTHER');
+            setRelativeName((prev) => prev || (latest.relativeName ?? ''));
+            setDeclaredRelation((prev) => prev || (latest.declaredRelation ?? ''));
+          }
           if (options?.showFeedback) {
             toast.show(
               'info',

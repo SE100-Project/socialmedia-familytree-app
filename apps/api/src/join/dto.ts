@@ -68,21 +68,10 @@ export class CreateJoinRequestDto {
     example: 'Nguyễn Văn An',
   })
   @trimString()
-  @ValidateIf((obj: Partial<CreateJoinRequestDto>) => {
-    const isStructured =
-      obj.relationKind !== undefined && obj.relationKind !== JoinRelationKind.OTHER;
-    return (
-      (obj.kind === JoinRequestKind.BY_CLAN_CODE && isStructured) ||
-      obj.relativeName !== undefined
-    );
-  })
+  // Trường bắt buộc theo loại quan hệ do JoinService kiểm tra: `@ValidateIf` áp dụng cho cả thuộc
+  // tính nên đặt ở đây sẽ bỏ qua luôn kiểm tra kiểu và độ dài.
+  @IsOptional()
   @IsString({ message: 'Tên người thân phải là chuỗi ký tự' })
-  @ValidateIf((obj: Partial<CreateJoinRequestDto>) => {
-    const isStructured =
-      obj.relationKind !== undefined && obj.relationKind !== JoinRelationKind.OTHER;
-    return obj.kind === JoinRequestKind.BY_CLAN_CODE && isStructured;
-  })
-  @IsNotEmpty({ message: 'Vui lòng nhập tên người thân khi chọn quan hệ cụ thể' })
   @MaxLength(120, { message: 'Tên người thân không vượt quá 120 ký tự' })
   relativeName?: string;
 
@@ -92,29 +81,8 @@ export class CreateJoinRequestDto {
     example: 'Con trai ông Nguyễn Văn Bình (Chi Trưởng)',
   })
   @trimString()
-  @ValidateIf(
-    (obj: Partial<CreateJoinRequestDto>) =>
-      !obj.relationKind ||
-      obj.relationKind === JoinRelationKind.OTHER ||
-      obj.declaredRelation !== undefined,
-  )
+  @IsOptional()
   @IsString({ message: 'Quan hệ hoặc vai vế khai báo phải là chuỗi ký tự' })
-  @ValidateIf(
-    (obj: Partial<CreateJoinRequestDto>) =>
-      !obj.relationKind || obj.relationKind === JoinRelationKind.OTHER,
-  )
-  @IsNotEmpty({
-    message: ({ object }) => {
-      const kind = (object as Partial<CreateJoinRequestDto> | undefined)?.kind;
-      if (kind === JoinRequestKind.BY_ACCOUNT_CODE) {
-        return 'Vui lòng khai báo mối quan hệ với người thân (FR-04)';
-      }
-      if (kind === JoinRequestKind.BY_CLAN_CODE) {
-        return 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)';
-      }
-      return 'Vui lòng khai báo quan hệ hoặc vai vế đề nghị khi xin gia nhập';
-    },
-  })
   @MaxLength(200, { message: 'Quan hệ khai báo không vượt quá 200 ký tự' })
   declaredRelation?: string;
 

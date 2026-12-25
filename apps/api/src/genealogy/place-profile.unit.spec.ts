@@ -114,6 +114,7 @@ describe('ProfileUpdateRequestService.placeProfile Unit Tests (1.6)', () => {
       relationship: {
         count: jest.fn(async () => opts?.activeRelationshipCount ?? 0),
       },
+      accountProfileLink: { findFirst: jest.fn(async () => null) },
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: any) => {
           return (

@@ -469,7 +469,17 @@ export class ProfileUpdateRequestService {
           },
           select: { id: true },
         });
-        hasOtherApprover = Boolean(otherBranchHead);
+        // Cùng quy tắc định tuyến với yêu cầu thật: hồ sơ của một Trưởng chi luôn chuyển lên
+        // Trưởng họ, nên tạo yêu cầu sẽ kẹt vì người gửi không được tự duyệt (BR-12)
+        const routing = await this.resolveRoutingInTx(
+          tx,
+          clanId,
+          user.id,
+          [targetProfile.branchId],
+          await this.resolveLinkedAccountIdInTx(tx, clanId, targetProfile),
+        );
+        hasOtherApprover =
+          Boolean(otherBranchHead) && routing.routedToRole === RoleType.BRANCH_HEAD;
       }
 
       const edge = mapPlacementRelationToEdge(
@@ -2149,6 +2159,7 @@ export class ProfileUpdateRequestService {
             fromProfile.branchId,
             toProfile.branchId,
           ]);
+          await this.syncWaitingProfileGenerationInTx(tx, req.clanId, rel.type, fromProfile, toProfile);
 
           const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
             clanId: req.clanId,
@@ -2205,6 +2216,33 @@ export class ProfileUpdateRequestService {
         return { applied: { relationship: deactivatedRel } };
       }
     }
+  }
+
+  /** Duyệt nối hồ sơ đang chờ vào cây: tính đời giống nhánh nối trực tiếp của `placeProfile`. */
+  private async syncWaitingProfileGenerationInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    type: RelationType,
+    from: MemberProfile,
+    to: MemberProfile,
+  ): Promise<void> {
+    if (!this.treeRepo) return;
+    const rootId = await this.treeRepo.resolveClanRootProfileId(clanId, tx);
+    if (!rootId) return;
+    const connected = await this.treeRepo.getConnectedProfileIds(clanId, rootId, tx);
+    if (connected.has(from.id) === connected.has(to.id)) return;
+
+    const [waiting, relative] = connected.has(from.id) ? [to, from] : [from, to];
+    let relation: PlacementRelation = PlacementRelation.SPOUSE_OF;
+    if (type === RelationType.PARENT_CHILD) {
+      relation = waiting === to ? PlacementRelation.CHILD_OF : PlacementRelation.PARENT_OF;
+    }
+    await syncProfileGenerationBeforePlacementInTx(tx, {
+      profileId: waiting.id,
+      currentGeneration: waiting.generation,
+      relation,
+      relativeGeneration: relative.generation,
+    });
   }
 
   private async createProfileWithAuditInTx(

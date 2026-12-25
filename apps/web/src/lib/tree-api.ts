@@ -400,13 +400,20 @@ async function getOrBuildFallbackIndex(forceRefresh = false): Promise<ClanTreeIn
   }
 
   const promise = (async () => {
-    const [profiles, relationships, branchesResult] = await Promise.all([
+    const [profiles, relationships, branchesResult, clan] = await Promise.all([
       fetchAllProfilesViaSeedApi(),
       genealogyApi.listRelationships(),
       genealogyApi.listBranches(50),
+      genealogyApi.getCurrentClan().catch(() => null),
     ]);
 
-    const index = buildClanTreeIndex(profiles, relationships, branchesResult.items);
+    const index = buildClanTreeIndex(
+      profiles,
+      relationships,
+      branchesResult.items,
+      undefined,
+      clan?.rootProfileId,
+    );
     if (getToken() === tokenKey) {
       cachedFallback = { tokenKey, index };
     }

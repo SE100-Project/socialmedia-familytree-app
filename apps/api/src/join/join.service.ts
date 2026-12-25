@@ -70,6 +70,20 @@ function buildAutoDeclaredRelation(
   }
 }
 
+/**
+ * Bỏ mã hồ sơ người thân khỏi dữ liệu trả cho người xin gia nhập. Khi xin theo mã tài khoản,
+ * `targetProfileId` mặc định cũng là hồ sơ đó nên phải ẩn cùng.
+ */
+function hideRelativeProfile<
+  T extends { relativeProfileId: string | null; targetProfileId: string | null },
+>(request: T): Omit<T, 'relativeProfileId'> {
+  const { relativeProfileId, ...safe } = request;
+  return {
+    ...safe,
+    targetProfileId: safe.targetProfileId === relativeProfileId ? null : safe.targetProfileId,
+  };
+}
+
 @Injectable()
 export class JoinService {
   constructor(
@@ -111,6 +125,9 @@ export class JoinService {
     // - BY_CLAN_CODE bắt buộc relativeName; declaredRelation không bắt buộc (tự ghép nếu trống).
     // - OTHER (hoặc client cũ không gửi relationKind): declaredRelation bắt buộc như hiện nay.
     const rawDeclaredRelation = dto.declaredRelation?.trim() ?? '';
+    if (rawDeclaredRelation.length > 200) {
+      throw new BadRequestException('Quan hệ khai báo không vượt quá 200 ký tự');
+    }
     if (isStructuredRelation) {
       if (dto.kind === JoinRequestKind.BY_CLAN_CODE && !rawRelativeName) {
         throw new BadRequestException('Vui lòng nhập tên người thân khi chọn quan hệ cụ thể');
@@ -344,12 +361,9 @@ export class JoinService {
       throw err;
     }
 
-    // Không trả về relativeProfileId hay thông tin hồ sơ người thân cho người xin gia nhập
-    const { relativeProfileId: _hiddenRelativeProfileId, ...safeJoinRequest } = joinRequest;
-
     return {
       message: 'Gửi yêu cầu xin gia nhập thành công. Yêu cầu đang chờ duyệt.',
-      data: safeJoinRequest,
+      data: hideRelativeProfile(joinRequest),
       routing: {
         clanId: targetClanId,
         branchId: targetBranchId,
@@ -386,10 +400,8 @@ export class JoinService {
           ? RoleType.BRANCH_HEAD
           : RoleType.CLAN_HEAD;
 
-      const { relativeProfileId: _hiddenRelativeProfileId, ...safeItem } = item;
-
       return {
-        ...safeItem,
+        ...hideRelativeProfile(item),
         routing: scope
           ? {
               clanId: scope.clanId,
@@ -742,7 +754,9 @@ export class JoinService {
         where: {
           id: requestId,
           status: RequestStatus.PENDING,
-          targetBranchId: scope.branchId,
+          // So với giá trị đang lưu, vì bản ghi cũ có thể để trống `targetClanId`
+          targetClanId: req.targetClanId,
+          targetBranchId: req.targetBranchId,
         },
         data: {
           targetClanId: scope.clanId,

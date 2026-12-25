@@ -2,7 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
@@ -33,7 +38,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { TreeModule } from '../tree/tree.module';
 import { TreeService } from '../tree/tree.service';
-import { PlacementMode } from './dto';
+import { CreateJoinRequestDto, PlacementMode } from './dto';
 import { JoinModule } from './join.module';
 import { JoinService } from './join.service';
 
@@ -1355,6 +1360,136 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
         cursor: first.nextCursor!,
       });
       expect(rest.items.map((item) => item.id)).toEqual(all.items.slice(1).map((item) => item.id));
+    });
+
+    it('Review #58: kiểm tra kiểu và độ dài khai báo quan hệ với mọi loại quan hệ', async () => {
+      const pipe = new ValidationPipe({ whitelist: true, transform: true });
+      const validate = (body: object) =>
+        pipe.transform(
+          { kind: JoinRequestKind.BY_CLAN_CODE, referenceCode: clanCode, ...body },
+          { type: 'body', metatype: CreateJoinRequestDto },
+        );
+      for (const body of [
+        { relationKind: 'CHILD_OF', relativeName: 'Ông A', declaredRelation: 12345 },
+        { relationKind: 'CHILD_OF', relativeName: 'Ông A', declaredRelation: 'x'.repeat(201) },
+        { relationKind: 'OTHER', declaredRelation: 'Cháu', relativeName: 12345 },
+        { kind: 'BY_ACCOUNT_CODE', relationKind: 'CHILD_OF', relativeName: 'x'.repeat(121) },
+      ]) {
+        await expect(validate(body)).rejects.toThrow(BadRequestException);
+      }
+      await expect(
+        validate({ relationKind: 'CHILD_OF', relativeName: 'Ông A' }),
+      ).resolves.toBeInstanceOf(CreateJoinRequestDto);
+
+      // Thiếu khai báo quan hệ hoặc tên người thân: JoinService từ chối
+      const requester = await createAccount(h.prisma, 'EMPTY');
+      for (const body of [
+        {},
+        { declaredRelation: '   ' },
+        { relationKind: JoinRelationKind.CHILD_OF },
+      ]) {
+        await expect(
+          h.joinService.createJoinRequest(requester, {
+            kind: JoinRequestKind.BY_CLAN_CODE,
+            referenceCode: clanCode,
+            ...body,
+          }),
+        ).rejects.toThrow(BadRequestException);
+      }
+      await expect(
+        h.joinService.createJoinRequest(requester, {
+          kind: JoinRequestKind.BY_ACCOUNT_CODE,
+          referenceCode: 'ACC00003',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('Review #58: người xin theo mã tài khoản không nhận được mã hồ sơ người thân', async () => {
+      const requester = await createAccount(h.prisma, 'HIDE');
+      const relative = await h.prisma.account.findUniqueOrThrow({ where: { id: branchAHead.id } });
+      const req = await h.joinService.createJoinRequest(requester, {
+        kind: JoinRequestKind.BY_ACCOUNT_CODE,
+        referenceCode: relative.accountCode,
+        relationKind: JoinRelationKind.CHILD_OF,
+      });
+      const mine = await h.joinService.listMyJoinRequests(requester);
+      for (const view of [req.data, mine[0]]) {
+        expect(JSON.stringify(view)).not.toContain(branchAHead.profileId);
+      }
+      const stored = await h.prisma.joinRequest.findUniqueOrThrow({ where: { id: req.data.id } });
+      expect(stored.relativeProfileId).toBe(branchAHead.profileId);
+    });
+
+    it('Review #58: chuyển cấp được yêu cầu cũ chưa lưu mã dòng họ', async () => {
+      const requester = await createAccount(h.prisma, 'LEGACY');
+      const relative = await h.prisma.account.findUniqueOrThrow({ where: { id: branchAHead.id } });
+      const req = await h.joinService.createJoinRequest(requester, {
+        kind: JoinRequestKind.BY_ACCOUNT_CODE,
+        referenceCode: relative.accountCode,
+        relationKind: JoinRelationKind.CHILD_OF,
+      });
+      await h.prisma.joinRequest.update({
+        where: { id: req.data.id },
+        data: { targetClanId: null },
+      });
+      await h.joinService.escalateJoinRequest(branchAHead, req.data.id, { reason: 'Chuyển cấp' });
+      const after = await h.prisma.joinRequest.findUniqueOrThrow({ where: { id: req.data.id } });
+      expect(after).toMatchObject({ targetClanId: clanId, targetBranchId: null });
+    });
+
+    it('Review #58: hồ sơ chờ của một Trưởng chi được nối trực tiếp thay vì tạo yêu cầu kẹt', async () => {
+      const account = await createAccount(h.prisma, 'BH2');
+      const waiting = await h.profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchAId,
+        fullName: 'Trưởng Chi Đang Chờ',
+        gender: Gender.MALE,
+        status: MemberStatus.ALIVE,
+      });
+      await h.prisma.memberProfile.update({
+        where: { id: waiting.id },
+        data: { accountId: account.id },
+      });
+      const otherBranch = await h.prisma.branch.create({ data: { clanId, name: 'Chi Kiêm Nhiệm' } });
+      await h.prisma.roleAssignment.create({
+        data: {
+          accountId: account.id,
+          clanId,
+          branchId: otherBranch.id,
+          type: RoleType.BRANCH_HEAD,
+        },
+      });
+      const res = await h.updateRequestService.placeProfile(clanHead, {
+        profileId: waiting.id,
+        relation: PlacementRelation.CHILD_OF,
+        relativeProfileId: branchAHead.profileId!,
+        reason: 'Nối hồ sơ Trưởng chi',
+      });
+      expect(res).toMatchObject({ mode: 'DIRECT', placed: true });
+    });
+
+    it('Review #58: duyệt yêu cầu nối hồ sơ chờ tính đời giống nối trực tiếp', async () => {
+      const waiting = await h.profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchAId,
+        fullName: 'Chờ Nối Qua Duyệt',
+        gender: Gender.MALE,
+        generation: 9,
+        status: MemberStatus.ALIVE,
+      });
+      const res = await h.updateRequestService.placeProfile(clanHead, {
+        profileId: waiting.id,
+        relation: PlacementRelation.CHILD_OF,
+        relativeProfileId: branchAHead.profileId!,
+        reason: 'Nối qua duyệt',
+      });
+      if (res.mode !== 'REQUEST') throw new Error('Expected REQUEST');
+      await h.updateRequestService.approveRequest(branchAHead, res.requestId, {});
+      const relative = await h.prisma.memberProfile.findUniqueOrThrow({
+        where: { id: branchAHead.profileId! },
+      });
+      const after = await h.prisma.memberProfile.findUniqueOrThrow({ where: { id: waiting.id } });
+      expect(after.generation).toBe(relative.generation! + 1);
     });
 
     it('Vòng 4: chuyển cấp rồi Trưởng họ duyệt CONNECT kèm branchId thì hồ sơ thuộc đúng chi; branchId của họ khác bị từ chối và không để lại hồ sơ mới', async () => {
