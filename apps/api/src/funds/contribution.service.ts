@@ -33,6 +33,7 @@ import {
   NOTIFICATION_TYPES,
 } from '../notifications/notification.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { ClanHeadContributionProxy, findProxyReviewerIds } from './clan-head-contribution';
 import {
   ContributionHonorDto,
   ContributionViewDto,
@@ -133,13 +134,16 @@ export class ContributionService {
           },
           tx,
         });
-        const recipientIds = await this.notifications.resolveApproverIds(tx, {
+        let recipientIds = await this.notifications.resolveApproverIds(tx, {
           clanId: fund.clanId,
           branchId: fund.branchId,
           excludeAccountId: user.id,
           requestType: NOTIFICATION_TYPES.CONTRIBUTION_CREATED,
           requestId: created.id,
         });
+        if (recipientIds.length === 0 && !fund.branchId && viewer.isClanHead) {
+          recipientIds = await findProxyReviewerIds(tx, fund.clanId, user.id);
+        }
         await this.notify(tx, 'CONTRIBUTION_CREATED', created.id, recipientIds);
         return created.id;
       });
@@ -246,17 +250,17 @@ export class ContributionService {
     query: ListContributionsQueryDto,
   ): Promise<PaginatedResult<ContributionViewDto>> {
     const viewer = await this.access.resolveViewer(user);
-    let fund: Prisma.FundWhereInput = { clanId: viewer.clanId };
+    let scope: Prisma.ContributionRequestWhereInput = {
+      requesterId: user.id,
+      campaign: { fund: { clanId: viewer.clanId } },
+    };
     if (query.scope === 'managed') {
       const managed = this.access.managedWhere(user, viewer);
       if (!managed) throw new ForbiddenException('Bạn không quản lý quỹ nào');
-      fund = managed;
+      const proxy = await ClanHeadContributionProxy.load(this.prisma, user, viewer.clanId);
+      scope = { OR: [{ campaign: { fund: managed } }, proxy.viewWhere()] };
     }
     const limit = query.limit ?? 20;
-    const scope: Prisma.ContributionRequestWhereInput = {
-      ...(query.scope === 'managed' ? {} : { requesterId: user.id }),
-      campaign: { fund },
-    };
     const rows = await this.prisma.contributionRequest.findMany({
       where: {
         AND: [
@@ -280,14 +284,17 @@ export class ContributionService {
     };
   }
 
-  /** Chỉ người gửi và người quản lý quỹ xem được chi tiết. */
+  /** Chỉ người gửi, người quản lý quỹ và Trưởng chi xử lý thay (ADR-0008) xem được chi tiết. */
   async getContribution(user: AuthUser, id: string): Promise<ContributionViewDto> {
     const row = await this.findRow(id);
-    if (
-      !row ||
-      (row.requesterId !== user.id && !this.access.canManage(user, row.campaign.fund))
-    ) {
-      throw new NotFoundException(NOT_FOUND);
+    if (!row) throw new NotFoundException(NOT_FOUND);
+    if (row.requesterId !== user.id && !this.access.canManage(user, row.campaign.fund)) {
+      const proxy = await ClanHeadContributionProxy.load(
+        this.prisma,
+        user,
+        row.campaign.fund.clanId,
+      );
+      if (!proxy.canView(row)) throw new NotFoundException(NOT_FOUND);
     }
     return (await this.toViews(user, row.campaign.fund.clanId, [row]))[0];
   }
@@ -438,7 +445,10 @@ export class ContributionService {
   ): Promise<ContributionRow> {
     const viewer = await this.access.resolveViewer(user);
     const request = await this.findRow(id);
-    await this.access.assertCanOperate(user, viewer, request?.campaign.fund, action, NOT_FOUND);
+    const proxy = await ClanHeadContributionProxy.load(this.prisma, user, viewer.clanId);
+    if (!request || !proxy.covers(request)) {
+      await this.access.assertCanOperate(user, viewer, request?.campaign.fund, action, NOT_FOUND);
+    }
     if (request!.requesterId === user.id) {
       throw new ForbiddenException('Bạn không được tự xử lý yêu cầu đóng góp của chính mình');
     }
@@ -480,7 +490,13 @@ export class ContributionService {
       entityType: 'CONTRIBUTION_REQUEST',
       entityId: request.id,
       before: { ...base, status: request.status },
-      after: { ...base, status, transactionId },
+      after: {
+        ...base,
+        status,
+        transactionId,
+        // Trưởng chi xử lý thay yêu cầu của Trưởng họ (ADR-0008)
+        ...(this.access.canManage(user, request.campaign.fund) ? {} : { br10Exception: true }),
+      },
       reason,
       tx,
     });
@@ -564,6 +580,7 @@ export class ContributionService {
       rows.flatMap((row) => [row.requesterId, ...(row.decision ? [row.decision.approverId] : [])]),
     );
     const nameOf = (accountId: string) => names.get(accountId) ?? ANONYMOUS_PROFILE_NAME;
+    const proxy = await ClanHeadContributionProxy.load(this.prisma, user, clanId);
     return rows.map((row) => ({
       id: row.id,
       campaignId: row.campaignId,
@@ -594,7 +611,7 @@ export class ContributionService {
       canReview:
         row.status === RequestStatus.PENDING &&
         row.requesterId !== user.id &&
-        this.access.canManage(user, row.campaign.fund),
+        (this.access.canManage(user, row.campaign.fund) || proxy.covers(row)),
     }));
   }
 }
