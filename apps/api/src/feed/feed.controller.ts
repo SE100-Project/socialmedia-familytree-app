@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Put,
   Query,
@@ -30,6 +31,7 @@ import {
   CreateCommentDto,
   CreatePostDto,
   DeleteCommentResultDto,
+  DeletePostResultDto,
   ListAlbumQueryDto,
   ListCommentRepliesQueryDto,
   ListCommentsQueryDto,
@@ -37,19 +39,22 @@ import {
   ListPostsQueryDto,
   MentionCandidateDto,
   MentionCandidatesQueryDto,
+  ModerateContentDto,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
   PaginatedPostsResponseDto,
+  PinPostDto,
   PostMediaItemDto,
   PostViewDto,
   PutReactionDto,
   ReactionResultDto,
   SharePostBodyDto,
   ShareTargetDto,
+  UpdatePostDto,
 } from './dto';
 import { FeedService } from './feed.service';
 
-@ApiTags('Feed (UC-19, UC-20, UC-21)')
+@ApiTags('Feed (UC-19, UC-20, UC-21, UC-22, UC-23, UC-24)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('posts')
@@ -330,9 +335,86 @@ export class FeedController {
     return this.feedService.putCommentReaction(user, id, commentId, dto);
   }
 
+  @Patch(':id/pin')
+  @ApiOperation({
+    summary: 'Ghim / bỏ ghim hoặc đánh dấu thông báo chính thức cho bài viết (UC-22 / B3-08)',
+    description:
+      'Bài Toàn họ chỉ Trưởng họ được thao tác; bài Trong chi do Trưởng họ hoặc Trưởng chi quản lý chi đó thao tác. Chặn KTV (403) và bài đã ẩn/xóa (400); ghi AuditLog.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiOkResponse({
+    type: PostViewDto,
+    description: 'Bài viết sau khi cập nhật trạng thái ghim / thông báo chính thức',
+  })
+  @ApiBadRequestResponse({ description: 'Thiếu trường cập nhật hoặc bài viết đã bị ẩn/đã xóa' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({
+    description: 'Không có quyền ghim/đánh dấu thông báo cho phạm vi bài viết này (hoặc KTV)',
+  })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết trong dòng họ' })
+  pinPost(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PinPostDto,
+  ): Promise<PostViewDto> {
+    return this.feedService.pinPost(user, id, dto);
+  }
+
+  @Patch(':id')
+  @ApiOperation({
+    summary:
+      'Tác giả sửa bài viết (UC-24) hoặc Trưởng họ/Trưởng chi kiểm duyệt ẩn/khôi phục bài viết (UC-23 / B3-08)',
+    description:
+      'Chỉ tác giả được sửa content/category của bài đang hiển thị (không sửa được nội dung người khác). Chỉ Trưởng họ (toàn họ) hoặc Trưởng chi (đúng chi quản lý) được ẩn/khôi phục bài viết và bắt buộc cung cấp reason (ADR-0004). Chặn KTV (403) và ghi AuditLog.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiOkResponse({ type: PostViewDto, description: 'Bài viết sau khi cập nhật hoặc kiểm duyệt' })
+  @ApiBadRequestResponse({
+    description: 'Dữ liệu rỗng, thiếu lý do kiểm duyệt hoặc bài viết đã xóa',
+  })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({
+    description:
+      'Không có quyền sửa nội dung người khác, ngoài phạm vi kiểm duyệt chi hoặc vai trò KTV',
+  })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết trong dòng họ' })
+  updatePost(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdatePostDto,
+  ): Promise<PostViewDto> {
+    return this.feedService.updatePost(user, id, dto);
+  }
+
+  @Delete(':id')
+  @ApiOperation({
+    summary:
+      'Xóa mềm bài viết bởi tác giả (UC-24) hoặc Trưởng họ/Trưởng chi kiểm duyệt (UC-23 / B3-08)',
+    description:
+      'Chuyển trạng thái bài viết sang DELETED (xóa mềm, bỏ ghim) và ghi AuditLog. Khi Trưởng họ/Trưởng chi xóa bài người khác bắt buộc cung cấp reason (body.reason hoặc query ?reason=). Chặn KTV (403).',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiOkResponse({
+    type: DeletePostResultDto,
+    description: 'Bài viết đã chuyển sang trạng thái DELETED',
+  })
+  @ApiBadRequestResponse({ description: 'Thiếu lý do kiểm duyệt hoặc bài viết đã bị xóa trước đó' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({ description: 'Không có quyền xóa bài viết này (hoặc vai trò KTV)' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết trong dòng họ' })
+  deletePost(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto?: ModerateContentDto,
+    @Query('reason') queryReason?: string,
+  ): Promise<DeletePostResultDto> {
+    return this.feedService.deletePost(user, id, dto, queryReason);
+  }
+
   @Delete(':id/comments/:commentId')
   @ApiOperation({
-    summary: 'Xóa mềm bình luận, giữ cấu trúc cây nhánh nếu còn trả lời con (B3-14)',
+    summary:
+      'Xóa mềm bình luận, giữ cấu trúc cây nhánh nếu còn trả lời con (UC-23, UC-24 / B3-08, B3-14)',
   })
   @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
   @ApiParam({ name: 'commentId', format: 'uuid', description: 'UUID bình luận cần xóa mềm' })
@@ -340,16 +422,22 @@ export class FeedController {
     type: DeleteCommentResultDto,
     description: 'Bình luận đã chuyển sang trạng thái DELETED và ghi AuditLog',
   })
-  @ApiBadRequestResponse({ description: 'Bài viết đã ẩn/xóa hoặc bình luận đã bị xóa trước đó' })
+  @ApiBadRequestResponse({
+    description: 'Bài viết đã ẩn/xóa, bình luận đã bị xóa trước đó hoặc thiếu lý do kiểm duyệt',
+  })
   @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
-  @ApiForbiddenResponse({ description: 'Không có quyền xóa bình luận của người khác' })
+  @ApiForbiddenResponse({
+    description: 'Không có quyền xóa bình luận của người khác (hoặc vai trò KTV)',
+  })
   @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết hoặc bình luận' })
   softDeleteComment(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('commentId', ParseUUIDPipe) commentId: string,
+    @Body() dto?: ModerateContentDto,
+    @Query('reason') queryReason?: string,
   ): Promise<DeleteCommentResultDto> {
-    return this.feedService.softDeleteComment(user, id, commentId);
+    return this.feedService.softDeleteComment(user, id, commentId, dto, queryReason);
   }
 
   @Put(':id/reaction')

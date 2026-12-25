@@ -108,6 +108,22 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     if (typeof where.clanId === 'string' && post.clanId !== where.clanId) return false;
     if (where.status && post.status !== where.status) return false;
     if (typeof where.category === 'string' && post.category !== where.category) return false;
+    if (typeof where.pinned === 'boolean' && post.pinned !== where.pinned) return false;
+
+    if (where.createdAt !== undefined) {
+      if (where.createdAt instanceof Date) {
+        if (post.createdAt.getTime() !== where.createdAt.getTime()) return false;
+      } else if (typeof where.createdAt === 'object' && where.createdAt !== null) {
+        const cmp = where.createdAt as { lt?: Date };
+        if (cmp.lt && !(post.createdAt.getTime() < cmp.lt.getTime())) return false;
+      }
+    }
+
+    if (where.id !== undefined && typeof where.id === 'object' && where.id !== null) {
+      const idCmp = where.id as { lt?: string; in?: string[] };
+      if (idCmp.lt && !(post.id < idCmp.lt)) return false;
+      if (Array.isArray(idCmp.in) && !idCmp.in.includes(post.id)) return false;
+    }
 
     if ('branchId' in where) {
       const bf = where.branchId;
@@ -127,6 +143,13 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
         matchesPostWhere(post, sub),
       );
       if (!matchedAny) return false;
+    }
+
+    if (Array.isArray(where.AND)) {
+      const matchedAll = (where.AND as Record<string, unknown>[]).every((sub) =>
+        matchesPostWhere(post, sub),
+      );
+      if (!matchedAll) return false;
     }
 
     return true;
@@ -662,12 +685,16 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
       ]);
     });
 
-    it('hỗ trợ phân trang cursor { items, nextCursor } chuẩn xác', async () => {
+    it('hỗ trợ phân trang keyset cursor { items, nextCursor } chuẩn xác', async () => {
       const { service } = makeService({ profileBranchId: branchA, storedPosts: feedDataset });
 
       const page1 = await service.listPosts(clanHead, { limit: 2 });
-      expect(page1.items).toHaveLength(2);
-      expect(page1.nextCursor).toBe('10000000-0000-4000-8000-000000000002');
+      expect(page1.items.map((p) => p.id)).toEqual([
+        '10000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000002',
+      ]);
+      expect(typeof page1.nextCursor).toBe('string');
+      expect(page1.nextCursor).not.toBeNull();
 
       const page2 = await service.listPosts(clanHead, { limit: 2, cursor: page1.nextCursor! });
       expect(page2.items.map((p) => p.id)).toEqual(['10000000-0000-4000-8000-000000000003']);

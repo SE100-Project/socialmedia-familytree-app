@@ -67,6 +67,7 @@ import {
   CreatePostMediaItemDto,
   DEFAULT_POST_CATEGORY,
   DeleteCommentResultDto,
+  DeletePostResultDto,
   ListAlbumQueryDto,
   ListCommentRepliesQueryDto,
   ListCommentsQueryDto,
@@ -74,13 +75,16 @@ import {
   ListPostsQueryDto,
   MAX_COMMENT_DEPTH,
   MAX_MENTIONS_PER_CONTENT,
+  MAX_MODERATION_REASON_LENGTH,
   MAX_POST_MEDIA_ITEMS,
   MAX_POST_VIDEOS,
   MentionCandidateDto,
   MentionCandidatesQueryDto,
+  ModerateContentDto,
   normalizePostCategoryInput,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
+  PinPostDto,
   POST_CATEGORIES,
   PostAuthorDto,
   PostCategoryDto,
@@ -96,6 +100,8 @@ import {
   SHARE_TARGET_TYPES,
   ShareTargetDto,
   ShareTargetTypeDto,
+  UpdateCommentDto,
+  UpdatePostDto,
 } from './dto';
 
 export {
@@ -103,6 +109,7 @@ export {
   CommentReactionResultDto,
   CommentViewDto,
   DeleteCommentResultDto,
+  DeletePostResultDto,
   MentionCandidateDto,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
@@ -851,6 +858,7 @@ export class FeedService {
   private async hydrateEmbedPayloads(
     posts: ReadonlyArray<{
       id: string;
+      branchId?: string | null;
       embedType?: PostEmbedType;
       embedPayload?: Prisma.JsonValue | null;
     }>,
@@ -1002,13 +1010,27 @@ export class FeedService {
     const campaignMap = new Map(campaigns.map((c) => [c.id, c]));
     const sharedPostMap = new Map(sharedPosts.map((p) => [p.id, p]));
 
-    // BR-13: Lọc & che token nhắc tên `@[Họ Tên](profileId)` trong nội dung bài gốc được chia sẻ
-    // để không rò rỉ tên thật / UUID của hồ sơ đã chuyển sang `REMOVED` qua thẻ chia sẻ.
+    // BR-13: Lọc & che token nhắc tên `@[Họ Tên](profileId)` trong cả nội dung bài gốc được chia sẻ
+    // lẫn `embedPayload.quote` để không rò rỉ tên thật / UUID của hồ sơ đã chuyển sang `REMOVED`.
     const publishedSharedPosts = sharedPosts.filter((p) => p.status === ContentStatus.PUBLISHED);
-    const sharedPostMentions = await this.hydrateMentionsAndMaskContent(
-      publishedSharedPosts,
-      viewer.clanId,
-    );
+    const shareQuoteItems: Array<{ id: string; content: string; branchId: string | null }> = [];
+    for (const post of posts) {
+      const parsed = parsedByPostId.get(post.id);
+      if (parsed?.embedType === PostEmbedType.SHARE && parsed.raw) {
+        const rawQuote = parsed.raw.quote;
+        if (typeof rawQuote === 'string' && rawQuote.trim().length > 0) {
+          shareQuoteItems.push({
+            id: post.id,
+            content: rawQuote.trim().slice(0, MAX_SHARE_QUOTE_LENGTH),
+            branchId: post.branchId ?? null,
+          });
+        }
+      }
+    }
+    const [sharedPostMentions, shareQuoteMentions] = await Promise.all([
+      this.hydrateMentionsAndMaskContent(publishedSharedPosts, viewer.clanId),
+      this.hydrateMentionsAndMaskContent(shareQuoteItems, viewer.clanId),
+    ]);
 
     // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết để che tên thật nếu đã REMOVED.
     const missingEventSourceProfileIds = Array.from(
@@ -1219,10 +1241,13 @@ export class FeedService {
         case PostEmbedType.SHARE: {
           const shareKind = this.resolveStoredShareTargetType(parsed.raw);
           const rawQuote = parsed.raw.quote;
-          const quote =
+          const trimmedQuote =
             typeof rawQuote === 'string' && rawQuote.trim().length > 0
               ? rawQuote.trim().slice(0, MAX_SHARE_QUOTE_LENGTH)
               : null;
+          const quote = trimmedQuote
+            ? (shareQuoteMentions.get(post.id)?.content ?? trimmedQuote)
+            : null;
 
           if (shareKind === 'PROFILE') {
             const targetProfileId = this.readStoredUuid(parsed.raw, 'targetProfileId');
@@ -2288,9 +2313,212 @@ export class FeedService {
     );
   }
 
+  private normalizeModerationReason(
+    primary?: string | null,
+    fallback?: string | null,
+  ): string | null {
+    const candidate = primary !== undefined && primary !== null ? primary : fallback;
+    if (candidate === undefined || candidate === null) {
+      return null;
+    }
+    if (typeof candidate !== 'string') {
+      throw new BadRequestException('Lý do kiểm duyệt phải là chuỗi ký tự');
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length === 0) {
+      return null;
+    }
+    if (trimmed.length > MAX_MODERATION_REASON_LENGTH) {
+      throw new BadRequestException(
+        `Lý do kiểm duyệt tối đa ${MAX_MODERATION_REASON_LENGTH} ký tự`,
+      );
+    }
+    return trimmed;
+  }
+
+  private encodePostCursor(row: { pinned: boolean; createdAt: Date; id: string }): string {
+    const payload = JSON.stringify({
+      p: row.pinned ? 1 : 0,
+      t: row.createdAt.toISOString(),
+      id: row.id,
+    });
+    return Buffer.from(payload, 'utf8').toString('base64url');
+  }
+
+  private async resolvePostCursorTuple(
+    rawCursor: string,
+    viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+  ): Promise<{ pinned: boolean; createdAt: Date; id: string }> {
+    const trimmed = rawCursor.trim();
+    if (!trimmed) {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ');
+    }
+
+    // Tương thích ngược: nếu client gửi UUID trực tiếp, xác thực bài tồn tại trong phạm vi xem rồi đổi sang tuple keyset
+    if (UUID_REGEX.test(trimmed)) {
+      const cursorRow = await this.prisma.post.findUnique({
+        where: { id: trimmed },
+        select: {
+          id: true,
+          clanId: true,
+          branchId: true,
+          status: true,
+          pinned: true,
+          createdAt: true,
+        },
+      });
+      if (
+        !cursorRow ||
+        cursorRow.status !== ContentStatus.PUBLISHED ||
+        !canScopeViewPost(cursorRow, viewer)
+      ) {
+        throw new BadRequestException('Con trỏ phân trang không hợp lệ hoặc nằm ngoài phạm vi xem');
+      }
+      return {
+        pinned: cursorRow.pinned,
+        createdAt: cursorRow.createdAt,
+        id: cursorRow.id,
+      };
+    }
+
+    try {
+      const json = Buffer.from(trimmed, 'base64url').toString('utf8');
+      const parsed = JSON.parse(json) as { p?: unknown; t?: unknown; id?: unknown };
+      if (
+        (parsed.p !== 0 && parsed.p !== 1) ||
+        typeof parsed.t !== 'string' ||
+        typeof parsed.id !== 'string' ||
+        !UUID_REGEX.test(parsed.id)
+      ) {
+        throw new Error('Invalid cursor shape');
+      }
+      const createdAt = new Date(parsed.t);
+      if (Number.isNaN(createdAt.getTime())) {
+        throw new Error('Invalid cursor date');
+      }
+      return {
+        pinned: parsed.p === 1,
+        createdAt,
+        id: parsed.id,
+      };
+    } catch {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ');
+    }
+  }
+
+  private buildPostKeysetWhere(cursor: {
+    pinned: boolean;
+    createdAt: Date;
+    id: string;
+  }): Prisma.PostWhereInput {
+    if (cursor.pinned) {
+      return {
+        OR: [
+          {
+            pinned: true,
+            OR: [
+              { createdAt: { lt: cursor.createdAt } },
+              { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+            ],
+          },
+          { pinned: false },
+        ],
+      };
+    }
+    return {
+      pinned: false,
+      OR: [
+        { createdAt: { lt: cursor.createdAt } },
+        { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+      ],
+    };
+  }
+
+  private buildPostInclude() {
+    return {
+      branch: { select: { name: true } },
+      author: { select: SAFE_AUTHOR_SELECT },
+      attachments: {
+        orderBy: [
+          { sortOrder: 'asc' as const },
+          { createdAt: 'asc' as const },
+          { id: 'asc' as const },
+        ],
+        include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+      },
+      _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
+    };
+  }
+
+  private async hydrateSinglePostView(
+    user: AuthUser,
+    viewer: {
+      clanId: string;
+      isClanHead: boolean;
+      profile: { id: string; branchId: string | null; fullName: string } | null;
+      allowedBranchIds: string[];
+    },
+    post: Parameters<FeedService['mapPostView']>[0],
+    options:
+      | boolean
+      | {
+          includeReactions?: boolean;
+          includeShareCount?: boolean;
+          resolvedMentions?: ResolvedMentionDto[];
+        } = true,
+  ): Promise<PostViewDto> {
+    const normalized =
+      typeof options === 'boolean'
+        ? { includeReactions: options, includeShareCount: options }
+        : {
+            includeReactions: options.includeReactions ?? true,
+            includeShareCount: options.includeShareCount ?? true,
+            resolvedMentions: options.resolvedMentions,
+          };
+
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
+    const [avatarUrl, hydratedEmbeds, reactionSummaries, shareCounts, mentionHydration] =
+      await Promise.all([
+        this.resolveAuthorAvatarUrl(post.author, avatarViewer, avatarCache),
+        this.hydrateEmbedPayloads([post], viewer, avatarCache, avatarViewer),
+        normalized.includeReactions
+          ? this.aggregateReactionsForPosts([post.id], user.id)
+          : Promise.resolve(new Map()),
+        normalized.includeShareCount
+          ? this.aggregateShareCountsForPosts([post.id], viewer)
+          : Promise.resolve(new Map<string, number>()),
+        this.hydrateMentionsAndMaskContent([post], viewer.clanId),
+      ]);
+
+    const mentionData = mentionHydration.get(post.id);
+    const mentions =
+      normalized.resolvedMentions !== undefined
+        ? normalized.resolvedMentions
+        : mentionData?.mentions;
+
+    return this.mapPostView(
+      mentionData ? { ...post, content: mentionData.content } : post,
+      reactionSummaries.get(post.id),
+      avatarUrl,
+      mediaUrlCache,
+      hydratedEmbeds.get(post.id) ?? null,
+      shareCounts.get(post.id) ?? 0,
+      mentions,
+    );
+  }
+
   /**
-   * UC-19 (B3-04, B3-13): Đăng bài mới lên bảng tin dòng họ hoặc chi kèm nhiều ảnh và nội dung nhúng.
+   * UC-19 & UC-22 (B3-04, B3-08, B3-13): Đăng bài mới lên bảng tin dòng họ hoặc chi kèm nhiều ảnh, nội dung nhúng
+   * và tùy chọn thông báo chính thức (`official`) / ghim (`pinned`).
    * - BR-07: Bài viết hợp lệ có trạng thái `PUBLISHED` ngay lập tức (không qua duyệt).
+   * - `official` / `pinned` chỉ cho phép Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý).
    * - Kiểm tra `MediaAsset` và tạo `Attachment` bên trong cùng transaction (kết hợp partial unique index ở DB -> 409).
    */
   async createPost(user: AuthUser, dto: CreatePostDto): Promise<PostViewDto> {
@@ -2331,6 +2559,14 @@ export class FeedService {
       }
     }
 
+    const official = dto.official ?? false;
+    const pinned = dto.pinned ?? false;
+    if ((official || pinned) && !this.policy.canManageBranch(user, viewer.clanId, targetBranchId)) {
+      throw new ForbiddenException(
+        'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền đăng thông báo chính thức hoặc ghim bài viết',
+      );
+    }
+
     const embedType = dto.embedType ?? PostEmbedType.NORMAL;
     const mentionCandidateIds = this.extractMentionProfileIds(content, dto.mentionedProfileIds);
     const resolvedMentions = await this.resolveAllowedMentions(
@@ -2369,6 +2605,8 @@ export class FeedService {
               normalizedEmbedPayload !== null
                 ? (normalizedEmbedPayload as Prisma.InputJsonValue)
                 : Prisma.DbNull,
+            pinned,
+            official,
             status: ContentStatus.PUBLISHED,
             ...(preparedMedia.length > 0
               ? {
@@ -2386,15 +2624,7 @@ export class FeedService {
                 }
               : {}),
           },
-          include: {
-            branch: { select: { name: true } },
-            author: { select: SAFE_AUTHOR_SELECT },
-            attachments: {
-              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-              include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
-            },
-            _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
-          },
+          include: this.buildPostInclude(),
         });
       } catch (err) {
         if (this.isPrismaUniqueError(err)) {
@@ -2415,6 +2645,8 @@ export class FeedService {
           category,
           embedType,
           mediaCount: preparedMedia.length,
+          pinned,
+          official,
           status: ContentStatus.PUBLISHED,
         },
         tx,
@@ -2436,26 +2668,11 @@ export class FeedService {
         : Promise.resolve(),
     ]);
 
-    const avatarCache = new Map<string, Promise<string | null>>();
-    const avatarViewer = {
-      user,
-      clanId: viewer.clanId,
-      isClanHead: viewer.isClanHead,
-      viewerBranchId: viewer.profile?.branchId ?? null,
-    };
-    const [avatarUrl, hydratedEmbeds] = await Promise.all([
-      this.resolveAuthorAvatarUrl(created.author, avatarViewer, avatarCache),
-      this.hydrateEmbedPayloads([created], viewer, avatarCache, avatarViewer),
-    ]);
-    return this.mapPostView(
-      created,
-      undefined,
-      avatarUrl,
-      undefined,
-      hydratedEmbeds.get(created.id) ?? null,
-      0,
+    return this.hydrateSinglePostView(user, viewer, created, {
+      includeReactions: false,
+      includeShareCount: false,
       resolvedMentions,
-    );
+    });
   }
 
   private resolveStoredShareTargetType(raw: Record<string, unknown> | null): ShareTargetTypeDto {
@@ -2718,81 +2935,94 @@ export class FeedService {
         : Promise.resolve(),
     ]);
 
-    const avatarCache = new Map<string, Promise<string | null>>();
-    const avatarViewer = {
-      user,
-      clanId: viewer.clanId,
-      isClanHead: viewer.isClanHead,
-      viewerBranchId: viewer.profile?.branchId ?? null,
-    };
-    const [avatarUrl, hydratedEmbeds] = await Promise.all([
-      this.resolveAuthorAvatarUrl(created.author, avatarViewer, avatarCache),
-      this.hydrateEmbedPayloads([created], viewer, avatarCache, avatarViewer),
-    ]);
-    return this.mapPostView(
-      created,
-      undefined,
-      avatarUrl,
-      undefined,
-      hydratedEmbeds.get(created.id) ?? null,
-      0,
+    return this.hydrateSinglePostView(user, viewer, created, {
+      includeReactions: false,
+      includeShareCount: false,
       resolvedMentions,
-    );
+    });
   }
 
   /**
-   * UC-20 (B3-04, B3-13): Xem bảng tin phân trang con trỏ (`{ items, nextCursor }`).
+   * UC-20 (B3-04, B3-07, B3-13): Xem bảng tin phân trang con trỏ (`{ items, nextCursor }`).
    * - Chỉ lấy bài `PUBLISHED` (loại `HIDDEN`, `DELETED`).
+   * - Hỗ trợ lọc theo chuyên mục (`category`), phạm vi (`scope` / `branchId`), `official` và `pinned`.
+   * - Ưu tiên bài ghim (`pinned: 'desc'`, `createdAt: 'desc'`, `id: 'desc'`), đảm bảo không lặp/mất bài giữa trang.
    * - Thành viên chỉ thấy bài `TOAN_HO` của dòng họ mình và bài `TRONG_CHI` thuộc chi của mình;
    *   Trưởng họ thấy bài của tất cả các chi trong dòng họ.
-   * - Tổng hợp cảm xúc bằng `reaction.groupBy`, ký URL ảnh đính kèm & avatar có cache + chống lỗi đơn lẻ.
+   * - Tổng hợp cảm xúc bằng `reaction.groupBy`, trả đầy đủ `tep_dinh_kem` (`media`/`images`) với URL ký tạm.
    */
   async listPosts(user: AuthUser, query: ListPostsQueryDto): Promise<PaginatedResult<PostViewDto>> {
     const viewer = await this.resolveViewerContext(user);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
+
+    if (query.scope === 'TOAN_HO' && query.branchId !== undefined) {
+      throw new BadRequestException(
+        'Không được truyền branchId khi lọc bảng tin ở phạm vi Toàn họ (TOAN_HO)',
+      );
+    }
+
     const normalizedCategory = query.category?.trim()
       ? this.resolveValidatedCategory(query.category)
       : undefined;
 
-    const where: Prisma.PostWhereInput = {
+    const baseWhere: Prisma.PostWhereInput = {
       clanId: viewer.clanId,
       status: ContentStatus.PUBLISHED,
       ...(normalizedCategory ? { category: normalizedCategory } : {}),
+      ...(typeof query.official === 'boolean' ? { official: query.official } : {}),
+      ...(typeof query.pinned === 'boolean' ? { pinned: query.pinned } : {}),
     };
 
-    if (query.scope === 'TOAN_HO') {
-      where.branchId = null;
+    const andClauses: Prisma.PostWhereInput[] = [baseWhere];
+
+    if (query.branchId) {
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: query.branchId },
+        select: { id: true, clanId: true },
+      });
+      if (!branch || branch.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
+      }
+      if (!viewer.isClanHead && !viewer.allowedBranchIds.includes(query.branchId)) {
+        throw new ForbiddenException('Bạn không có quyền xem bảng tin của chi khác');
+      }
+      baseWhere.branchId = query.branchId;
+    } else if (query.scope === 'TOAN_HO') {
+      baseWhere.branchId = null;
     } else if (query.scope === 'TRONG_CHI') {
       if (viewer.isClanHead) {
-        where.branchId = { not: null };
+        baseWhere.branchId = { not: null };
       } else if (viewer.allowedBranchIds.length > 0) {
-        where.branchId = { in: viewer.allowedBranchIds };
+        baseWhere.branchId = { in: viewer.allowedBranchIds };
       } else {
         return { items: [], nextCursor: null };
       }
     } else if (!viewer.isClanHead) {
-      Object.assign(where, buildVisiblePostsBranchFilter(viewer));
+      const branchFilter = buildVisiblePostsBranchFilter(viewer);
+      if (Object.keys(branchFilter).length > 0) {
+        andClauses.push(branchFilter);
+      }
     }
+
+    if (query.cursor !== undefined && query.cursor !== '') {
+      const cursorTuple = await this.resolvePostCursorTuple(query.cursor, viewer);
+      andClauses.push(this.buildPostKeysetWhere(cursorTuple));
+    }
+
+    const where: Prisma.PostWhereInput =
+      andClauses.length === 1 ? andClauses[0] : { AND: andClauses };
 
     const rows = await this.prisma.post.findMany({
       where,
       take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
       orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-      include: {
-        branch: { select: { name: true } },
-        author: { select: SAFE_AUTHOR_SELECT },
-        attachments: {
-          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-          include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
-        },
-        _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
-      },
+      include: this.buildPostInclude(),
     });
 
     const hasMore = rows.length > limit;
     const sliced = hasMore ? rows.slice(0, limit) : rows;
-    const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
+    const lastRow = sliced[sliced.length - 1];
+    const nextCursor = hasMore && lastRow ? this.encodePostCursor(lastRow) : null;
     const [reactionSummaries, shareCounts] = await Promise.all([
       this.aggregateReactionsForPosts(
         sliced.map((row) => row.id),
@@ -3154,6 +3384,377 @@ export class FeedService {
     }
 
     return candidates;
+  }
+
+  /**
+   * UC-22 (B3-08): Ghim / bỏ ghim hoặc đánh dấu thông báo chính thức cho bài viết.
+   * - Bài Toàn họ (`branchId = null`): chỉ Trưởng họ (`CLAN_HEAD`) được phép.
+   * - Bài Trong chi (`branchId != null`): Trưởng họ hoặc Trưởng chi quản lý đúng chi đó.
+   * - Chặn KTV (`TECH_SUPPORT`), thành viên thường và bài đã ẩn/xóa; ghi `AuditLog` trong cùng transaction.
+   */
+  async pinPost(user: AuthUser, postId: string, dto: PinPostDto): Promise<PostViewDto> {
+    if (dto.pinned === undefined && dto.official === undefined) {
+      throw new BadRequestException(
+        'Vui lòng cung cấp trạng thái pinned hoặc official cần cập nhật',
+      );
+    }
+
+    const viewer = await this.resolveViewerContext(user);
+    const reason = this.normalizeModerationReason(dto.reason);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.post.findUnique({
+        where: { id: postId },
+        include: this.buildPostInclude(),
+      });
+      if (!existing || existing.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy bài viết');
+      }
+      this.assertCanViewPostScope(existing, viewer);
+
+      if (!this.policy.canManageBranch(user, existing.clanId, existing.branchId)) {
+        throw new ForbiddenException(
+          'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ghim hoặc đánh dấu thông báo chính thức',
+        );
+      }
+
+      if (existing.status !== ContentStatus.PUBLISHED) {
+        throw new BadRequestException(
+          'Không thể ghim hoặc thay đổi trạng thái thông báo của bài viết đã bị ẩn hoặc đã xóa',
+        );
+      }
+
+      const nextPinned = dto.pinned ?? existing.pinned;
+      const nextOfficial = dto.official ?? existing.official;
+      const pinnedChanged = nextPinned !== existing.pinned;
+      const officialChanged = nextOfficial !== existing.official;
+
+      if (!pinnedChanged && !officialChanged) {
+        return existing;
+      }
+
+      const saved = await tx.post.update({
+        where: { id: postId },
+        data: {
+          pinned: nextPinned,
+          official: nextOfficial,
+        },
+        include: this.buildPostInclude(),
+      });
+
+      const action = pinnedChanged
+        ? nextPinned
+          ? 'POST_PINNED'
+          : 'POST_UNPINNED'
+        : 'POST_OFFICIAL_UPDATED';
+
+      await this.audit.log({
+        actorId: user.id,
+        action,
+        entityType: 'POST',
+        entityId: postId,
+        reason,
+        before: {
+          clanId: existing.clanId,
+          branchId: existing.branchId,
+          pinned: existing.pinned,
+          official: existing.official,
+        },
+        after: {
+          clanId: existing.clanId,
+          branchId: existing.branchId,
+          pinned: nextPinned,
+          official: nextOfficial,
+        },
+        tx,
+      });
+
+      return saved;
+    });
+
+    return this.hydrateSinglePostView(user, viewer, updated, true);
+  }
+
+  /**
+   * UC-23 & UC-24 (B3-08):
+   * - Tác giả tự sửa `content` / `category` bài viết đang hiển thị của chính mình (không ai sửa được nội dung người khác).
+   * - Trưởng họ (toàn họ) / Trưởng chi (đúng chi quản lý) kiểm duyệt ẩn (`HIDDEN`), khôi phục (`PUBLISHED`) hoặc xóa mềm (`DELETED`)
+   *   kèm `reason` bắt buộc theo ADR-0004.
+   * - KTV (`TECH_SUPPORT`) bị chặn (`403 Forbidden`).
+   */
+  async updatePost(user: AuthUser, postId: string, dto: UpdatePostDto): Promise<PostViewDto> {
+    const wantsEditContent = dto.content !== undefined || dto.category !== undefined;
+    const wantsStatusChange = dto.status !== undefined;
+
+    if (!wantsEditContent && !wantsStatusChange) {
+      throw new BadRequestException(
+        'Vui lòng cung cấp nội dung, chuyên mục hoặc trạng thái cần cập nhật',
+      );
+    }
+
+    if (wantsEditContent && wantsStatusChange) {
+      throw new BadRequestException(
+        'Không thể gộp sửa nội dung và thay đổi trạng thái kiểm duyệt trong cùng một yêu cầu',
+      );
+    }
+
+    let nextContent: string | undefined;
+    if (dto.content !== undefined) {
+      const trimmed = typeof dto.content === 'string' ? dto.content.trim() : '';
+      if (!trimmed) {
+        throw new BadRequestException('Nội dung bài viết không được để trống');
+      }
+      if (trimmed.length > 5000) {
+        throw new BadRequestException('Nội dung bài viết tối đa 5000 ký tự');
+      }
+      nextContent = trimmed;
+    }
+
+    const nextCategory =
+      dto.category !== undefined ? this.resolveValidatedCategory(dto.category) : undefined;
+
+    if (
+      dto.status !== undefined &&
+      dto.status !== ContentStatus.PUBLISHED &&
+      dto.status !== ContentStatus.HIDDEN &&
+      dto.status !== ContentStatus.DELETED
+    ) {
+      throw new BadRequestException(
+        'Trạng thái bài viết chỉ chấp nhận PUBLISHED, HIDDEN hoặc DELETED',
+      );
+    }
+
+    const viewer = await this.resolveViewerContext(user);
+    const reason = this.normalizeModerationReason(dto.reason);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.post.findUnique({
+        where: { id: postId },
+        include: this.buildPostInclude(),
+      });
+      if (!existing || existing.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy bài viết');
+      }
+      this.assertCanViewPostScope(existing, viewer);
+
+      const isAuthor = existing.authorId === user.id;
+      const isScopeManager = this.policy.canManageBranch(user, existing.clanId, existing.branchId);
+
+      // Kiểm tra quyền TRƯỚC khi kiểm tra trạng thái để không rò rỉ trạng thái bài viết ngoài phạm vi
+      if (wantsEditContent && !isAuthor) {
+        throw new ForbiddenException(
+          'Chỉ tác giả bài viết mới có quyền chỉnh sửa nội dung hoặc chuyên mục bài viết',
+        );
+      }
+
+      if (wantsStatusChange) {
+        if (dto.status === ContentStatus.DELETED) {
+          if (
+            !this.policy.canModeratePost(
+              user,
+              existing.clanId,
+              existing.branchId,
+              existing.authorId,
+            )
+          ) {
+            throw new ForbiddenException('Bạn không có quyền xóa bài viết này');
+          }
+        } else if (!isScopeManager) {
+          throw new ForbiddenException(
+            'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ẩn hoặc khôi phục bài viết',
+          );
+        }
+      }
+
+      if (existing.status === ContentStatus.DELETED) {
+        throw new BadRequestException(
+          'Bài viết đã bị xóa, không thể chỉnh sửa hoặc thay đổi trạng thái',
+        );
+      }
+
+      if (
+        wantsStatusChange &&
+        dto.status === ContentStatus.DELETED &&
+        existing.status === ContentStatus.HIDDEN &&
+        !isScopeManager
+      ) {
+        throw new BadRequestException(
+          'Bài viết đang bị quản lý ẩn để kiểm duyệt, tác giả không thể tự xóa',
+        );
+      }
+
+      if (wantsEditContent && existing.status !== ContentStatus.PUBLISHED) {
+        throw new BadRequestException('Không thể chỉnh sửa nội dung bài viết đã bị ẩn');
+      }
+
+      const desiredStatus = dto.status ?? existing.status;
+      const statusChanged = desiredStatus !== existing.status;
+      const isManagerModeration =
+        wantsStatusChange &&
+        (dto.status === ContentStatus.HIDDEN ||
+          (dto.status === ContentStatus.PUBLISHED && existing.status === ContentStatus.HIDDEN) ||
+          (dto.status === ContentStatus.DELETED && !isAuthor));
+
+      if (isManagerModeration && !reason) {
+        throw new BadRequestException('Kiểm duyệt nội dung bắt buộc phải nhập lý do');
+      }
+
+      const contentChanged = nextContent !== undefined && nextContent !== existing.content;
+      const categoryChanged = nextCategory !== undefined && nextCategory !== existing.category;
+
+      if (!contentChanged && !categoryChanged && !statusChanged) {
+        return existing;
+      }
+
+      const updateData: Prisma.PostUpdateInput = {};
+      if (contentChanged && nextContent !== undefined) updateData.content = nextContent;
+      if (categoryChanged && nextCategory !== undefined) updateData.category = nextCategory;
+      if (statusChanged) {
+        updateData.status = desiredStatus;
+        if (desiredStatus === ContentStatus.DELETED || desiredStatus === ContentStatus.HIDDEN) {
+          updateData.pinned = false;
+        }
+      }
+
+      const saved = await tx.post.update({
+        where: { id: postId },
+        data: updateData,
+        include: this.buildPostInclude(),
+      });
+
+      const action = statusChanged
+        ? desiredStatus === ContentStatus.HIDDEN
+          ? 'POST_HIDDEN'
+          : desiredStatus === ContentStatus.DELETED
+            ? 'POST_DELETED'
+            : 'POST_RESTORED'
+        : 'POST_UPDATED';
+
+      await this.audit.log({
+        actorId: user.id,
+        action,
+        entityType: 'POST',
+        entityId: postId,
+        reason,
+        before: {
+          clanId: existing.clanId,
+          branchId: existing.branchId,
+          authorId: existing.authorId,
+          status: existing.status,
+          pinned: existing.pinned,
+          ...(contentChanged ? { content: existing.content } : {}),
+          ...(categoryChanged ? { category: existing.category } : {}),
+        },
+        after: {
+          clanId: existing.clanId,
+          branchId: existing.branchId,
+          authorId: existing.authorId,
+          status: saved.status,
+          pinned: saved.pinned,
+          ...(contentChanged ? { content: saved.content } : {}),
+          ...(categoryChanged ? { category: saved.category } : {}),
+          ...(statusChanged ? { moderatedByManager: !isAuthor || isManagerModeration } : {}),
+        },
+        tx,
+      });
+
+      return saved;
+    });
+
+    return this.hydrateSinglePostView(user, viewer, updated, true);
+  }
+
+  /**
+   * UC-23 & UC-24 (B3-08): Xóa mềm bài viết (`status = DELETED`, bỏ ghim `pinned = false`).
+   * - Tác giả được tự xóa bài của chính mình (không bắt buộc lý do).
+   * - Trưởng họ (toàn họ) / Trưởng chi (đúng chi quản lý) được xóa bài thuộc phạm vi kèm `reason` bắt buộc (ADR-0004).
+   * - Chặn KTV (`TECH_SUPPORT`) và người ngoài phạm vi (`403`).
+   */
+  async deletePost(
+    user: AuthUser,
+    postId: string,
+    dto?: ModerateContentDto,
+    queryReason?: string,
+  ): Promise<DeletePostResultDto> {
+    const viewer = await this.resolveViewerContext(user);
+    const reason = this.normalizeModerationReason(dto?.reason, queryReason);
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.post.findUnique({
+        where: { id: postId },
+        select: {
+          id: true,
+          clanId: true,
+          branchId: true,
+          authorId: true,
+          status: true,
+          pinned: true,
+        },
+      });
+      if (!existing || existing.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy bài viết');
+      }
+      this.assertCanViewPostScope(existing, viewer);
+
+      const isAuthor = existing.authorId === user.id;
+      const isScopeManager = this.policy.canManageBranch(user, existing.clanId, existing.branchId);
+      if (
+        !this.policy.canModeratePost(user, existing.clanId, existing.branchId, existing.authorId)
+      ) {
+        throw new ForbiddenException('Bạn không có quyền xóa bài viết này');
+      }
+
+      if (existing.status === ContentStatus.DELETED) {
+        throw new BadRequestException('Bài viết này đã bị xóa trước đó');
+      }
+
+      if (existing.status === ContentStatus.HIDDEN && !isScopeManager) {
+        throw new BadRequestException(
+          'Bài viết đang bị quản lý ẩn để kiểm duyệt, tác giả không thể tự xóa',
+        );
+      }
+
+      if (!isAuthor && !reason) {
+        throw new BadRequestException('Kiểm duyệt xóa bài viết bắt buộc phải nhập lý do');
+      }
+
+      await tx.post.update({
+        where: { id: postId },
+        data: {
+          status: ContentStatus.DELETED,
+          pinned: false,
+        },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'POST_DELETED',
+        entityType: 'POST',
+        entityId: postId,
+        reason,
+        before: {
+          clanId: existing.clanId,
+          branchId: existing.branchId,
+          authorId: existing.authorId,
+          status: existing.status,
+          pinned: existing.pinned,
+        },
+        after: {
+          clanId: existing.clanId,
+          branchId: existing.branchId,
+          authorId: existing.authorId,
+          status: ContentStatus.DELETED,
+          pinned: false,
+          moderatedByManager: !isAuthor,
+        },
+        tx,
+      });
+
+      return {
+        id: postId,
+        status: ContentStatus.DELETED,
+      };
+    });
   }
 
   /**
@@ -3519,21 +4120,265 @@ export class FeedService {
   }
 
   /**
-   * UC-21 mở rộng (B3-14): Xóa mềm bình luận (chuyển sang `DELETED`, giữ nguyên cấu trúc cây nhánh con)
-   * và ghi `AuditService.log(...)`.
+   * UC-23 & UC-24 (B3-08): Tác giả sửa nội dung bình luận của chính mình hoặc Trưởng họ/Trưởng chi
+   * kiểm duyệt ẩn/khôi phục/xóa mềm bình luận kèm `reason` bắt buộc (ADR-0004). Chặn KTV (`403`).
    */
-  async softDeleteComment(
+  async updateComment(
     user: AuthUser,
-    postId: string,
     commentId: string,
-  ): Promise<DeleteCommentResultDto> {
+    dto: UpdateCommentDto,
+  ): Promise<CommentViewDto> {
+    const wantsEditContent = dto.content !== undefined;
+    const wantsStatusChange = dto.status !== undefined;
+
+    if (!wantsEditContent && !wantsStatusChange) {
+      throw new BadRequestException('Vui lòng cung cấp nội dung hoặc trạng thái cần cập nhật');
+    }
+
+    if (wantsEditContent && wantsStatusChange) {
+      throw new BadRequestException(
+        'Không thể gộp sửa nội dung và thay đổi trạng thái kiểm duyệt bình luận trong cùng một yêu cầu',
+      );
+    }
+
+    let nextContent: string | undefined;
+    if (dto.content !== undefined) {
+      const trimmed = typeof dto.content === 'string' ? dto.content.trim() : '';
+      if (!trimmed) {
+        throw new BadRequestException('Nội dung bình luận không được để trống');
+      }
+      if (trimmed.length > 2000) {
+        throw new BadRequestException('Nội dung bình luận tối đa 2000 ký tự');
+      }
+      nextContent = trimmed;
+    }
+
+    if (
+      dto.status !== undefined &&
+      dto.status !== ContentStatus.PUBLISHED &&
+      dto.status !== ContentStatus.HIDDEN &&
+      dto.status !== ContentStatus.DELETED
+    ) {
+      throw new BadRequestException(
+        'Trạng thái bình luận chỉ chấp nhận PUBLISHED, HIDDEN hoặc DELETED',
+      );
+    }
+
     const viewer = await this.resolveViewerContext(user);
+    const reason = this.normalizeModerationReason(dto.reason);
     const visibleFilter = this.buildVisibleCommentFilter();
 
-    return this.prisma.$transaction(async (tx) => {
-      const post = await this.assertPostInteractable(postId, viewer, tx);
-
+    const { comment: updated, postBranchId } = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.comment.findUnique({
+        where: { id: commentId },
+        include: {
+          post: { select: { id: true, clanId: true, branchId: true, status: true } },
+          author: { select: SAFE_AUTHOR_SELECT },
+          _count: {
+            select: {
+              replies: { where: visibleFilter },
+            },
+          },
+        },
+      });
+      if (!existing || !existing.post || existing.post.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy bình luận trong dòng họ');
+      }
+      this.assertCanViewPostScope(existing.post, viewer);
+
+      const isAuthor = existing.authorId === user.id;
+      const isScopeManager = this.policy.canManageBranch(
+        user,
+        existing.post.clanId,
+        existing.post.branchId,
+      );
+
+      // Kiểm tra quyền TRƯỚC khi kiểm tra trạng thái để tránh rò rỉ trạng thái ngoài phạm vi
+      if (wantsEditContent && !isAuthor) {
+        throw new ForbiddenException(
+          'Chỉ tác giả bình luận mới có quyền chỉnh sửa nội dung bình luận',
+        );
+      }
+
+      if (wantsStatusChange) {
+        if (dto.status === ContentStatus.DELETED) {
+          if (
+            !this.policy.canModeratePost(
+              user,
+              existing.post.clanId,
+              existing.post.branchId,
+              existing.authorId,
+            )
+          ) {
+            throw new ForbiddenException('Bạn không có quyền xóa bình luận này');
+          }
+        } else if (!isScopeManager) {
+          throw new ForbiddenException(
+            'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ẩn hoặc khôi phục bình luận',
+          );
+        }
+      }
+
+      if (existing.post.status === ContentStatus.DELETED) {
+        throw new BadRequestException('Bài viết đã bị xóa, không thể thao tác bình luận');
+      }
+
+      if (existing.post.status === ContentStatus.HIDDEN && !isScopeManager) {
+        throw new BadRequestException('Bài viết đã bị ẩn, không thể thao tác bình luận');
+      }
+
+      if (wantsEditContent && existing.post.status !== ContentStatus.PUBLISHED) {
+        throw new BadRequestException('Bài viết đã bị ẩn, không thể chỉnh sửa bình luận');
+      }
+
+      if (existing.status === ContentStatus.DELETED) {
+        throw new BadRequestException(
+          'Bình luận đã bị xóa, không thể chỉnh sửa hoặc thay đổi trạng thái',
+        );
+      }
+
+      if (
+        wantsStatusChange &&
+        dto.status === ContentStatus.DELETED &&
+        existing.status === ContentStatus.HIDDEN &&
+        !isScopeManager
+      ) {
+        throw new BadRequestException(
+          'Bình luận đang bị quản lý ẩn để kiểm duyệt, tác giả không thể tự xóa',
+        );
+      }
+
+      if (wantsEditContent && existing.status !== ContentStatus.PUBLISHED) {
+        throw new BadRequestException('Không thể chỉnh sửa nội dung bình luận đã bị ẩn');
+      }
+
+      const desiredStatus = dto.status ?? existing.status;
+      const statusChanged = desiredStatus !== existing.status;
+      const isManagerModeration =
+        wantsStatusChange &&
+        (dto.status === ContentStatus.HIDDEN ||
+          (dto.status === ContentStatus.PUBLISHED && existing.status === ContentStatus.HIDDEN) ||
+          (dto.status === ContentStatus.DELETED && !isAuthor));
+
+      if (isManagerModeration && !reason) {
+        throw new BadRequestException('Kiểm duyệt bình luận bắt buộc phải nhập lý do');
+      }
+
+      const contentChanged = nextContent !== undefined && nextContent !== existing.content;
+      if (!contentChanged && !statusChanged) {
+        return { comment: existing, postBranchId: existing.post.branchId };
+      }
+
+      const updateData: Prisma.CommentUpdateInput = {};
+      if (contentChanged && nextContent !== undefined) updateData.content = nextContent;
+      if (statusChanged) updateData.status = desiredStatus;
+
+      const saved = await tx.comment.update({
+        where: { id: commentId },
+        data: updateData,
+        include: {
+          author: { select: SAFE_AUTHOR_SELECT },
+          _count: {
+            select: {
+              replies: { where: visibleFilter },
+            },
+          },
+        },
+      });
+
+      const action = statusChanged
+        ? desiredStatus === ContentStatus.HIDDEN
+          ? 'COMMENT_HIDDEN'
+          : desiredStatus === ContentStatus.DELETED
+            ? 'COMMENT_DELETED'
+            : 'COMMENT_RESTORED'
+        : 'COMMENT_UPDATED';
+
+      await this.audit.log({
+        actorId: user.id,
+        action,
+        entityType: 'COMMENT',
+        entityId: commentId,
+        reason,
+        before: {
+          clanId: existing.post.clanId,
+          branchId: existing.post.branchId,
+          postId: existing.postId,
+          status: existing.status,
+          ...(contentChanged ? { content: existing.content } : {}),
+        },
+        after: {
+          clanId: existing.post.clanId,
+          branchId: existing.post.branchId,
+          postId: existing.postId,
+          status: saved.status,
+          ...(contentChanged ? { content: saved.content } : {}),
+          ...(statusChanged ? { moderatedByManager: !isAuthor || isManagerModeration } : {}),
+        },
+        tx,
+      });
+
+      return { comment: saved, postBranchId: existing.post.branchId };
+    });
+
+    const isPublished = (updated.status ?? ContentStatus.PUBLISHED) === ContentStatus.PUBLISHED;
+    const [reactionSummaries, avatarUrl, mentionHydration] = await Promise.all([
+      isPublished
+        ? this.aggregateReactionsForComments([updated.id], user.id)
+        : Promise.resolve(new Map()),
+      isPublished
+        ? this.resolveAuthorAvatarUrl(updated.author, {
+            user,
+            clanId: viewer.clanId,
+            isClanHead: viewer.isClanHead,
+            viewerBranchId: viewer.profile?.branchId ?? null,
+          })
+        : Promise.resolve(null),
+      isPublished
+        ? this.hydrateMentionsAndMaskContent([updated], viewer.clanId, postBranchId)
+        : Promise.resolve(new Map()),
+    ]);
+    const mentionData = isPublished ? mentionHydration.get(updated.id) : undefined;
+    return this.mapCommentView(
+      mentionData ? { ...updated, content: mentionData.content } : updated,
+      reactionSummaries.get(updated.id),
+      avatarUrl,
+      mentionData?.mentions,
+    );
+  }
+
+  private async executeSoftDeleteCommentInTx(
+    tx: Prisma.TransactionClient,
+    user: AuthUser,
+    viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+    commentId: string,
+    expectedPostId: string | null,
+    reason: string | null,
+  ): Promise<DeleteCommentResultDto> {
+    const visibleFilter = this.buildVisibleCommentFilter();
+
+    let post: { id: string; clanId: string; branchId: string | null; status: ContentStatus };
+    let existing: {
+      id: string;
+      postId: string;
+      authorId: string;
+      parentCommentId: string | null;
+      status: ContentStatus;
+      _count?: { replies: number };
+      post?: { id: string; clanId: string; branchId: string | null; status: ContentStatus } | null;
+    } | null;
+
+    if (expectedPostId) {
+      const foundPost = await tx.post.findUnique({
+        where: { id: expectedPostId },
+        select: { id: true, clanId: true, branchId: true, status: true },
+      });
+      if (!foundPost || foundPost.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy bài viết');
+      }
+      this.assertCanViewPostScope(foundPost, viewer);
+      post = foundPost;
+      existing = await tx.comment.findUnique({
         where: { id: commentId },
         select: {
           id: true,
@@ -3548,57 +4393,142 @@ export class FeedService {
           },
         },
       });
-
-      if (!existing || existing.postId !== postId) {
+      if (!existing || existing.postId !== expectedPostId) {
         throw new NotFoundException('Không tìm thấy bình luận trong bài viết');
       }
-
-      const canDelete =
-        existing.authorId === user.id ||
-        viewer.isClanHead ||
-        (post.branchId !== null && this.policy.isBranchHead(user, post.branchId));
-
-      if (!canDelete) {
-        throw new ForbiddenException('Bạn không có quyền xóa bình luận này');
-      }
-
-      if (existing.status === ContentStatus.DELETED) {
-        throw new BadRequestException('Bình luận này đã bị xóa trước đó');
-      }
-
-      await tx.comment.update({
+    } else {
+      existing = await tx.comment.findUnique({
         where: { id: commentId },
-        data: { status: ContentStatus.DELETED },
-      });
-
-      await this.audit.log({
-        actorId: user.id,
-        action: 'COMMENT_DELETED',
-        entityType: 'COMMENT',
-        entityId: commentId,
-        before: {
-          status: existing.status,
-          parentCommentId: existing.parentCommentId,
+        select: {
+          id: true,
+          postId: true,
+          authorId: true,
+          parentCommentId: true,
+          status: true,
+          post: { select: { id: true, clanId: true, branchId: true, status: true } },
+          _count: {
+            select: {
+              replies: { where: visibleFilter },
+            },
+          },
         },
-        after: {
-          clanId: viewer.clanId,
-          branchId: post.branchId,
-          postId,
-          parentCommentId: existing.parentCommentId,
-          status: ContentStatus.DELETED,
-        },
-        tx,
       });
+      if (!existing || !existing.post || existing.post.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy bình luận trong dòng họ');
+      }
+      this.assertCanViewPostScope(existing.post, viewer);
+      post = existing.post;
+    }
 
-      const replyCount = existing._count?.replies ?? 0;
-      return {
-        id: commentId,
-        postId,
-        status: ContentStatus.DELETED,
-        preservedChildren: replyCount > 0,
-        replyCount,
-      };
+    const isAuthor = existing.authorId === user.id;
+    const isScopeManager = this.policy.canManageBranch(user, post.clanId, post.branchId);
+    const canDelete = this.policy.canModeratePost(
+      user,
+      post.clanId,
+      post.branchId,
+      existing.authorId,
+    );
+
+    if (!canDelete) {
+      throw new ForbiddenException('Bạn không có quyền xóa bình luận này');
+    }
+
+    if (post.status === ContentStatus.DELETED) {
+      throw new BadRequestException('Bài viết đã bị xóa, không thể thao tác bình luận');
+    }
+
+    if (post.status === ContentStatus.HIDDEN && !isScopeManager) {
+      throw new BadRequestException('Bài viết đã bị ẩn, không thể thao tác bình luận');
+    }
+
+    if (existing.status === ContentStatus.DELETED) {
+      throw new BadRequestException('Bình luận này đã bị xóa trước đó');
+    }
+
+    if (existing.status === ContentStatus.HIDDEN && !isScopeManager) {
+      throw new BadRequestException(
+        'Bình luận đang bị quản lý ẩn để kiểm duyệt, tác giả không thể tự xóa',
+      );
+    }
+
+    if (!isAuthor && !reason) {
+      throw new BadRequestException('Kiểm duyệt xóa bình luận bắt buộc phải nhập lý do');
+    }
+
+    await tx.comment.update({
+      where: { id: commentId },
+      data: { status: ContentStatus.DELETED },
     });
+
+    await this.audit.log({
+      actorId: user.id,
+      action: 'COMMENT_DELETED',
+      entityType: 'COMMENT',
+      entityId: commentId,
+      reason,
+      before: {
+        clanId: post.clanId,
+        branchId: post.branchId,
+        postId: post.id,
+        status: existing.status,
+        parentCommentId: existing.parentCommentId,
+      },
+      after: {
+        clanId: post.clanId,
+        branchId: post.branchId,
+        postId: post.id,
+        parentCommentId: existing.parentCommentId,
+        status: ContentStatus.DELETED,
+        moderatedByManager: !isAuthor,
+      },
+      tx,
+    });
+
+    const replyCount = existing._count?.replies ?? 0;
+    return {
+      id: commentId,
+      postId: post.id,
+      status: ContentStatus.DELETED,
+      preservedChildren: replyCount > 0,
+      replyCount,
+    };
+  }
+
+  /**
+   * UC-23 & UC-24 (B3-08): Xóa mềm bình luận trực tiếp theo `commentId` (`DELETE /api/comments/:id`).
+   * Giữ cấu trúc cây nhánh nếu còn trả lời con; bắt buộc `reason` khi Trưởng họ/Trưởng chi xóa bình luận người khác.
+   */
+  async deleteCommentById(
+    user: AuthUser,
+    commentId: string,
+    dto?: ModerateContentDto,
+    queryReason?: string,
+  ): Promise<DeleteCommentResultDto> {
+    const viewer = await this.resolveViewerContext(user);
+    const reason = this.normalizeModerationReason(dto?.reason, queryReason);
+
+    return this.prisma.$transaction((tx) =>
+      this.executeSoftDeleteCommentInTx(tx, user, viewer, commentId, null, reason),
+    );
+  }
+
+  /**
+   * UC-21 mở rộng / UC-23 / UC-24 (B3-08, B3-14): Xóa mềm bình luận theo cặp `(postId, commentId)`,
+   * giữ nguyên cấu trúc cây nhánh con, bắt buộc `reason` nếu kiểm duyệt bình luận người khác và ghi `AuditService.log(...)`.
+   */
+  async softDeleteComment(
+    user: AuthUser,
+    postId: string,
+    commentId: string,
+    dto?: ModerateContentDto,
+    queryReason?: string,
+  ): Promise<DeleteCommentResultDto> {
+    const viewer = await this.resolveViewerContext(user);
+    const reason = this.normalizeModerationReason(dto?.reason, queryReason);
+
+    return this.prisma.$transaction((tx) =>
+      this.executeSoftDeleteCommentInTx(tx, user, viewer, commentId, postId, reason),
+    );
   }
 
   /**

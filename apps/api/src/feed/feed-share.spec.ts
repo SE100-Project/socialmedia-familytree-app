@@ -1018,6 +1018,57 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
     expect(JSON.stringify(shareCard.embedPayload)).not.toContain(profileAliveId);
   });
 
+  it('che BR-13 (@Khuyết danh, không lộ tên thật/UUID) cho embedPayload.quote trên cả listPosts lẫn listHomeFeed (kể cả khi bài gốc PUBLISHED hoặc HIDDEN/DELETED)', async () => {
+    const { controller, posts, profiles } = makeHarness();
+
+    const sharedWithQuote = await controller.createPost(memberA, {
+      content: 'Chia sẻ kèm trích dẫn nhắc tên',
+      scope: 'TOAN_HO',
+      embedType: PostEmbedType.SHARE,
+      embedPayload: {
+        targetPostId: postPublicId,
+        quote: `Gửi lời chúc tới @[Nguyễn Văn Dũng](${profileAliveId})`,
+      },
+    });
+
+    // Chuyển hồ sơ được nhắc trong quote sang REMOVED (BR-13)
+    profiles[profileAliveId].status = MemberStatus.REMOVED;
+
+    // 1) Khi bài gốc vẫn PUBLISHED: cả listPosts và listHomeFeed phải che embedPayload.quote thành @Khuyết danh
+    const feedAvailable = await controller.listPosts(memberA, {});
+    const cardAvailable = feedAvailable.items.find((p) => p.id === sharedWithQuote.id)!;
+    expect(cardAvailable.embedPayload).toMatchObject({
+      targetPostId: postPublicId,
+      available: true,
+      quote: 'Gửi lời chúc tới @Khuyết danh',
+    });
+    expect(JSON.stringify(cardAvailable.embedPayload)).not.toContain('Nguyễn Văn Dũng');
+    expect(JSON.stringify(cardAvailable.embedPayload)).not.toContain(profileAliveId);
+
+    const homeAvailable = await controller.listHomeFeed(memberA, {});
+    const homeCardAvailable = homeAvailable.items.find((p) => p.id === sharedWithQuote.id)!;
+    expect(homeCardAvailable.embedPayload).toMatchObject({
+      targetPostId: postPublicId,
+      available: true,
+      quote: 'Gửi lời chúc tới @Khuyết danh',
+    });
+    expect(JSON.stringify(homeCardAvailable.embedPayload)).not.toContain('Nguyễn Văn Dũng');
+    expect(JSON.stringify(homeCardAvailable.embedPayload)).not.toContain(profileAliveId);
+
+    // 2) Khi bài gốc chuyển sang HIDDEN (available = false): embedPayload.quote vẫn phải được che BR-13
+    posts.find((p) => p.id === postPublicId)!.status = ContentStatus.HIDDEN;
+
+    const feedHidden = await controller.listPosts(memberA, {});
+    const cardHidden = feedHidden.items.find((p) => p.id === sharedWithQuote.id)!;
+    expect(cardHidden.embedPayload).toMatchObject({
+      targetPostId: postPublicId,
+      available: false,
+      quote: 'Gửi lời chúc tới @Khuyết danh',
+    });
+    expect(JSON.stringify(cardHidden.embedPayload)).not.toContain('Nguyễn Văn Dũng');
+    expect(JSON.stringify(cardHidden.embedPayload)).not.toContain(profileAliveId);
+  });
+
   it('ValidationPipe xác thực ShareTargetDto chuẩn xác', async () => {
     const pipe = new ValidationPipe({
       whitelist: true,

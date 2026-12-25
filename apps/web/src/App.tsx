@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { NotificationBell } from './components/notifications/NotificationBell';
 import {
   Avatar,
   DropdownMenu,
@@ -54,6 +55,7 @@ import { UpdateRequestsPage } from './pages/genealogy/UpdateRequestsPage';
 import { HomePage } from './pages/HomePage';
 import { JoinRequestsPage } from './pages/JoinRequestsPage';
 import { LoginPage } from './pages/LoginPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { TechDashboardPage } from './pages/TechDashboardPage';
@@ -320,6 +322,7 @@ function AppShell() {
                 <Search size={18} aria-hidden="true" />
               </Link>
             )}
+            <NotificationBell />
             <DropdownMenu
               label="Tài khoản"
               align="end"
@@ -472,6 +475,7 @@ export function App() {
           </Route>
           <Route element={<AuthGuard />}>
             <Route path="/account" element={<AccountSecurityPage />} />
+            <Route path="/notifications" element={<NotificationsPage />} />
           </Route>
           <Route element={<MemberGuard />}>
             <Route path="/" element={<HomePage />} />
