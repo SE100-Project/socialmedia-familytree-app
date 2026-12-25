@@ -6,6 +6,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import {
+  AccountStatus,
   CalendarType,
   ContentStatus,
   FundScope,
@@ -16,6 +17,8 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { NotificationService } from '../notifications/notification.service';
+import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ShareTargetDto } from './dto';
 import { FeedController } from './feed.controller';
@@ -75,6 +78,7 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
   const campaignPublicId = 'dddd1111-1111-4111-8111-111111111111';
   const campaignBranchAId = 'dddd2222-2222-4222-8222-222222222222';
   const campaignBranchBId = 'dddd3333-3333-4333-8333-333333333333';
+  const campaignClosedId = 'dddd4444-4444-4444-8444-444444444444';
 
   const memberA: AuthUser = {
     id: 'acc-member-a',
@@ -126,7 +130,7 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
     };
   }
 
-  function makeHarness() {
+  function makeHarness(opts?: { notifyImpl?: jest.Mock }) {
     let seq = 1;
     const nextUuid = () => `eeee0000-0000-4000-8000-${String(seq++).padStart(12, '0')}`;
 
@@ -237,6 +241,15 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
         fullName: 'Nguyễn Văn Dũng',
         generation: 4,
         branch: { name: 'Chi Trưởng' },
+        accountId: 'acc-dung',
+        account: {
+          id: 'acc-dung',
+          status: AccountStatus.ACTIVE,
+          displayName: 'Nguyễn Văn Dũng',
+          avatarMedia: null,
+          roles: [],
+        },
+        accountProfileLink: null,
       },
       [profileRemovedId]: {
         id: profileRemovedId,
@@ -317,8 +330,10 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
         id: campaignPublicId,
         name: 'Quỹ Khuyến học 2026',
         purpose: 'Trao thưởng học sinh giỏi',
+        targetAmount: BigInt(50_000_000),
         startAt: new Date('2026-01-01T00:00:00.000Z'),
         endAt: new Date('2026-06-30T00:00:00.000Z'),
+        closedAt: null,
         fund: {
           id: 'f1111111-1111-4111-8111-111111111111',
           clanId,
@@ -332,8 +347,10 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
         id: campaignBranchAId,
         name: 'Tu sửa nhà thờ Chi Trưởng',
         purpose: 'Đóng góp nội bộ Chi Trưởng',
+        targetAmount: BigInt(20_000_000),
         startAt: null,
         endAt: null,
+        closedAt: null,
         fund: {
           id: 'f2222222-2222-4222-8222-222222222222',
           clanId,
@@ -347,8 +364,10 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
         id: campaignBranchBId,
         name: 'Quỹ Chi Thứ',
         purpose: null,
+        targetAmount: null,
         startAt: null,
         endAt: null,
+        closedAt: null,
         fund: {
           id: 'f3333333-3333-4333-8333-333333333333',
           clanId,
@@ -356,6 +375,23 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
           scope: FundScope.BRANCH,
           name: 'Quỹ Chi Thứ',
           branch: { name: 'Chi Thứ' },
+        },
+      },
+      [campaignClosedId]: {
+        id: campaignClosedId,
+        name: 'Đợt vận động đã đóng 2025',
+        purpose: 'Đã hoàn tất tổng kết',
+        targetAmount: BigInt(10_000_000),
+        startAt: new Date('2025-01-01T00:00:00.000Z'),
+        endAt: new Date('2025-12-31T00:00:00.000Z'),
+        closedAt: new Date('2025-12-31T23:59:59.000Z'),
+        fund: {
+          id: 'f1111111-1111-4111-8111-111111111111',
+          clanId,
+          branchId: null,
+          scope: FundScope.CLAN,
+          name: 'Quỹ Dòng Họ',
+          branch: null,
         },
       },
     };
@@ -402,7 +438,108 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
       return true;
     };
 
+    const accountsById: Record<string, any> = {
+      [clanHead.id]: {
+        id: clanHead.id,
+        status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-clan-head', clanId, branchId: branchA },
+        accountProfileLinks: [
+          { clanId, profile: { id: 'prof-clan-head', clanId, branchId: branchA } },
+        ],
+        roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+      },
+      [memberA.id]: {
+        id: memberA.id,
+        status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-member-a', clanId, branchId: branchA },
+        accountProfileLinks: [
+          { clanId, profile: { id: 'prof-member-a', clanId, branchId: branchA } },
+        ],
+        roles: [],
+      },
+      [memberB.id]: {
+        id: memberB.id,
+        status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-member-b', clanId, branchId: branchB },
+        accountProfileLinks: [
+          { clanId, profile: { id: 'prof-member-b', clanId, branchId: branchB } },
+        ],
+        roles: [],
+      },
+    };
+
     const prisma: any = {
+      $queryRaw: jest.fn(
+        async (sql: { strings?: readonly string[]; values?: readonly unknown[] }) => {
+          const text = (sql?.strings ?? []).join('?');
+          const values = sql?.values ?? [];
+          if (text.includes('pg_advisory_xact_lock')) {
+            return [];
+          }
+          if (text.includes('COUNT(DISTINCT "authorId")')) {
+            const [qClanId, qStatus, qEmbedType, targetPostId, excludeAuthorId] = values as [
+              string,
+              ContentStatus,
+              PostEmbedType,
+              string,
+              string,
+            ];
+            const distinctAuthors = new Set(
+              posts
+                .filter(
+                  (p) =>
+                    p.clanId === qClanId &&
+                    p.status === qStatus &&
+                    p.embedType === qEmbedType &&
+                    p.embedPayload?.targetPostId === targetPostId &&
+                    p.authorId !== excludeAuthorId,
+                )
+                .map((p) => p.authorId),
+            );
+            return [{ count: distinctAuthors.size }];
+          }
+          if (text.includes('GROUP BY ("embedPayload"->>\'targetPostId\')')) {
+            const [qClanId, qStatus, qEmbedType, targetPostIds, allowedBranches] = values as [
+              string,
+              ContentStatus,
+              PostEmbedType,
+              string[],
+              string[] | undefined,
+            ];
+            const onlyClanWide =
+              allowedBranches === undefined &&
+              text.includes('"branchId" IS NULL') &&
+              !text.includes('ANY(');
+            const countMap = new Map<string, number>();
+            for (const p of posts) {
+              if (p.clanId !== qClanId || p.status !== qStatus || p.embedType !== qEmbedType) {
+                continue;
+              }
+              const targetId = p.embedPayload?.targetPostId;
+              if (typeof targetId !== 'string' || !targetPostIds.includes(targetId)) continue;
+              if (allowedBranches !== undefined) {
+                if (p.branchId !== null && !allowedBranches.includes(p.branchId)) continue;
+              } else if (onlyClanWide && p.branchId !== null) {
+                continue;
+              }
+              countMap.set(targetId, (countMap.get(targetId) ?? 0) + 1);
+            }
+            return Array.from(countMap.entries()).map(([targetPostId, count]) => ({
+              targetPostId,
+              count,
+            }));
+          }
+          return [];
+        },
+      ),
+      account: {
+        findMany: jest.fn(async ({ where }: any) => {
+          const ids: string[] = where?.id?.in ?? Object.keys(accountsById);
+          return ids
+            .map((id) => accountsById[id])
+            .filter((acc) => acc && (!where?.status || acc.status === where.status));
+        }),
+      },
       memberProfile: {
         findUnique: jest.fn(
           async ({ where }: { where: { id: string } }) => profiles[where.id] ?? null,
@@ -496,10 +633,30 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
     prisma.$transaction = jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma));
 
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-    const service = new FeedService(prisma as unknown as PrismaService, new PolicyService(), audit);
+    const notifications = {
+      notifyGroupedInTx:
+        opts?.notifyImpl ?? jest.fn().mockResolvedValue({ action: 'created', id: 'notif-share-1' }),
+    } as unknown as NotificationService;
+    const service = new FeedService(
+      prisma as unknown as PrismaService,
+      new PolicyService(),
+      audit,
+      undefined,
+      notifications,
+    );
     const controller = new FeedController(service);
 
-    return { service, controller, prisma, audit, posts, profiles, events, campaigns };
+    return {
+      service,
+      controller,
+      prisma,
+      audit,
+      notifications,
+      posts,
+      profiles,
+      events,
+      campaigns,
+    };
   }
 
   it('chia sẻ thành công POST, PROFILE, EVENT, FUNDRAISING kèm lời nhắn, đếm đúng shareCount và ghi AuditLog', async () => {
@@ -564,7 +721,7 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
       title: 'Giỗ Tổ dòng họ 2026',
     });
 
-    // 4) Chia sẻ đợt vận động quỹ (FUNDRAISING) trong đúng chi
+    // 4) Chia sẻ đợt vận động quỹ (FUNDRAISING) trong đúng chi (kèm targetAmount, closedAt, isClosed)
     const campaignShare = await controller.shareContent(memberA, {
       targetType: 'FUNDRAISING',
       targetId: campaignBranchAId,
@@ -578,6 +735,9 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
       available: true,
       name: 'Tu sửa nhà thờ Chi Trưởng',
       branchId: branchA,
+      targetAmount: 20000000,
+      closedAt: null,
+      isClosed: false,
     });
 
     expect(audit.log).toHaveBeenCalledWith(
@@ -657,6 +817,25 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
         branchId: branchA,
       }),
     ).rejects.toThrow(ForbiddenException);
+
+    // Chia sẻ đợt quỹ đã đóng (closedAt != null) -> 400
+    await expect(
+      controller.shareContent(memberA, {
+        targetType: 'FUNDRAISING',
+        targetId: campaignClosedId,
+        scope: 'TOAN_HO',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Nhúng đợt quỹ đã đóng qua POST /posts (embedType = FUNDRAISING) -> 400
+    await expect(
+      controller.createPost(memberA, {
+        content: 'Nhúng đợt quỹ đã đóng',
+        scope: 'TOAN_HO',
+        embedType: PostEmbedType.FUNDRAISING,
+        embedPayload: { campaignId: campaignClosedId },
+      }),
+    ).rejects.toThrow(BadRequestException);
 
     // Chia sẻ bài ẩn (400), hồ sơ REMOVED (400), đối tượng không tồn tại (404)
     await expect(controller.sharePost(memberA, postHiddenId, {})).rejects.toThrow(
@@ -747,6 +926,56 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
       fundName: null,
     });
     expect(JSON.stringify(campaignCard.embedPayload)).not.toContain('Quỹ Khuyến học 2026');
+  });
+
+  it('gửi thông báo POST_SHARED (PR #59), hỗ trợ nhắc tên @thành viên trong lời nhắn chia sẻ và hiển thị closedAt/isClosed khi đợt quỹ đóng sau đó', async () => {
+    const { controller, notifications, campaigns } = makeHarness();
+
+    const shared = await controller.sharePost(memberA, postPublicId, {
+      message: `Mời @[Nguyễn Văn Dũng](${profileAliveId}) xem thông báo mừng thọ`,
+      scope: 'TOAN_HO',
+      mentionedProfileIds: [profileAliveId],
+    });
+
+    expect(shared.mentions?.map((m) => m.profileId)).toEqual([profileAliveId]);
+    expect(notifications.notifyGroupedInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: NOTIFICATION_TYPES.POST_SHARED,
+        recipientId: clanHead.id,
+        refType: NOTIFICATION_REF_TYPES.POST,
+        refId: postPublicId,
+      }),
+    );
+    expect(notifications.notifyGroupedInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: NOTIFICATION_TYPES.POST_MENTIONED,
+        recipientId: 'acc-dung',
+        refType: NOTIFICATION_REF_TYPES.POST,
+        refId: shared.id,
+      }),
+    );
+
+    // Chia sẻ đợt quỹ đang mở, sau đó đóng đợt quỹ -> khi đọc lại bảng tin phải phản ánh isClosed = true & closedAt
+    const fundShare = await controller.shareContent(memberA, {
+      targetType: 'FUNDRAISING',
+      targetId: campaignPublicId,
+      scope: 'TOAN_HO',
+    });
+    const closedTimestamp = new Date('2026-07-01T00:00:00.000Z');
+    campaigns[campaignPublicId].closedAt = closedTimestamp;
+
+    const feed = await controller.listPosts(memberA, {});
+    const fundCard = feed.items.find((p) => p.id === fundShare.id)!;
+    expect(fundCard.embedPayload).toMatchObject({
+      targetType: 'FUNDRAISING',
+      targetCampaignId: campaignPublicId,
+      available: true,
+      targetAmount: 50000000,
+      closedAt: closedTimestamp.toISOString(),
+      isClosed: true,
+    });
   });
 
   it('ValidationPipe xác thực ShareTargetDto chuẩn xác', async () => {

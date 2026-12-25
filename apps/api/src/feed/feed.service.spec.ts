@@ -145,12 +145,14 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     const storedPosts = mocks?.storedPosts ?? [];
 
     const prisma: any = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       memberProfile: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
           id: where.id,
           branchId: mocks?.profileBranchId === undefined ? branchA : mocks.profileBranchId,
           fullName: 'Nguyễn Văn A',
         })),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       branch: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
@@ -243,7 +245,8 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
       },
       reaction: {
         findUnique: jest.fn().mockResolvedValue(mocks?.existingReaction ?? null),
-        upsert: jest.fn().mockResolvedValue({}),
+        createMany: jest.fn().mockResolvedValue({ count: mocks?.existingReaction ? 0 : 1 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         delete: jest.fn().mockResolvedValue({}),
         deleteMany: jest.fn().mockResolvedValue({ count: mocks?.existingReaction ? 1 : 0 }),
         groupBy: jest
@@ -760,7 +763,7 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
       });
 
       const first = await service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
-      expect(prisma.reaction.upsert).toHaveBeenCalledTimes(1);
+      expect(prisma.reaction.createMany).toHaveBeenCalledTimes(1);
       expect(first.myReaction).toBe('LOVE');
       expect(first.reactionCount).toBe(1);
 

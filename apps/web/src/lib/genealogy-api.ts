@@ -5,13 +5,21 @@ export type MemberStatus = 'ALIVE' | 'DECEASED' | 'REMOVED';
 export type CalendarType = 'SOLAR' | 'LUNAR';
 export type RelationType = 'PARENT_CHILD' | 'SPOUSE';
 export type JoinRequestKind = 'BY_CLAN_CODE' | 'BY_ACCOUNT_CODE';
+export type JoinRelationKind = 'CHILD_OF' | 'PARENT_OF' | 'SPOUSE_OF' | 'OTHER';
+export type PlacementRelation = 'CHILD_OF' | 'PARENT_OF' | 'SPOUSE_OF';
+export type PlacementMode = 'CONNECT' | 'UNDETERMINED';
+export type CreatorRelationToAncestor = 'CHILD' | 'DESCENDANT' | 'UNKNOWN';
 export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 
 export interface CreateJoinRequestPayload {
   kind: JoinRequestKind;
   referenceCode: string;
-  /** Bắt buộc: quan hệ với người thân (FR-04) hoặc vai vế/vị trí đề nghị (FR-05). */
-  declaredRelation: string;
+  /** Loại quan hệ có cấu trúc với người thân (mặc định OTHER ở server nếu bỏ trống). */
+  relationKind?: JoinRelationKind;
+  /** Tên người thân (bắt buộc khi BY_CLAN_CODE với CHILD_OF / PARENT_OF / SPOUSE_OF). */
+  relativeName?: string;
+  /** Bắt buộc khi relationKind là OTHER hoặc bỏ trống; tùy chọn với quan hệ có cấu trúc. */
+  declaredRelation?: string;
   branchId?: string;
   targetProfileId?: string;
 }
@@ -21,6 +29,8 @@ export interface JoinRequestRecord {
   requesterId: string;
   kind: JoinRequestKind;
   referenceCode: string;
+  relationKind?: JoinRelationKind | null;
+  relativeName?: string | null;
   declaredRelation: string | null;
   targetProfileId: string | null;
   status: RequestStatus;
@@ -42,9 +52,20 @@ export interface MyJoinRequestItem extends JoinRequestRecord {
   } | null;
 }
 
+export interface JoinRequestRelativeSummary {
+  id: string;
+  fullName: string;
+  gender: Gender | null;
+  generation: number | null;
+  branchId: string | null;
+  status: MemberStatus;
+}
+
 export interface JoinRequestInboxItem extends JoinRequestRecord {
   targetClanId?: string | null;
   targetBranchId?: string | null;
+  relativeProfileId?: string | null;
+  relativeProfile?: JoinRequestRelativeSummary | null;
   requester: {
     id: string;
     accountCode: string | null;
@@ -69,6 +90,16 @@ export interface JoinRequestInboxItem extends JoinRequestRecord {
   } | null;
 }
 
+export type JoinPlacementPayload =
+  | {
+      mode: 'CONNECT';
+      relation: PlacementRelation;
+      relativeProfileId: string;
+    }
+  | {
+      mode: 'UNDETERMINED';
+    };
+
 export interface ApproveJoinRequestPayload {
   profileId?: string;
   newProfileData?: {
@@ -78,6 +109,7 @@ export interface ApproveJoinRequestPayload {
     generation?: number;
     branchId?: string;
   };
+  placement?: JoinPlacementPayload;
   reason?: string;
 }
 
@@ -86,6 +118,27 @@ export interface JoinRequestActionResult {
   message: string;
   profileId?: string;
   clanId?: string;
+  placed?: boolean;
+  placement?:
+    | {
+        mode: 'CONNECT';
+        relation: PlacementRelation;
+        relativeProfileId: string;
+        relationshipId: string;
+      }
+    | { mode: 'UNDETERMINED' }
+    | null;
+}
+
+export interface EscalateJoinRequestResult {
+  success: boolean;
+  message: string;
+  data?: JoinRequestRecord;
+  routing?: {
+    clanId: string;
+    branchId: string | null;
+    routedToRole: 'CLAN_HEAD';
+  };
 }
 
 export interface CreateJoinRequestResponse {
@@ -102,8 +155,45 @@ export interface Clan {
   id: string;
   clanCode: string;
   name: string;
+  rootProfileId?: string | null;
   createdAt: string;
 }
+
+/**
+ * Tính đời dự kiến của hồ sơ khi nối với người thân:
+ * - CHILD_OF: đời người thân + 1
+ * - SPOUSE_OF: bằng đời người thân
+ * - PARENT_OF: đời người thân - 1 (nhỏ hơn 1 thì trả null / chưa xác định)
+ */
+export function computeExpectedGeneration(
+  relation: PlacementRelation,
+  relativeGeneration: number | null | undefined,
+): number | null {
+  if (relativeGeneration == null || !Number.isFinite(relativeGeneration)) {
+    return null;
+  }
+  switch (relation) {
+    case 'CHILD_OF':
+      return relativeGeneration + 1;
+    case 'SPOUSE_OF':
+      return relativeGeneration;
+    case 'PARENT_OF':
+      return relativeGeneration - 1 >= 1 ? relativeGeneration - 1 : null;
+  }
+}
+
+export const PLACEMENT_RELATION_LABELS: Record<PlacementRelation, string> = {
+  CHILD_OF: 'Là con của',
+  PARENT_OF: 'Là cha/mẹ của',
+  SPOUSE_OF: 'Là vợ/chồng của',
+};
+
+export const JOIN_RELATION_LABELS: Record<JoinRelationKind, string> = {
+  CHILD_OF: 'Là con của',
+  PARENT_OF: 'Là cha/mẹ của',
+  SPOUSE_OF: 'Là vợ/chồng của',
+  OTHER: 'Khác (tự mô tả)',
+};
 
 export interface BranchHeadSummary {
   accountId: string;
@@ -157,6 +247,13 @@ export interface PaginatedResult<T> {
   nextCursor: string | null;
 }
 
+export interface IntermediateProfileInput {
+  fullName: string;
+  gender: Gender;
+  status: 'ALIVE' | 'DECEASED';
+  birthDate?: string;
+}
+
 export interface CreateClanPayload {
   name: string;
   clanCode?: string;
@@ -175,8 +272,28 @@ export interface CreateClanPayload {
     birthDate?: string;
     generation?: number;
     bio?: string;
+    relationToAncestor?: CreatorRelationToAncestor;
+    intermediates?: IntermediateProfileInput[];
   };
 }
+
+export interface PlaceProfilePayload {
+  profileId: string;
+  relation: PlacementRelation;
+  relativeProfileId: string;
+  reason: string;
+}
+
+export type PlaceProfileResult =
+  | {
+      mode: 'DIRECT';
+      relationship?: Relationship;
+      placed: boolean;
+    }
+  | {
+      mode: 'REQUEST';
+      requestId: string;
+    };
 
 export interface CreateProfilePayload {
   branchId?: string;
@@ -218,6 +335,7 @@ export const genealogyApi = {
       clan: Clan;
       ancestorProfile: MemberProfile;
       creatorProfile: MemberProfile;
+      intermediateProfiles?: MemberProfile[];
       role: 'CLAN_HEAD';
     }>('/clans', {
       method: 'POST',
@@ -260,6 +378,40 @@ export const genealogyApi = {
     return api<PaginatedResult<MemberProfile>>(`/profiles?${qs.toString()}`);
   },
 
+  /** Tải toàn bộ trang hồ sơ (không dừng ở 100 người) phục vụ bộ chọn người thân / liên kết. */
+  async listAllProfiles(
+    params: {
+      branchId?: string;
+      generation?: number;
+      status?: MemberStatus;
+      search?: string;
+      unlinkedOnly?: boolean;
+    } = {},
+  ): Promise<MemberProfile[]> {
+    const all: MemberProfile[] = [];
+    const seenIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+
+    for (let page = 0; page < 200; page++) {
+      const res = await genealogyApi.listProfiles({
+        ...params,
+        limit: 100,
+        cursor,
+      });
+      for (const item of res.items ?? []) {
+        if (!seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          all.push(item);
+        }
+      }
+      if (!res.nextCursor || seenCursors.has(res.nextCursor)) break;
+      seenCursors.add(res.nextCursor);
+      cursor = res.nextCursor;
+    }
+    return all;
+  },
+
   getProfile: (id: string) => api<MemberProfile>(`/profiles/${id}`),
 
   createProfile: (payload: CreateProfilePayload) =>
@@ -288,6 +440,12 @@ export const genealogyApi = {
 
   createRelationship: (payload: CreateRelationshipPayload) =>
     api<Relationship>('/relationships', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  placeProfile: (payload: PlaceProfilePayload) =>
+    api<PlaceProfileResult>('/relationships/place', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -338,6 +496,12 @@ export const genealogyApi = {
 
   rejectJoinRequest: (id: string, reason: string) =>
     api<JoinRequestActionResult>(`/join-requests/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  escalateJoinRequest: (id: string, reason: string) =>
+    api<EscalateJoinRequestResult>(`/join-requests/${id}/escalate`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),

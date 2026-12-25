@@ -304,6 +304,23 @@ export class SharePostBodyDto {
       'Chuyên mục không hợp lệ (chỉ chấp nhận: Báo hỷ, Tin buồn, Kỷ niệm gia đình, Khuyến học–Thành tích, Góc hoài niệm)',
   })
   category?: PostCategoryDto;
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: MAX_MENTIONS_PER_CONTENT,
+    description:
+      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong lời nhắn chia sẻ (chỉ nhắc người có quyền xem bài chia sẻ)',
+  })
+  @IsOptional()
+  @IsArray({ message: 'mentionedProfileIds phải là một mảng UUID' })
+  @ArrayMaxSize(MAX_MENTIONS_PER_CONTENT, {
+    message: `Tối đa ${MAX_MENTIONS_PER_CONTENT} lượt nhắc tên mỗi bài viết`,
+  })
+  @IsUUID('all', {
+    each: true,
+    message: 'Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ',
+  })
+  mentionedProfileIds?: string[];
 }
 
 export class ShareTargetDto extends SharePostBodyDto {

@@ -8,9 +8,11 @@ import {
   Hourglass,
   KeyRound,
   Mail,
+  Plus,
   RefreshCw,
   Send,
   Shield,
+  Trash2,
   TreePine,
   UserPlus,
   Users,
@@ -23,7 +25,11 @@ import { Button, FormField, Input, StatusBadge, useToast } from '../components/u
 import { ApiError, isMockMode } from '../lib/api';
 import {
   genealogyApi,
+  JOIN_RELATION_LABELS,
+  type CreatorRelationToAncestor,
   type Gender,
+  type IntermediateProfileInput,
+  type JoinRelationKind,
   type JoinRequestKind,
   type JoinRequestRecord,
   type MyJoinRequestItem,
@@ -38,16 +44,47 @@ type StoredJoinState = {
   routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD';
 };
 
+type IntermediateRow = {
+  key: string;
+  fullName: string;
+  gender: Gender;
+  status: 'ALIVE' | 'DECEASED';
+  birthDate: string;
+};
+
 type CreateClanErrors = {
   clanName?: string;
   clanCode?: string;
   ancestorName?: string;
   creatorName?: string;
   creatorGeneration?: string;
+  intermediates?: string;
+  intermediateNames?: Record<string, string>;
 };
 
 const CLAN_CODE_REGEX = /^[A-Za-z0-9_-]{1,40}$/;
 const MAX_DECLARED_RELATION_LENGTH = 200;
+const MAX_RELATIVE_NAME_LENGTH = 120;
+const MAX_INTERMEDIATES = 20;
+
+const JOIN_RELATION_OPTIONS: Array<{ value: JoinRelationKind; label: string }> = [
+  { value: 'CHILD_OF', label: JOIN_RELATION_LABELS.CHILD_OF },
+  { value: 'PARENT_OF', label: JOIN_RELATION_LABELS.PARENT_OF },
+  { value: 'SPOUSE_OF', label: JOIN_RELATION_LABELS.SPOUSE_OF },
+  { value: 'OTHER', label: JOIN_RELATION_LABELS.OTHER },
+];
+
+let intermediateKeyCounter = 1;
+function createIntermediateRow(): IntermediateRow {
+  intermediateKeyCounter += 1;
+  return {
+    key: `mid-${intermediateKeyCounter}`,
+    fullName: '',
+    gender: 'MALE',
+    status: 'DECEASED',
+    birthDate: '',
+  };
+}
 
 function getPendingKey(userId: string) {
   return `onboarding:pendingJoin:${userId}`;
@@ -120,7 +157,10 @@ export function OnboardingPage() {
   // Trạng thái xin gia nhập dòng họ
   const [joinKind, setJoinKind] = useState<JoinRequestKind>('BY_CLAN_CODE');
   const [referenceCode, setReferenceCode] = useState('');
+  const [relationKind, setRelationKind] = useState<JoinRelationKind>('CHILD_OF');
+  const [relativeName, setRelativeName] = useState('');
   const [declaredRelation, setDeclaredRelation] = useState('');
+  const [joinRelativeNameError, setJoinRelativeNameError] = useState<string | undefined>();
   const [joinRelationError, setJoinRelationError] = useState<string | undefined>();
   const [joinRefError, setJoinRefError] = useState<string | undefined>();
   const [joinError, setJoinError] = useState('');
@@ -146,7 +186,9 @@ export function OnboardingPage() {
   const [creatorGender, setCreatorGender] = useState<Gender>(
     () => user?.personalInfo?.gender ?? 'MALE',
   );
-  const [creatorGeneration, setCreatorGeneration] = useState('3');
+  const [relationToAncestor, setRelationToAncestor] = useState<CreatorRelationToAncestor>('CHILD');
+  const [intermediates, setIntermediates] = useState<IntermediateRow[]>([]);
+  const [creatorGeneration, setCreatorGeneration] = useState('');
   const [createErrors, setCreateErrors] = useState<CreateClanErrors>({});
   const [createError, setCreateError] = useState('');
   const [createSubmitting, setCreateSubmitting] = useState(false);
@@ -169,6 +211,7 @@ export function OnboardingPage() {
     }
   }
 
+  const prefilledRejectedIdRef = useRef<string | null>(null);
   const syncMyJoinRequests = useCallback(
     async (options?: { showFeedback?: boolean }) => {
       if (!user?.id) return;
@@ -209,9 +252,15 @@ export function OnboardingPage() {
         if (latest?.status === 'REJECTED') {
           setLatestRejected(latest);
           // Điền sẵn thông tin yêu cầu cũ để người dùng sửa và gửi lại
-          setJoinKind(latest.kind);
-          setReferenceCode((prev) => prev || latest.referenceCode);
-          setDeclaredRelation((prev) => prev || (latest.declaredRelation ?? ''));
+          // (chỉ một lần cho mỗi yêu cầu, để lần đồng bộ sau không ghi đè nội dung đang sửa)
+          if (prefilledRejectedIdRef.current !== latest.id) {
+            prefilledRejectedIdRef.current = latest.id;
+            setJoinKind(latest.kind);
+            setReferenceCode((prev) => prev || latest.referenceCode);
+            setRelationKind(latest.relationKind ?? 'OTHER');
+            setRelativeName((prev) => prev || (latest.relativeName ?? ''));
+            setDeclaredRelation((prev) => prev || (latest.declaredRelation ?? ''));
+          }
           if (options?.showFeedback) {
             toast.show(
               'info',
@@ -258,32 +307,64 @@ export function OnboardingPage() {
     }
 
     setJoinRefError(undefined);
+    const isStructured = relationKind !== 'OTHER';
+    const trimmedRelativeName = relativeName.trim();
     const trimmedRelation = declaredRelation.trim();
-    if (!trimmedRelation) {
-      setJoinRelationError(
-        joinKind === 'BY_ACCOUNT_CODE'
-          ? 'Vui lòng khai báo mối quan hệ với người thân.'
-          : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ.',
-      );
-      document.getElementById('join-declared-relation')?.focus();
-      return;
-    }
-    if (trimmedRelation.length > MAX_DECLARED_RELATION_LENGTH) {
-      setJoinRelationError(
-        `Quan hệ khai báo không vượt quá ${MAX_DECLARED_RELATION_LENGTH} ký tự.`,
-      );
-      document.getElementById('join-declared-relation')?.focus();
-      return;
+
+    if (isStructured) {
+      setJoinRelationError(undefined);
+      if (joinKind === 'BY_CLAN_CODE') {
+        if (!trimmedRelativeName) {
+          setJoinRelativeNameError('Vui lòng nhập tên người thân.');
+          document.getElementById('join-relative-name')?.focus();
+          return;
+        }
+        if (trimmedRelativeName.length > MAX_RELATIVE_NAME_LENGTH) {
+          setJoinRelativeNameError(
+            `Tên người thân không vượt quá ${MAX_RELATIVE_NAME_LENGTH} ký tự.`,
+          );
+          document.getElementById('join-relative-name')?.focus();
+          return;
+        }
+      }
+      setJoinRelativeNameError(undefined);
+    } else {
+      setJoinRelativeNameError(undefined);
+      if (!trimmedRelation) {
+        setJoinRelationError(
+          joinKind === 'BY_ACCOUNT_CODE'
+            ? 'Vui lòng khai báo mối quan hệ với người thân.'
+            : 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ.',
+        );
+        document.getElementById('join-declared-relation')?.focus();
+        return;
+      }
+      if (trimmedRelation.length > MAX_DECLARED_RELATION_LENGTH) {
+        setJoinRelationError(
+          `Quan hệ khai báo không vượt quá ${MAX_DECLARED_RELATION_LENGTH} ký tự.`,
+        );
+        document.getElementById('join-declared-relation')?.focus();
+        return;
+      }
+      setJoinRelationError(undefined);
     }
 
-    setJoinRelationError(undefined);
     setJoinSubmitting(true);
     try {
-      const res = await genealogyApi.createJoinRequest({
-        kind: joinKind,
-        referenceCode: trimmedCode.toUpperCase(),
-        declaredRelation: trimmedRelation,
-      });
+      const payload = isStructured
+        ? {
+            kind: joinKind,
+            referenceCode: trimmedCode.toUpperCase(),
+            relationKind,
+            ...(joinKind === 'BY_CLAN_CODE' ? { relativeName: trimmedRelativeName } : {}),
+          }
+        : {
+            kind: joinKind,
+            referenceCode: trimmedCode.toUpperCase(),
+            relationKind: 'OTHER' as const,
+            declaredRelation: trimmedRelation,
+          };
+      const res = await genealogyApi.createJoinRequest(payload);
       const stored: StoredJoinState = {
         request: res.data,
         routedToRole: res.routing.routedToRole,
@@ -292,6 +373,7 @@ export function OnboardingPage() {
       setLatestRejected(null);
       saveStoredJoin(user?.id, stored);
       setReferenceCode('');
+      setRelativeName('');
       setDeclaredRelation('');
       toast.show('success', res.message);
       void syncMyJoinRequests();
@@ -351,9 +433,36 @@ export function OnboardingPage() {
     if (!ancestorName.trim()) nextErrors.ancestorName = 'Vui lòng nhập họ tên cụ tổ.';
     if (!creatorName.trim()) nextErrors.creatorName = 'Vui lòng nhập họ tên của bạn.';
 
-    const genNum = Number(creatorGeneration);
-    if (!Number.isInteger(genNum) || genNum < 2 || genNum > 50) {
-      nextErrors.creatorGeneration = 'Đời / thế hệ của bạn phải là số nguyên từ 2 đến 50.';
+    let optionalGenNum: number | undefined;
+    if (relationToAncestor === 'UNKNOWN' && creatorGeneration.trim()) {
+      const parsed = Number(creatorGeneration.trim());
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+        nextErrors.creatorGeneration = 'Đời / thế hệ phải là số nguyên từ 1 đến 50.';
+      } else {
+        optionalGenNum = parsed;
+      }
+    }
+
+    const intermediateNameErrors: Record<string, string> = {};
+    if (relationToAncestor === 'DESCENDANT') {
+      if (intermediates.length === 0) {
+        nextErrors.intermediates =
+          'Vui lòng thêm ít nhất 1 đời trung gian hoặc chọn "Chưa rõ / sẽ nối sau".';
+      } else if (intermediates.length > MAX_INTERMEDIATES) {
+        nextErrors.intermediates = `Tối đa ${MAX_INTERMEDIATES} đời trung gian khi khởi tạo dòng họ.`;
+      } else {
+        for (const row of intermediates) {
+          const trimmed = row.fullName.trim();
+          if (!trimmed) {
+            intermediateNameErrors[row.key] = 'Vui lòng nhập họ tên đời trung gian.';
+          } else if (trimmed.length > 120) {
+            intermediateNameErrors[row.key] = 'Họ tên không vượt quá 120 ký tự.';
+          }
+        }
+        if (Object.keys(intermediateNameErrors).length > 0) {
+          nextErrors.intermediateNames = intermediateNameErrors;
+        }
+      }
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -363,8 +472,22 @@ export function OnboardingPage() {
       else if (nextErrors.ancestorName) ancestorNameRef.current?.focus();
       else if (nextErrors.creatorName) creatorNameRef.current?.focus();
       else if (nextErrors.creatorGeneration) creatorGenerationRef.current?.focus();
+      else if (nextErrors.intermediateNames) {
+        const firstKey = Object.keys(nextErrors.intermediateNames)[0];
+        document.getElementById(`init-intermediate-name-${firstKey}`)?.focus();
+      }
       return;
     }
+
+    const preparedIntermediates: IntermediateProfileInput[] | undefined =
+      relationToAncestor === 'DESCENDANT'
+        ? intermediates.map((row) => ({
+            fullName: row.fullName.trim(),
+            gender: row.gender,
+            status: row.status,
+            ...(row.birthDate ? { birthDate: row.birthDate } : {}),
+          }))
+        : undefined;
 
     setCreateErrors({});
     setCreateSubmitting(true);
@@ -380,7 +503,11 @@ export function OnboardingPage() {
         creator: {
           fullName: creatorName.trim(),
           gender: creatorGender,
-          generation: genNum,
+          relationToAncestor,
+          ...(relationToAncestor === 'UNKNOWN' && optionalGenNum !== undefined
+            ? { generation: optionalGenNum }
+            : {}),
+          ...(preparedIntermediates ? { intermediates: preparedIntermediates } : {}),
         },
       });
       saveStoredJoin(user?.id, null);
@@ -681,6 +808,70 @@ export function OnboardingPage() {
                 </FormField>
 
                 <FormField
+                  label="Quan hệ với người thân"
+                  htmlFor="join-relation-kind"
+                  required
+                  hint={
+                    relationKind !== 'OTHER' && joinKind === 'BY_ACCOUNT_CODE'
+                      ? 'Hệ thống sẽ tự đối chiếu người thân theo mã tài khoản bạn nhập.'
+                      : undefined
+                  }
+                >
+                  <select
+                    id="join-relation-kind"
+                    className="select-input"
+                    value={relationKind}
+                    onChange={(e) => {
+                      setRelationKind(e.target.value as JoinRelationKind);
+                      setJoinRelativeNameError(undefined);
+                      setJoinRelationError(undefined);
+                    }}
+                  >
+                    {JOIN_RELATION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              </div>
+
+              {relationKind !== 'OTHER' && joinKind === 'BY_CLAN_CODE' && (
+                <FormField
+                  label="Tên người thân trong dòng họ"
+                  htmlFor="join-relative-name"
+                  errorId="join-relative-name-error"
+                  required
+                  error={joinRelativeNameError}
+                  hint={`${relativeName.length}/${MAX_RELATIVE_NAME_LENGTH} ký tự · Ví dụ: Nguyễn Văn An`}
+                >
+                  <Input
+                    id="join-relative-name"
+                    maxLength={MAX_RELATIVE_NAME_LENGTH}
+                    placeholder="Nhập họ tên người thân để người duyệt nối cây"
+                    value={relativeName}
+                    hasError={Boolean(joinRelativeNameError)}
+                    aria-invalid={Boolean(joinRelativeNameError)}
+                    aria-describedby={
+                      joinRelativeNameError ? 'join-relative-name-error' : undefined
+                    }
+                    onChange={(e) => {
+                      const nextValue = e.target.value;
+                      setRelativeName(nextValue);
+                      if (nextValue.trim().length > MAX_RELATIVE_NAME_LENGTH) {
+                        setJoinRelativeNameError(
+                          `Tên người thân không vượt quá ${MAX_RELATIVE_NAME_LENGTH} ký tự.`,
+                        );
+                      } else if (joinRelativeNameError) {
+                        setJoinRelativeNameError(undefined);
+                      }
+                    }}
+                  />
+                </FormField>
+              )}
+
+              {relationKind === 'OTHER' && (
+                <FormField
                   label={
                     joinKind === 'BY_ACCOUNT_CODE'
                       ? 'Bạn là gì của người thân này?'
@@ -690,12 +881,12 @@ export function OnboardingPage() {
                   required
                   errorId="join-declared-relation-error"
                   error={joinRelationError}
-                  hint={`${declaredRelation.length}/${MAX_DECLARED_RELATION_LENGTH} ký tự · Ví dụ: Con trai ông Bình, Cháu nội Chi Trưởng`}
+                  hint={`${declaredRelation.length}/${MAX_DECLARED_RELATION_LENGTH} ký tự · Ví dụ: Cháu nội ông Bình, Chi Trưởng`}
                 >
                   <Input
                     id="join-declared-relation"
                     maxLength={MAX_DECLARED_RELATION_LENGTH}
-                    placeholder="Ví dụ: Con, Cháu nội, Dâu, Rể..."
+                    placeholder="Ví dụ: Cháu nội, Cháu ngoại, Con nuôi..."
                     value={declaredRelation}
                     hasError={Boolean(joinRelationError)}
                     aria-invalid={Boolean(joinRelationError)}
@@ -715,7 +906,7 @@ export function OnboardingPage() {
                     }}
                   />
                 </FormField>
-              </div>
+              )}
 
               <div className="applicant-summary" aria-label="Thông tin cá nhân gửi kèm">
                 <div className="applicant-summary-head">
@@ -900,7 +1091,7 @@ export function OnboardingPage() {
 
                 <div className="card stack-md">
                   <h3 className="subsection-title">3. Hồ sơ của bạn (Trưởng họ)</h3>
-                  <div className="grid-3">
+                  <div className="grid-2">
                     <FormField
                       label="Họ và tên của bạn"
                       htmlFor="init-creator-name"
@@ -938,19 +1129,226 @@ export function OnboardingPage() {
                         <option value="OTHER">Khác</option>
                       </select>
                     </FormField>
+                  </div>
+
+                  <FormField
+                    label="Quan hệ của bạn với Cụ Tổ"
+                    htmlFor="init-creator-relation"
+                    required
+                  >
+                    <select
+                      id="init-creator-relation"
+                      className="select-input"
+                      value={relationToAncestor}
+                      onChange={(e) => {
+                        const nextRel = e.target.value as CreatorRelationToAncestor;
+                        setRelationToAncestor(nextRel);
+                        setCreateErrors((prev) => ({
+                          ...prev,
+                          creatorGeneration: undefined,
+                          intermediates: undefined,
+                          intermediateNames: undefined,
+                        }));
+                        if (nextRel === 'DESCENDANT' && intermediates.length === 0) {
+                          setIntermediates([createIntermediateRow()]);
+                        }
+                      }}
+                    >
+                      <option value="CHILD">Là con trực tiếp của Cụ Tổ (Đời 2)</option>
+                      <option value="DESCENDANT">Là hậu duệ nhiều đời (qua các đời trung gian)</option>
+                      <option value="UNKNOWN">Chưa rõ / sẽ nối lên cây sau</option>
+                    </select>
+                  </FormField>
+
+                  {relationToAncestor === 'CHILD' && (
+                    <p className="muted-text" role="status">
+                      Hệ thống sẽ nối thẳng Cụ Tổ → bạn. Đời dự kiến của bạn: <strong>Đời 2</strong>.
+                    </p>
+                  )}
+
+                  {relationToAncestor === 'DESCENDANT' && (
+                    <div className="stack-sm">
+                      <div className="subsection-head">
+                        <span className="ui-field-label">
+                          Các đời trung gian (từ con Cụ Tổ xuống cha/mẹ của bạn)
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={intermediates.length >= MAX_INTERMEDIATES}
+                          onClick={() => {
+                            setIntermediates((prev) => [...prev, createIntermediateRow()]);
+                            setCreateErrors((prev) => ({ ...prev, intermediates: undefined }));
+                          }}
+                        >
+                          <Plus size={14} aria-hidden="true" />
+                          Thêm đời trung gian
+                        </Button>
+                      </div>
+
+                      {createErrors.intermediates && (
+                        <div role="alert" className="alert alert-error">
+                          {createErrors.intermediates}
+                        </div>
+                      )}
+
+                      {intermediates.map((row, idx) => {
+                        const nameErr = createErrors.intermediateNames?.[row.key];
+                        const genNumber = idx + 2;
+                        return (
+                          <div key={row.key} className="card stack-sm" aria-label={`Đời ${genNumber}`}>
+                            <div className="subsection-head">
+                              <strong>
+                                Đời {genNumber}{' '}
+                                {idx === 0
+                                  ? '(Con của Cụ Tổ)'
+                                  : idx === intermediates.length - 1
+                                    ? '(Cha/mẹ của bạn)'
+                                    : ''}
+                              </strong>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Xóa đời trung gian thứ ${idx + 1}`}
+                                onClick={() => {
+                                  setIntermediates((prev) =>
+                                    prev.filter((item) => item.key !== row.key),
+                                  );
+                                }}
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                                Xóa
+                              </Button>
+                            </div>
+                            <div className="grid-2">
+                              <FormField
+                                label="Họ và tên"
+                                htmlFor={`init-intermediate-name-${row.key}`}
+                                errorId={`init-intermediate-name-${row.key}-error`}
+                                required
+                                error={nameErr}
+                              >
+                                <Input
+                                  id={`init-intermediate-name-${row.key}`}
+                                  maxLength={120}
+                                  placeholder={`Họ tên đời ${genNumber}`}
+                                  value={row.fullName}
+                                  hasError={Boolean(nameErr)}
+                                  aria-invalid={Boolean(nameErr)}
+                                  aria-describedby={
+                                    nameErr ? `init-intermediate-name-${row.key}-error` : undefined
+                                  }
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setIntermediates((prev) =>
+                                      prev.map((item) =>
+                                        item.key === row.key ? { ...item, fullName: val } : item,
+                                      ),
+                                    );
+                                    if (nameErr) {
+                                      setCreateErrors((prev) => {
+                                        const nextNames = { ...(prev.intermediateNames ?? {}) };
+                                        delete nextNames[row.key];
+                                        return { ...prev, intermediateNames: nextNames };
+                                      });
+                                    }
+                                  }}
+                                />
+                              </FormField>
+                              <FormField
+                                label="Ngày sinh (tùy chọn)"
+                                htmlFor={`init-intermediate-birth-${row.key}`}
+                              >
+                                <Input
+                                  id={`init-intermediate-birth-${row.key}`}
+                                  type="date"
+                                  value={row.birthDate}
+                                  max={new Date().toISOString().slice(0, 10)}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setIntermediates((prev) =>
+                                      prev.map((item) =>
+                                        item.key === row.key ? { ...item, birthDate: val } : item,
+                                      ),
+                                    );
+                                  }}
+                                />
+                              </FormField>
+                            </div>
+                            <div className="grid-2">
+                              <FormField
+                                label="Giới tính"
+                                htmlFor={`init-intermediate-gender-${row.key}`}
+                              >
+                                <select
+                                  id={`init-intermediate-gender-${row.key}`}
+                                  className="select-input"
+                                  value={row.gender}
+                                  onChange={(e) => {
+                                    const val = e.target.value as Gender;
+                                    setIntermediates((prev) =>
+                                      prev.map((item) =>
+                                        item.key === row.key ? { ...item, gender: val } : item,
+                                      ),
+                                    );
+                                  }}
+                                >
+                                  <option value="MALE">Nam</option>
+                                  <option value="FEMALE">Nữ</option>
+                                  <option value="OTHER">Khác</option>
+                                </select>
+                              </FormField>
+                              <FormField
+                                label="Tình trạng"
+                                htmlFor={`init-intermediate-status-${row.key}`}
+                              >
+                                <select
+                                  id={`init-intermediate-status-${row.key}`}
+                                  className="select-input"
+                                  value={row.status}
+                                  onChange={(e) => {
+                                    const val = e.target.value as 'ALIVE' | 'DECEASED';
+                                    setIntermediates((prev) =>
+                                      prev.map((item) =>
+                                        item.key === row.key ? { ...item, status: val } : item,
+                                      ),
+                                    );
+                                  }}
+                                >
+                                  <option value="DECEASED">Đã mất</option>
+                                  <option value="ALIVE">Còn sống</option>
+                                </select>
+                              </FormField>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {intermediates.length > 0 && (
+                        <p className="muted-text" role="status">
+                          Đời dự kiến của bạn: <strong>Đời {intermediates.length + 2}</strong>.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {relationToAncestor === 'UNKNOWN' && (
                     <FormField
-                      label="Đời / Thế hệ"
+                      label="Đời / Thế hệ (tùy chọn)"
                       htmlFor="init-creator-generation"
                       errorId="init-creator-generation-error"
-                      hint="Từ đời 2 trở lên, tính từ cụ tổ"
+                      hint="Có thể bỏ trống. Hồ sơ của bạn sẽ nằm trong danh sách chờ xếp vị trí sau khi khởi tạo."
                       error={createErrors.creatorGeneration}
                     >
                       <Input
                         ref={creatorGenerationRef}
                         id="init-creator-generation"
                         type="number"
-                        min={2}
+                        min={1}
                         max={50}
+                        placeholder="Bỏ trống nếu chưa rõ"
                         value={creatorGeneration}
                         hasError={Boolean(createErrors.creatorGeneration)}
                         aria-invalid={Boolean(createErrors.creatorGeneration)}
@@ -967,7 +1365,7 @@ export function OnboardingPage() {
                         }}
                       />
                     </FormField>
-                  </div>
+                  )}
                 </div>
 
                 {createError && (

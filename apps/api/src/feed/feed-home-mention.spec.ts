@@ -325,35 +325,75 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
       },
     ];
 
+    const comments: any[] = [];
+
+    const matchesProfileWhere = (
+      p: MockProfileWithAccount,
+      where?: Record<string, any>,
+    ): boolean => {
+      if (!where) return true;
+      if (where.clanId && p.clanId !== where.clanId) return false;
+      if (where.id?.in && !where.id.in.includes(p.id)) return false;
+      if (where.branchId !== undefined && p.branchId !== where.branchId) return false;
+      if (where.status) {
+        if (typeof where.status === 'string' && p.status !== where.status) return false;
+        if (where.status?.not && p.status === where.status.not) return false;
+      }
+      if (where.fullName?.contains) {
+        if (!p.fullName.toLowerCase().includes(String(where.fullName.contains).toLowerCase())) {
+          return false;
+        }
+      }
+      if (where.account) {
+        if (!p.account) return false;
+        if (where.account.status && p.account.status !== where.account.status) return false;
+        if (where.account.roles?.some) {
+          const some = where.account.roles.some;
+          const ok = p.account.roles.some((r) => {
+            if (some.clanId && r.clanId !== some.clanId) return false;
+            if (Array.isArray(some.OR)) {
+              return some.OR.some(
+                (cond: any) =>
+                  r.type === cond.type &&
+                  (cond.branchId === undefined || r.branchId === cond.branchId),
+              );
+            }
+            return true;
+          });
+          if (!ok) return false;
+        }
+      }
+      if (where.accountProfileLink) {
+        return false;
+      }
+      if (Array.isArray(where.AND)) {
+        if (!where.AND.every((sub: any) => matchesProfileWhere(p, sub))) return false;
+      }
+      if (Array.isArray(where.OR)) {
+        if (!where.OR.some((sub: any) => matchesProfileWhere(p, sub))) return false;
+      }
+      return true;
+    };
+
     const prisma: any = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      account: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       memberProfile: {
         findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
           return profiles.find((p) => p.id === where.id) ?? null;
         }),
-        findMany: jest.fn(async ({ where }: any) => {
-          return profiles
-            .filter((p) => {
-              if (where?.clanId && p.clanId !== where.clanId) return false;
-              if (where?.id?.in && !where.id.in.includes(p.id)) return false;
-              if (where?.status) {
-                if (typeof where.status === 'string' && p.status !== where.status) return false;
-                if (where.status?.not && p.status === where.status.not) return false;
-              }
-              if (where?.fullName?.contains) {
-                if (
-                  !p.fullName.toLowerCase().includes(String(where.fullName.contains).toLowerCase())
-                ) {
-                  return false;
-                }
-              }
-              return true;
-            })
+        findMany: jest.fn(async ({ where, take }: any) => {
+          const matched = profiles
+            .filter((p) => matchesProfileWhere(p, where))
             .sort(
               (a, b) =>
                 a.fullName.localeCompare(b.fullName) ||
                 (a.generation ?? 999) - (b.generation ?? 999) ||
                 a.id.localeCompare(b.id),
             );
+          return take !== undefined ? matched.slice(0, take) : matched;
         }),
       },
       branch: {
@@ -406,26 +446,42 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
           return { ...created, _count: { comments: 0 } };
         }),
       },
+      commentReaction: {
+        groupBy: jest.fn().mockResolvedValue([]),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       comment: {
-        create: jest.fn(async ({ data }: any) => ({
-          id: `88880000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
-          postId: data.postId,
-          parentCommentId: data.parentCommentId ?? null,
-          depth: data.depth ?? 0,
-          authorId: data.authorId,
-          content: data.content,
-          status: data.status ?? ContentStatus.PUBLISHED,
-          createdAt: new Date('2026-12-20T12:30:00.000Z'),
-          author: makeAuthor(data.authorId, 'Nguyễn Văn Tác Giả', branchA),
-          _count: { replies: 0 },
-        })),
+        findMany: jest.fn(async ({ where }: any) => {
+          return comments.filter(
+            (c) =>
+              (!where?.postId || c.postId === where.postId) &&
+              (where?.parentCommentId === undefined || c.parentCommentId === where.parentCommentId),
+          );
+        }),
+        create: jest.fn(async ({ data }: any) => {
+          const created = {
+            id: `88880000-0000-4000-8000-${String(seq++).padStart(12, '0')}`,
+            postId: data.postId,
+            parentCommentId: data.parentCommentId ?? null,
+            depth: data.depth ?? 0,
+            authorId: data.authorId,
+            content: data.content,
+            status: data.status ?? ContentStatus.PUBLISHED,
+            createdAt: new Date('2026-12-20T12:30:00.000Z'),
+            author: makeAuthor(data.authorId, 'Nguyễn Văn Tác Giả', branchA),
+            _count: { replies: 0 },
+          };
+          comments.push(created);
+          return created;
+        }),
       },
     };
     prisma.$transaction = jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(prisma));
 
     const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
     const notifications = {
-      notifyInTx: opts?.notifyImpl ?? jest.fn().mockResolvedValue({ created: 1 }),
+      notifyGroupedInTx:
+        opts?.notifyImpl ?? jest.fn().mockResolvedValue({ action: 'created', id: 'notif-1' }),
     } as unknown as NotificationService;
 
     const service = new FeedService(
@@ -437,7 +493,7 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
     );
     const controller = new FeedController(service);
 
-    return { service, controller, prisma, audit, notifications, posts };
+    return { service, controller, prisma, audit, notifications, posts, profiles, comments };
   }
 
   // ───────────────────────── Bảng tin trang chủ tổng hợp & Keyset Cursor ổn định ─────────────────────────
@@ -586,8 +642,8 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
   // ───────────────────────── Nhắc tên @thành viên, trùng tên & NotificationService ─────────────────────────
 
   describe('Nhắc tên @thành viên có kiểm soát quyền, giải quyết trùng tên theo profileId & cô lập lỗi NotificationService', () => {
-    it('gợi ý ứng viên nhắc tên lọc đúng phạm vi bài và trả profileId/generation/branchName để phân biệt khi trùng tên', async () => {
-      const { controller } = makeHarness();
+    it('gợi ý ứng viên nhắc tên lọc đúng phạm vi bài ngay tại Prisma WHERE và trả profileId/generation/branchName để phân biệt khi trùng tên', async () => {
+      const { controller, prisma } = makeHarness();
 
       // Tìm "Nguyễn Văn An" cho bài TRONG_CHI (Chi A): chỉ thấy 2 hồ sơ ở Chi A (Đời 3 và Đời 4), KHÔNG thấy "Nguyễn Văn An" ở Chi B!
       const branchACandidates = await controller.listMentionCandidates(memberA, {
@@ -601,6 +657,18 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
       ]);
       expect(branchACandidates.map((c) => c.generation)).toEqual([3, 4]);
       expect(branchACandidates.every((c) => c.branchId === branchA)).toBe(true);
+      // Xác minh điều kiện lọc chi đã được đẩy xuống WHERE của Prisma trước khi cắt take
+      expect(prisma.memberProfile.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            AND: expect.arrayContaining([
+              expect.objectContaining({
+                OR: expect.arrayContaining([expect.objectContaining({ branchId: branchA })]),
+              }),
+            ]),
+          }),
+        }),
+      );
 
       // Tìm "Nguyễn Văn An" cho bài TOAN_HO: thấy đủ cả 3 hồ sơ trùng tên kèm profileId & chi khác nhau
       const clanCandidates = await controller.listMentionCandidates(memberA, {
@@ -649,36 +717,89 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
       expect(post.mentions?.map((m) => m.profileId)).not.toContain(dupAnBranchAProfileId);
       expect(post.mentions?.map((m) => m.profileId)).not.toContain(dupAnBranchBProfileId);
 
-      expect(notifications.notifyInTx).toHaveBeenCalledTimes(1);
-      expect(notifications.notifyInTx).toHaveBeenCalledWith(
+      expect(notifications.notifyGroupedInTx).toHaveBeenCalledTimes(2);
+      expect(notifications.notifyGroupedInTx).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
           type: NOTIFICATION_TYPES.POST_MENTIONED,
           refType: NOTIFICATION_REF_TYPES.POST,
           refId: post.id,
-          recipientIds: ['acc-an-branch-a-gen4', clanHead.id],
-          email: false,
+          recipientId: 'acc-an-branch-a-gen4',
+        }),
+      );
+      expect(notifications.notifyGroupedInTx).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          type: NOTIFICATION_TYPES.POST_MENTIONED,
+          refType: NOTIFICATION_REF_TYPES.POST,
+          refId: post.id,
+          recipientId: clanHead.id,
         }),
       );
 
       // Bình luận trên chính bài Chi A đó, nhắc người Chi B (bị loại) và đúng profileId Đời 3 Chi A
-      (notifications.notifyInTx as jest.Mock).mockClear();
+      (notifications.notifyGroupedInTx as jest.Mock).mockClear();
       const comment = await controller.createComment(memberA, post.id, {
         content: `Nhờ @[Nguyễn Văn An](${dupAnBranchAProfileId}) xác nhận giúp`,
         mentionedProfileIds: [dupAnBranchBProfileId],
       });
 
       expect(comment.mentions?.map((m) => m.profileId)).toEqual([dupAnBranchAProfileId]);
-      expect(notifications.notifyInTx).toHaveBeenCalledWith(
+      expect(notifications.notifyGroupedInTx).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
-          type: NOTIFICATION_TYPES.COMMENT_MENTIONED,
-          refType: NOTIFICATION_REF_TYPES.COMMENT,
-          refId: comment.id,
-          recipientIds: ['acc-an-branch-a-gen3'],
-          email: false,
+          type: NOTIFICATION_TYPES.POST_MENTIONED,
+          refType: NOTIFICATION_REF_TYPES.POST,
+          refId: post.id,
+          groupKey: comment.id,
+          recipientId: 'acc-an-branch-a-gen3',
         }),
       );
+    });
+
+    it('trả về mentions khi đọc listPosts/listHomeFeed/listComments và tự động che BR-13 (@Khuyết danh) nếu hồ sơ được nhắc bị xóa mềm (REMOVED)', async () => {
+      const { controller, profiles } = makeHarness();
+
+      const createdPost = await controller.createPost(memberA, {
+        content: `Chúc mừng @[Nguyễn Văn An](${dupAn2BranchAProfileId}) nhé`,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+      });
+      await controller.createComment(memberA, createdPost.id, {
+        content: `Đồng ý với @[Nguyễn Văn An](${dupAn2BranchAProfileId})!`,
+      });
+
+      // Khi hồ sơ còn ALIVE: cả listPosts, listHomeFeed và listComments đều trả đầy đủ mentions
+      const feedBefore = await controller.listPosts(memberA, {});
+      expect(feedBefore.items[0].mentions?.map((m) => m.profileId)).toEqual([
+        dupAn2BranchAProfileId,
+      ]);
+      const homeBefore = await controller.listHomeFeed(memberA, {});
+      expect(homeBefore.items[0].mentions?.map((m) => m.profileId)).toEqual([
+        dupAn2BranchAProfileId,
+      ]);
+      const commentsBefore = await controller.listComments(memberA, createdPost.id, {});
+      expect(commentsBefore.items[0].mentions?.map((m) => m.profileId)).toEqual([
+        dupAn2BranchAProfileId,
+      ]);
+
+      // Chuyển hồ sơ sang REMOVED (BR-13): đọc lại bảng tin & bình luận phải che thành @Khuyết danh, không lộ tên thật
+      const targetProfile = profiles.find((p) => p.id === dupAn2BranchAProfileId)!;
+      targetProfile.status = MemberStatus.REMOVED;
+
+      const feedAfter = await controller.listPosts(memberA, {});
+      expect(feedAfter.items[0].content).toBe('Chúc mừng @Khuyết danh nhé');
+      expect(feedAfter.items[0].mentions).toEqual([]);
+      expect(JSON.stringify(feedAfter.items[0])).not.toContain('Nguyễn Văn An');
+
+      const homeAfter = await controller.listHomeFeed(memberA, {});
+      expect(homeAfter.items[0].content).toBe('Chúc mừng @Khuyết danh nhé');
+      expect(homeAfter.items[0].mentions).toEqual([]);
+
+      const commentsAfter = await controller.listComments(memberA, createdPost.id, {});
+      expect(commentsAfter.items[0].content).toBe('Đồng ý với @Khuyết danh!');
+      expect(commentsAfter.items[0].mentions).toEqual([]);
+      expect(JSON.stringify(commentsAfter.items[0])).not.toContain('Nguyễn Văn An');
     });
 
     it('lỗi từ NotificationService KHÔNG làm hỏng transaction tạo bài viết hoặc bình luận', async () => {

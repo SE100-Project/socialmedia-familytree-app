@@ -7,13 +7,23 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { Gender, JoinRequestKind, RequestStatus } from '@prisma/client';
+import { Gender, JoinRelationKind, JoinRequestKind, RequestStatus } from '@prisma/client';
 import { CursorPaginationDto } from '../common/pagination.dto';
+import { PlacementRelation } from '../genealogy/genealogy.helpers';
+
+export { PlacementRelation };
+
+export enum PlacementMode {
+  CONNECT = 'CONNECT',
+  UNDETERMINED = 'UNDETERMINED',
+}
 
 const trimString = () =>
   Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
@@ -40,27 +50,41 @@ export class CreateJoinRequestDto {
   @MaxLength(64, { message: 'Mã tham chiếu quá dài' })
   referenceCode: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
+    enum: JoinRelationKind,
+    default: JoinRelationKind.OTHER,
     description:
-      'Quan hệ với người thân (bắt buộc khi dùng BY_ACCOUNT_CODE theo FR-04) hoặc vai vế/vị trí đề nghị trong dòng họ (bắt buộc khi dùng BY_CLAN_CODE theo FR-05)',
+      'Loại quan hệ với người thân (CHILD_OF, PARENT_OF, SPOUSE_OF, OTHER). Bỏ trống được xem là OTHER.',
+  })
+  @IsOptional()
+  @IsEnum(JoinRelationKind, {
+    message: 'Loại quan hệ phải là CHILD_OF, PARENT_OF, SPOUSE_OF hoặc OTHER',
+  })
+  relationKind?: JoinRelationKind;
+
+  @ApiPropertyOptional({
+    description:
+      'Tên người thân tham chiếu (bắt buộc khi chọn BY_CLAN_CODE với quan hệ CHILD_OF/PARENT_OF/SPOUSE_OF, tối đa 120 ký tự)',
+    example: 'Nguyễn Văn An',
+  })
+  @trimString()
+  // Trường bắt buộc theo loại quan hệ do JoinService kiểm tra: `@ValidateIf` áp dụng cho cả thuộc
+  // tính nên đặt ở đây sẽ bỏ qua luôn kiểm tra kiểu và độ dài.
+  @IsOptional()
+  @IsString({ message: 'Tên người thân phải là chuỗi ký tự' })
+  @MaxLength(120, { message: 'Tên người thân không vượt quá 120 ký tự' })
+  relativeName?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Quan hệ với người thân hoặc vai vế đề nghị (bắt buộc khi relationKind là OTHER hoặc bỏ trống; tự ghép nếu trống với quan hệ có cấu trúc)',
     example: 'Con trai ông Nguyễn Văn Bình (Chi Trưởng)',
   })
   @trimString()
+  @IsOptional()
   @IsString({ message: 'Quan hệ hoặc vai vế khai báo phải là chuỗi ký tự' })
-  @IsNotEmpty({
-    message: ({ object }) => {
-      const kind = (object as Partial<CreateJoinRequestDto> | undefined)?.kind;
-      if (kind === JoinRequestKind.BY_ACCOUNT_CODE) {
-        return 'Vui lòng khai báo mối quan hệ với người thân (FR-04)';
-      }
-      if (kind === JoinRequestKind.BY_CLAN_CODE) {
-        return 'Vui lòng khai báo vai vế hoặc vị trí đề nghị trong dòng họ (FR-05)';
-      }
-      return 'Vui lòng khai báo quan hệ hoặc vai vế đề nghị khi xin gia nhập';
-    },
-  })
   @MaxLength(200, { message: 'Quan hệ khai báo không vượt quá 200 ký tự' })
-  declaredRelation: string;
+  declaredRelation?: string;
 
   @ApiPropertyOptional({
     description:
@@ -114,6 +138,35 @@ export class CreateProfileDataDto {
   branchId?: string;
 }
 
+export class JoinPlacementDto {
+  @ApiProperty({
+    enum: PlacementMode,
+    description: 'CONNECT (nối quan hệ ngay khi duyệt) hoặc UNDETERMINED (chờ xếp vị trí)',
+    example: PlacementMode.CONNECT,
+  })
+  @IsEnum(PlacementMode, { message: 'Chế độ xếp vị trí phải là CONNECT hoặc UNDETERMINED' })
+  mode: PlacementMode;
+
+  @ApiPropertyOptional({
+    enum: PlacementRelation,
+    description: 'Quan hệ của người được duyệt với người thân (bắt buộc khi mode = CONNECT)',
+  })
+  @ValidateIf((obj: Partial<JoinPlacementDto>) => obj.mode === PlacementMode.CONNECT)
+  @IsEnum(PlacementRelation, {
+    message: 'Quan hệ xếp vị trí phải là CHILD_OF, PARENT_OF hoặc SPOUSE_OF',
+  })
+  relation?: PlacementRelation;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'ID hồ sơ người thân để nối quan hệ (bắt buộc khi mode = CONNECT)',
+  })
+  @ValidateIf((obj: Partial<JoinPlacementDto>) => obj.mode === PlacementMode.CONNECT)
+  @trimString()
+  @IsUUID('all', { message: 'relativeProfileId phải là UUID hợp lệ' })
+  relativeProfileId?: string;
+}
+
 export class ApproveJoinRequestDto {
   @ApiPropertyOptional({
     description: 'ID hồ sơ có sẵn chưa có chủ để liên kết (nếu chọn hồ sơ sẵn có)',
@@ -134,6 +187,16 @@ export class ApproveJoinRequestDto {
   newProfileData?: CreateProfileDataDto;
 
   @ApiPropertyOptional({
+    description:
+      'Lựa chọn xếp vị trí trên cây (bắt buộc trừ khi duyệt vào hồ sơ có sẵn đã có vị trí)',
+    type: JoinPlacementDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => JoinPlacementDto)
+  placement?: JoinPlacementDto;
+
+  @ApiPropertyOptional({
     description: 'Lý do hoặc ghi chú phê duyệt',
     example: 'Đã xác minh đúng là con trưởng chi',
   })
@@ -142,6 +205,18 @@ export class ApproveJoinRequestDto {
   @IsString()
   @MaxLength(500, { message: 'Lý do phê duyệt không vượt quá 500 ký tự' })
   reason?: string;
+}
+
+export class EscalateJoinRequestDto {
+  @ApiProperty({
+    description: 'Lý do chuyển cấp yêu cầu gia nhập lên Trưởng họ (bắt buộc)',
+    example: 'Người thân thuộc chi khác, đề nghị Trưởng họ xem xét phê duyệt',
+  })
+  @trimString()
+  @IsString({ message: 'Lý do chuyển cấp phải là chuỗi văn bản' })
+  @IsNotEmpty({ message: 'Vui lòng nhập lý do chuyển cấp lên Trưởng họ' })
+  @MaxLength(500, { message: 'Lý do chuyển cấp không vượt quá 500 ký tự' })
+  reason: string;
 }
 
 export class RejectJoinRequestDto {

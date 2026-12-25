@@ -115,27 +115,28 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
               return reactionStore.get(`${pid}:${accountId}`) ?? null;
             },
           ),
-        upsert: jest
-          .fn()
-          .mockImplementation(
-            async ({
-              where,
-              create,
-              update,
-            }: {
-              where: { postId_accountId: { postId: string; accountId: string } };
-              create: { postId: string; accountId: string; kind: string };
-              update: { kind: string };
-            }) => {
-              const key = `${where.postId_accountId.postId}:${where.postId_accountId.accountId}`;
-              const existing = reactionStore.get(key);
-              const record = existing
-                ? { ...existing, kind: update.kind }
-                : { postId: create.postId, accountId: create.accountId, kind: create.kind };
-              reactionStore.set(key, record);
-              return record;
-            },
-          ),
+        createMany: jest.fn(
+          async ({ data }: { data: Array<{ postId: string; accountId: string; kind: string }> }) => {
+            const fresh = data.filter((r) => !reactionStore.has(`${r.postId}:${r.accountId}`));
+            for (const r of fresh) reactionStore.set(`${r.postId}:${r.accountId}`, { ...r });
+            return { count: fresh.length };
+          },
+        ),
+        updateMany: jest.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { postId: string; accountId: string; kind: { not: string } };
+            data: { kind: string };
+          }) => {
+            const key = `${where.postId}:${where.accountId}`;
+            const existing = reactionStore.get(key);
+            if (!existing || existing.kind === where.kind.not) return { count: 0 };
+            reactionStore.set(key, { ...existing, kind: data.kind });
+            return { count: 1 };
+          },
+        ),
         deleteMany: jest
           .fn()
           .mockImplementation(
@@ -210,7 +211,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       );
 
       expect(prisma.comment.create).not.toHaveBeenCalled();
-      expect(prisma.reaction.upsert).not.toHaveBeenCalled();
+      expect(prisma.reaction.createMany).not.toHaveBeenCalled();
     });
 
     it('không bình luận hoặc thả cảm xúc được vào bài viết đã xóa (DELETED)', async () => {
@@ -412,7 +413,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
       await expect(
         service.putReaction(memberBranchA, postId, { kind: 'ANGRY' as never }),
       ).rejects.toThrow(BadRequestException);
-      expect(prisma.reaction.upsert).not.toHaveBeenCalled();
+      expect(prisma.reaction.createMany).not.toHaveBeenCalled();
     });
 
     it('dùng reaction.groupBy, không tạo trùng khi đổi cảm xúc và không ghi rác audit khi gỡ no-op', async () => {
@@ -428,7 +429,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
         reactionCount: 0,
         reactionCounts: {},
       });
-      expect(prisma.reaction.upsert).not.toHaveBeenCalled();
+      expect(prisma.reaction.createMany).not.toHaveBeenCalled();
       expect(prisma.reaction.deleteMany).not.toHaveBeenCalled();
       expect(audit.log).not.toHaveBeenCalled();
 
@@ -453,7 +454,7 @@ describe('FeedService — Tương tác bình luận & cảm xúc (B3-05 / UC-21)
         reactionCounts: { LOVE: 1 },
       });
       expect(reactionStore.size).toBe(1);
-      expect(prisma.reaction.upsert).toHaveBeenCalledTimes(2);
+      expect(prisma.reaction.updateMany).toHaveBeenCalledTimes(1);
 
       // Lần 3: bấm lặp LOVE -> gỡ cảm xúc nguyên tử bằng deleteMany
       const toggledOff = await service.putReaction(memberBranchA, postId, { kind: 'LOVE' });
