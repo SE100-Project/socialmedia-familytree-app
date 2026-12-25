@@ -21,6 +21,7 @@ import { InvitationsModule } from '../invitations/invitations.module';
 import { InvitationsService } from '../invitations/invitations.service';
 import { JoinModule } from '../join/join.module';
 import { JoinService } from '../join/join.service';
+import { PlacementMode } from '../join/dto';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { withAppendOnlyPurge } from '../prisma/testing/append-only-purge';
@@ -654,9 +655,11 @@ describe('NotificationService & Nghiệp vụ Integration Test (UC-27 / FR-48)',
       const [r1, r2] = await Promise.allSettled([
         joinService.approveJoinRequest(branchHeadActive, created.data.id, {
           profileId: unlinkedProfile1Id,
+          placement: { mode: PlacementMode.UNDETERMINED },
         }),
         joinService.approveJoinRequest(clanHead, created.data.id, {
           profileId: unlinkedProfile1Id,
+          placement: { mode: PlacementMode.UNDETERMINED },
         }),
       ]);
       expect([r1, r2].filter((r) => r.status === 'fulfilled')).toHaveLength(1);

@@ -441,6 +441,38 @@ describePg('Đóng góp trên PostgreSQL (B1-15 / UC-30, UC-31)', () => {
     ).rejects.toThrow(ConflictException);
   });
 
+  it('gắn cùng một tệp làm biên lai và ảnh đại diện cùng lúc: luồng sau phải đợi và bị từ chối', async () => {
+    const contributionRequestId = (await submit('memberA', clanCampaign)).body.id;
+    const media = await upload('memberA');
+    await prisma.mediaAsset.update({
+      where: { id: media.id },
+      data: { kind: 'IMAGE', mimeType: 'image/png' },
+    });
+    const auth = new AuthService(
+      prisma as unknown as PrismaService,
+      app.get(JwtService),
+      app.get(ConfigService),
+      app.get(AuditService),
+    );
+    let avatar!: Promise<unknown>;
+    await prisma.$transaction(async (tx) => {
+      await lockMediaForAttach(tx, media.id);
+      avatar = auth.updateAvatar(ids.memberA, { mediaId: media.id }).catch((err) => err);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await tx.financialVoucher.create({
+        data: {
+          contributionRequestId,
+          mediaAssetId: media.id,
+          fileName: 'a.png',
+          fileType: 'image/png',
+          fileSize: 1,
+          storageUrl: 'a',
+        },
+      });
+    });
+    expect(await avatar).toBeInstanceOf(ConflictException);
+  });
+
   it('giữ thứ tự biên lai; không đổi lựa chọn hiện tên sau khi bị từ chối', async () => {
     const receiptMediaIds = [];
     for (let i = 0; i < 4; i += 1) receiptMediaIds.push((await upload('memberA')).id);
@@ -459,7 +491,8 @@ describePg('Đóng góp trên PostgreSQL (B1-15 / UC-30, UC-31)', () => {
     for (const cursor of ['khong-hop-le', randomUUID(), own]) {
       expect((await call('memberA', 'GET', `/contributions?cursor=${cursor}`)).status).toBe(400);
     }
-    for (const cursor of ['khong-hop-le', randomUUID()]) {
+    // `own` cùng quỹ nhưng còn chờ duyệt, không nằm trong danh sách ghi nhận
+    for (const cursor of ['khong-hop-le', randomUUID(), own]) {
       expect((await call('memberA', 'GET', `/contributions/honors?cursor=${cursor}`)).status).toBe(
         400,
       );

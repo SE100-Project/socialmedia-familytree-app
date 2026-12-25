@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { MediaKind, MediaStatus, Prisma, RequestStatus } from '@prisma/client';
+import { acquireTxAdvisoryLock } from '../genealogy/genealogy.helpers';
 
 export interface LockedMediaAsset {
   id: string;
@@ -20,11 +21,15 @@ export interface LockedMediaAsset {
  * phải gọi hàm này TRONG cùng transaction với lệnh ghi tham chiếu và kiểm tra `status === READY`
  * sau khi khóa; nhờ vậy thao tác xóa/dọn (`FOR UPDATE` / `FOR UPDATE SKIP LOCKED`) và thao tác
  * gắn tham chiếu (`FOR SHARE`) tuần tự hóa với nhau, tránh xóa nhầm tệp vừa được gắn.
+ *
+ * `FOR SHARE` không chặn hai luồng gắn cùng một tệp, nên khóa advisory theo `mediaId` trước:
+ * luồng sau đợi luồng trước commit rồi mới đọc, và thấy tệp đã được dùng ở đâu.
  */
 export async function lockMediaForAttach(
   tx: Prisma.TransactionClient,
   mediaId: string,
 ): Promise<LockedMediaAsset | null> {
+  await acquireTxAdvisoryLock(tx, 'media_attach', mediaId);
   const rows = await tx.$queryRaw<LockedMediaAsset[]>`
     SELECT "id", "status", "kind", "uploaderId", "clanId", "storageKey", "thumbnailKey",
       EXISTS (SELECT 1 FROM "FinancialVoucher" v WHERE v."mediaAssetId" = "MediaAsset"."id") AS "isVoucher"

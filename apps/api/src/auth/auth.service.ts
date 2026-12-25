@@ -16,7 +16,11 @@ import { JwtService } from '@nestjs/jwt';
 import { Account, AuthType, MediaKind, MediaStatus, MemberStatus, Prisma } from '@prisma/client';
 import { hash, verify } from '@node-rs/argon2';
 import * as crypto from 'crypto';
-import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
+import {
+  assertNotVoucher,
+  lockMediaForAttach,
+  pendingProfileRequestMediaWhere,
+} from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
@@ -734,6 +738,37 @@ export class AuthService {
         throw new BadRequestException('Ảnh đại diện tài khoản phải là tệp ảnh');
       }
       assertNotVoucher(locked);
+
+      if (typeof tx.mediaAsset?.findUnique === 'function') {
+        const usage = await tx.mediaAsset.findUnique({
+          where: { id: locked.id },
+          select: {
+            profilePortrait: { select: { id: true } },
+            _count: { select: { attachments: true } },
+          },
+        });
+        if (usage?.profilePortrait) {
+          throw new ConflictException(
+            'Tệp này đang được dùng làm ảnh chân dung hồ sơ, vui lòng tải ảnh đại diện riêng',
+          );
+        }
+        if ((usage?._count?.attachments ?? 0) > 0) {
+          throw new ConflictException(
+            'Tệp này đang được đính kèm trong bài viết hoặc chứng từ, vui lòng tải ảnh đại diện riêng',
+          );
+        }
+      }
+
+      if (typeof tx.profileUpdateRequest?.count === 'function') {
+        const pendingCount = await tx.profileUpdateRequest.count({
+          where: pendingProfileRequestMediaWhere(locked.id),
+        });
+        if (pendingCount > 0) {
+          throw new ConflictException(
+            'Tệp này đang nằm trong một đề nghị cập nhật hồ sơ chờ duyệt, vui lòng tải ảnh đại diện riêng',
+          );
+        }
+      }
 
       await tx.account.update({
         where: { id: userId },

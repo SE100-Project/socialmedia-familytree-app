@@ -92,6 +92,7 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
 
 - **Bắt buộc gọi trong cùng transaction với lệnh ghi tham chiếu**: mọi luồng gắn một `MediaAsset` vào bản ghi nghiệp vụ (ảnh đại diện, ảnh chân dung, tệp đính kèm bài viết, yêu cầu cập nhật hồ sơ) phải gọi `lockMediaForAttach(tx, mediaId)` (`SELECT ... FROM "MediaAsset" WHERE "id" = $1 FOR SHARE`), sau đó kiểm tra `status === READY` (cùng quyền sở hữu / `kind`) trên dòng vừa khóa rồi mới ghi tham chiếu vào bảng đích. Chỉ ký Presigned URL (`resolveSignedUrls`) sau khi transaction commit.
 - **Cơ chế tuần tự hóa**:
+  - Hai luồng cùng gắn một tệp tuần tự hóa bằng khóa advisory `media_attach` theo `mediaId`, lấy trước khi khóa dòng.
   - Luồng gắn giữ khóa dòng `FOR SHARE`.
   - `MediaService.deleteMedia` lấy khóa `FOR UPDATE` nên sẽ chờ luồng gắn commit rồi mới đếm tham chiếu (hoặc ngược lại, luồng gắn chờ xóa commit và thấy trạng thái `DELETED`).
   - `MediaCleanupService.markOrphansDeleted` lấy khóa `FOR UPDATE SKIP LOCKED` nên bỏ qua các tệp đang trong quá trình gắn tham chiếu, tránh dọn nhầm tệp vừa được gắn.

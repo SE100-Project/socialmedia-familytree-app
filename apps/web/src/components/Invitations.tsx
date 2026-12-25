@@ -1,9 +1,11 @@
-import { Check, Mail, RefreshCw, Send, UserPlus, X } from 'lucide-react';
-import { useState } from 'react';
+import { Check, Link2, Mail, RefreshCw, Send, UserPlus, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { invitations, type Invitation } from '../lib/invitations';
 import { genealogyApi } from '../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../lib/me';
+import { clearTreeFallbackCache, treeApi } from '../lib/tree-api';
+import { PlaceProfileDialog, type PlaceProfileTarget } from './genealogy/PlaceProfileDialog';
 import { Button, Combobox, FormField, Input, StatusBadge, useToast } from './ui';
 
 const INVITE_LABELS: Record<string, string> = {
@@ -16,33 +18,45 @@ const INVITE_LABELS: Record<string, string> = {
 export function SendInvitation({ userId }: { userId: string }) {
   const { user } = useMe();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const [code, setCode] = useState('');
   const [profile, setProfile] = useState('');
+  const [placeTarget, setPlaceTarget] = useState<PlaceProfileTarget | null>(null);
   const clanHead = isClanHead(user);
   const branches = getManagedBranchIds(user);
   const branchId = !clanHead && branches.length === 1 ? branches[0] : undefined;
-  const profiles = useInfiniteQuery({
+  const profiles = useQuery({
     queryKey: ['profiles', 'invite', userId, branchId],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) =>
-      genealogyApi.listProfiles({
+    queryFn: () =>
+      genealogyApi.listAllProfiles({
         status: 'ALIVE',
         unlinkedOnly: true,
         branchId,
-        cursor: pageParam,
       }),
-    getNextPageParam: (p) => p.nextCursor,
   });
-  const choices =
-    profiles.data?.pages
-      .flatMap((page) => page.items ?? [])
-      .filter(
+  const unplacedQuery = useQuery({
+    queryKey: ['tree-unplaced', 'invite', userId],
+    queryFn: () => treeApi.listAllUnplacedProfiles(),
+  });
+  const unplacedIdSet = useMemo(
+    () => new Set((unplacedQuery.data ?? []).map((p) => p.id)),
+    [unplacedQuery.data],
+  );
+  const choices = useMemo(
+    () =>
+      (profiles.data ?? []).filter(
         (p) =>
           p.status === 'ALIVE' &&
           !(p.hasAccount ?? Boolean(p.accountId)) &&
           p.clanId === user?.clanId &&
           (clanHead || branches.includes(p.branchId ?? '')),
-      ) ?? [];
+      ),
+    [profiles.data, user?.clanId, clanHead, branches],
+  );
+  const selectedProfile = choices.find((p) => p.id === profile) ?? null;
+  const isSelectedUnplaced = Boolean(
+    selectedProfile && unplacedQuery.isSuccess && unplacedIdSet.has(selectedProfile.id),
+  );
   const sent = useInfiniteQuery({
     queryKey: ['invitations', 'sent', userId],
     initialPageParam: undefined as string | undefined,
@@ -127,20 +141,7 @@ export function SendInvitation({ userId }: { userId: string }) {
             label="Hồ sơ sẽ liên kết"
             htmlFor="invite-profile"
             required
-            hint={
-              profiles.hasNextPage ? (
-                <button
-                  type="button"
-                  className="link-btn"
-                  disabled={profiles.isFetchingNextPage}
-                  onClick={() => void profiles.fetchNextPage()}
-                >
-                  {profiles.isFetchingNextPage ? 'Đang tải thêm…' : 'Tải thêm hồ sơ'}
-                </button>
-              ) : (
-                'Chỉ gồm hồ sơ người còn sống, chưa có tài khoản.'
-              )
-            }
+            hint="Chỉ gồm hồ sơ người còn sống, chưa có tài khoản."
           >
             <Combobox
               id="invite-profile"
@@ -169,6 +170,30 @@ export function SendInvitation({ userId }: { userId: string }) {
             />
           </FormField>
         </div>
+        {isSelectedUnplaced && selectedProfile && (
+          <div role="status" className="alert alert-info row-wrap" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>
+              Hồ sơ <strong>{selectedProfile.fullName}</strong> chưa có vị trí trên cây gia phả.
+              Bạn vẫn có thể gửi lời mời, hoặc nối vào cây ngay.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                setPlaceTarget({
+                  id: selectedProfile.id,
+                  fullName: selectedProfile.fullName,
+                  branchId: selectedProfile.branchId,
+                  generation: selectedProfile.generation,
+                })
+              }
+            >
+              <Link2 size={14} aria-hidden="true" />
+              Nối vào cây
+            </Button>
+          </div>
+        )}
         {profiles.error && (
           <p className="alert alert-error" role="alert">
             {profiles.error.message}
@@ -254,6 +279,20 @@ export function SendInvitation({ userId }: { userId: string }) {
           </Button>
         </div>
       )}
+
+      <PlaceProfileDialog
+        isOpen={placeTarget !== null}
+        target={placeTarget}
+        onClose={() => setPlaceTarget(null)}
+        onPlaced={async () => {
+          clearTreeFallbackCache();
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['tree-unplaced'] }),
+            queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
+            queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+          ]);
+        }}
+      />
     </section>
   );
 }

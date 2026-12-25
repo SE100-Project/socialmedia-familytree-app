@@ -30,7 +30,9 @@ export interface MediaAssetView {
 }
 
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm'] as const;
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
+export const MAX_VIDEO_SIZE_BYTES = 100 * 1024 * 1024; // 100MB
 
 export function validateImageFile(file: File): string | null {
   if (!(ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)) {
@@ -45,22 +47,166 @@ export function validateImageFile(file: File): string | null {
   return null;
 }
 
+export function validateVideoFile(file: File): string | null {
+  if (!(ALLOWED_VIDEO_TYPES as readonly string[]).includes(file.type)) {
+    return 'Chỉ hỗ trợ video định dạng MP4 hoặc WebM.';
+  }
+  if (file.size <= 0) {
+    return 'Tệp video trống hoặc không hợp lệ.';
+  }
+  if (file.size > MAX_VIDEO_SIZE_BYTES) {
+    return 'Video vượt quá giới hạn tối đa 100MB. Vui lòng chọn video nhỏ hơn.';
+  }
+  return null;
+}
+
+export function validatePostMediaFile(file: File): string | null {
+  if ((ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)) {
+    return validateImageFile(file);
+  }
+  if ((ALLOWED_VIDEO_TYPES as readonly string[]).includes(file.type)) {
+    return validateVideoFile(file);
+  }
+  return 'Chỉ hỗ trợ ảnh (JPEG, PNG, WebP) hoặc video (MP4, WebM).';
+}
+
+export interface MockMediaMeta {
+  url: string;
+  kind: 'IMAGE' | 'VIDEO';
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec: number | null;
+}
+
 const mockMediaUrlRegistry = new Map<string, string>();
+const mockMediaMetaRegistry = new Map<string, MockMediaMeta>();
 
 export function getMockMediaUrl(mediaId: string): string | null {
   return mockMediaUrlRegistry.get(mediaId) ?? null;
 }
 
+export function getMockMediaMeta(mediaId: string): MockMediaMeta | null {
+  return mockMediaMetaRegistry.get(mediaId) ?? null;
+}
+
 export function clearMockMediaRegistry() {
   mockMediaUrlRegistry.clear();
+  mockMediaMetaRegistry.clear();
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
+  if (typeof FileReader === 'undefined') {
+    return Promise.resolve(`mock://media/${encodeURIComponent(file.name)}`);
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+    reader.onerror = () => reject(new Error('Không đọc được tệp đã chọn.'));
     reader.readAsDataURL(file);
+  });
+}
+
+function readVideoDurationSec(file: File): Promise<number | null> {
+  if (
+    typeof document === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    let settled = false;
+    const finish = (duration: number | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(objectUrl);
+      resolve(duration);
+    };
+    const timer = window.setTimeout(() => finish(null), 5000);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const raw = Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : null;
+      const secs = raw !== null && raw <= 86400 ? raw : null;
+      finish(secs);
+    };
+    video.onerror = () => finish(null);
+    video.src = objectUrl;
+  });
+}
+
+export class UploadAbortedError extends Error {
+  constructor() {
+    super('Đã hủy tải tệp lên.');
+    this.name = 'AbortError';
+  }
+}
+
+function putFileWithProgress(
+  url: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new UploadAbortedError());
+  }
+
+  if (typeof XMLHttpRequest === 'undefined') {
+    return fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type },
+      body: file,
+      signal,
+    }).then((res) => {
+      if (!res.ok) {
+        throw new Error('Không thể tải tệp lên kho lưu trữ. Vui lòng thử lại.');
+      }
+      onProgress?.(100);
+    });
+  }
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => {
+      xhr.abort();
+    };
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    xhr.open('PUT', url, true);
+    xhr.setRequestHeader('Content-Type', file.type);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const pct = Math.min(99, Math.max(0, Math.round((event.loaded / event.total) * 100)));
+        onProgress?.(pct);
+      }
+    };
+    xhr.onload = () => {
+      cleanup();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        resolve();
+      } else {
+        reject(new Error('Không thể tải tệp lên kho lưu trữ. Vui lòng thử lại.'));
+      }
+    };
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error('Lỗi kết nối khi tải tệp lên kho lưu trữ. Vui lòng thử lại.'));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new UploadAbortedError());
+    };
+    xhr.send(file);
   });
 }
 
@@ -111,6 +257,14 @@ export const mediaApi = {
       const dataUrl = await readFileAsDataUrl(file);
       const id = `mock-media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       mockMediaUrlRegistry.set(id, dataUrl);
+      mockMediaMetaRegistry.set(id, {
+        url: dataUrl,
+        kind: 'IMAGE',
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        durationSec: null,
+      });
       return {
         id,
         clanId: null,
@@ -147,5 +301,76 @@ export const mediaApi = {
     }
 
     return this.completeUpload(presigned.mediaId, { purpose });
+  },
+
+  /**
+   * Luồng tải ảnh hoặc video đính kèm bài viết có báo tiến trình upload thực tế (XMLHttpRequest).
+   */
+  async uploadPostMedia(
+    file: File,
+    onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
+  ): Promise<MediaAssetView> {
+    const err = validatePostMediaFile(file);
+    if (err) throw new Error(err);
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    const isVideo = (ALLOWED_VIDEO_TYPES as readonly string[]).includes(file.type);
+    const kind: 'IMAGE' | 'VIDEO' = isVideo ? 'VIDEO' : 'IMAGE';
+    const durationSec = isVideo ? await readVideoDurationSec(file) : null;
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    if (isMockMode()) {
+      const url = isVideo
+        ? typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file)
+          : `mock://video/${encodeURIComponent(file.name)}`
+        : await readFileAsDataUrl(file);
+      if (signal?.aborted) throw new UploadAbortedError();
+      const id = `mock-media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      mockMediaUrlRegistry.set(id, url);
+      mockMediaMetaRegistry.set(id, {
+        url,
+        kind,
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        durationSec,
+      });
+      onProgress?.(100);
+      return {
+        id,
+        clanId: null,
+        uploaderId: 'mock',
+        kind,
+        status: 'READY',
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        width: null,
+        height: null,
+        durationSec,
+        createdAt: new Date().toISOString(),
+        url,
+        thumbnailUrl: isVideo ? null : url,
+        expiresInSeconds: 1800,
+      };
+    }
+
+    const presigned = await this.presignUpload({
+      fileName: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      purpose: 'POST_MEDIA',
+    });
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    await putFileWithProgress(presigned.uploadUrl, file, onProgress, signal);
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    return this.completeUpload(presigned.mediaId, {
+      purpose: 'POST_MEDIA',
+      ...(durationSec !== null ? { durationSec } : {}),
+    });
   },
 };

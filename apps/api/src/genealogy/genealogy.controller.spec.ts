@@ -62,6 +62,7 @@ describe('GenealogyModule & Swagger Contract', () => {
     expect(doc.paths['/profiles/{id}/detail']?.get).toBeDefined();
     expect(doc.paths['/profiles/{id}']?.get).toBeDefined();
     expect(doc.paths['/relationships']?.get).toBeDefined();
+    expect(doc.paths['/relationships/place']?.post).toBeDefined();
 
     // B2-07 / BR-01: Temporary direct-write routes must no longer be exposed over HTTP.
     expect(doc.paths['/profiles']?.post).toBeUndefined();

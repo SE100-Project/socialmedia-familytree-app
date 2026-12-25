@@ -303,18 +303,16 @@ export class ContributionService {
     const viewer = await this.access.resolveViewer(user);
     const limit = query.limit ?? 20;
     const scope: Prisma.ContributionRequestWhereInput = {
+      status: RequestStatus.APPROVED,
+      honorConsent: true,
       campaign: { fund: this.access.visibleWhere(viewer) },
+      transaction: { is: { reversedBy: { is: null } } },
     };
     const rows = await this.prisma.contributionRequest.findMany({
       where: {
         AND: [
           scope,
-          {
-            status: RequestStatus.APPROVED,
-            honorConsent: true,
-            campaignId: query.campaignId,
-            transaction: { is: { reversedBy: { is: null } } },
-          },
+          { campaignId: query.campaignId },
           await this.afterCursor(scope, query.cursor),
         ],
       },

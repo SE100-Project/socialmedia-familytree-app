@@ -8,6 +8,7 @@ export const NOTIFICATION_TYPES = {
   JOIN_REQUEST_CREATED: 'JOIN_REQUEST_CREATED',
   JOIN_REQUEST_APPROVED: 'JOIN_REQUEST_APPROVED',
   JOIN_REQUEST_REJECTED: 'JOIN_REQUEST_REJECTED',
+  JOIN_REQUEST_ESCALATED: 'JOIN_REQUEST_ESCALATED',
   INVITATION_RECEIVED: 'INVITATION_RECEIVED',
   INVITATION_ACCEPTED: 'INVITATION_ACCEPTED',
   INVITATION_DECLINED: 'INVITATION_DECLINED',
@@ -21,6 +22,12 @@ export const NOTIFICATION_TYPES = {
   CONTRIBUTION_CREATED: 'CONTRIBUTION_CREATED',
   CONTRIBUTION_APPROVED: 'CONTRIBUTION_APPROVED',
   CONTRIBUTION_REJECTED: 'CONTRIBUTION_REJECTED',
+  POST_COMMENTED: 'POST_COMMENTED',
+  COMMENT_REPLIED: 'COMMENT_REPLIED',
+  POST_REACTED: 'POST_REACTED',
+  COMMENT_REACTED: 'COMMENT_REACTED',
+  POST_MENTIONED: 'POST_MENTIONED',
+  POST_SHARED: 'POST_SHARED',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];
@@ -34,6 +41,7 @@ export const NOTIFICATION_REF_TYPES = {
   PROFILE_UPDATE_REQUEST: 'PROFILE_UPDATE_REQUEST',
   EVENT: 'EVENT',
   CONTRIBUTION_REQUEST: 'CONTRIBUTION_REQUEST',
+  POST: 'POST',
 } as const;
 
 export type NotificationRefType =
@@ -43,6 +51,50 @@ export type NotificationRefType =
  * Nội dung cố định thay thế khi đọc thông báo của lịch giỗ có hồ sơ nguồn đã REMOVED (BR-13).
  */
 export const MASKED_MEMORIAL_NOTIFICATION_CONTENT = 'Thông báo về ngày giỗ (Khuyết danh).';
+
+/**
+ * Nội dung cố định thay thế khi đọc thông báo refType = POST mà bài viết không còn PUBLISHED
+ * hoặc người đọc không còn quyền xem.
+ */
+export const MASKED_POST_NOTIFICATION_CONTENT = 'Nội dung này không còn hiển thị.';
+
+/**
+ * Thời gian chờ tối thiểu (10 phút) trước khi đưa lại dòng thông báo cảm xúc đã đọc lên đầu.
+ */
+export const REACTION_RERAISE_COOLDOWN_MS = 10 * 60 * 1000;
+
+export type FeedGroupedNotificationType =
+  | typeof NOTIFICATION_TYPES.POST_COMMENTED
+  | typeof NOTIFICATION_TYPES.COMMENT_REPLIED
+  | typeof NOTIFICATION_TYPES.POST_REACTED
+  | typeof NOTIFICATION_TYPES.COMMENT_REACTED
+  | typeof NOTIFICATION_TYPES.POST_MENTIONED
+  | typeof NOTIFICATION_TYPES.POST_SHARED;
+
+/**
+ * Tạo nội dung thông báo gộp cho bảng tin theo FR-48:
+ * tuyệt đối không chứa tên người thao tác hay trích dẫn nội dung bài viết/bình luận.
+ */
+export function buildFeedNotificationContent(
+  type: FeedGroupedNotificationType,
+  actorCount: number,
+): string {
+  const count = Math.max(1, Math.floor(actorCount));
+  switch (type) {
+    case NOTIFICATION_TYPES.POST_COMMENTED:
+      return `Có ${count} người đã bình luận về bài viết của bạn.`;
+    case NOTIFICATION_TYPES.COMMENT_REPLIED:
+      return `Có ${count} người đã trả lời bình luận của bạn.`;
+    case NOTIFICATION_TYPES.POST_REACTED:
+      return `Có ${count} người đã bày tỏ cảm xúc về bài viết của bạn.`;
+    case NOTIFICATION_TYPES.COMMENT_REACTED:
+      return `Có ${count} người đã bày tỏ cảm xúc về bình luận của bạn.`;
+    case NOTIFICATION_TYPES.POST_MENTIONED:
+      return `Có ${count} người đã nhắc đến bạn trong một bài viết.`;
+    case NOTIFICATION_TYPES.POST_SHARED:
+      return `Có ${count} người đã chia sẻ bài viết của bạn.`;
+  }
+}
 
 const PROFILE_REQUEST_TYPE_LABELS: Record<ProfileRequestType, string> = {
   [ProfileRequestType.ADD_CHILD]: 'thêm con',
@@ -82,6 +134,8 @@ export function buildNotificationContent(
       return `Yêu cầu gia nhập (#${shortCode}) của bạn đã được phê duyệt.`;
     case NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED:
       return `Yêu cầu gia nhập (#${shortCode}) của bạn đã bị từ chối.`;
+    case NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED:
+      return `Yêu cầu gia nhập (#${shortCode}) đã được chuyển cấp lên Trưởng họ chờ duyệt.`;
     case NOTIFICATION_TYPES.INVITATION_RECEIVED:
       return `Bạn có lời mời gia nhập dòng họ (#${shortCode}) đang chờ xác nhận.`;
     case NOTIFICATION_TYPES.INVITATION_ACCEPTED:

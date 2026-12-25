@@ -2,15 +2,45 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { AccountStatus, MemberStatus, NotificationChannel, Prisma, RoleType } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PaginatedResult } from '../common/pagination.dto';
+import { acquireTxAdvisoryLock } from '../genealogy/genealogy.helpers';
 import { PrismaService } from '../prisma/prisma.service';
 import { ListNotificationsQueryDto, NotificationItemDto } from './dto';
 import { MailTransport } from './mail.transport';
 import {
   MASKED_MEMORIAL_NOTIFICATION_CONTENT,
+  MASKED_POST_NOTIFICATION_CONTENT,
   NOTIFICATION_REF_TYPES,
   NotificationRefType,
   NotificationType,
 } from './notification.types';
+import { resolveAccessiblePostIdsForUser } from './post-visibility.helper';
+
+export const NOTIFICATION_GROUP_LOCK_NAMESPACE = 'notification_group';
+
+/**
+ * Tạo khóa gộp thông báo IN_APP chuẩn: "{type}:{groupKey}:{accountId}:IN_APP".
+ */
+export function buildGroupedNotificationDedupeKey(
+  type: NotificationType,
+  groupKey: string,
+  recipientId: string,
+): string {
+  return `${type}:${groupKey}:${recipientId}:${NotificationChannel.IN_APP}`;
+}
+
+/**
+ * Lấy khóa `pg_advisory_xact_lock` theo thứ tự từ điển tăng dần cho một hoặc nhiều khóa gộp thông báo.
+ * Gọi TRƯỚC khi đếm số người thao tác trong cùng transaction để tránh đếm thiếu và tránh deadlock.
+ */
+export async function acquireNotificationGroupLocksInTx(
+  tx: Prisma.TransactionClient,
+  dedupeKeys: readonly string[],
+): Promise<void> {
+  const sortedUniqueKeys = Array.from(new Set(dedupeKeys)).sort();
+  for (const dedupeKey of sortedUniqueKeys) {
+    await acquireTxAdvisoryLock(tx, NOTIFICATION_GROUP_LOCK_NAMESPACE, dedupeKey);
+  }
+}
 
 const NOTIFICATION_PUBLIC_SELECT = {
   id: true,
@@ -32,6 +62,24 @@ export interface NotifyInTxParams {
   email?: boolean;
   /** Tùy chọn ấn định mốc createdAt cho mọi dòng IN_APP và EMAIL được tạo (vd: bảo đảm thứ tự khi đối chiếu). */
   createdAt?: Date;
+}
+
+export interface NotifyGroupedInTxParams {
+  type: NotificationType;
+  recipientId: string;
+  groupKey: string;
+  refId: string;
+  content: string;
+  refType?: NotificationRefType;
+  /** Thời gian chờ (ms) trước khi đưa lại dòng đã đọc lên đầu; bỏ trống hoặc <= 0 để luôn đưa lên đầu. */
+  reRaiseCooldownMs?: number;
+  /** Tùy chọn ấn định mốc thời gian hiện tại (hữu ích cho kiểm thử). */
+  now?: Date;
+}
+
+export interface NotifyGroupedInTxResult {
+  action: 'created' | 'reraised' | 'updated_quietly' | 'skipped';
+  id: string | null;
 }
 
 export interface ResolveApproverIdsParams {
@@ -121,6 +169,110 @@ export class NotificationService {
     });
 
     return { created: result.count };
+  }
+
+  /**
+   * Ghi hoặc cập nhật một dòng thông báo IN_APP gộp theo khóa "{type}:{groupKey}:{recipientId}:IN_APP"
+   * trong cùng transaction nghiệp vụ (dùng cho bảng tin: bình luận, trả lời, cảm xúc, nhắc tên, chia sẻ).
+   * - Chỉ gửi cho tài khoản đang ACTIVE; không tạo dòng EMAIL; không đẩy SSE trong transaction.
+   * - Khóa bằng `acquireTxAdvisoryLock` theo `dedupeKey` (tái nhập an toàn nếu caller đã khóa trước khi đếm).
+   * - Chưa có: tạo mới với `read = false`, `createdAt = now`.
+   * - Đã có:
+   *   - Nếu `reRaiseCooldownMs > 0` và dòng đã đọc (`read = true`) với `now - createdAt < reRaiseCooldownMs`:
+   *     chỉ cập nhật `content`, giữ nguyên `read = true` và `createdAt` (không đẩy lại lên đầu).
+   *   - Ngược lại (dòng chưa đọc, không có cooldown, hoặc đã qua cooldown): cập nhật `content`,
+   *     đặt `read = false` và `createdAt = max(now, createdAt cũ + 1ms)` để đưa dòng lên đầu.
+   */
+  async notifyGroupedInTx(
+    tx: Prisma.TransactionClient,
+    params: NotifyGroupedInTxParams,
+  ): Promise<NotifyGroupedInTxResult> {
+    if (typeof params.recipientId !== 'string' || params.recipientId.trim().length === 0) {
+      return { action: 'skipped', id: null };
+    }
+
+    const activeAccount = await tx.account.findFirst({
+      where: {
+        id: params.recipientId,
+        status: AccountStatus.ACTIVE,
+      },
+      select: { id: true },
+    });
+    if (!activeAccount) {
+      return { action: 'skipped', id: null };
+    }
+
+    const dedupeKey = buildGroupedNotificationDedupeKey(
+      params.type,
+      params.groupKey,
+      params.recipientId,
+    );
+    await acquireTxAdvisoryLock(tx, NOTIFICATION_GROUP_LOCK_NAMESPACE, dedupeKey);
+
+    const existing = await tx.notification.findUnique({
+      where: { dedupeKey },
+      select: {
+        id: true,
+        read: true,
+        createdAt: true,
+      },
+    });
+
+    const now = params.now ?? new Date();
+    const refType = params.refType ?? NOTIFICATION_REF_TYPES.POST;
+
+    if (!existing) {
+      const created = await tx.notification.create({
+        data: {
+          accountId: params.recipientId,
+          channel: NotificationChannel.IN_APP,
+          type: params.type,
+          content: params.content,
+          refType,
+          refId: params.refId,
+          read: false,
+          dedupeKey,
+          createdAt: now,
+        },
+        select: { id: true },
+      });
+      return { action: 'created', id: created.id };
+    }
+
+    const cooldownMs =
+      typeof params.reRaiseCooldownMs === 'number' &&
+      Number.isFinite(params.reRaiseCooldownMs) &&
+      params.reRaiseCooldownMs > 0
+        ? params.reRaiseCooldownMs
+        : 0;
+
+    if (cooldownMs > 0 && existing.read) {
+      const elapsedMs = now.getTime() - existing.createdAt.getTime();
+      if (elapsedMs < cooldownMs) {
+        await tx.notification.update({
+          where: { id: existing.id },
+          data: {
+            content: params.content,
+            refType,
+            refId: params.refId,
+          },
+        });
+        return { action: 'updated_quietly', id: existing.id };
+      }
+    }
+
+    const nextCreatedAt = new Date(Math.max(now.getTime(), existing.createdAt.getTime() + 1));
+    await tx.notification.update({
+      where: { id: existing.id },
+      data: {
+        content: params.content,
+        refType,
+        refId: params.refId,
+        read: false,
+        createdAt: nextCreatedAt,
+      },
+    });
+    return { action: 'reraised', id: existing.id };
   }
 
   /**
@@ -245,7 +397,7 @@ export class NotificationService {
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? items[items.length - 1].id : null;
-    const maskedItems = await this.maskRemovedMemorialContents(items);
+    const maskedItems = await this.maskNotificationItems(user, items);
 
     return { items: maskedItems, nextCursor };
   }
@@ -283,7 +435,7 @@ export class NotificationService {
     }
 
     if (existing.read) {
-      const [masked] = await this.maskRemovedMemorialContents([existing]);
+      const [masked] = await this.maskNotificationItems(user, [existing]);
       return masked;
     }
 
@@ -292,8 +444,55 @@ export class NotificationService {
       data: { read: true },
       select: NOTIFICATION_PUBLIC_SELECT,
     });
-    const [masked] = await this.maskRemovedMemorialContents([updated]);
+    const [masked] = await this.maskNotificationItems(user, [updated]);
     return masked;
+  }
+
+  private async maskNotificationItems(
+    user: AuthUser,
+    items: NotificationItemDto[],
+  ): Promise<NotificationItemDto[]> {
+    const afterMemorial = await this.maskRemovedMemorialContents(items);
+    return this.maskInaccessiblePostContents(user, afterMemorial);
+  }
+
+  /**
+   * Kiểm phạm vi khi đọc cho thông báo refType = POST:
+   * bài không còn PUBLISHED hoặc người đọc không còn quyền xem -> thay nội dung bằng
+   * "Nội dung này không còn hiển thị." và trả refId = null, không sửa DB.
+   * Thực hiện trong đúng 1 truy vấn SQL cho cả trang (0 truy vấn nếu không có dòng POST).
+   */
+  private async maskInaccessiblePostContents(
+    user: AuthUser,
+    items: NotificationItemDto[],
+  ): Promise<NotificationItemDto[]> {
+    const postItems = items.filter((item) => item.refType === NOTIFICATION_REF_TYPES.POST);
+    if (postItems.length === 0) {
+      return items;
+    }
+
+    const postIds = Array.from(
+      new Set(
+        postItems
+          .map((item) => item.refId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    );
+    const accessiblePostIds = await resolveAccessiblePostIdsForUser(this.prisma, user.id, postIds);
+
+    return items.map((item) => {
+      if (item.refType !== NOTIFICATION_REF_TYPES.POST) {
+        return item;
+      }
+      if (item.refId && accessiblePostIds.has(item.refId)) {
+        return item;
+      }
+      return {
+        ...item,
+        content: MASKED_POST_NOTIFICATION_CONTENT,
+        refId: null,
+      };
+    });
   }
 
   /**
