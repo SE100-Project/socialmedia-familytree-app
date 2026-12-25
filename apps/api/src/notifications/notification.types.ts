@@ -19,6 +19,12 @@ export const NOTIFICATION_TYPES = {
   EVENT_REMINDER: 'EVENT_REMINDER',
   EVENT_CANCELLED: 'EVENT_CANCELLED',
   EVENT_RESCHEDULED: 'EVENT_RESCHEDULED',
+  SUPPORT_TICKET_CREATED: 'SUPPORT_TICKET_CREATED',
+  SUPPORT_TICKET_CONFIRMED: 'SUPPORT_TICKET_CONFIRMED',
+  SUPPORT_TICKET_NEEDS_FURTHER: 'SUPPORT_TICKET_NEEDS_FURTHER',
+  SUPPORT_TICKET_SUPPLEMENTED: 'SUPPORT_TICKET_SUPPLEMENTED',
+  SUPPORT_TICKET_RESOLVED: 'SUPPORT_TICKET_RESOLVED',
+  SUPPORT_TICKET_REJECTED: 'SUPPORT_TICKET_REJECTED',
   CONTRIBUTION_CREATED: 'CONTRIBUTION_CREATED',
   CONTRIBUTION_APPROVED: 'CONTRIBUTION_APPROVED',
   CONTRIBUTION_REJECTED: 'CONTRIBUTION_REJECTED',
@@ -40,6 +46,7 @@ export const NOTIFICATION_REF_TYPES = {
   INVITATION: 'INVITATION',
   PROFILE_UPDATE_REQUEST: 'PROFILE_UPDATE_REQUEST',
   EVENT: 'EVENT',
+  SUPPORT_TICKET: 'SUPPORT_TICKET',
   CONTRIBUTION_REQUEST: 'CONTRIBUTION_REQUEST',
   POST: 'POST',
 } as const;
@@ -150,6 +157,18 @@ export function buildNotificationContent(
       return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã được phê duyệt.`;
     case NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED:
       return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã bị từ chối.`;
+    case NOTIFICATION_TYPES.SUPPORT_TICKET_CREATED:
+      return `Có phiếu hỗ trợ mới (#${shortCode}) đang chờ xác nhận.`;
+    case NOTIFICATION_TYPES.SUPPORT_TICKET_CONFIRMED:
+      return `Phiếu hỗ trợ (#${shortCode}) đã được xác nhận, đang chờ kỹ thuật viên tiếp nhận.`;
+    case NOTIFICATION_TYPES.SUPPORT_TICKET_NEEDS_FURTHER:
+      return `Phiếu hỗ trợ (#${shortCode}) của bạn cần xử lý thêm.`;
+    case NOTIFICATION_TYPES.SUPPORT_TICKET_SUPPLEMENTED:
+      return `Phiếu hỗ trợ (#${shortCode}) đã có thông tin bổ sung.`;
+    case NOTIFICATION_TYPES.SUPPORT_TICKET_RESOLVED:
+      return `Phiếu hỗ trợ (#${shortCode}) của bạn đã được xử lý.`;
+    case NOTIFICATION_TYPES.SUPPORT_TICKET_REJECTED:
+      return `Phiếu hỗ trợ (#${shortCode}) của bạn đã bị từ chối.`;
     case NOTIFICATION_TYPES.CONTRIBUTION_CREATED:
       return `Có yêu cầu ghi nhận đóng góp mới (#${shortCode}) đang chờ đối chiếu.`;
     case NOTIFICATION_TYPES.CONTRIBUTION_APPROVED:

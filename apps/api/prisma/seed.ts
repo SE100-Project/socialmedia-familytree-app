@@ -31,6 +31,8 @@ async function main() {
     await tx.$queryRaw`SELECT set_config('app.allow_append_only_purge', 'on', true)`;
     await tx.auditLog.deleteMany({});
     await tx.approvalDecision.deleteMany({});
+    await tx.supportTicketEntry.deleteMany({});
+    await tx.supportTicket.deleteMany({});
     // FundTransaction cũng là bảng chỉ-thêm (migration 20261225100000); chứng từ phải xóa trước
     await tx.financialVoucher.deleteMany({});
     await tx.fundTransaction.deleteMany({});

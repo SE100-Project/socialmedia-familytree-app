@@ -19,7 +19,7 @@ Web (React)  ──REST/JSON──▶  Controller  ▶  Service (nghiệp vụ, 
 | `events` + `notifications` + `event-reminders` | UC-25, 26, 27 (+ UC-15 sinh giỗ) | đã có `events` (quản lý sự kiện, lịch âm/dương Việt Nam, sinh giỗ tự động UC-15), `notifications` (UC-27 / FR-48: thông báo trong app + email outbox — xem `docs/notifications.md`) và `event-reminders` (nhắc sự kiện/lịch giỗ mốc T-7/T-1, đối chiếu hủy/đổi ngày, kiểm tra trước khi gửi email và che tên BR-13) |
 | `funds` | UC-28–33 | đã có quỹ, đợt huy động và đóng góp (UC-28–31) — xem [funds.md](./funds.md); chưa có khoản chi (UC-32) và sổ thu chi (UC-33) |
 | `reports` | UC-34, 35, 36 | chưa |
-| `audit` + `support` | UC-39, 40 | đã có `AuditService` ghi nhật ký chỉ-thêm và API tra cứu nhật ký (`AuditQueryService`, UC-40 — PR #23); chưa có luồng hỗ trợ xử lý lỗi dữ liệu theo yêu cầu hỗ trợ (UC-39) |
+| `audit` + `support` | UC-39, 40 | đã có `AuditService` ghi nhật ký chỉ-thêm và API tra cứu nhật ký (`AuditQueryService`, UC-40 — PR #23); `support`: phiếu hỗ trợ và sửa hồ sơ Đã mất theo phiếu (UC-39) — xem [support.md](./support.md) |
 
 Thứ tự gợi ý (theo mức ưu tiên "Bắt buộc" ở P2_05): **auth → genealogy + join + tree + audit → feed + events/notifications → funds + reports**.
 Lát cắt dọc đầu tiên nên là *UC-07 Khởi tạo phả hệ → UC-08 → UC-10 → UC-16 xem cây*: chạm đủ DB, phân quyền, audit và UI cây, giúp lộ rủi ro sớm.

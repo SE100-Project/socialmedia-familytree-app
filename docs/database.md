@@ -63,6 +63,9 @@ Quy ước của schema `public`:
 | `ContributionRequest`                                                  | `yeu_cau_dong_gop`           | Khai báo đóng góp chờ đối chiếu                                                                                                        |
 | `FundTransaction`                                                      | `giao_dich_quy`              | Giao dịch thu/chi đã hoàn tất; bảng chỉ-thêm; điều chỉnh bằng bút toán đảo (`reversesId`) và khoản chi thay thế (`adjustmentOfId`)                                                           |
 | `FinancialVoucher`                                                     | `chung_tu`                   | Chứng từ của giao dịch / yêu cầu đóng góp                                                                                              |
+| **Hỗ trợ kỹ thuật (2 bảng — bổ sung ngoài Báo cáo CSDL v1.2)** | | |
+| `SupportTicket` | — | Phiếu hỗ trợ: loại lỗi, lý do, trạng thái, người xác nhận, KTV xử lý (UC-39) |
+| `SupportTicketEntry` | — | Diễn biến phiếu, chỉ-thêm |
 | **Bảo mật phiên (2 bảng — bổ sung ngoài Báo cáo CSDL v1.2)**           |                              |                                                                                                                                        |
 | `RevokedToken`                                                         | —                            | Hash JWT đã đăng xuất (FR-02 / NFR-02)                                                                                                 |
 | `LoginRateLimit`                                                       | —                            | Bộ đếm giới hạn đăng nhập sai chia sẻ giữa các instance (NFR-02)                                                                       |
@@ -119,6 +122,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 14 | `20261225090000_clan_root_and_join_relation` | `Clan.rootProfileId`; enum `JoinRelationKind`; `relationKind`, `relativeName`, `relativeProfileId` trên `JoinRequest` |
 | 15 | `20261225100000_fund_and_campaign` | Mã, mục đích, `version` cho `Fund`; mục tiêu, đối tượng, `closedAt`, `version` cho `Campaign`; `adjustmentOfId`, `beneficiaryName` cho `FundTransaction`; các ràng buộc sổ quỹ ở mục 4.2 |
 | 16 | `20261225110000_contribution_and_voucher_media` | `MediaKind.DOCUMENT`; `ContributionRequest.transferContent`, `honorConsent`; `FinancialVoucher.mediaAssetId` (FK `RESTRICT`; duy nhất trong các biên lai đóng góp, và trong từng giao dịch quỹ) |
+| 17 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -144,6 +148,7 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `chk_fund_scope_branch` | `Fund` | Quỹ `CLAN` không có chi, quỹ `BRANCH` phải có chi | `20261225100000_fund_and_campaign` |
 | `chk_campaign_target_positive`, `chk_campaign_dates` | `Campaign` | Mục tiêu dương; kết thúc sau bắt đầu | `20261225100000_fund_and_campaign` |
 | `chk_contribution_amount_positive` | `ContributionRequest` | Số tiền phải dương | `20261225110000_contribution_and_voucher_media` |
+| `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
 
 **Lối thoát chỉ-thêm cho seed/test:** trong một transaction gọi `SELECT set_config('app.allow_append_only_purge', 'on', true)` (hoặc dùng helper `withAppendOnlyPurge` trong `apps/api/src/prisma/testing/append-only-purge.ts`) rồi mới xóa. Tham số `is_local = true` bảo đảm lối thoát tự động tắt khi kết thúc transaction. **Cấm dùng trong code nghiệp vụ.**
 

@@ -7,6 +7,7 @@ import { AuditModule } from './audit/audit.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { JoinModule } from './join/join.module';
 import { GenealogyModule } from './genealogy/genealogy.module';
+import { SupportModule } from './support/support.module';
 import { InvitationsModule } from './invitations/invitations.module';
 import { TreeModule } from './tree/tree.module';
 import { FeedModule } from './feed/feed.module';
@@ -33,6 +34,7 @@ import { EventRemindersModule } from './event-reminders/event-reminders.module';
     EventRemindersModule,
     FundsModule,
     InvitationsModule,
+    SupportModule,
   ],
   controllers: [HealthController],
 })

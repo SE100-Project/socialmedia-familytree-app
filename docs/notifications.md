@@ -24,6 +24,12 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `EVENT_REMINDER` | Nhắc sự kiện / lịch giỗ trước 7 ngày (`T7`) và 1 ngày (`T1`) (UC-25, UC-26, UC-27) | Thành viên hợp lệ đúng phạm vi sự kiện (xem mục 4) | `EVENT` | Có |
 | `EVENT_CANCELLED` | Sự kiện đã được nhắc bị hủy (UC-25, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
 | `EVENT_RESCHEDULED` | Sự kiện đã được nhắc thay đổi ngày diễn ra (UC-25, UC-15, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
+| `SUPPORT_TICKET_CREATED` | Gửi phiếu hỗ trợ (UC-39) | Trưởng chi của chi liên quan, không có thì Trưởng họ | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_CONFIRMED` | Phiếu được xác nhận | Người gửi và các KTV của dòng họ | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_NEEDS_FURTHER` | Phiếu cần xử lý thêm | Người gửi | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_SUPPLEMENTED` | Người gửi bổ sung thông tin | KTV đang xử lý | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_RESOLVED` | Phiếu xử lý xong | Người gửi | `SUPPORT_TICKET` | Không |
+| `SUPPORT_TICKET_REJECTED` | Phiếu bị từ chối | Người gửi | `SUPPORT_TICKET` | Không |
 | `CONTRIBUTION_CREATED` | Gửi yêu cầu ghi nhận đóng góp (UC-30) | Người quản lý quỹ (loại trừ người gửi) | `CONTRIBUTION_REQUEST` | Không |
 | `CONTRIBUTION_APPROVED` | Xác nhận đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
 | `CONTRIBUTION_REJECTED` | Từ chối đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |

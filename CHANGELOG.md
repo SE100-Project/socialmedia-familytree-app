@@ -4,6 +4,23 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-25] - Phiếu hỗ trợ xử lý lỗi dữ liệu (B1-17 / UC-39)
+
+### CSDL
+
+- Migration `20261225120000_support_tickets`: thêm `SupportTicket` và `SupportTicketEntry` (diễn biến chỉ-thêm).
+
+### API & Nghiệp vụ
+
+- Thêm `/api/support-tickets`: thành viên gửi phiếu, Trưởng chi hoặc Trưởng họ xác nhận, Kỹ thuật viên tiếp nhận và xử lý; người gửi, người xác nhận và người xử lý luôn tách bạch.
+- Kỹ thuật viên sửa được họ tên, ngày sinh, ngày mất của hồ sơ Đã mất theo phiếu, có giá trị trước/sau và căn cứ trong nhật ký; lịch giỗ được đồng bộ. Không sửa được quan hệ huyết thống, trạng thái sống hoặc dữ liệu quỹ.
+
+### Kiểm thử & Tài liệu
+
+- Bổ sung kiểm thử tích hợp cho phiếu hỗ trợ. Thêm `docs/support.md`, [ADR-0009](docs/adr/0009-support-tickets.md) (*Đề xuất — chờ nhóm xác nhận*); cập nhật tài liệu liên quan.
+
+---
+
 ## [2026-12-25] - Gửi và đối chiếu đóng góp (B1-15 / UC-30, UC-31)
 
 ### CSDL
