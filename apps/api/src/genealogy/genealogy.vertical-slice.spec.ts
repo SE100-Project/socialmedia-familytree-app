@@ -163,6 +163,10 @@ function createVerticalSliceDb() {
       }),
     },
     memberProfile: {
+      findFirst: jest.fn(
+        async ({ where }: any) =>
+          store.profiles.find((p) => p.id === where.id && p.clanId === where.clanId) ?? null,
+      ),
       create: jest.fn(async ({ data }: any) => {
         const now = nextDate();
         const row: MemberProfile = {
@@ -671,6 +675,18 @@ function createVerticalSliceDb() {
         count: Array.isArray(data) ? data.length : 0,
       })),
     },
+    // Câu raw duy nhất của lát cắt này: các hồ sơ nối được tới gốc cây
+    $queryRaw: jest.fn(async (sql: any) => {
+      const rootId = sql.values.find((value: any) => store.profiles.some((p) => p.id === value));
+      const connected = new Set<string>([rootId]);
+      for (const id of connected) {
+        for (const rel of store.relationships.filter((r) => r.active)) {
+          if (rel.fromId === id) connected.add(rel.toId);
+          if (rel.toId === id) connected.add(rel.fromId);
+        }
+      }
+      return Array.from(connected, (id) => ({ id }));
+    }),
     $executeRaw: jest.fn(async () => 1),
     auditLog: {
       create: jest.fn(async ({ data }: any) => {
