@@ -133,7 +133,10 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     });
   }
 
-  function mockBaseApi(getPosts: () => FeedPostView[], onPostsFetch?: () => void) {
+  function mockBaseApi(
+    getPosts: () => FeedPostView[],
+    onPostsFetch?: () => Response | void,
+  ) {
     return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const rawUrl =
         typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -177,7 +180,10 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
         });
       }
       if (rawUrl.includes('/api/posts') && method === 'GET') {
-        onPostsFetch?.();
+        const customResponse = onPostsFetch?.();
+        if (customResponse instanceof Response) {
+          return customResponse;
+        }
         return jsonResponse({ items: getPosts(), nextCursor: null });
       }
 
@@ -384,6 +390,93 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
 
     // Kiểm tra đảm bảo hằng số TTL vẫn là 20 phút
     expect(FEED_SIGNED_URL_STALE_TIME_MS).toBe(20 * 60 * 1000);
+    queryClient.clear();
+  });
+
+  it('làm mới nền quá 20 phút gặp lỗi sẽ giãn nhịp lùi dần và giữ nguyên bài đang xem', async () => {
+    let postsFetchCount = 0;
+    let shouldFailPosts = false;
+    mockBaseApi(
+      () => [makePost({ content: postsFetchCount >= 4 ? 'Bài viết sau hồi phục' : 'Bài viết đang xem' })],
+      () => {
+        postsFetchCount += 1;
+        if (shouldFailPosts) {
+          return jsonResponse({ message: 'Máy chủ tạm gián đoạn' }, 503);
+        }
+      },
+    );
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(1);
+    expect(container.textContent).toContain('Bài viết đang xem');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    // Bật lỗi API rồi chờ đủ 20 phút để lần làm mới nền đầu tiên thất bại
+    shouldFailPosts = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(FEED_SIGNED_URL_STALE_TIME_MS + 50);
+    });
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(2);
+    // Đã có dữ liệu -> giữ nguyên bài đang xem, không thay bằng khung lỗi
+    expect(container.textContent).toContain('Bài viết đang xem');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    // Trong 59 giây tiếp theo không được gọi lại (không spam 1 lần/giây)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(59 * 1000);
+    });
+    expect(postsFetchCount).toBe(2);
+
+    // Qua mốc 60 giây sau lỗi 1 -> gọi lại lần 2 (lần thứ 3 tổng cộng) và tiếp tục lỗi
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * 1000);
+    });
+    await flushMicrotasks();
+    expect(postsFetchCount).toBe(3);
+    expect(container.textContent).toContain('Bài viết đang xem');
+
+    // Lỗi 2 lùi lên 120 giây -> sau 60 giây nữa vẫn chưa gọi lại
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60 * 1000);
+    });
+    expect(postsFetchCount).toBe(3);
+
+    // Hồi phục API -> đủ 120 giây từ lỗi 2 sẽ tải lại thành công và cập nhật bảng tin
+    shouldFailPosts = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(61 * 1000);
+    });
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(4);
+    expect(container.textContent).toContain('Bài viết sau hồi phục');
+    queryClient.clear();
+  });
+
+  it('lỗi ở lần tải đầu tiên (chưa có dữ liệu) vẫn hiển thị khung báo lỗi và nút thử tải lại', async () => {
+    let postsFetchCount = 0;
+    mockBaseApi(
+      () => [makePost()],
+      () => {
+        postsFetchCount += 1;
+        return jsonResponse({ message: 'Không thể tải bảng tin' }, 500);
+      },
+    );
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(1);
+    const alertEl = container.querySelector('[role="alert"]');
+    expect(alertEl).not.toBeNull();
+    expect(alertEl!.textContent).toContain('Không thể tải bảng tin');
+    expect(alertEl!.textContent).toContain('Thử tải lại');
     queryClient.clear();
   });
 });

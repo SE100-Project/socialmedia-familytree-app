@@ -80,6 +80,8 @@ const MAX_COMPOSER_VIDEOS = 1;
 // Presigned URL media có hạn 30 phút -> làm mới định kỳ sau 20 phút
 export const FEED_SIGNED_URL_STALE_TIME_MS = 20 * 60 * 1000;
 const MIN_FEED_REFETCH_INTERVAL_MS = 1_000;
+export const FEED_ERROR_RETRY_BASE_MS = 60 * 1000;
+export const FEED_ERROR_RETRY_MAX_MS = 5 * 60 * 1000;
 const MAX_MEDIA_ERROR_REFETCHES = 2;
 const MEDIA_ERROR_REFETCH_COOLDOWN_MS = 3_000;
 
@@ -115,6 +117,19 @@ export function getFeedSignedUrlStaleTime(
   if (remaining <= 0) return 0;
   const sinceDataUpdated = dataUpdatedAt > 0 ? Math.max(0, now - dataUpdatedAt) : 0;
   return sinceDataUpdated + remaining;
+}
+
+export function getFeedRefetchIntervalMs(
+  data: InfiniteData<FeedPostsPage, string | undefined> | undefined,
+  options?: { isError?: boolean; consecutiveErrors?: number; now?: number; ttlMs?: number },
+): number {
+  if (options?.isError) {
+    const attempts = Math.max(1, options.consecutiveErrors ?? 1);
+    const backoff = FEED_ERROR_RETRY_BASE_MS * 2 ** (attempts - 1);
+    return Math.min(FEED_ERROR_RETRY_MAX_MS, backoff);
+  }
+  const remaining = getRemainingSignedUrlMs(data, options?.now, options?.ttlMs);
+  return remaining > 0 ? remaining : MIN_FEED_REFETCH_INTERVAL_MS;
 }
 
 interface ComposerMediaDraft {
@@ -402,6 +417,7 @@ export function HomePage() {
   const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
   const mediaErrorRetryCountsRef = useRef<Map<string, number>>(new Map());
   const lastMediaErrorRefetchAtRef = useRef(0);
+  const consecutiveFeedErrorsRef = useRef<Record<string, number>>({});
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'SAVED' | FeedPostScope>('ALL');
   const [savedPostIds, setSavedPostIds] = useState<ReadonlySet<string>>(() => new Set());
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
@@ -478,21 +494,29 @@ export function HomePage() {
   const feedQuery = useInfiniteQuery({
     queryKey: ['feed', 'posts', apiScopeParam],
     queryFn: async ({ pageParam }): Promise<FeedPostsPage> => {
-      const page = await feedApi.listPosts({
-        scope: apiScopeParam,
-        cursor: pageParam,
-        limit: 10,
-      });
-      return { ...page, fetchedAt: Date.now() };
+      try {
+        const page = await feedApi.listPosts({
+          scope: apiScopeParam,
+          cursor: pageParam,
+          limit: 10,
+        });
+        consecutiveFeedErrorsRef.current[apiScopeParam] = 0;
+        return { ...page, fetchedAt: Date.now() };
+      } catch (err) {
+        consecutiveFeedErrorsRef.current[apiScopeParam] =
+          (consecutiveFeedErrorsRef.current[apiScopeParam] ?? 0) + 1;
+        throw err;
+      }
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: (query) =>
       getFeedSignedUrlStaleTime(query.state.data, query.state.dataUpdatedAt),
-    refetchInterval: (query) => {
-      const remaining = getRemainingSignedUrlMs(query.state.data);
-      return remaining > 0 ? remaining : MIN_FEED_REFETCH_INTERVAL_MS;
-    },
+    refetchInterval: (query) =>
+      getFeedRefetchIntervalMs(query.state.data, {
+        isError: query.state.status === 'error',
+        consecutiveErrors: consecutiveFeedErrorsRef.current[apiScopeParam] ?? 1,
+      }),
     refetchOnWindowFocus: true,
     refetchOnMount: 'always',
   });
@@ -1108,7 +1132,7 @@ export function HomePage() {
         {/* Feed Posts List (UC-20, UC-21) */}
         {feedQuery.isLoading ? (
           <Spinner />
-        ) : feedQuery.isError ? (
+        ) : feedQuery.isError && !feedQuery.data ? (
           <div role="alert" className="alert alert-error stack-sm">
             <span>{formatFeedError(feedQuery.error)}</span>
             <div>
