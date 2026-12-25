@@ -250,4 +250,77 @@ describe('NotificationsPage', () => {
       cleanup();
     }
   });
+
+  it('tự động tải trang kế tiếp ở tab Chưa đọc khi đã đọc hết trang đầu mà vẫn còn hasNextPage', async () => {
+    let unread = 2;
+    const page1Item = {
+      id: 'u-1',
+      type: 'EVENT_REMINDER',
+      content: 'Thông báo chưa đọc trang 1',
+      refType: 'EVENT',
+      refId: 'e-1',
+      read: false,
+      createdAt: new Date().toISOString(),
+    };
+    const page2Item = {
+      id: 'u-2',
+      type: 'EVENT_REMINDER',
+      content: 'Thông báo chưa đọc trang 2',
+      refType: 'EVENT',
+      refId: 'e-2',
+      read: false,
+      createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://test.local');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.pathname.endsWith('/notifications/unread-count')) {
+        return new Response(JSON.stringify({ count: unread }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname.endsWith('/notifications/u-1/read') && method === 'PATCH') {
+        page1Item.read = true;
+        unread = 1;
+        return new Response(JSON.stringify(page1Item), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname.endsWith('/notifications')) {
+        const unreadOnly = url.searchParams.get('unread') === 'true';
+        const cursor = url.searchParams.get('cursor');
+        if (unreadOnly && !cursor) {
+          return new Response(JSON.stringify({ items: [page1Item], nextCursor: 'u-1' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (unreadOnly && cursor === 'u-1') {
+          return new Response(JSON.stringify({ items: [page2Item], nextCursor: null }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({ items: [page1Item, page2Item], nextCursor: null }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderPage();
+    await screen.findByText('Thông báo chưa đọc trang 1');
+
+    fireEvent.click(screen.getByRole('tab', { name: /Chưa đọc/ }));
+    expect(await screen.findByText('Thông báo chưa đọc trang 1')).toBeTruthy();
+
+    // Đọc hết trang 1 -> tự động nạp trang 2, không báo "Bạn đã đọc hết mọi thông báo"
+    fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
+    expect(await screen.findByText('Thông báo chưa đọc trang 2')).toBeTruthy();
+    expect(screen.queryByText('Bạn đã đọc hết mọi thông báo')).toBeNull();
+  });
 });

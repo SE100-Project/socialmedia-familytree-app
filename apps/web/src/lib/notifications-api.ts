@@ -1,6 +1,6 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import { api } from './api';
-import { getManagedBranchIds, isClanHead, type Me } from './me';
+import { getManagedBranchIds, isClanHead, isTechSupport, type Me } from './me';
 
 export interface NotificationItem {
   id: string;
@@ -32,6 +32,8 @@ export type NotificationCategory =
   | 'invitation'
   | 'genealogy'
   | 'event'
+  | 'contribution'
+  | 'support'
   | 'feed'
   | 'general';
 
@@ -95,6 +97,8 @@ export type NotificationVisualKind =
   | 'invitation'
   | 'genealogy'
   | 'event'
+  | 'contribution'
+  | 'support'
   | 'reaction'
   | 'mention'
   | 'share'
@@ -111,13 +115,15 @@ export interface NotificationTimeGroup {
 
 export function getNotificationVisualKind(type: string): NotificationVisualKind {
   if (type === 'POST_REACTED' || type === 'COMMENT_REACTED') return 'reaction';
-  if (type === 'POST_MENTIONED') return 'mention';
+  if (type === 'POST_MENTIONED' || type === 'COMMENT_MENTIONED') return 'mention';
   if (type === 'POST_SHARED') return 'share';
   if (type === 'POST_COMMENTED' || type === 'COMMENT_REPLIED') return 'comment';
   if (type.startsWith('JOIN_REQUEST_')) return 'join';
   if (type.startsWith('INVITATION_')) return 'invitation';
   if (type.startsWith('PROFILE_REQUEST_')) return 'genealogy';
   if (type.startsWith('EVENT_')) return 'event';
+  if (type.startsWith('CONTRIBUTION_')) return 'contribution';
+  if (type.startsWith('SUPPORT_TICKET_')) return 'support';
   if (type.startsWith('POST_') || type.startsWith('COMMENT_')) return 'comment';
   return 'general';
 }
@@ -126,7 +132,7 @@ export function getNotificationCategory(type: string): NotificationCategoryMeta 
   if (type === 'POST_REACTED' || type === 'COMMENT_REACTED') {
     return { category: 'feed', label: 'Cảm xúc' };
   }
-  if (type === 'POST_MENTIONED') {
+  if (type === 'POST_MENTIONED' || type === 'COMMENT_MENTIONED') {
     return { category: 'feed', label: 'Nhắc tên' };
   }
   if (type === 'POST_SHARED') {
@@ -146,6 +152,12 @@ export function getNotificationCategory(type: string): NotificationCategoryMeta 
   }
   if (type.startsWith('EVENT_')) {
     return { category: 'event', label: 'Sự kiện' };
+  }
+  if (type.startsWith('CONTRIBUTION_')) {
+    return { category: 'contribution', label: 'Đóng góp' };
+  }
+  if (type.startsWith('SUPPORT_TICKET_')) {
+    return { category: 'support', label: 'Hỗ trợ' };
   }
   if (type.startsWith('POST_') || type.startsWith('COMMENT_')) {
     return { category: 'feed', label: 'Bảng tin' };
@@ -194,16 +206,18 @@ export function resolveNotificationTarget(
 ): NotificationTarget | null {
   const hasProfile = Boolean(user?.profileId);
   const canReview = isClanHead(user) || getManagedBranchIds(user).length > 0;
+  const techSupport = isTechSupport(user);
 
   switch (item.type) {
     case 'JOIN_REQUEST_CREATED':
+    case 'JOIN_REQUEST_ESCALATED':
       return hasProfile && canReview
         ? { to: '/join-requests?tab=requests', label: 'Mở hộp duyệt gia nhập' }
         : null;
     case 'JOIN_REQUEST_APPROVED':
       return hasProfile
         ? { to: '/', label: 'Mở bảng tin' }
-        : { to: '/onboarding', label: 'Cập nhật trạng thái', shouldRefreshMe: true };
+        : { to: '/', label: 'Cập nhật trạng thái', shouldRefreshMe: true };
     case 'JOIN_REQUEST_REJECTED':
       return !hasProfile
         ? { to: '/onboarding', label: 'Xem trạng thái gia nhập' }
@@ -231,6 +245,17 @@ export function resolveNotificationTarget(
       return hasProfile
         ? { to: '/update-requests?tab=mine', label: 'Xem đề nghị của tôi' }
         : null;
+    case 'SUPPORT_TICKET_CREATED':
+    case 'SUPPORT_TICKET_CONFIRMED':
+    case 'SUPPORT_TICKET_NEEDS_FURTHER':
+    case 'SUPPORT_TICKET_SUPPLEMENTED':
+    case 'SUPPORT_TICKET_RESOLVED':
+    case 'SUPPORT_TICKET_REJECTED':
+      return techSupport ? { to: '/tech', label: 'Mở trung tâm vận hành' } : null;
+    case 'CONTRIBUTION_CREATED':
+    case 'CONTRIBUTION_APPROVED':
+    case 'CONTRIBUTION_REJECTED':
+      return null;
     case 'EVENT_REMINDER':
     case 'EVENT_CANCELLED':
     case 'EVENT_RESCHEDULED':
@@ -239,9 +264,13 @@ export function resolveNotificationTarget(
     case 'POST_REACTED':
     case 'COMMENT_REACTED':
     case 'POST_MENTIONED':
+    case 'COMMENT_MENTIONED':
     case 'POST_SHARED':
       return hasProfile ? { to: '/', label: 'Xem bảng tin' } : null;
     default:
+      if (item.refType === 'SUPPORT_TICKET' && techSupport) {
+        return { to: '/tech', label: 'Mở trung tâm vận hành' };
+      }
       if ((item.refType === 'EVENT' || item.refType === 'POST') && hasProfile) {
         return { to: '/', label: 'Xem bảng tin' };
       }
@@ -394,8 +423,8 @@ export function syncAllNotificationsReadInCache(
     (old) => {
       if (!old) return old;
       return {
-        ...old,
-        pages: old.pages.map((page) => ({ ...page, items: [] })),
+        pages: [{ items: [], nextCursor: null }],
+        pageParams: [undefined],
       };
     },
   );

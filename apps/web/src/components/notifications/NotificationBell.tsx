@@ -7,10 +7,12 @@ import {
   ChevronRight,
   FileEdit,
   Heart,
+  LifeBuoy,
   Mail,
   MessageSquare,
   Share2,
   UserPlus,
+  Wallet,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -50,6 +52,10 @@ export function NotificationCategoryIcon({
       return <FileEdit size={size} aria-hidden="true" />;
     case 'event':
       return <Calendar size={size} aria-hidden="true" />;
+    case 'contribution':
+      return <Wallet size={size} aria-hidden="true" />;
+    case 'support':
+      return <LifeBuoy size={size} aria-hidden="true" />;
     case 'reaction':
       return <Heart size={size} aria-hidden="true" />;
     case 'mention':
@@ -74,6 +80,7 @@ export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const inFlightReadIdsRef = useRef<Set<string>>(new Set());
 
   const userId = user?.id;
 
@@ -96,11 +103,15 @@ export function NotificationBell() {
   const markReadMutation = useMutation({
     mutationFn: (id: string) => notificationsApi.markAsRead(id),
     onMutate: (id) => {
-      syncNotificationReadInCache(queryClient, userId, id, true);
+      inFlightReadIdsRef.current.add(id);
+      syncNotificationReadInCache(queryClient, userId, id);
     },
     onError: () => {
       toast?.show('error', 'Không thể đánh dấu thông báo đã đọc.');
       void queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.all });
+    },
+    onSettled: (_data, _err, id) => {
+      inFlightReadIdsRef.current.delete(id);
     },
   });
 
@@ -157,7 +168,7 @@ export function NotificationBell() {
 
   async function handleSelectItem(item: NotificationItem) {
     const target = resolveNotificationTarget(item, user);
-    if (!item.read) {
+    if (!item.read && !inFlightReadIdsRef.current.has(item.id)) {
       try {
         await markReadMutation.mutateAsync(item.id);
       } catch {

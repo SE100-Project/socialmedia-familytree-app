@@ -139,7 +139,7 @@ async function listAllBranches(): Promise<BranchView[]> {
 
 export function JoinRequestsPage() {
   const { user } = useMe();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
   const clanHead = isClanHead(user);
@@ -157,6 +157,13 @@ export function JoinRequestsPage() {
       setTab('requests');
     }
   }, [tabParam]);
+
+  function handleTabChange(next: PageTab) {
+    setTab(next);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', next);
+    setSearchParams(nextParams, { replace: true });
+  }
   const [statusFilter, setStatusFilter] = useState<RequestStatus | ''>('PENDING');
   const [selectedRequestId, setSelectedRequestId] = useState('');
   const [decisionTargetId, setDecisionTargetId] = useState('');
@@ -599,7 +606,7 @@ export function JoinRequestsPage() {
         idPrefix="join-admin"
         label="Quản lý gia nhập"
         value={tab}
-        onChange={setTab}
+        onChange={handleTabChange}
         tabs={[
           {
             id: 'requests',

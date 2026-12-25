@@ -564,6 +564,36 @@ export function createInitialMockState(): {
       read: false,
       createdAt: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
     },
+    {
+      id: '77777777-7777-4777-8777-777777777709',
+      accountId: 'acc-truong-ho',
+      type: 'JOIN_REQUEST_ESCALATED',
+      content: 'Yêu cầu gia nhập (#C9D0E1F2) đã được chuyển cấp lên Trưởng họ chờ duyệt.',
+      refType: 'JOIN_REQUEST',
+      refId: 'c9d0e1f2-1111-4111-8111-111111111109',
+      read: false,
+      createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777710',
+      accountId: 'acc-truong-ho',
+      type: 'CONTRIBUTION_CREATED',
+      content: 'Có đề nghị ghi nhận đóng góp mới (#D0E1F2A3) đang chờ đối chiếu.',
+      refType: 'CONTRIBUTION_REQUEST',
+      refId: 'd0e1f2a3-1111-4111-8111-111111111110',
+      read: false,
+      createdAt: new Date(Date.now() - 50 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777711',
+      accountId: 'acc-ky-thuat-vien',
+      type: 'SUPPORT_TICKET_CREATED',
+      content: 'Có phiếu hỗ trợ xử lý dữ liệu mới (#E1F2A3B4) cần kiểm tra.',
+      refType: 'SUPPORT_TICKET',
+      refId: 'e1f2a3b4-1111-4111-8111-111111111111',
+      read: false,
+      createdAt: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
+    },
   ];
 
   return {

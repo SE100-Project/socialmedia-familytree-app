@@ -224,7 +224,7 @@ function getDiffRows(
 
 export function UpdateRequestsPage() {
   const { user } = useMe();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
   const clanHead = isClanHead(user);
@@ -244,6 +244,13 @@ export function UpdateRequestsPage() {
       setActiveTab('inbox');
     }
   }, [tabParam, canApprove]);
+
+  function handleTabChange(next: PageTab) {
+    setActiveTab(next);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', next);
+    setSearchParams(nextParams, { replace: true });
+  }
   const [statusFilter, setStatusFilter] = useState<UpdateRequestStatus | ''>('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -380,7 +387,7 @@ export function UpdateRequestsPage() {
       setEditModalOpen(false);
       setEditReason('');
       setEditError('');
-      setActiveTab('mine');
+      handleTabChange('mine');
       invalidateAll();
     },
     onError: (err) => setEditError(formatApiError(err)),
@@ -409,7 +416,7 @@ export function UpdateRequestsPage() {
       setBurialPlace('');
       setDeathReason('');
       setDeathError('');
-      setActiveTab('mine');
+      handleTabChange('mine');
       invalidateAll();
     },
     onError: (err) => setDeathError(formatApiError(err)),
@@ -607,7 +614,7 @@ export function UpdateRequestsPage() {
         label="Phạm vi đề nghị cập nhật phả hệ"
         value={activeTab}
         onChange={(next) => {
-          setActiveTab(next);
+          handleTabChange(next);
           setSelectedId(null);
           resetReviewState();
         }}

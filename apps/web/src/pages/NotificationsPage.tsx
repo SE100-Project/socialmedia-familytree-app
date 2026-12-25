@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { Bell, Check, CheckCheck, ChevronRight, RefreshCw } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { NotificationCategoryIcon } from '../components/notifications/NotificationBell';
 import { Button, Spinner, Tabs, tabPanelProps, useToast } from '../components/ui';
@@ -32,6 +32,7 @@ export function NotificationsPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<NotificationFilter>('all');
+  const inFlightReadIdsRef = useRef<Set<string>>(new Set());
 
   const userId = user?.id;
 
@@ -58,11 +59,15 @@ export function NotificationsPage() {
   const markReadMutation = useMutation({
     mutationFn: (id: string) => notificationsApi.markAsRead(id),
     onMutate: (id) => {
-      syncNotificationReadInCache(queryClient, userId, id, true);
+      inFlightReadIdsRef.current.add(id);
+      syncNotificationReadInCache(queryClient, userId, id);
     },
     onError: () => {
       toast.show('error', 'Không thể đánh dấu thông báo đã đọc.');
       void queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.all });
+    },
+    onSettled: (_data, _err, id) => {
+      inFlightReadIdsRef.current.delete(id);
     },
   });
 
@@ -88,13 +93,34 @@ export function NotificationsPage() {
 
   const unreadCount = unreadQuery.data?.count ?? 0;
 
+  useEffect(() => {
+    if (
+      filter === 'unread' &&
+      items.length === 0 &&
+      listQuery.hasNextPage &&
+      !listQuery.isLoading &&
+      !listQuery.isFetchingNextPage &&
+      !listQuery.isFetchNextPageError
+    ) {
+      void listQuery.fetchNextPage();
+    }
+  }, [
+    filter,
+    items.length,
+    listQuery.hasNextPage,
+    listQuery.isLoading,
+    listQuery.isFetchingNextPage,
+    listQuery.isFetchNextPageError,
+    listQuery.fetchNextPage,
+  ]);
+
   async function handleRefresh() {
     await Promise.all([unreadQuery.refetch(), listQuery.refetch()]);
   }
 
   async function handleOpenNotification(item: NotificationItem) {
     const target = resolveNotificationTarget(item, user);
-    if (!item.read) {
+    if (!item.read && !inFlightReadIdsRef.current.has(item.id)) {
       try {
         await markReadMutation.mutateAsync(item.id);
       } catch {
@@ -110,6 +136,7 @@ export function NotificationsPage() {
   }
 
   function handleMarkReadOnly(id: string) {
+    if (inFlightReadIdsRef.current.has(id)) return;
     markReadMutation.mutate(id);
   }
 
@@ -167,7 +194,10 @@ export function NotificationsPage() {
       />
 
       <div {...tabPanelProps('notifications', filter)} className="notif-page-panel">
-        {listQuery.isLoading ? (
+        {listQuery.isLoading ||
+        (items.length === 0 &&
+          (listQuery.isFetchingNextPage ||
+            (listQuery.hasNextPage && !listQuery.isFetchNextPageError))) ? (
           <div
             className="notif-skeleton-list notif-skeleton-list--page"
             aria-busy="true"
@@ -183,11 +213,18 @@ export function NotificationsPage() {
               </div>
             ))}
           </div>
-        ) : listQuery.isError && items.length === 0 ? (
+        ) : (listQuery.isError || (listQuery.hasNextPage && listQuery.isFetchNextPageError)) &&
+          items.length === 0 ? (
           <div className="card notif-page-state">
             <p className="notif-page-state-title">Không thể tải thông báo</p>
             <p className="muted-text">Vui lòng kiểm tra kết nối và thử lại.</p>
-            <Button variant="secondary" size="sm" onClick={() => void listQuery.refetch()}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                void (listQuery.hasNextPage ? listQuery.fetchNextPage() : listQuery.refetch())
+              }
+            >
               Thử lại
             </Button>
           </div>

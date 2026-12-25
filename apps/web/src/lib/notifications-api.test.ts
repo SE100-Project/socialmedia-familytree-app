@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Me } from './me';
 import {
@@ -5,8 +6,12 @@ import {
   getNotificationCategory,
   getNotificationVisualKind,
   groupNotificationsByTime,
+  NOTIFICATION_QUERY_KEYS,
   notificationsApi,
   resolveNotificationTarget,
+  syncAllNotificationsReadInCache,
+  syncNotificationReadInCache,
+  type NotificationListResponse,
 } from './notifications-api';
 
 const baseMember: Me = {
@@ -37,6 +42,14 @@ const onboardingUser: Me = {
   displayName: 'Người dùng mới',
 };
 
+const techSupport: Me = {
+  id: 'acc-tech',
+  profileId: null,
+  clanId: null,
+  roles: [{ type: 'TECH_SUPPORT', clanId: 'clan-1', branchId: null }],
+  displayName: 'Kỹ thuật viên',
+};
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -52,8 +65,12 @@ describe('notifications-api helpers', () => {
     ).toBeNull();
 
     expect(
+      resolveNotificationTarget({ type: 'JOIN_REQUEST_ESCALATED', refType: 'JOIN_REQUEST' }, clanHead),
+    ).toEqual({ to: '/join-requests?tab=requests', label: 'Mở hộp duyệt gia nhập' });
+
+    expect(
       resolveNotificationTarget({ type: 'JOIN_REQUEST_APPROVED', refType: 'JOIN_REQUEST' }, onboardingUser),
-    ).toEqual({ to: '/onboarding', label: 'Cập nhật trạng thái', shouldRefreshMe: true });
+    ).toEqual({ to: '/', label: 'Cập nhật trạng thái', shouldRefreshMe: true });
 
     expect(
       resolveNotificationTarget({ type: 'JOIN_REQUEST_APPROVED', refType: 'JOIN_REQUEST' }, baseMember),
@@ -96,6 +113,31 @@ describe('notifications-api helpers', () => {
     expect(
       resolveNotificationTarget({ type: 'POST_COMMENTED', refType: 'POST' }, onboardingUser),
     ).toBeNull();
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'SUPPORT_TICKET_CREATED', refType: 'SUPPORT_TICKET' },
+        techSupport,
+      ),
+    ).toEqual({ to: '/tech', label: 'Mở trung tâm vận hành' });
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'SUPPORT_TICKET_RESOLVED', refType: 'SUPPORT_TICKET' },
+        baseMember,
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'CONTRIBUTION_CREATED', refType: 'CONTRIBUTION_REQUEST' },
+        clanHead,
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveNotificationTarget({ type: 'COMMENT_MENTIONED', refType: 'POST' }, baseMember),
+    ).toEqual({ to: '/', label: 'Xem bảng tin' });
   });
 
   it('formatNotificationRelativeTime định dạng đúng các mốc thời gian tiếng Việt', () => {
@@ -124,10 +166,63 @@ describe('notifications-api helpers', () => {
     expect(getNotificationCategory('COMMENT_REACTED').label).toBe('Cảm xúc');
     expect(getNotificationCategory('POST_MENTIONED').label).toBe('Nhắc tên');
     expect(getNotificationVisualKind('POST_MENTIONED')).toBe('mention');
+    expect(getNotificationCategory('COMMENT_MENTIONED').label).toBe('Nhắc tên');
+    expect(getNotificationVisualKind('COMMENT_MENTIONED')).toBe('mention');
     expect(getNotificationCategory('POST_SHARED').label).toBe('Chia sẻ');
     expect(getNotificationVisualKind('POST_SHARED')).toBe('share');
     expect(getNotificationCategory('POST_COMMENTED').label).toBe('Bình luận');
     expect(getNotificationVisualKind('COMMENT_REPLIED')).toBe('comment');
+    expect(getNotificationCategory('CONTRIBUTION_CREATED')).toEqual({
+      category: 'contribution',
+      label: 'Đóng góp',
+    });
+    expect(getNotificationVisualKind('CONTRIBUTION_APPROVED')).toBe('contribution');
+    expect(getNotificationCategory('SUPPORT_TICKET_CREATED')).toEqual({
+      category: 'support',
+      label: 'Hỗ trợ',
+    });
+    expect(getNotificationVisualKind('SUPPORT_TICKET_RESOLVED')).toBe('support');
+  });
+
+  it('syncNotificationReadInCache không trừ 2 lần và syncAllNotificationsReadInCache xóa nextCursor', () => {
+    const queryClient = new QueryClient();
+    const userId = 'acc-1';
+    const item = {
+      id: 'n-1',
+      type: 'JOIN_REQUEST_CREATED',
+      content: 'Yêu cầu mới',
+      refType: 'JOIN_REQUEST',
+      refId: 'jr-1',
+      read: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    queryClient.setQueryData(NOTIFICATION_QUERY_KEYS.unreadCount(userId), { count: 3 });
+    queryClient.setQueryData<NotificationListResponse>(NOTIFICATION_QUERY_KEYS.preview(userId), {
+      items: [item],
+      nextCursor: null,
+    });
+    queryClient.setQueryData(NOTIFICATION_QUERY_KEYS.list(userId, 'unread'), {
+      pages: [{ items: [item], nextCursor: 'n-1' }],
+      pageParams: [undefined],
+    });
+
+    // Gọi lặp 2 lần chỉ trừ 1
+    syncNotificationReadInCache(queryClient, userId, 'n-1');
+    syncNotificationReadInCache(queryClient, userId, 'n-1');
+    expect(queryClient.getQueryData(NOTIFICATION_QUERY_KEYS.unreadCount(userId))).toEqual({
+      count: 2,
+    });
+
+    // Đọc tất cả phải reset nextCursor về null và pageParams về [undefined]
+    syncAllNotificationsReadInCache(queryClient, userId);
+    expect(queryClient.getQueryData(NOTIFICATION_QUERY_KEYS.unreadCount(userId))).toEqual({
+      count: 0,
+    });
+    expect(queryClient.getQueryData(NOTIFICATION_QUERY_KEYS.list(userId, 'unread'))).toEqual({
+      pages: [{ items: [], nextCursor: null }],
+      pageParams: [undefined],
+    });
   });
 
   it('groupNotificationsByTime gom đúng Hôm nay / Tuần này / Trước đó', () => {

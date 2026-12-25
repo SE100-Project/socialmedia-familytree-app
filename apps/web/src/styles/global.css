@@ -4216,6 +4216,16 @@ tr:has(.row-select.is-selected) {
   color: var(--warning);
 }
 
+.notif-item-icon--contribution {
+  background: var(--brand-accent-soft);
+  color: var(--brand-accent);
+}
+
+.notif-item-icon--support {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .notif-item-icon--feed {
   background: var(--success-soft);
   color: var(--success);
