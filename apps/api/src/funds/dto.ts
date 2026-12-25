@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
-import { FundScope, RequestStatus } from '@prisma/client';
+import { FundScope, RequestStatus, TransactionType } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -335,4 +335,190 @@ export class CampaignViewDto {
   @ApiProperty({ nullable: true, type: String }) closedAt: string | null;
   @ApiProperty() version: number;
   @ApiProperty() canManage: boolean;
+}
+
+export const MAX_EXPENSE_VOUCHERS = 10;
+
+export class CreateExpenseDto {
+  @ApiProperty({ description: 'Mã quỹ ghi nhận khoản chi' })
+  @IsUUID('all', { message: 'fundId phải là UUID hợp lệ' })
+  fundId: string;
+
+  @ApiProperty({ example: 500000, description: 'Số tiền chi (VND, số nguyên dương)' })
+  @IsInt({ message: 'Số tiền chi phải là số nguyên (VND)' })
+  @Min(1, { message: 'Số tiền chi phải lớn hơn 0' })
+  @Max(MAX_MONEY_AMOUNT, { message: 'Số tiền chi vượt quá giới hạn cho phép' })
+  amount: number;
+
+  @ApiProperty({ example: '2026-12-25', description: 'Ngày chi (YYYY-MM-DD, giờ Việt Nam)' })
+  @Matches(DATE_ONLY, { message: 'Ngày chi phải có dạng YYYY-MM-DD' })
+  occurredDate: string;
+
+  @ApiProperty({
+    example: 'Nhà sách Fahasa',
+    description: 'Tên cá nhân hoặc đơn vị thụ hưởng (tối đa 150 ký tự, không lưu SĐT/số tài khoản)',
+  })
+  @trimString()
+  @IsString({ message: 'Người thụ hưởng phải là chuỗi' })
+  @IsNotEmpty({ message: 'Vui lòng nhập người thụ hưởng' })
+  @MaxLength(150, { message: 'Người thụ hưởng không được vượt quá 150 ký tự' })
+  beneficiaryName: string;
+
+  @ApiProperty({ example: 'Mua vở khen thưởng học sinh giỏi năm học 2026' })
+  @trimString()
+  @IsString({ message: 'Nội dung chi phải là chuỗi' })
+  @IsNotEmpty({ message: 'Vui lòng nhập nội dung chi' })
+  @MaxLength(1000, { message: 'Nội dung chi không được vượt quá 1000 ký tự' })
+  description: string;
+
+  @ApiProperty({
+    type: [String],
+    description: 'Danh sách mediaId chứng từ khoản chi đã tải lên với purpose VOUCHER (ảnh hoặc PDF)',
+  })
+  @IsArray({ message: 'Khoản chi bắt buộc có ít nhất 1 chứng từ' })
+  @ArrayMinSize(1, { message: 'Khoản chi bắt buộc có ít nhất 1 chứng từ' })
+  @ArrayMaxSize(MAX_EXPENSE_VOUCHERS, {
+    message: `Chỉ được đính kèm tối đa ${MAX_EXPENSE_VOUCHERS} chứng từ`,
+  })
+  @ArrayUnique({ message: 'Danh sách chứng từ bị lặp' })
+  @IsUUID('all', { each: true, message: 'Mã chứng từ phải là UUID hợp lệ' })
+  voucherMediaIds: string[];
+
+  @ApiPropertyOptional({
+    description: 'Khóa chống gửi lặp khi retry (cũng có thể truyền qua header Idempotency-Key)',
+  })
+  @IsOptional()
+  @trimString()
+  @IsString()
+  @MaxLength(128, { message: 'idempotencyKey không được vượt quá 128 ký tự' })
+  idempotencyKey?: string;
+}
+
+export class ReverseFundTransactionDto {
+  @ApiProperty({ example: 'Ghi nhầm số tiền thực tế trên hóa đơn' })
+  @trimString()
+  @IsString({ message: 'Lý do đảo giao dịch phải là chuỗi' })
+  @IsNotEmpty({ message: 'Vui lòng nhập lý do lập bút toán đảo' })
+  @MaxLength(500, { message: 'Lý do không được vượt quá 500 ký tự' })
+  reason: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Chứng từ bổ sung cho bút toán đảo (không bắt buộc)',
+  })
+  @IsOptional()
+  @IsArray({ message: 'voucherMediaIds phải là danh sách UUID' })
+  @ArrayMaxSize(MAX_EXPENSE_VOUCHERS, {
+    message: `Chỉ được đính kèm tối đa ${MAX_EXPENSE_VOUCHERS} chứng từ`,
+  })
+  @ArrayUnique({ message: 'Danh sách chứng từ bị lặp' })
+  @IsUUID('all', { each: true, message: 'Mã chứng từ phải là UUID hợp lệ' })
+  voucherMediaIds?: string[];
+}
+
+export class AdjustExpenseDto {
+  @ApiProperty({ example: 'Cập nhật lại số tiền và người thụ hưởng đúng theo hóa đơn đỏ' })
+  @trimString()
+  @IsString({ message: 'Lý do điều chỉnh phải là chuỗi' })
+  @IsNotEmpty({ message: 'Vui lòng nhập lý do điều chỉnh khoản chi' })
+  @MaxLength(500, { message: 'Lý do không được vượt quá 500 ký tự' })
+  reason: string;
+
+  @ApiProperty({ example: 450000, description: 'Số tiền chi thay thế (VND, số nguyên dương)' })
+  @IsInt({ message: 'Số tiền chi phải là số nguyên (VND)' })
+  @Min(1, { message: 'Số tiền chi phải lớn hơn 0' })
+  @Max(MAX_MONEY_AMOUNT, { message: 'Số tiền chi vượt quá giới hạn cho phép' })
+  amount: number;
+
+  @ApiProperty({ example: '2026-12-25', description: 'Ngày chi thay thế (YYYY-MM-DD, giờ Việt Nam)' })
+  @Matches(DATE_ONLY, { message: 'Ngày chi phải có dạng YYYY-MM-DD' })
+  occurredDate: string;
+
+  @ApiProperty({
+    example: 'Nhà sách Phương Nam',
+    description: 'Người thụ hưởng mới (tối đa 150 ký tự)',
+  })
+  @trimString()
+  @IsString({ message: 'Người thụ hưởng phải là chuỗi' })
+  @IsNotEmpty({ message: 'Vui lòng nhập người thụ hưởng' })
+  @MaxLength(150, { message: 'Người thụ hưởng không được vượt quá 150 ký tự' })
+  beneficiaryName: string;
+
+  @ApiProperty({ example: 'Mua vở khen thưởng học sinh giỏi năm học 2026 (hóa đơn điều chỉnh)' })
+  @trimString()
+  @IsString({ message: 'Nội dung chi phải là chuỗi' })
+  @IsNotEmpty({ message: 'Vui lòng nhập nội dung chi' })
+  @MaxLength(1000, { message: 'Nội dung chi không được vượt quá 1000 ký tự' })
+  description: string;
+
+  @ApiProperty({
+    type: [String],
+    description: 'Danh sách mediaId chứng từ của khoản chi thay thế (tối thiểu 1)',
+  })
+  @IsArray({ message: 'Khoản chi thay thế bắt buộc có ít nhất 1 chứng từ' })
+  @ArrayMinSize(1, { message: 'Khoản chi thay thế bắt buộc có ít nhất 1 chứng từ' })
+  @ArrayMaxSize(MAX_EXPENSE_VOUCHERS, {
+    message: `Chỉ được đính kèm tối đa ${MAX_EXPENSE_VOUCHERS} chứng từ`,
+  })
+  @ArrayUnique({ message: 'Danh sách chứng từ bị lặp' })
+  @IsUUID('all', { each: true, message: 'Mã chứng từ phải là UUID hợp lệ' })
+  voucherMediaIds: string[];
+}
+
+export class FundTransactionVoucherDto {
+  @ApiProperty({ nullable: true, type: String, description: 'Xem tệp qua GET /media/:id/url' })
+  mediaId: string | null;
+  @ApiProperty() fileName: string;
+  @ApiProperty() mimeType: string;
+  @ApiProperty({ nullable: true, type: Number }) sizeBytes: number | null;
+}
+
+export class FundTransactionViewDto {
+  @ApiProperty() id: string;
+  @ApiProperty() fundId: string;
+  @ApiProperty() fundName: string;
+  @ApiProperty({ nullable: true, type: String }) branchId: string | null;
+  @ApiProperty({ enum: TransactionType }) type: TransactionType;
+  @ApiProperty({ example: 'VND' }) currency: 'VND';
+  @ApiProperty() amount: number;
+  @ApiProperty() occurredDate: string;
+  @ApiProperty() description: string;
+  @ApiProperty({ nullable: true, type: String }) beneficiaryName: string | null;
+  @ApiProperty({ nullable: true, type: String }) contributionRequestId: string | null;
+  @ApiProperty({ nullable: true, type: String }) reversesId: string | null;
+  @ApiProperty({ nullable: true, type: String }) reversedById: string | null;
+  @ApiProperty({ nullable: true, type: String }) adjustmentOfId: string | null;
+  @ApiProperty({ nullable: true, type: String }) adjustedById: string | null;
+  @ApiProperty() isReversed: boolean;
+  @ApiProperty() isReversal: boolean;
+  @ApiProperty() createdById: string;
+  @ApiProperty() createdByName: string;
+  @ApiProperty() createdAt: string;
+  @ApiProperty({ type: [FundTransactionVoucherDto] }) vouchers: FundTransactionVoucherDto[];
+  @ApiPropertyOptional({ type: Number, description: 'Số dư quỹ ngay sau thao tác (nếu có)' })
+  balanceAfter?: number;
+}
+
+export class AdjustExpenseResponseDto {
+  @ApiProperty() originalTransactionId: string;
+  @ApiProperty({ type: FundTransactionViewDto }) reversalTransaction: FundTransactionViewDto;
+  @ApiProperty({ type: FundTransactionViewDto }) replacementTransaction: FundTransactionViewDto;
+  @ApiProperty() fundBalance: number;
+}
+
+export const HISTORY_STEP_TYPES = ['ORIGINAL', 'REVERSAL', 'REPLACEMENT'] as const;
+export type HistoryStepType = (typeof HISTORY_STEP_TYPES)[number];
+
+export class FundTransactionHistoryEntryDto {
+  @ApiProperty({ type: FundTransactionViewDto }) transaction: FundTransactionViewDto;
+  @ApiProperty({ enum: HISTORY_STEP_TYPES }) stepType: HistoryStepType;
+  @ApiProperty({ nullable: true, type: String }) reason: string | null;
+  @ApiProperty({ nullable: true, type: String }) actorName: string | null;
+}
+
+export class FundTransactionHistoryDto {
+  @ApiProperty() rootTransactionId: string;
+  @ApiProperty({ nullable: true, type: String }) currentTransactionId: string | null;
+  @ApiProperty({ type: [FundTransactionHistoryEntryDto] })
+  entries: FundTransactionHistoryEntryDto[];
 }

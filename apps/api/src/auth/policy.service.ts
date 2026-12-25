@@ -30,10 +30,14 @@ export class PolicyService {
   }
 
   /**
-   * Kiểm tra người dùng có vai trò Kỹ thuật viên hệ thống hay không.
+   * Kiểm tra người dùng có vai trò Kỹ thuật viên hay không.
+   * Khi truyền `clanId`, chỉ trả `true` nếu có vai trò `TECH_SUPPORT` ở đúng dòng họ đó;
+   * khi bỏ trống `clanId`, giữ hành vi cũ (chặn KTV của mọi dòng họ).
    */
-  isTechSupport(user: AuthUser): boolean {
-    return user.roles.some((r) => r.type === RoleType.TECH_SUPPORT);
+  isTechSupport(user: AuthUser, clanId?: string): boolean {
+    return user.roles.some(
+      (r) => r.type === RoleType.TECH_SUPPORT && (!clanId || r.clanId === clanId),
+    );
   }
 
   /**

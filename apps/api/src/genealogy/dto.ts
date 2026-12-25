@@ -798,3 +798,59 @@ export class UpdateMyPrivacySettingsDto {
   @Type(() => PrivacyFieldsMapDto)
   fields?: PrivacyFieldsMapDto;
 }
+
+export class TransferClanHeadDto {
+  @ApiProperty({ description: 'ID hồ sơ thành viên kế nhiệm (phải ALIVE, có tài khoản ACTIVE cùng họ)' })
+  @IsUUID('all', { message: 'successorProfileId phải là UUID hợp lệ' })
+  successorProfileId: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Danh sách branchId của các chi có Trưởng chi đương nhiệm đã đồng ý (luồng thường)',
+  })
+  @IsOptional()
+  @IsArray({ message: 'agreedBranchIds phải là danh sách UUID' })
+  @IsUUID('all', { each: true, message: 'Mỗi phần tử agreedBranchIds phải là UUID hợp lệ' })
+  agreedBranchIds?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Căn cứ biên bản họp họ (bắt buộc khi fallbackNoBranchHeads = true)',
+  })
+  @IsOptional()
+  @trimString()
+  @IsString()
+  @MaxLength(1000, { message: 'evidenceNote không được vượt quá 1000 ký tự' })
+  evidenceNote?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Nhánh ngoại lệ khi dòng họ không còn Trưởng chi nào đương nhiệm (mẫu số = 0)',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'fallbackNoBranchHeads phải là true hoặc false' })
+  fallbackNoBranchHeads?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Ngày mất của Trưởng họ cũ (YYYY-MM-DD, bắt buộc ở nhánh ngoại lệ khi hồ sơ chưa DECEASED)',
+  })
+  @IsOptional()
+  @trimString()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Ngày mất phải có định dạng YYYY-MM-DD' })
+  deathDate?: string;
+
+  @ApiPropertyOptional({
+    enum: CalendarType,
+    description: 'Loại lịch ngày mất (SOLAR/LUNAR, bắt buộc ở nhánh ngoại lệ khi hồ sơ chưa DECEASED)',
+  })
+  @IsOptional()
+  @IsEnum(CalendarType, { message: 'deathCalendar phải là SOLAR hoặc LUNAR' })
+  deathCalendar?: CalendarType;
+
+  @ApiPropertyOptional({ description: 'Nơi an táng (tùy chọn khi ghi nhận qua đời ở nhánh ngoại lệ)' })
+  @IsOptional()
+  @trimString()
+  @IsString()
+  @MaxLength(300, { message: 'burialPlace không được vượt quá 300 ký tự' })
+  burialPlace?: string;
+}

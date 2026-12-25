@@ -34,6 +34,7 @@ export const NOTIFICATION_TYPES = {
   COMMENT_REACTED: 'COMMENT_REACTED',
   POST_MENTIONED: 'POST_MENTIONED',
   POST_SHARED: 'POST_SHARED',
+  CLAN_HEAD_TRANSFERRED: 'CLAN_HEAD_TRANSFERRED',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];
@@ -49,6 +50,7 @@ export const NOTIFICATION_REF_TYPES = {
   SUPPORT_TICKET: 'SUPPORT_TICKET',
   CONTRIBUTION_REQUEST: 'CONTRIBUTION_REQUEST',
   POST: 'POST',
+  ROLE_ASSIGNMENT: 'ROLE_ASSIGNMENT',
 } as const;
 
 export type NotificationRefType =
@@ -175,6 +177,8 @@ export function buildNotificationContent(
       return `Yêu cầu ghi nhận đóng góp (#${shortCode}) của bạn đã được xác nhận.`;
     case NOTIFICATION_TYPES.CONTRIBUTION_REJECTED:
       return `Yêu cầu ghi nhận đóng góp (#${shortCode}) của bạn đã bị từ chối.`;
+    case NOTIFICATION_TYPES.CLAN_HEAD_TRANSFERRED:
+      return `Quyền Trưởng họ đã được chuyển giao (#${shortCode}).`;
     default:
       return `Bạn có thông báo mới (#${shortCode}).`;
   }
@@ -201,6 +205,8 @@ export function getEmailSubject(type: string): string {
       return '[Gia phả] Đóng góp của bạn đã được xác nhận';
     case NOTIFICATION_TYPES.CONTRIBUTION_REJECTED:
       return '[Gia phả] Yêu cầu ghi nhận đóng góp đã bị từ chối';
+    case NOTIFICATION_TYPES.CLAN_HEAD_TRANSFERRED:
+      return '[Gia phả] Thông báo chuyển giao quyền Trưởng họ';
     default:
       return '[Gia phả] Thông báo từ hệ thống gia phả';
   }

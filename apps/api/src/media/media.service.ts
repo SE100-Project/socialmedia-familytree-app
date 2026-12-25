@@ -256,14 +256,28 @@ export class MediaService {
     const funds = vouchers.flatMap((v) => v.fundTransaction?.fund ?? []);
     if (funds.some(canManage)) return true;
     const link = user.profileLinks.find((l) => funds.some((fund) => fund.clanId === l.clanId));
-    if (!link) return false;
-    const inClan = funds.filter((fund) => fund.clanId === link.clanId);
-    if (inClan.some((fund) => fund.branchId === null)) return true;
-    const profile = await this.prisma.memberProfile.findFirst({
-      where: { id: link.profileId, clanId: link.clanId },
-      select: { branchId: true },
+    if (link) {
+      const inClan = funds.filter((fund) => fund.clanId === link.clanId);
+      if (inClan.some((fund) => fund.branchId === null)) return true;
+      const profile = await this.prisma.memberProfile.findFirst({
+        where: { id: link.profileId, clanId: link.clanId },
+        select: { branchId: true },
+      });
+      return Boolean(profile?.branchId) && inClan.some((f) => f.branchId === profile!.branchId);
+    }
+    if (!user.profileId) return false;
+    const fundClanIds = Array.from(new Set(funds.map((fund) => fund.clanId)));
+    const fallbackProfile = await this.prisma.memberProfile.findFirst({
+      where: { id: user.profileId, clanId: { in: fundClanIds } },
+      select: { clanId: true, branchId: true },
     });
-    return Boolean(profile?.branchId) && inClan.some((f) => f.branchId === profile!.branchId);
+    if (!fallbackProfile) return false;
+    const inClan = funds.filter((fund) => fund.clanId === fallbackProfile.clanId);
+    if (inClan.some((fund) => fund.branchId === null)) return true;
+    return (
+      Boolean(fallbackProfile.branchId) &&
+      inClan.some((f) => f.branchId === fallbackProfile.branchId)
+    );
   }
 
   async getSignedDownloadUrl(
