@@ -9,7 +9,6 @@ import {
   MediaStatus,
   MemberStatus,
   Prisma,
-  RequestStatus,
   TransactionType,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
@@ -21,7 +20,7 @@ import {
   parseStrictIsoDate,
 } from '../genealogy/genealogy.helpers';
 import { ANONYMOUS_PROFILE_NAME } from '../genealogy/profile-privacy.mapper';
-import { lockMediaForAttach } from '../media/media-lock';
+import { lockMediaForAttach, pendingProfileRequestMediaWhere } from '../media/media-lock';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AdjustExpenseDto,
@@ -642,11 +641,7 @@ export class ExpenseService {
 
     const pendingProfileRefCount = await tx.profileUpdateRequest.count({
       where: {
-        status: RequestStatus.PENDING,
-        OR: mediaIds.flatMap((id) => [
-          { proposed: { path: ['portraitMediaId'], equals: id } },
-          { proposed: { path: ['profile', 'portraitMediaId'], equals: id } },
-        ]),
+        OR: mediaIds.map((id) => pendingProfileRequestMediaWhere(id)),
       },
     });
     if (pendingProfileRefCount > 0) {

@@ -172,11 +172,11 @@ export class SuccessionService {
 
     const isFallback = dto.fallbackNoBranchHeads === true;
     const evidenceNote = dto.evidenceNote?.trim() || '';
-    const now = new Date();
 
-    const { result, deathEventDraft } = await this.prisma.$transaction(async (tx) => {
+    const { result, deathEventDraft, completedAt } = await this.prisma.$transaction(async (tx) => {
       // Thứ tự khóa cố định theo ADR-0004: branch_head -> profile_lifecycle (tránh deadlock với UC-08/UC-14)
       await acquireTxAdvisoryLock(tx, 'branch_head', clanId);
+      const now = new Date();
 
       const clan = await tx.clan.findUnique({ where: { id: clanId }, select: { id: true } });
       if (!clan) {
@@ -187,6 +187,11 @@ export class SuccessionService {
         where: { clanId, type: RoleType.CLAN_HEAD },
         orderBy: [{ validTo: { sort: 'desc', nulls: 'first' } }, { validFrom: 'desc' }],
       });
+      if (!previousRole) {
+        throw new ConflictException(
+          'Dòng họ chưa có Trưởng họ tiền nhiệm để thực hiện chuyển giao quyền Trưởng họ',
+        );
+      }
       const activeClanHeadRoles = await tx.roleAssignment.findMany({
         where: {
           clanId,
@@ -300,7 +305,12 @@ export class SuccessionService {
           );
         }
 
-        if (oldHeadProfile && oldHeadProfile.status !== MemberStatus.DECEASED) {
+        if (oldHeadProfile && !this.isProfileDeceasedForSuccession(oldHeadProfile)) {
+          if (oldHeadProfile.status === MemberStatus.REMOVED) {
+            throw new ConflictException(
+              'Hồ sơ Trưởng họ tiền nhiệm đã bị xóa mềm khi chưa ghi nhận ngày mất; không thể ghi nhận qua đời',
+            );
+          }
           if (!dto.deathDate?.trim() || !dto.deathCalendar) {
             throw new BadRequestException(
               'Trưởng họ cũ chưa được ghi nhận qua đời; vui lòng cung cấp ngày mất (deathDate) và loại lịch (deathCalendar)',
@@ -389,7 +399,7 @@ export class SuccessionService {
             clanId,
             activeRole.accountId,
           );
-          if (!activeProfile || activeProfile.status !== MemberStatus.DECEASED) {
+          if (!this.isProfileDeceasedForSuccession(activeProfile)) {
             throw new ConflictException(
               'Dòng họ vẫn còn Trưởng họ đương nhiệm chưa được ghi nhận qua đời, chưa thể chuyển quyền',
             );
@@ -433,7 +443,7 @@ export class SuccessionService {
             'Không tìm thấy hồ sơ liên kết với Trưởng họ tiền nhiệm; không thể xác minh tình trạng qua đời',
           );
         }
-        if (oldHeadProfile && oldHeadProfile.status !== MemberStatus.DECEASED) {
+        if (!this.isProfileDeceasedForSuccession(oldHeadProfile)) {
           throw new ConflictException(
             'Trưởng họ cũ chưa được ghi nhận qua đời theo UC-14, chưa thể chuyển quyền',
           );
@@ -446,7 +456,7 @@ export class SuccessionService {
             clanId,
             activeRole.accountId,
           );
-          if (!activeProfile || activeProfile.status !== MemberStatus.DECEASED) {
+          if (!this.isProfileDeceasedForSuccession(activeProfile)) {
             throw new ConflictException(
               'Dòng họ vẫn còn Trưởng họ đương nhiệm chưa được ghi nhận qua đời, chưa thể chuyển quyền',
             );
@@ -611,6 +621,7 @@ export class SuccessionService {
           notifiedCount: notified.created,
         } satisfies TransferClanHeadResultDto,
         deathEventDraft: deathEvent,
+        completedAt: now.toISOString(),
       };
     });
 
@@ -618,11 +629,21 @@ export class SuccessionService {
     if (deathEventDraft) {
       this.domainEvents?.publishMemberDeceased({
         ...deathEventDraft,
-        approvedAt: now.toISOString(),
+        approvedAt: completedAt,
       });
     }
 
     return result;
+  }
+
+  private isProfileDeceasedForSuccession(
+    profile: Pick<MemberProfile, 'status' | 'deathDate'> | null,
+  ): boolean {
+    if (!profile) return false;
+    return (
+      profile.status === MemberStatus.DECEASED ||
+      (profile.status === MemberStatus.REMOVED && profile.deathDate !== null)
+    );
   }
 
   private assertTechSupportForClan(user: AuthUser, clanId: string): void {

@@ -654,4 +654,89 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
     expect(okLockedFallback.body.mode).toBe('NO_ACTIVE_BRANCH_HEADS_FALLBACK');
     expect(okLockedFallback.body.oldClanHeadMarkedDeceased).toBe(true);
   });
+
+  it('PR #67 review: hộp duyệt Trưởng họ giữ yêu cầu báo mất toàn họ, chấp nhận hồ sơ REMOVED có deathDate, và chặn họ chưa từng có Trưởng họ', async () => {
+    // 1. [P1] Hộp duyệt scope=inbox của Trưởng họ vẫn trả về yêu cầu báo mất cho thành viên chưa xếp chi (branchId = null)
+    const fInbox = await createClanFixture({ branchCount: 1, activeHeadBranches: [0] });
+    const unbranched = await fInbox.mkAcc('UB');
+    const unbranchedProfile = await fInbox.mkProfile(unbranched.acc.id, null, 'Thành viên chưa xếp chi');
+    const member = await fInbox.mkAcc('MB');
+    await fInbox.mkProfile(member.acc.id, fInbox.branches[0], 'Thành viên báo tin');
+
+    const regularReq = await call(member.token, 'POST', '/profile-update-requests/death-records', {
+      profileId: unbranchedProfile.id,
+      deathDate: '2025-12-01',
+      deathCalendar: CalendarType.SOLAR,
+      reason: 'Báo mất thành viên chưa xếp chi',
+    });
+    expect(regularReq.status).toBe(201);
+
+    const headDeathReq = await call(member.token, 'POST', '/profile-update-requests/death-records', {
+      profileId: fInbox.oldHeadProfile.id,
+      deathDate: '2025-12-01',
+      deathCalendar: CalendarType.SOLAR,
+      reason: 'Báo mất Trưởng họ',
+    });
+    expect(headDeathReq.status).toBe(201);
+
+    const clanHeadInbox = await call(
+      fInbox.oldHead.token,
+      'GET',
+      '/profile-update-requests?scope=inbox',
+    );
+    expect(clanHeadInbox.status).toBe(200);
+    const clanHeadInboxIds = clanHeadInbox.body.items.map((item: { id: string }) => item.id);
+    expect(clanHeadInboxIds).toContain(regularReq.body.id);
+    expect(clanHeadInboxIds).not.toContain(headDeathReq.body.id);
+
+    const branchHeadInbox = await call(
+      fInbox.branchHeads[0].token,
+      'GET',
+      '/profile-update-requests?scope=inbox',
+    );
+    expect(branchHeadInbox.status).toBe(200);
+    expect(branchHeadInbox.body.items.map((item: { id: string }) => item.id)).toContain(
+      headDeathReq.body.id,
+    );
+
+    // 2. [P2] Hồ sơ Trưởng họ cũ bị xóa mềm sau khi đã DECEASED (còn deathDate) vẫn chuyển quyền được
+    const fRemoved = await createClanFixture({
+      branchCount: 2,
+      activeHeadBranches: [0, 1],
+      clanHeadIsDeceased: true,
+    });
+    await prisma.memberProfile.update({
+      where: { id: fRemoved.oldHeadProfile.id },
+      data: { status: MemberStatus.REMOVED },
+    });
+    const removedTransfer = await call(
+      fRemoved.tech.token,
+      'POST',
+      `/clans/${fRemoved.clan.id}/transfer-clan-head`,
+      {
+        successorProfileId: fRemoved.successorProfile.id,
+        agreedBranchIds: fRemoved.branches,
+      },
+    );
+    expect(removedTransfer.status).toBe(200);
+
+    // 3. [Cần chốt #5] Dòng họ chưa từng có bản ghi CLAN_HEAD -> 409 Conflict
+    const fNoHead = await createClanFixture({
+      branchCount: 1,
+      activeHeadBranches: [0],
+    });
+    await prisma.roleAssignment.deleteMany({
+      where: { clanId: fNoHead.clan.id, type: RoleType.CLAN_HEAD },
+    });
+    const noHeadTransfer = await call(
+      fNoHead.tech.token,
+      'POST',
+      `/clans/${fNoHead.clan.id}/transfer-clan-head`,
+      {
+        successorProfileId: fNoHead.successorProfile.id,
+        agreedBranchIds: fNoHead.branches,
+      },
+    );
+    expect(noHeadTransfer.status).toBe(409);
+  });
 });

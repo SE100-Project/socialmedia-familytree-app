@@ -593,26 +593,37 @@ export class ProfileUpdateRequestService {
     if (effectiveScope === 'mine' || !isManager) {
       accessFilter = { requesterId: user.id };
     } else if (effectiveScope === 'inbox') {
-      accessFilter = isClanHead
-        ? {
-            requesterId: { not: user.id },
-            NOT: {
+      if (isClanHead) {
+        const clanHeadDeathIds = (
+          await this.prisma.profileUpdateRequest.findMany({
+            where: {
+              clanId,
+              type: ProfileRequestType.MARK_DECEASED,
+              branchId: null,
+              proposed: { path: ['targetIsClanHead'], equals: true },
+              ...(query.status ? { status: query.status } : {}),
+            },
+            select: { id: true },
+          })
+        ).map((row) => row.id);
+
+        accessFilter = {
+          requesterId: { not: user.id },
+          ...(clanHeadDeathIds.length > 0 ? { id: { notIn: clanHeadDeathIds } } : {}),
+        };
+      } else {
+        accessFilter = {
+          requesterId: { not: user.id },
+          OR: [
+            { branchId: { in: managedBranchIds } },
+            {
               type: ProfileRequestType.MARK_DECEASED,
               branchId: null,
               proposed: { path: ['targetIsClanHead'], equals: true },
             },
-          }
-        : {
-            requesterId: { not: user.id },
-            OR: [
-              { branchId: { in: managedBranchIds } },
-              {
-                type: ProfileRequestType.MARK_DECEASED,
-                branchId: null,
-                proposed: { path: ['targetIsClanHead'], equals: true },
-              },
-            ],
-          };
+          ],
+        };
+      }
     } else {
       // scope === 'all' for managers: clan head sees whole clan; branch head sees own requests + managed branches + clan-head death requests
       accessFilter = isClanHead
