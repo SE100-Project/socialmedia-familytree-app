@@ -375,7 +375,8 @@ describe('FundsPage (UC-28, UC-29)', () => {
     fireEvent.change(within(dialog).getByLabelText(/Tên quỹ/), { target: { value: 'Trùng mã' } });
     fireEvent.change(within(dialog).getByLabelText(/Mục đích quỹ/), { target: { value: 'Test' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tạo quỹ' }));
-    expect(await screen.findByText(/Mã quỹ đã được dùng/)).toBeTruthy();
+    expect(await screen.findByText('Mã quỹ đã được dùng')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Tải lại danh sách' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
 
     // Validate lỗi tiền và ngày khi tạo đợt huy động
@@ -458,5 +459,114 @@ describe('FundsPage (UC-28, UC-29)', () => {
     expect((within(campDialog).getByLabelText(/Mục tiêu/) as HTMLInputElement).value).toBe(
       '20000000',
     );
+  });
+
+  it('đồng bộ activeTab và bộ lọc quỹ đợt huy động theo URL searchParams', async () => {
+    const funds = [
+      {
+        id: 'fund-a',
+        code: 'FUND-A',
+        name: 'Quỹ A',
+        purpose: 'Mục đích A',
+        scope: 'CLAN',
+        branchId: null,
+        branchName: null,
+        currency: 'VND',
+        balance: 1000000,
+        openingBalance: 0,
+        totalIncome: 1000000,
+        totalExpense: 0,
+        version: 1,
+        canManage: false,
+      },
+      {
+        id: 'fund-b',
+        code: 'FUND-B',
+        name: 'Quỹ B',
+        purpose: 'Mục đích B',
+        scope: 'CLAN',
+        branchId: null,
+        branchName: null,
+        currency: 'VND',
+        balance: 2000000,
+        openingBalance: 0,
+        totalIncome: 2000000,
+        totalExpense: 0,
+        version: 1,
+        canManage: false,
+      },
+    ];
+    const campaigns = [
+      {
+        id: 'camp-a',
+        fundId: 'fund-a',
+        fundName: 'Quỹ A',
+        branchId: null,
+        name: 'Đợt của Quỹ A',
+        purpose: null,
+        audience: null,
+        currency: 'VND',
+        targetAmount: 5000000,
+        raisedAmount: 1000000,
+        contributionCount: 1,
+        startDate: '2026-01-01',
+        endDate: '2099-12-31',
+        status: 'OPEN',
+        closedAt: null as string | null,
+        version: 1,
+        canManage: false,
+      },
+      {
+        id: 'camp-b',
+        fundId: 'fund-b',
+        fundName: 'Quỹ B',
+        branchId: null,
+        name: 'Đợt của Quỹ B',
+        purpose: null,
+        audience: null,
+        currency: 'VND',
+        targetAmount: 5000000,
+        raisedAmount: 2000000,
+        contributionCount: 2,
+        startDate: '2026-01-01',
+        endDate: '2099-12-31',
+        status: 'OPEN',
+        closedAt: null as string | null,
+        version: 1,
+        canManage: false,
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://test.local');
+      if (url.pathname === '/api/branches') {
+        return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/funds') {
+        return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/campaigns') {
+        const fundId = url.searchParams.get('fundId');
+        const items = fundId ? campaigns.filter((c) => c.fundId === fundId) : campaigns;
+        return new Response(JSON.stringify({ items, nextCursor: null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+    });
+
+    renderFundsPage(regularMember);
+    const fundACard = (await screen.findByText('Quỹ A')).closest('article')!;
+    fireEvent.click(within(fundACard).getByRole('button', { name: 'Xem đợt huy động' }));
+
+    expect(await screen.findByText('Đợt của Quỹ A')).toBeTruthy();
+    expect(screen.queryByText('Đợt của Quỹ B')).toBeNull();
+    expect((screen.getByLabelText('Quỹ áp dụng') as HTMLSelectElement).value).toBe('fund-a');
+
+    // Chuyển sang tab Quỹ dòng họ (xóa fundId trên URL) rồi quay lại Đợt huy động
+    fireEvent.click(screen.getByRole('tab', { name: /Quỹ dòng họ/ }));
+    expect(await screen.findByText('Quỹ B')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Đợt huy động/ }));
+    expect(await screen.findByText('Đợt của Quỹ B')).toBeTruthy();
+    expect((screen.getByLabelText('Quỹ áp dụng') as HTMLSelectElement).value).toBe('');
   });
 });

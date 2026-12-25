@@ -15,7 +15,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Button,
@@ -77,9 +77,9 @@ function focusFirstInvalidField(ids: Array<string | false | undefined | null>) {
   }, 0);
 }
 
-function formatApiError(err: unknown): string {
+function formatApiError(err: unknown, options?: { isEditConflict?: boolean }): string {
   if (err instanceof ApiError) {
-    if (err.status === 409) {
+    if (err.status === 409 && options?.isEditConflict) {
       return `${err.message} Vui lòng tải lại danh sách để kiểm tra dữ liệu mới nhất.`;
     }
     return err.message;
@@ -97,18 +97,10 @@ export function FundsPage() {
   const managedBranchIds = useMemo(() => getManagedBranchIds(user), [user]);
   const canCreateFund = clanHead || managedBranchIds.length > 0;
 
-  const tabParam = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<FundsTab>(() =>
-    tabParam === 'campaigns' ? 'campaigns' : 'funds',
-  );
-
-  useEffect(() => {
-    if (tabParam === 'campaigns') setActiveTab('campaigns');
-    else if (tabParam === 'funds') setActiveTab('funds');
-  }, [tabParam]);
+  const activeTab: FundsTab = searchParams.get('tab') === 'campaigns' ? 'campaigns' : 'funds';
+  const campaignFundFilter = searchParams.get('fundId') ?? '';
 
   function handleTabChange(next: FundsTab) {
-    setActiveTab(next);
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('tab', next);
     if (next !== 'campaigns') {
@@ -120,17 +112,7 @@ export function FundsPage() {
   // Filters
   const [scopeFilter, setScopeFilter] = useState<FundScope | ''>('');
   const [branchFilter, setBranchFilter] = useState('');
-  const [campaignFundFilter, setCampaignFundFilter] = useState(
-    () => searchParams.get('fundId') ?? '',
-  );
   const [campaignStatusFilter, setCampaignStatusFilter] = useState<CampaignStatus | ''>('');
-
-  useEffect(() => {
-    const paramFundId = searchParams.get('fundId');
-    if (paramFundId !== null) {
-      setCampaignFundFilter(paramFundId);
-    }
-  }, [searchParams]);
 
   // Branches query (for creating funds & filtering)
   const branchesQuery = useQuery({
@@ -178,6 +160,14 @@ export function FundsPage() {
   });
 
   const allFunds = useMemo(() => allFundsQuery.data?.items ?? [], [allFundsQuery.data]);
+  const visibleBranches = useMemo(() => {
+    if (clanHead) return branches;
+    const allowedIds = new Set<string>(managedBranchIds);
+    for (const f of allFunds) {
+      if (f.branchId) allowedIds.add(f.branchId);
+    }
+    return branches.filter((b) => allowedIds.has(b.id));
+  }, [allFunds, branches, clanHead, managedBranchIds]);
   const manageableFunds = useMemo(() => allFunds.filter((f) => f.canManage), [allFunds]);
   const fundItems = useMemo(
     () => fundsListQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -243,7 +233,6 @@ export function FundsPage() {
   }
 
   function clearCampaignFilters() {
-    setCampaignFundFilter('');
     setCampaignStatusFilter('');
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete('fundId');
@@ -373,14 +362,18 @@ export function FundsPage() {
     },
     onError: (err) => {
       if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
-      setFundSubmitConflict(err instanceof ApiError && err.status === 409);
-      setFundSubmitError(formatApiError(err));
+      const isEditConflict = Boolean(editingFund) && err instanceof ApiError && err.status === 409;
+      setFundSubmitConflict(isEditConflict);
+      setFundSubmitError(formatApiError(err, { isEditConflict }));
     },
   });
 
   const campaignMutation = useMutation({
     mutationFn: async () => {
-      const check = validateCampaignForm(campaignValues, { isEdit: Boolean(editingCampaign) });
+      const check = validateCampaignForm(campaignValues, {
+        isEdit: Boolean(editingCampaign),
+        originalEndDate: editingCampaign?.endDate ?? null,
+      });
       if (!check.valid) {
         setCampaignErrors(check.errors);
         focusFirstInvalidField([
@@ -429,8 +422,10 @@ export function FundsPage() {
     },
     onError: (err) => {
       if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
-      setCampaignSubmitConflict(err instanceof ApiError && err.status === 409);
-      setCampaignSubmitError(formatApiError(err));
+      const isEditConflict =
+        Boolean(editingCampaign) && err instanceof ApiError && err.status === 409;
+      setCampaignSubmitConflict(isEditConflict);
+      setCampaignSubmitError(formatApiError(err, { isEditConflict }));
     },
   });
 
@@ -490,8 +485,6 @@ export function FundsPage() {
   }
 
   function handleViewFundCampaigns(fundId: string) {
-    setCampaignFundFilter(fundId);
-    setActiveTab('campaigns');
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('tab', 'campaigns');
     nextParams.set('fundId', fundId);
@@ -591,23 +584,24 @@ export function FundsPage() {
               </select>
             </label>
 
-            {scopeFilter !== 'CLAN' && branches.length > 0 && (
-              <label className="funds-filter-field">
-                <span>Chi phái</span>
-                <select
-                  className="ui-input"
-                  value={branchFilter}
-                  onChange={(e) => setBranchFilter(e.target.value)}
-                >
-                  <option value="">Tất cả chi</option>
-                  {branches.map((branch) => (
-                    <option key={branch.id} value={branch.id}>
-                      {branch.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            {scopeFilter !== 'CLAN' &&
+              (clanHead ? visibleBranches.length > 0 : visibleBranches.length > 1) && (
+                <label className="funds-filter-field">
+                  <span>Chi phái</span>
+                  <select
+                    className="ui-input"
+                    value={branchFilter}
+                    onChange={(e) => setBranchFilter(e.target.value)}
+                  >
+                    <option value="">Tất cả chi</option>
+                    {visibleBranches.map((branch) => (
+                      <option key={branch.id} value={branch.id}>
+                        {branch.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
 
             {hasFundFilters && (
               <Button variant="ghost" size="sm" onClick={clearFundFilters}>
@@ -803,7 +797,6 @@ export function FundsPage() {
                 value={campaignFundFilter}
                 onChange={(e) => {
                   const next = e.target.value;
-                  setCampaignFundFilter(next);
                   const nextParams = new URLSearchParams(searchParams);
                   if (next) nextParams.set('fundId', next);
                   else nextParams.delete('fundId');
@@ -1352,6 +1345,7 @@ export function FundsPage() {
               onBlur={() => {
                 const check = validateCampaignForm(campaignValues, {
                   isEdit: Boolean(editingCampaign),
+                  originalEndDate: editingCampaign?.endDate ?? null,
                 });
                 setCampaignErrors((prev) => ({ ...prev, targetAmount: check.errors.targetAmount }));
               }}
@@ -1422,6 +1416,7 @@ export function FundsPage() {
                 onBlur={() => {
                   const check = validateCampaignForm(campaignValues, {
                     isEdit: Boolean(editingCampaign),
+                    originalEndDate: editingCampaign?.endDate ?? null,
                   });
                   setCampaignErrors((prev) => ({ ...prev, endDate: check.errors.endDate }));
                 }}

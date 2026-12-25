@@ -948,15 +948,32 @@ async function executeMockApi<T>(
         throw new ApiError('Quỹ đã được cập nhật bởi người khác', 409);
       }
       const nextCode = body.code !== undefined ? body.code.trim().toUpperCase() : found.code;
+      const nextName = body.name !== undefined ? body.name : found.name;
+      const nextPurpose = body.purpose !== undefined ? body.purpose : (found.purpose ?? '');
+      const check = validateFundForm(
+        {
+          code: nextCode,
+          name: nextName,
+          purpose: nextPurpose,
+          scope: found.scope,
+          branchId: found.branchId ?? '',
+        },
+        { isEdit: true },
+      );
+      if (!check.valid) {
+        throw new ApiError(Object.values(check.errors)[0] ?? 'Dữ liệu quỹ không hợp lệ', 400);
+      }
       if (
-        nextCode !== found.code &&
-        db.funds.some((f) => f.clanId === user.clanId && f.id !== found.id && f.code === nextCode)
+        check.normalizedCode !== found.code &&
+        db.funds.some(
+          (f) => f.clanId === user.clanId && f.id !== found.id && f.code === check.normalizedCode,
+        )
       ) {
         throw new ApiError('Mã quỹ đã được sử dụng trong dòng họ', 409);
       }
-      found.code = nextCode;
-      if (body.name !== undefined) found.name = body.name.trim();
-      if (body.purpose !== undefined) found.purpose = body.purpose.trim();
+      found.code = check.normalizedCode;
+      found.name = nextName.trim();
+      found.purpose = nextPurpose.trim();
       found.version += 1;
       for (const c of db.campaigns) {
         if (c.fundId === found.id) c.fundName = found.name;
@@ -1062,12 +1079,42 @@ async function executeMockApi<T>(
       if (body.expectedVersion !== found.version) {
         throw new ApiError('Đợt huy động đã được cập nhật bởi người khác', 409);
       }
-      if (body.name !== undefined) found.name = body.name.trim();
-      if (body.purpose !== undefined) found.purpose = body.purpose?.trim() || null;
-      if (body.audience !== undefined) found.audience = body.audience?.trim() || null;
-      if (body.targetAmount !== undefined) found.targetAmount = body.targetAmount;
-      if (body.startDate !== undefined) found.startDate = body.startDate;
-      if (body.endDate !== undefined) found.endDate = body.endDate;
+      const nextName = body.name !== undefined ? body.name : found.name;
+      const nextPurpose = body.purpose !== undefined ? (body.purpose ?? '') : (found.purpose ?? '');
+      const nextAudience =
+        body.audience !== undefined ? (body.audience ?? '') : (found.audience ?? '');
+      const nextTargetAmount =
+        body.targetAmount !== undefined
+          ? String(body.targetAmount)
+          : found.targetAmount != null
+            ? String(found.targetAmount)
+            : '';
+      const nextStartDate = body.startDate !== undefined ? body.startDate : (found.startDate ?? '');
+      const nextEndDate = body.endDate !== undefined ? body.endDate : (found.endDate ?? '');
+      const check = validateCampaignForm(
+        {
+          fundId: found.fundId,
+          name: nextName,
+          purpose: nextPurpose,
+          audience: nextAudience,
+          targetAmount: nextTargetAmount,
+          startDate: nextStartDate,
+          endDate: nextEndDate,
+        },
+        { isEdit: true, originalEndDate: found.endDate },
+      );
+      if (!check.valid || check.parsedTargetAmount > MAX_MONEY_AMOUNT) {
+        throw new ApiError(
+          Object.values(check.errors)[0] ?? 'Dữ liệu đợt huy động không hợp lệ',
+          400,
+        );
+      }
+      found.name = nextName.trim();
+      found.purpose = nextPurpose.trim() || null;
+      found.audience = nextAudience.trim() || null;
+      found.targetAmount = check.parsedTargetAmount;
+      found.startDate = nextStartDate.trim();
+      found.endDate = nextEndDate.trim();
       found.version += 1;
       return toCampaignView(found) as T;
     }
@@ -1086,9 +1133,8 @@ async function executeMockApi<T>(
         throw new ApiError('Đợt huy động đã được đóng trước đó', 409);
       }
       const body = parseBody<{ reason?: string }>(init);
-      const today = getTodayVietnamDateKey();
-      if (found.endDate && today < found.endDate && !body.reason?.trim()) {
-        throw new ApiError('Đóng sớm hơn ngày kết thúc bắt buộc phải nhập lý do', 400);
+      if (!body.reason?.trim() && computeCampaignStatus(found) !== 'ENDED') {
+        throw new ApiError('Vui lòng nhập lý do khi đóng đợt trước ngày kết thúc', 400);
       }
       found.closedAt = new Date().toISOString();
       found.status = 'CLOSED';

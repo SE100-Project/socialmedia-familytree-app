@@ -24,11 +24,15 @@ describe('funds-api helpers', () => {
     expect(computeCampaignProgressPercent(5_000_000, 0)).toBe(0);
   });
 
-  it('isClosingCampaignEarly phát hiện đúng đóng trước hạn', () => {
+  it('isClosingCampaignEarly phát hiện đúng đóng trước hạn (kể cả đúng ngày kết thúc và endDate = null)', () => {
     expect(isClosingCampaignEarly({ endDate: '2027-06-30' }, '2027-06-29')).toBe(true);
-    expect(isClosingCampaignEarly({ endDate: '2027-06-30' }, '2027-06-30')).toBe(false);
+    expect(isClosingCampaignEarly({ endDate: '2027-06-30' }, '2027-06-30')).toBe(true);
     expect(isClosingCampaignEarly({ endDate: '2027-06-30' }, '2027-07-01')).toBe(false);
-    expect(isClosingCampaignEarly({ endDate: null }, '2027-06-29')).toBe(false);
+    expect(isClosingCampaignEarly({ endDate: null }, '2027-06-29')).toBe(true);
+    expect(isClosingCampaignEarly({ endDate: null, status: 'ENDED' }, '2027-06-29')).toBe(false);
+    expect(isClosingCampaignEarly({ endDate: '2027-06-30', status: 'CLOSED' }, '2027-06-29')).toBe(
+      false,
+    );
   });
 
   it('validateFundForm kiểm tra mã quỹ, tên, mục đích và branchId bắt buộc khi BRANCH', () => {
@@ -56,7 +60,8 @@ describe('funds-api helpers', () => {
     expect(valid.normalizedCode).toBe('KHUYEN-HOC');
   });
 
-  it('validateCampaignForm chặn tiền <= 0, số thập phân, vượt trần và endDate < startDate', () => {
+  it('validateCampaignForm chặn tiền <= 0, số thập phân, vượt trần, endDate < startDate và endDate ở quá khứ', () => {
+    const todayKey = '2027-01-01';
     expect(
       validateCampaignForm(
         {
@@ -68,7 +73,7 @@ describe('funds-api helpers', () => {
           startDate: '2027-03-01',
           endDate: '2027-02-01',
         },
-        { isEdit: false },
+        { isEdit: false, todayKey },
       ).errors,
     ).toMatchObject({
       targetAmount: expect.any(String),
@@ -86,7 +91,7 @@ describe('funds-api helpers', () => {
           startDate: '2027-01-01',
           endDate: '2027-01-10',
         },
-        { isEdit: false },
+        { isEdit: false, todayKey },
       ).errors.targetAmount,
     ).toBeTruthy();
 
@@ -101,9 +106,57 @@ describe('funds-api helpers', () => {
           startDate: '2027-01-01',
           endDate: '2027-01-10',
         },
-        { isEdit: false },
+        { isEdit: false, todayKey },
       ).errors.targetAmount,
     ).toBeTruthy();
+
+    // Tạo mới với endDate ở quá khứ -> lỗi
+    expect(
+      validateCampaignForm(
+        {
+          fundId: 'f-1',
+          name: 'Đợt quá khứ',
+          purpose: '',
+          audience: '',
+          targetAmount: '1000000',
+          startDate: '2026-12-01',
+          endDate: '2026-12-31',
+        },
+        { isEdit: false, todayKey },
+      ).errors.endDate,
+    ).toBe('Ngày kết thúc không được ở trong quá khứ.');
+
+    // Sửa đợt ENDED nhưng giữ nguyên endDate cũ -> hợp lệ
+    expect(
+      validateCampaignForm(
+        {
+          fundId: 'f-1',
+          name: 'Đợt đã hết hạn',
+          purpose: 'Sửa tên',
+          audience: '',
+          targetAmount: '1000000',
+          startDate: '2026-12-01',
+          endDate: '2026-12-20',
+        },
+        { isEdit: true, todayKey, originalEndDate: '2026-12-20' },
+      ).valid,
+    ).toBe(true);
+
+    // Sửa đợt và đổi endDate sang ngày trong quá khứ -> lỗi
+    expect(
+      validateCampaignForm(
+        {
+          fundId: 'f-1',
+          name: 'Đợt đổi ngày quá khứ',
+          purpose: '',
+          audience: '',
+          targetAmount: '1000000',
+          startDate: '2026-12-01',
+          endDate: '2026-12-25',
+        },
+        { isEdit: true, todayKey, originalEndDate: '2026-12-20' },
+      ).errors.endDate,
+    ).toBe('Ngày kết thúc không được ở trong quá khứ.');
 
     expect(
       validateCampaignForm(
@@ -116,7 +169,7 @@ describe('funds-api helpers', () => {
           startDate: '2027-01-01',
           endDate: '2027-03-31',
         },
-        { isEdit: false },
+        { isEdit: false, todayKey },
       ).valid,
     ).toBe(true);
   });

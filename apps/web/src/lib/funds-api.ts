@@ -143,11 +143,12 @@ export function getTodayVietnamDateKey(now: Date = new Date()): string {
 }
 
 export function isClosingCampaignEarly(
-  campaign: Pick<CampaignView, 'endDate'>,
+  campaign: Pick<CampaignView, 'endDate'> & { status?: CampaignStatus },
   todayKey: string = getTodayVietnamDateKey(),
 ): boolean {
-  if (!campaign.endDate) return false;
-  return todayKey < campaign.endDate.slice(0, 10);
+  if (campaign.status === 'CLOSED' || campaign.status === 'ENDED') return false;
+  if (!campaign.endDate) return true;
+  return todayKey <= campaign.endDate.slice(0, 10);
 }
 
 export function computeCampaignProgressPercent(
@@ -240,9 +241,11 @@ export interface CampaignFormErrors {
 
 export function validateCampaignForm(
   values: CampaignFormValues,
-  options: { isEdit: boolean },
+  options: { isEdit: boolean; todayKey?: string; originalEndDate?: string | null },
 ): { valid: boolean; errors: CampaignFormErrors; parsedTargetAmount: number } {
   const errors: CampaignFormErrors = {};
+  const todayKey = options.todayKey ?? getTodayVietnamDateKey();
+  const originalEndKey = options.originalEndDate ? options.originalEndDate.slice(0, 10) : null;
   const name = values.name.trim();
   const purpose = values.purpose.trim();
   const audience = values.audience.trim();
@@ -294,6 +297,8 @@ export function validateCampaignForm(
     errors.endDate = 'Ngày kết thúc không hợp lệ.';
   } else if (startDate && isValidCalendarDate(startDate) && endDate < startDate) {
     errors.endDate = 'Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.';
+  } else if ((!options.isEdit || endDate !== originalEndKey) && endDate < todayKey) {
+    errors.endDate = 'Ngày kết thúc không được ở trong quá khứ.';
   }
 
   return {
