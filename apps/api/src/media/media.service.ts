@@ -25,6 +25,7 @@ import {
   DEFAULT_PRIVACY_SCOPES,
   isProfileOwner,
 } from '../genealogy/profile-privacy.mapper';
+import { ClanHeadContributionProxy, ContributionScopeRef } from '../funds/clan-head-contribution';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   ALLOWED_DOCUMENT_MIMES,
@@ -237,21 +238,30 @@ export class MediaService {
   }
 
   /**
-   * Biên lai đóng góp chứa thông tin tài khoản cá nhân nên chỉ người quản lý quỹ xem được.
+   * Biên lai đóng góp chứa thông tin tài khoản cá nhân nên chỉ người quản lý quỹ xem được,
+   * và Trưởng chi xử lý thay yêu cầu của Trưởng họ (ADR-0008).
    * Chứng từ khoản chi mở cho mọi thành viên xem được quỹ. Tệp dùng cho cả hai theo quy tắc chặt hơn.
    */
   private async canViewVouchers(
     user: AuthUser,
     vouchers: Array<{
-      contributionRequest: { campaign: { fund: VoucherFund } } | null;
+      contributionRequest: ContributionScopeRef | null;
       fundTransaction: { fund: VoucherFund } | null;
     }>,
   ): Promise<boolean> {
     const policy = this.policy ?? new PolicyService();
     const canManage = (fund: VoucherFund) =>
       policy.canManageFund(user, fund.clanId, fund.branchId);
-    const receiptFunds = vouchers.flatMap((v) => v.contributionRequest?.campaign.fund ?? []);
-    if (receiptFunds.length > 0) return receiptFunds.every(canManage);
+    const requests = vouchers.flatMap((v) => v.contributionRequest ?? []);
+    if (requests.length > 0) {
+      for (const request of requests) {
+        const { fund } = request.campaign;
+        if (canManage(fund)) continue;
+        const proxy = await ClanHeadContributionProxy.load(this.prisma, user, fund.clanId);
+        if (!proxy.canView(request)) return false;
+      }
+      return true;
+    }
 
     const funds = vouchers.flatMap((v) => v.fundTransaction?.fund ?? []);
     if (funds.some(canManage)) return true;
@@ -307,7 +317,12 @@ export class MediaService {
         financialVouchers: {
           select: {
             contributionRequest: {
-              select: { campaign: { select: { fund: { select: VOUCHER_FUND_SELECT } } } },
+              select: {
+                requesterId: true,
+                status: true,
+                decision: { select: { approverId: true } },
+                campaign: { select: { fund: { select: VOUCHER_FUND_SELECT } } },
+              },
             },
             fundTransaction: { select: { fund: { select: VOUCHER_FUND_SELECT } } },
           },

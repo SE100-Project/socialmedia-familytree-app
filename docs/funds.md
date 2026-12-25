@@ -9,7 +9,7 @@ Phân hệ là **sổ ghi nhận thu chi**; tiền được chuyển ngoài hệ
 | Xem quỹ, số dư, đợt huy động | Mọi thành viên đã liên kết hồ sơ | Người trong chi, Trưởng chi đó, Trưởng họ |
 | Tạo, sửa quỹ; tạo, sửa, đóng đợt | Trưởng họ | Trưởng chi đó, Trưởng họ |
 | Gửi yêu cầu đóng góp | Mọi thành viên đã liên kết hồ sơ | Người xem được quỹ chi |
-| Đối chiếu đóng góp, xem biên lai | Trưởng họ | Trưởng chi đó, Trưởng họ |
+| Đối chiếu đóng góp, xem biên lai | Trưởng họ; yêu cầu của chính Trưởng họ thì một Trưởng chi (mục 5) | Trưởng chi đó, Trưởng họ |
 
 Không ai xử lý được yêu cầu của chính mình (BR-12). Quỹ ngoài phạm vi xem trả `404`; xem được nhưng không quản lý được trả `403`. Mọi thao tác quản lý bị từ chối trong cùng dòng họ đều ghi `AuditLog` với hành động `FUND_ACCESS_DENIED` (BR-10).
 
@@ -26,7 +26,7 @@ Không ai xử lý được yêu cầu của chính mình (BR-12). Quỹ ngoài 
 | `POST` | `/api/campaigns/:id/close` | `reason` bắt buộc khi đóng trước ngày kết thúc; không mở lại được |
 | `POST` | `/api/contributions` | Xem mục 5 |
 | `GET` | `/api/contributions?scope=&status=&fundId=&campaignId=&cursor=&limit=` | `scope`: `mine` (mặc định) hoặc `managed` |
-| `GET` | `/api/contributions/:id` | Người gửi hoặc người quản lý quỹ; người khác nhận `404` |
+| `GET` | `/api/contributions/:id` | Người gửi hoặc người được xử lý yêu cầu; người khác nhận `404` |
 | `POST` | `/api/contributions/:id/approve` | Ghi một khoản thu |
 | `POST` | `/api/contributions/:id/reject` | `reason` bắt buộc |
 | `PATCH` | `/api/contributions/:id/honor-consent` | Chỉ người gửi |
@@ -83,6 +83,7 @@ Bus chạy trong tiến trình và không lưu lại; nếu tiến trình dừng
 3. Yêu cầu ở trạng thái `PENDING`, số dư chưa đổi, người quản lý quỹ nhận thông báo. `id` là mã tra cứu.
 4. Người quản lý xem biên lai qua `GET /api/media/:mediaId/url`, rồi xác nhận hoặc từ chối. Người gửi nhận thông báo.
 
+- Trưởng họ gửi đóng góp vào quỹ toàn họ: mọi Trưởng chi đang hoạt động nhận thông báo, thấy yêu cầu trong `scope=managed` và một người xử lý thay ([ADR-0008](./adr/0008-contributions.md)). Giao diện dựa vào `canReview` để hiện nút.
 - Bấm lặp hoặc hai người cùng xử lý: chỉ một lần thành công, các lần còn lại nhận `409`.
 - Mỗi tệp chỉ làm biên lai cho một yêu cầu (`409` khi dùng lại); tệp đang làm ảnh đại diện, chân dung hoặc ảnh bài viết cũng bị từ chối (`409`), và ngược lại chứng từ không dùng lại làm các loại ảnh đó được. Gửi lại sau khi bị từ chối thì phải tải tệp lên lại.
 - Ngày chuyển phải nằm trong thời gian đợt và không ở tương lai. Đợt hết hạn nhưng chưa đóng vẫn nhận; đợt đã đóng trả `409`. Yêu cầu gửi trước khi đóng vẫn xác nhận được.

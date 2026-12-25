@@ -1,6 +1,7 @@
 import { ArrowUpRight, Check, Inbox, RefreshCw, UserPlus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { SendInvitation } from '../components/Invitations';
 import { ProfilePicker } from '../components/genealogy/ProfilePicker';
 import {
@@ -138,12 +139,31 @@ async function listAllBranches(): Promise<BranchView[]> {
 
 export function JoinRequestsPage() {
   const { user } = useMe();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
   const clanHead = isClanHead(user);
   const managedBranchIds = useMemo(() => getManagedBranchIds(user), [user]);
   const canReview = clanHead || managedBranchIds.length > 0;
-  const [tab, setTab] = useState<PageTab>('requests');
+  const tabParam = searchParams.get('tab');
+  const [tab, setTab] = useState<PageTab>(() =>
+    tabParam === 'invite' && invitationsEnabled ? 'invite' : 'requests',
+  );
+
+  useEffect(() => {
+    if (tabParam === 'invite' && invitationsEnabled) {
+      setTab('invite');
+    } else if (tabParam === 'requests') {
+      setTab('requests');
+    }
+  }, [tabParam]);
+
+  function handleTabChange(next: PageTab) {
+    setTab(next);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', next);
+    setSearchParams(nextParams, { replace: true });
+  }
   const [statusFilter, setStatusFilter] = useState<RequestStatus | ''>('PENDING');
   const [selectedRequestId, setSelectedRequestId] = useState('');
   const [decisionTargetId, setDecisionTargetId] = useState('');
@@ -586,7 +606,7 @@ export function JoinRequestsPage() {
         idPrefix="join-admin"
         label="Quản lý gia nhập"
         value={tab}
-        onChange={setTab}
+        onChange={handleTabChange}
         tabs={[
           {
             id: 'requests',

@@ -88,6 +88,8 @@ export interface ResolveApproverIdsParams {
   excludeAccountId?: string | null;
   requestType?: string;
   requestId?: string;
+  /** Người nhận thay khi không có người duyệt thông thường; chỉ cảnh báo khi cả hai đều rỗng. */
+  fallback?: () => Promise<string[]>;
 }
 
 @Injectable()
@@ -282,6 +284,7 @@ export class NotificationService {
    * - Nếu không có Trưởng chi hợp lệ (chi trống, branchId = null, Trưởng chi hết hạn hoặc tài khoản bị LOCKED):
    *   chuyển sang tìm Trưởng họ còn hiệu lực có tài khoản ACTIVE của clanId.
    * - Loại trừ excludeAccountId (BR-12).
+   * - Nếu vẫn rỗng: dùng fallback của nơi gọi (nếu có).
    * - Nếu kết quả rỗng: ghi logger.warn kèm loại và id yêu cầu, không ném lỗi.
    */
   async resolveApproverIds(
@@ -334,13 +337,16 @@ export class NotificationService {
       ),
     );
 
-    if (filteredClanHeads.length === 0) {
+    const recipientIds =
+      filteredClanHeads.length > 0 ? filteredClanHeads : ((await params.fallback?.()) ?? []);
+
+    if (recipientIds.length === 0) {
       this.logger.warn(
         `Không tìm thấy người duyệt còn hiệu lực cho thông báo (type=${params.requestType ?? 'UNKNOWN'}, refId=${params.requestId ?? 'UNKNOWN'})`,
       );
     }
 
-    return filteredClanHeads;
+    return recipientIds;
   }
 
   /**
