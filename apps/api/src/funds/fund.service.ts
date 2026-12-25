@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
-import { Fund, FundScope } from '@prisma/client';
+import { Fund, FundScope, Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PaginatedResult } from '../common/pagination.dto';
@@ -107,17 +107,39 @@ export class FundService {
   async listFunds(user: AuthUser, query: ListFundsQueryDto): Promise<PaginatedResult<FundViewDto>> {
     const viewer = await this.access.resolveViewer(user);
     const limit = query.limit ?? 20;
+    const visibleFilter = this.access.visibleWhere(viewer);
+
+    let cursorFilter: Prisma.FundWhereInput | undefined;
+    if (query.cursor) {
+      const trimmedCursor = query.cursor.trim();
+      const cursorRow = await this.prisma.fund.findFirst({
+        where: { AND: [visibleFilter, { id: trimmedCursor }] },
+        select: { id: true, createdAt: true },
+      });
+      if (!cursorRow) {
+        throw new BadRequestException(
+          'Con trỏ phân trang không hợp lệ hoặc ngoài phạm vi được xem',
+        );
+      }
+      cursorFilter = {
+        OR: [
+          { createdAt: { lt: cursorRow.createdAt } },
+          { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } },
+        ],
+      };
+    }
+
     const rows = await this.prisma.fund.findMany({
       where: {
         AND: [
-          this.access.visibleWhere(viewer),
+          visibleFilter,
           { scope: query.scope, branchId: query.branchId },
+          ...(cursorFilter ? [cursorFilter] : []),
         ],
       },
       include: WITH_BRANCH,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
     const page = rows.slice(0, limit);
     const totals = await getFundTotals(this.prisma, page);
