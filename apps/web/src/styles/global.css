@@ -4435,3 +4435,502 @@ tr:has(.row-select.is-selected) {
     transition: none;
   }
 }
+
+/* =========================
+   Funds & Campaigns
+   ========================= */
+.funds-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.funds-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.funds-page-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.funds-notice-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--info-soft);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  border: 1px solid rgba(24, 119, 242, 0.2);
+}
+
+.funds-notice-icon {
+  color: var(--info);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.funds-filter-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.funds-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 190px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.funds-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.funds-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-left: 3px solid var(--border-strong);
+}
+
+.funds-summary-card--balance {
+  border-left-color: var(--brand-primary);
+}
+
+.funds-summary-card--income {
+  border-left-color: var(--success);
+}
+
+.funds-summary-card--expense {
+  border-left-color: var(--brand-accent);
+}
+
+.funds-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.funds-summary-icon--balance {
+  color: var(--brand-primary);
+}
+
+.funds-summary-icon--income {
+  color: var(--success);
+}
+
+.funds-summary-icon--expense {
+  color: var(--brand-accent);
+}
+
+.funds-summary-sub {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.funds-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.fund-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.fund-skeleton-bar {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  animation: notifSkeletonPulse 1.4s ease-in-out infinite;
+}
+
+.fund-skeleton-bar--short {
+  width: 38%;
+  height: 18px;
+}
+
+.fund-skeleton-bar--title {
+  width: 72%;
+  height: 22px;
+}
+
+.fund-skeleton-bar--long {
+  width: 92%;
+  height: 14px;
+}
+
+.fund-skeleton-bar--metrics {
+  width: 100%;
+  height: 56px;
+}
+
+.funds-summary-label {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.funds-summary-value {
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.funds-summary-value--primary {
+  color: var(--brand-primary);
+}
+
+.funds-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.fund-card,
+.campaign-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.fund-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fund-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.fund-code-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.fund-card-title {
+  margin: 0;
+  font-size: 1.04rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.fund-card-purpose {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.fund-metrics {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.fund-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fund-metric dt {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.fund-metric dd {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.fund-metric--highlight dd {
+  color: var(--brand-primary);
+}
+
+.fund-card-actions {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.campaign-meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.campaign-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.campaign-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.campaign-progress-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.campaign-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.campaign-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--brand-primary);
+  transition: width 200ms ease-out;
+}
+
+.campaign-progress-fill--complete {
+  background: var(--success);
+}
+
+.campaign-progress-fill--closed {
+  background: var(--text-muted);
+}
+
+.campaign-progress-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.campaign-remaining-ok {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--success);
+}
+
+.campaign-remaining-left {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.funds-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.funds-preset-chip {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.funds-preset-chip:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.funds-preset-chip.is-active {
+  background: var(--brand-primary-soft);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+.funds-page select:focus-visible,
+.funds-page textarea:focus-visible,
+.funds-preset-chip:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--brand-primary-ring);
+}
+
+.funds-error-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.campaign-progress-count {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.funds-state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 20px;
+  text-align: center;
+}
+
+.funds-state-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.funds-load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.funds-load-more-error {
+  font-size: 0.85rem;
+  color: var(--danger);
+}
+
+.funds-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.funds-readonly-note {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.funds-warning-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.funds-form-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.funds-date-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 768px) {
+  .funds-summary-grid,
+  .funds-grid,
+  .funds-skeleton-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .funds-filter-field {
+    min-width: 100%;
+  }
+
+  .funds-filter-field select,
+  .funds-page-toolbar button {
+    min-height: 40px;
+  }
+
+  .fund-metrics,
+  .funds-date-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campaign-progress-fill,
+  .fund-skeleton-bar,
+  .funds-preset-chip {
+    animation: none;
+    transition: none;
+  }
+}

@@ -147,6 +147,13 @@ describe('notifications-api helpers', () => {
         { type: 'CONTRIBUTION_CREATED', refType: 'CONTRIBUTION_REQUEST' },
         clanHead,
       ),
+    ).toEqual({ to: '/funds?tab=campaigns', label: 'Xem quỹ và huy động' });
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'CONTRIBUTION_APPROVED', refType: 'CONTRIBUTION_REQUEST' },
+        onboardingUser,
+      ),
     ).toBeNull();
 
     expect(
