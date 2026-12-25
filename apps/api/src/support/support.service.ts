@@ -10,6 +10,7 @@ import {
   MemberStatus,
   Prisma,
   RoleType,
+  SupportTicketCategory,
   SupportTicketStatus as Status,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
@@ -52,6 +53,12 @@ const TECHNICAL_STATUSES: Status[] = [
 
 const NOT_FOUND = 'Không tìm thấy phiếu hỗ trợ';
 const TECHNICIAN_NAME = 'Kỹ thuật viên';
+const TECHNICIAN_ENTRY_ACTIONS = new Set([
+  'ACCEPTED',
+  'PROFILE_CORRECTED',
+  'NEEDS_FURTHER',
+  'RESOLVED',
+]);
 
 interface Transition {
   action: TicketAction;
@@ -82,7 +89,11 @@ export class SupportService {
     const profileId =
       dto.targetProfileId ??
       user.profileLinks.find((link) => link.clanId === clanId)?.profileId ??
-      user.profileId!;
+      user.profileId ??
+      null;
+    if (!profileId) {
+      throw new ForbiddenException('Tài khoản chưa liên kết hồ sơ thành viên trong dòng họ');
+    }
     const profile = await this.prisma.memberProfile.findFirst({
       where: { id: profileId, clanId, status: { not: MemberStatus.REMOVED } },
       select: { branchId: true },
@@ -119,7 +130,7 @@ export class SupportService {
         tx,
       });
       const recipients = selfConfirmed
-        ? await this.technicianIds(tx, clanId)
+        ? await this.technicianIds(tx, clanId, [user.id])
         : await this.notifications.resolveApproverIds(tx, {
             clanId,
             branchId: profile.branchId,
@@ -172,7 +183,10 @@ export class SupportService {
       data: { confirmedById: user.id },
       notify: async (tx) => ({
         type: NOTIFICATION_TYPES.SUPPORT_TICKET_CONFIRMED,
-        to: [ticket.requesterId, ...(await this.technicianIds(tx, ticket.clanId))],
+        to: [
+          ticket.requesterId,
+          ...(await this.technicianIds(tx, ticket.clanId, [ticket.requesterId, user.id])),
+        ],
       }),
     }));
   }
@@ -226,10 +240,20 @@ export class SupportService {
       entry: 'SUPPLEMENTED',
       to: Status.NEEDS_FURTHER,
       note,
-      notify: async () => ({
-        type: NOTIFICATION_TYPES.SUPPORT_TICKET_SUPPLEMENTED,
-        to: ticket.assigneeId ? [ticket.assigneeId] : [],
-      }),
+      notify: async (tx) => {
+        const activeTechs = await this.technicianIds(tx, ticket.clanId, [
+          ticket.requesterId,
+          ticket.confirmedById,
+        ]);
+        const to =
+          ticket.assigneeId && activeTechs.includes(ticket.assigneeId)
+            ? [ticket.assigneeId]
+            : activeTechs;
+        return {
+          type: NOTIFICATION_TYPES.SUPPORT_TICKET_SUPPLEMENTED,
+          to,
+        };
+      },
     }));
   }
 
@@ -383,7 +407,8 @@ export class SupportService {
         // Tiếp quản khi người đang xử lý nghỉ hoặc bị thu hồi vai trò
         if (ticket.assigneeId !== user.id) return ['accept'];
         return [
-          ...(ticket.targetProfile?.status === MemberStatus.DECEASED
+          ...(ticket.category === SupportTicketCategory.PROFILE_DATA &&
+          ticket.targetProfile?.status === MemberStatus.DECEASED
             ? (['profile-correction'] as const)
             : []),
           'resolve',
@@ -451,11 +476,17 @@ export class SupportService {
     return ticket;
   }
 
-  private async technicianIds(tx: Prisma.TransactionClient, clanId: string): Promise<string[]> {
+  private async technicianIds(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    excludeAccountIds: Array<string | null | undefined> = [],
+  ): Promise<string[]> {
+    const excluded = excludeAccountIds.filter((id): id is string => Boolean(id));
     const roles = await tx.roleAssignment.findMany({
       where: {
         clanId,
         type: RoleType.TECH_SUPPORT,
+        ...(excluded.length > 0 ? { accountId: { notIn: excluded } } : {}),
         account: { status: AccountStatus.ACTIVE },
         OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
       },
@@ -533,13 +564,19 @@ export class SupportService {
         targetProfileName: profile && nameOf(profile),
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
-        entries: row.entries.map((entry) => ({
-          id: entry.id,
-          action: entry.action,
-          actorName: names.get(`${row.clanId}:${entry.actorId}`) ?? TECHNICIAN_NAME,
-          note: entry.note,
-          createdAt: entry.createdAt.toISOString(),
-        })),
+        entries: row.entries.map((entry) => {
+          const isTechAction =
+            TECHNICIAN_ENTRY_ACTIONS.has(entry.action) ||
+            (entry.action === 'REJECTED' && entry.actorId === row.assigneeId);
+          const fallbackName = isTechAction ? TECHNICIAN_NAME : ANONYMOUS_PROFILE_NAME;
+          return {
+            id: entry.id,
+            action: entry.action,
+            actorName: names.get(`${row.clanId}:${entry.actorId}`) ?? fallbackName,
+            note: entry.note,
+            createdAt: entry.createdAt.toISOString(),
+          };
+        }),
         availableActions,
         correctableProfile:
           profile && availableActions.includes('profile-correction')

@@ -303,14 +303,21 @@ describePg('Phiếu hỗ trợ trên PostgreSQL (B1-17 / UC-39)', () => {
     expect((await act('tech1', res.body.id, 'accept')).status).toBe(200);
   });
 
-  it('kiêm nhiệm: người gửi hoặc người xác nhận không được tự xử lý', async () => {
+  it('kiêm nhiệm: người gửi hoặc người xác nhận không được tự xử lý và không nhận thông báo tiếp nhận', async () => {
     const role = await prisma.roleAssignment.create({
       data: { accountId: ids.headA, clanId, branchId: null, type: RoleType.TECH_SUPPORT },
     });
-    const { id } = (await submit('memberA')).body;
-    expect((await act('headA', id, 'confirm')).status).toBe(200);
-    expect((await act('headA', id, 'accept')).status).toBe(403);
-    await prisma.roleAssignment.update({ where: { id: role.id }, data: { validTo: new Date() } });
+    try {
+      const { id } = (await submit('memberA')).body;
+      expect((await act('headA', id, 'confirm')).status).toBe(200);
+      expect((await act('headA', id, 'accept')).status).toBe(403);
+      const headANotified = await prisma.notification.count({
+        where: { refId: id, type: 'SUPPORT_TICKET_CONFIRMED', accountId: ids.headA },
+      });
+      expect(headANotified).toBe(0);
+    } finally {
+      await prisma.roleAssignment.update({ where: { id: role.id }, data: { validTo: new Date() } });
+    }
   });
 
   it('hai Kỹ thuật viên cùng tiếp nhận: không ghi đè ngầm, lượt sau chỉ có thể là tiếp quản có ghi diễn biến', async () => {
@@ -372,6 +379,71 @@ describePg('Phiếu hỗ trợ trên PostgreSQL (B1-17 / UC-39)', () => {
     expect(technical.length).toBeGreaterThan(0);
     expect(technical.map((item) => item.status)).not.toContain('PENDING');
     expect((await list('headA', 'managed')).body.items.length).toBeGreaterThan(technical.length);
+  });
+
+  it('chỉ sửa fullName trên hồ sơ Đã mất vẫn phát sự kiện đồng bộ lịch giỗ', async () => {
+    const deaths: unknown[] = [];
+    const unsubscribe = app.get(GenealogyDomainEventBus).onMemberDeceased((event) => {
+      deaths.push(event);
+    });
+    try {
+      const ticket = await inProgress();
+      const res = await act('tech1', ticket.id, 'profile-correction', {
+        fullName: 'Cụ Tổ Đổi Tên',
+        note: 'Sửa chính tả họ tên',
+        expectedUpdatedAt: ticket.correctableProfile.updatedAt,
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.correctableProfile.fullName).toBe('Cụ Tổ Đổi Tên');
+      expect(deaths).toEqual([
+        expect.objectContaining({
+          profileId: profiles.deceased,
+          fullName: 'Cụ Tổ Đổi Tên',
+          eventType: 'genealogy.member.death_date_updated',
+        }),
+      ]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('phiếu khác category PROFILE_DATA không mở profile-correction dù đính kèm hồ sơ Đã mất', async () => {
+    const ticket = await inProgress({ category: 'OTHER', targetProfileId: profiles.deceased });
+    expect(ticket.availableActions).not.toContain('profile-correction');
+    expect(ticket.correctableProfile).toBeNull();
+    const res = await act('tech1', ticket.id, 'profile-correction', {
+      fullName: 'Sửa ngoài phạm vi',
+      note: 'x',
+      expectedUpdatedAt: new Date().toISOString(),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('bổ sung khi KTV cũ bị thu hồi vai trò sẽ báo cho KTV hoạt động còn lại', async () => {
+    const tech1Role = await prisma.roleAssignment.findFirstOrThrow({
+      where: { accountId: ids.tech1, clanId, type: RoleType.TECH_SUPPORT },
+    });
+    const { id } = await inProgress({ category: 'ACCOUNT_LINK', targetProfileId: undefined });
+    expect((await act('tech1', id, 'needs-further', { note: 'Cần bổ sung' })).status).toBe(200);
+    await prisma.roleAssignment.update({
+      where: { id: tech1Role.id },
+      data: { validTo: new Date(Date.now() - 1000) },
+    });
+    try {
+      expect((await act('memberA', id, 'supplement', { note: 'Đã bổ sung' })).status).toBe(200);
+      const recipients = (
+        await prisma.notification.findMany({
+          where: { refId: id, type: 'SUPPORT_TICKET_SUPPLEMENTED' },
+          select: { accountId: true },
+        })
+      ).map((row) => row.accountId);
+      expect(recipients).toEqual([ids.tech2]);
+    } finally {
+      await prisma.roleAssignment.update({
+        where: { id: tech1Role.id },
+        data: { validTo: null },
+      });
+    }
   });
 
   it('diễn biến phiếu là chỉ thêm ở CSDL', async () => {

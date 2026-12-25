@@ -938,8 +938,8 @@ export class ProfileService {
   }
 
   /**
-   * Đồng bộ lịch giỗ (UC-15 / B2-09) khi ngày mất của hồ sơ DECEASED thay đổi.
-   * Chỉ gọi sau khi transaction đã commit; không làm gì nếu ngày mất giữ nguyên.
+   * Đồng bộ lịch giỗ (UC-15 / B2-09) khi ngày mất, loại lịch hoặc họ tên của hồ sơ DECEASED thay đổi.
+   * Chỉ gọi sau khi transaction đã commit; không làm gì nếu các thông tin đó giữ nguyên.
    */
   publishDeathDateChange(before: MemberProfile, after: MemberProfile, actorId: string): void {
     if (
@@ -951,7 +951,8 @@ export class ProfileService {
       const nextDateKey = toUtcDateKey(after.deathDate);
       const prevCal = before.deathCalendar ?? null;
       const nextCal = after.deathCalendar ?? CalendarType.SOLAR;
-      if (prevDateKey !== nextDateKey || prevCal !== nextCal) {
+      const nameChanged = before.fullName.trim() !== after.fullName.trim();
+      if (prevDateKey !== nextDateKey || prevCal !== nextCal || nameChanged) {
         const event: MemberDeceasedEvent = {
           eventType: GENEALOGY_DEATH_DATE_UPDATED_EVENT,
           eventId: randomUUID(),
