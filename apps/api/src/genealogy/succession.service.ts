@@ -39,6 +39,7 @@ import {
   isPrismaUniqueError,
   toUtcDateKey,
 } from './genealogy.helpers';
+import { ANONYMOUS_PROFILE_NAME } from './profile-privacy.mapper';
 import { ProfileService } from './profile.service';
 
 export interface SuccessionContextDto {
@@ -150,7 +151,12 @@ export class SuccessionService {
             roleAssignmentId: previousRole.id,
             accountId: previousRole.accountId,
             profileId: previousProfile?.id ?? null,
-            fullName: previousProfile?.fullName ?? null,
+            fullName:
+              previousProfile === null
+                ? null
+                : previousProfile.status === MemberStatus.REMOVED
+                  ? ANONYMOUS_PROFILE_NAME
+                  : previousProfile.fullName,
             status: previousProfile?.status ?? null,
             roleValidTo: previousRole.validTo ? previousRole.validTo.toISOString() : null,
           }

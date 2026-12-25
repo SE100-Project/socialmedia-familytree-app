@@ -29,6 +29,7 @@ import {
   MemberDeceasedEvent,
 } from './death-record.events';
 import { GenealogyModule } from './genealogy.module';
+import { ANONYMOUS_PROFILE_NAME } from './profile-privacy.mapper';
 
 const describePg = process.env.DATABASE_URL ? describe : describe.skip;
 
@@ -709,6 +710,15 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
       where: { id: fRemoved.oldHeadProfile.id },
       data: { status: MemberStatus.REMOVED },
     });
+    const removedCtx = await call(
+      fRemoved.tech.token,
+      'GET',
+      `/clans/${fRemoved.clan.id}/succession-context`,
+    );
+    expect(removedCtx.status).toBe(200);
+    expect(removedCtx.body.previousClanHead?.status).toBe(MemberStatus.REMOVED);
+    expect(removedCtx.body.previousClanHead?.fullName).toBe(ANONYMOUS_PROFILE_NAME);
+
     const removedTransfer = await call(
       fRemoved.tech.token,
       'POST',
