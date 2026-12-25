@@ -21,6 +21,7 @@ import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuthUser } from '../auth/auth.guard';
 import { GenealogyModule } from '../genealogy/genealogy.module';
+import { PlacementMode } from '../join/dto';
 import { JoinModule } from '../join/join.module';
 import { JoinService } from '../join/join.service';
 import { InvitationsModule } from './invitations.module';
@@ -753,6 +754,7 @@ describe('InvitationsService Integration Test (UC-06: Mời gia nhập & liên k
 
       const approved = await joinService.approveJoinRequest(clanHeadUser, createdJoin.data.id, {
         profileId: profileY,
+        placement: { mode: PlacementMode.UNDETERMINED },
         reason: 'Duyệt liên kết vào hồ sơ Y',
       });
       expect(approved.success).toBe(true);
@@ -796,6 +798,7 @@ describe('InvitationsService Integration Test (UC-06: Mời gia nhập & liên k
       const results = await Promise.allSettled([
         joinService.approveJoinRequest(clanHeadUser, jr.data.id, {
           profileId: profJoin,
+          placement: { mode: PlacementMode.UNDETERMINED },
           reason: 'Duyệt đua với accept',
         }),
         service.acceptInvitation(dualAcc, inv.data.id),

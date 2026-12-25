@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { MemberStatus, Prisma } from '@prisma/client';
+import { MemberStatus, Prisma, RelationType } from '@prisma/client';
 import type { Gender } from '@prisma/client';
 import type { TreeAncestorChecker } from '../genealogy/tree-ancestor.port';
 import { PrismaService } from '../prisma/prisma.service';
@@ -322,6 +322,162 @@ export class TreeRepository implements TreeAncestorChecker {
     `);
 
     return rows[0]?.isAncestor === true;
+  }
+
+  /**
+   * Trả về tập ID mọi hồ sơ trong `clanId` đi tới được `rootId` qua các quan hệ `active`
+   * (`PARENT_CHILD` hoặc `SPOUSE`, không xét chiều).
+   *
+   * Dùng một truy vấn Recursive CTE với `UNION` để tự khử trùng lặp và dừng an toàn trên đồ thị có chu trình.
+   * Giữ nút `REMOVED` làm cầu nối theo BR-13 để không làm đứt liên thông của các đời sau.
+   */
+  async getConnectedProfileIds(
+    clanId: string,
+    rootId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<Set<string>> {
+    const normalizedClanId = this.assertId(clanId, 'clanId');
+    const normalizedRootId = this.assertId(rootId, 'rootId');
+    const db = tx ?? this.prisma;
+
+    const rows = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      WITH RECURSIVE connected AS (
+        SELECT m."id" AS id
+        FROM "MemberProfile" m
+        WHERE m."id" = ${normalizedRootId}
+          AND m."clanId" = ${normalizedClanId}
+
+        UNION
+
+        SELECT next_m."id" AS id
+        FROM connected c
+        INNER JOIN "Relationship" r
+          ON r."active" = true
+         AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
+         AND (r."fromId" = c.id OR r."toId" = c.id)
+        INNER JOIN "MemberProfile" next_m
+          ON next_m."id" = CASE WHEN r."fromId" = c.id THEN r."toId" ELSE r."fromId" END
+         AND next_m."clanId" = ${normalizedClanId}
+      )
+      SELECT id FROM connected
+    `);
+
+    return new Set(rows.map((row) => row.id));
+  }
+
+  /**
+   * Xác định ID hồ sơ gốc của dòng họ: ưu tiên `Clan.rootProfileId`,
+   * fallback sang cách đoán hiện có cho dữ liệu cũ chưa có gốc cố định.
+   */
+  async resolveClanRootProfileId(
+    clanId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<string | null> {
+    const normalizedClanId = this.assertId(clanId, 'clanId');
+    const db = tx ?? this.prisma;
+
+    const clan = db.clan
+      ? await db.clan.findUnique({
+          where: { id: normalizedClanId },
+          select: { rootProfileId: true },
+        })
+      : null;
+
+    if (clan?.rootProfileId) {
+      const existingRoot = await db.memberProfile.findFirst({
+        where: { id: clan.rootProfileId, clanId: normalizedClanId },
+        select: { id: true },
+      });
+      if (existingRoot) {
+        return existingRoot.id;
+      }
+    }
+
+    const orderBy = [
+      { generation: 'asc' as const },
+      { createdAt: 'asc' as const },
+      { id: 'asc' as const },
+    ];
+    const hasNoParentInClan = {
+      none: {
+        type: RelationType.PARENT_CHILD,
+        active: true,
+        from: { clanId: normalizedClanId },
+      },
+    };
+    const hasChildInClan = {
+      some: {
+        type: RelationType.PARENT_CHILD,
+        active: true,
+        to: { clanId: normalizedClanId },
+      },
+    };
+    const hasParentInClan = {
+      some: {
+        type: RelationType.PARENT_CHILD,
+        active: true,
+        from: { clanId: normalizedClanId },
+      },
+    };
+
+    const progenitor = await db.memberProfile.findFirst({
+      where: {
+        clanId: normalizedClanId,
+        relationsTo: hasNoParentInClan,
+        relationsFrom: hasChildInClan,
+        AND: [
+          {
+            relationsFrom: {
+              none: {
+                type: RelationType.SPOUSE,
+                active: true,
+                to: { clanId: normalizedClanId, relationsTo: hasParentInClan },
+              },
+            },
+          },
+          {
+            relationsTo: {
+              none: {
+                type: RelationType.SPOUSE,
+                active: true,
+                from: { clanId: normalizedClanId, relationsTo: hasParentInClan },
+              },
+            },
+          },
+        ],
+      },
+      select: { id: true },
+      orderBy,
+    });
+    if (progenitor) return progenitor.id;
+
+    const rootWithChildren = await db.memberProfile.findFirst({
+      where: {
+        clanId: normalizedClanId,
+        relationsTo: hasNoParentInClan,
+        relationsFrom: hasChildInClan,
+      },
+      select: { id: true },
+      orderBy,
+    });
+    if (rootWithChildren) return rootWithChildren.id;
+
+    const orphanRoot = await db.memberProfile.findFirst({
+      where: {
+        clanId: normalizedClanId,
+        relationsTo: hasNoParentInClan,
+      },
+      select: { id: true },
+      orderBy,
+    });
+    if (orphanRoot) return orphanRoot.id;
+
+    const fallback = await db.memberProfile.findFirst({
+      where: { clanId: normalizedClanId },
+      select: { id: true },
+      orderBy,
+    });
+    return fallback?.id ?? null;
   }
 
   /**

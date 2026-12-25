@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ContentStatus, PostEmbedType } from '@prisma/client';
+import { ContentStatus, MediaKind, PostEmbedType } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -114,6 +114,7 @@ export const POST_EMBED_TYPES = [
 ] as const;
 
 export const MAX_POST_MEDIA_ITEMS = 10;
+export const MAX_POST_VIDEOS = 1;
 export const MAX_COMMENT_DEPTH = 2;
 export const MAX_MODERATION_REASON_LENGTH = 500;
 
@@ -138,7 +139,7 @@ function normalizeOptionalReason(value: unknown): unknown {
 export class CreatePostMediaItemDto {
   @ApiProperty({
     format: 'uuid',
-    description: 'UUID của MediaAsset đã hoàn tất tải lên (status = READY, kind = IMAGE)',
+    description: 'UUID của MediaAsset đã hoàn tất tải lên (status = READY, kind = IMAGE | VIDEO)',
   })
   @IsUUID('all', { message: 'mediaId phải là UUID hợp lệ' })
   mediaId!: string;
@@ -218,12 +219,12 @@ export class CreatePostDto {
   @ApiPropertyOptional({
     type: () => [CreatePostMediaItemDto],
     maxItems: MAX_POST_MEDIA_ITEMS,
-    description: `Danh sách ảnh đính kèm theo bài (tối đa ${MAX_POST_MEDIA_ITEMS} ảnh, mỗi ảnh là MediaAsset đã READY từ B1-13)`,
+    description: `Danh sách tệp đính kèm theo bài (tối đa ${MAX_POST_MEDIA_ITEMS} tệp, gồm ảnh và tối đa ${MAX_POST_VIDEOS} video ở trạng thái READY)`,
   })
   @IsOptional()
-  @IsArray({ message: 'mediaItems phải là một mảng ảnh đính kèm' })
+  @IsArray({ message: 'mediaItems phải là một mảng tệp đính kèm' })
   @ArrayMaxSize(MAX_POST_MEDIA_ITEMS, {
-    message: `Mỗi bài viết tối đa ${MAX_POST_MEDIA_ITEMS} ảnh đính kèm`,
+    message: `Mỗi bài viết tối đa ${MAX_POST_MEDIA_ITEMS} tệp đính kèm`,
   })
   @ValidateNested({ each: true })
   @Type(() => CreatePostMediaItemDto)
@@ -373,12 +374,13 @@ export class ListPostsQueryDto {
   pinned?: boolean;
 
   @ApiPropertyOptional({
-    format: 'uuid',
     description:
-      'Con trỏ phân trang (UUID bài viết cuối trang trước). Lưu ý: nếu bài viết tại cursor vừa bị ẩn/xóa hoặc đổi trạng thái ghim (pinned) trong lúc người dùng đang cuộn, trang kế tiếp có thể kết thúc sớm hoặc lệch vị trí.',
+      'Con trỏ keyset ổn định (base64url của (pinned, createdAt, id)) trả về từ trang trước — không lặp/mất bài kể cả khi bài tại cursor bị ẩn/xóa hoặc bỏ ghim (tương thích ngược UUID)',
   })
   @IsOptional()
-  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString({ message: 'cursor phải là chuỗi hợp lệ' })
+  @MaxLength(512, { message: 'cursor không hợp lệ' })
   cursor?: string;
 
   @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
@@ -639,6 +641,9 @@ export class PostMediaItemDto {
   @ApiProperty({ example: 'gio-to-2026.jpg' })
   fileName!: string;
 
+  @ApiProperty({ enum: MediaKind, example: MediaKind.IMAGE })
+  kind!: MediaKind;
+
   @ApiProperty({ example: 'image/jpeg' })
   mimeType!: string;
 
@@ -650,6 +655,9 @@ export class PostMediaItemDto {
 
   @ApiPropertyOptional({ type: Number, nullable: true })
   height!: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Thời lượng video (giây)' })
+  durationSec!: number | null;
 
   @ApiProperty({ example: 0, description: 'Thứ tự hiển thị ảnh trong bài viết' })
   sortOrder!: number;
@@ -800,7 +808,11 @@ export class PaginatedPostsResponseDto {
   @ApiProperty({ type: () => [PostViewDto] })
   items!: PostViewDto[];
 
-  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Con trỏ keyset mã hóa (pinned, createdAt, id) cho trang kế tiếp (null nếu hết)',
+  })
   nextCursor!: string | null;
 }
 

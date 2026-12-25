@@ -235,25 +235,27 @@ describe('FeedService Nested Comments, Soft-Delete & Comment Reactions (B3-14 / 
                 r.accountId === where.commentId_accountId.accountId,
             ) ?? null,
         ),
-        upsert: jest.fn(async ({ where, create, update }: any) => {
-          const existing = commentReactions.find(
-            (r) =>
-              r.commentId === where.commentId_accountId.commentId &&
-              r.accountId === where.commentId_accountId.accountId,
+        createMany: jest.fn(async ({ data }: any) => {
+          const fresh = data.filter(
+            (row: any) =>
+              !commentReactions.some(
+                (r) => r.commentId === row.commentId && r.accountId === row.accountId,
+              ),
           );
-          if (existing) {
-            existing.kind = update.kind;
-            return { ...existing };
+          for (const row of fresh) {
+            commentReactions.push({ id: nextUuid(), ...row, createdAt: nextDate() });
           }
-          const created: InMemoryCommentReaction = {
-            id: nextUuid(),
-            commentId: create.commentId,
-            accountId: create.accountId,
-            kind: create.kind,
-            createdAt: nextDate(),
-          };
-          commentReactions.push(created);
-          return { ...created };
+          return { count: fresh.length };
+        }),
+        updateMany: jest.fn(async ({ where, data }: any) => {
+          const rows = commentReactions.filter(
+            (r) =>
+              r.commentId === where.commentId &&
+              r.accountId === where.accountId &&
+              r.kind !== where.kind.not,
+          );
+          for (const row of rows) row.kind = data.kind;
+          return { count: rows.length };
         }),
         deleteMany: jest.fn(async ({ where }: any) => {
           let count = 0;

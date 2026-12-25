@@ -46,6 +46,7 @@ export function createInitialMockState(): {
     id: DEMO_CLAN_ID,
     clanCode: 'CLAN-NGUYEN-DG',
     name: 'Dòng họ Nguyễn Tộc Đặng Giang',
+    rootProfileId: '33333333-3333-4333-8333-333333333301',
     createdAt: now,
   };
 

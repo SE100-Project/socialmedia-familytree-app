@@ -219,6 +219,22 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
       if (typeof where.category === 'string' && post.category !== where.category) return false;
       if (typeof where.official === 'boolean' && post.official !== where.official) return false;
       if (typeof where.pinned === 'boolean' && post.pinned !== where.pinned) return false;
+
+      if (where.createdAt !== undefined) {
+        if (where.createdAt instanceof Date) {
+          if (post.createdAt.getTime() !== where.createdAt.getTime()) return false;
+        } else if (typeof where.createdAt === 'object' && where.createdAt !== null) {
+          const cmp = where.createdAt as { lt?: Date };
+          if (cmp.lt && !(post.createdAt.getTime() < cmp.lt.getTime())) return false;
+        }
+      }
+
+      if (where.id !== undefined && typeof where.id === 'object' && where.id !== null) {
+        const idCmp = where.id as { lt?: string; in?: string[] };
+        if (idCmp.lt && !(post.id < idCmp.lt)) return false;
+        if (Array.isArray(idCmp.in) && !idCmp.in.includes(post.id)) return false;
+      }
+
       if ('branchId' in where) {
         const bf = where.branchId;
         if (bf === null && post.branchId !== null) return false;
@@ -233,6 +249,11 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
       }
       if (Array.isArray(where.OR)) {
         if (!(where.OR as Record<string, unknown>[]).some((sub) => matchesPostWhere(post, sub))) {
+          return false;
+        }
+      }
+      if (Array.isArray(where.AND)) {
+        if (!(where.AND as Record<string, unknown>[]).every((sub) => matchesPostWhere(post, sub))) {
           return false;
         }
       }
@@ -511,14 +532,26 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
         url: `https://storage.local/signed/clans/${clanId}/2026-12/thong-bao.jpg`,
         thumbnailUrl: `https://storage.local/signed/clans/${clanId}/2026-12/thong-bao.thumb.webp`,
       });
-      expect(page1.nextCursor).toBe(pNormalNewest.id);
+      expect(page1.nextCursor).toBeTruthy();
 
+      // Kể cả khi bài tại vị trí cursor (pNormalNewest) bị ẩn giữa 2 trang, keyset cursor vẫn nạp đúng trang 2 không mất bài
+      const originalNormalStatus = pNormalNewest.status;
+      pNormalNewest.status = ContentStatus.HIDDEN;
       const page2 = await feedController.listPosts(memberA, {
         limit: 2,
         cursor: page1.nextCursor!,
       });
       expect(page2.items.map((i) => i.id)).toEqual([pBranchA.id]);
       expect(page2.nextCursor).toBeNull();
+      pNormalNewest.status = originalNormalStatus;
+
+      // Cursor sai định dạng hoặc UUID bài Chi B ngoài phạm vi xem -> 400
+      await expect(
+        feedController.listPosts(memberA, { cursor: 'not-a-valid-cursor' }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(feedController.listPosts(memberA, { cursor: pBranchB.id })).rejects.toThrow(
+        BadRequestException,
+      );
 
       // Lọc chuyên mục + phạm vi Toàn họ
       const baoHyPublic = await feedController.listPosts(memberA, {
@@ -778,13 +811,14 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
       ).rejects.toThrow(BadRequestException);
       expect(posts.find((p) => p.id === branchAPost.id)!.status).toBe(ContentStatus.PUBLISHED);
 
-      // T23-4: Trưởng chi A ẩn bài Chi A kèm reason -> thành công, status = HIDDEN, có AuditLog
+      // T23-4: Trưởng chi A ẩn bài Chi A kèm reason -> thành công, status = HIDDEN, tự bỏ ghim (pinned = false) và có AuditLog
       (audit.log as jest.Mock).mockClear();
       const hiddenPost = await feedController.updatePost(branchHeadA, branchAPost.id, {
         status: ContentStatus.HIDDEN,
         reason: 'Nội dung gây tranh cãi nội bộ chi',
       });
       expect(hiddenPost.status).toBe(ContentStatus.HIDDEN);
+      expect(hiddenPost.pinned).toBe(false);
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({
           actorId: branchHeadA.id,
@@ -796,15 +830,34 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
             clanId,
             branchId: branchA,
             status: ContentStatus.PUBLISHED,
+            pinned: true,
           }),
           after: expect.objectContaining({
             clanId,
             branchId: branchA,
             status: ContentStatus.HIDDEN,
+            pinned: false,
             moderatedByManager: true,
           }),
         }),
       );
+
+      // Tác giả KHÔNG được tự xóa bài đang bị quản lý đặt HIDDEN (tránh phá khả năng khôi phục kiểm duyệt) -> 400
+      await expect(feedController.deletePost(memberA, branchAPost.id)).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(
+        feedController.updatePost(memberA, branchAPost.id, { status: ContentStatus.DELETED }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Không được gộp sửa nội dung và đổi trạng thái kiểm duyệt trong cùng một request PATCH -> 400
+      await expect(
+        feedController.updatePost(clanHead, publicPost.id, {
+          content: 'Vừa sửa vừa ẩn',
+          status: ContentStatus.HIDDEN,
+          reason: 'Gộp 2 thao tác',
+        }),
+      ).rejects.toThrow(BadRequestException);
 
       // Bài ẩn KHÔNG xuất hiện trên GET /posts, KHÔNG nhận bình luận, KHÔNG nhận cảm xúc, KHÔNG cho ghim hay tác giả sửa
       const feedAfterHide = await feedController.listPosts(memberA, {});
@@ -822,12 +875,13 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
         feedController.updatePost(memberA, branchAPost.id, { content: 'Sửa bài đang ẩn' }),
       ).rejects.toThrow(BadRequestException);
 
-      // Trưởng họ khôi phục bài ẩn kèm lý do -> bài lại nhận bình luận bình thường
+      // Trưởng họ khôi phục bài ẩn kèm lý do -> bài lại nhận bình luận bình thường và KHÔNG tự ghim lại
       const restored = await feedController.updatePost(clanHead, branchAPost.id, {
         status: ContentStatus.PUBLISHED,
         reason: 'Đã xác minh lại thông tin',
       });
       expect(restored.status).toBe(ContentStatus.PUBLISHED);
+      expect(restored.pinned).toBe(false);
       const commentAfterRestore = await feedController.createComment(memberA, branchAPost.id, {
         content: 'Bình luận sau khi khôi phục',
       });
@@ -915,7 +969,7 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
         author: makeAuthor(memberA2.id, 'Nguyễn Văn A2', branchA),
       };
 
-      const { commentsController, audit } = makeHarness({
+      const { feedController, commentsController, audit, posts } = makeHarness({
         posts: [publicPost, branchAPost],
         comments: [publicComment, branchAComment, childReply],
       });
@@ -993,7 +1047,31 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
         }),
       );
 
-      // Trưởng chi A xóa mềm bình luận cha ở bài Chi A qua DELETE /api/comments/:id (bắt buộc reason, giữ cây con)
+      // Tác giả KHÔNG được tự xóa bình luận đang bị quản lý ẩn -> 400
+      await expect(commentsController.deleteComment(memberA, branchAComment.id)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      // Đồng nhất hành vi xóa bình luận trên bài HIDDEN giữa DELETE /comments/:id và DELETE /posts/:id/comments/:commentId:
+      // tác giả bị chặn (400), còn quản lý đúng phạm vi vẫn kiểm duyệt xóa mềm được kèm reason ở cả 2 endpoint
+      posts.find((p) => p.id === branchAPost.id)!.status = ContentStatus.HIDDEN;
+      await expect(
+        feedController.softDeleteComment(memberA2, branchAPost.id, childReply.id),
+      ).rejects.toThrow(BadRequestException);
+      await expect(commentsController.deleteComment(memberA2, childReply.id)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      const deletedChildOnHiddenPost = await feedController.softDeleteComment(
+        branchHeadA,
+        branchAPost.id,
+        childReply.id,
+        { reason: 'Dọn bình luận vi phạm trên bài đang ẩn' },
+      );
+      expect(deletedChildOnHiddenPost.status).toBe(ContentStatus.DELETED);
+      posts.find((p) => p.id === branchAPost.id)!.status = ContentStatus.PUBLISHED;
+
+      // Trưởng chi A xóa mềm bình luận cha ở bài Chi A qua DELETE /api/comments/:id (bắt buộc reason)
       await expect(
         commentsController.deleteComment(branchHeadA, branchAComment.id),
       ).rejects.toThrow(BadRequestException);
@@ -1007,8 +1085,8 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
         id: branchAComment.id,
         postId: branchAPost.id,
         status: ContentStatus.DELETED,
-        preservedChildren: true,
-        replyCount: 1,
+        preservedChildren: false,
+        replyCount: 0,
       });
 
       // Tác giả tự xóa bình luận của mình qua DELETE /api/comments/:id (không bắt buộc reason)

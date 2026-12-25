@@ -27,6 +27,8 @@ import { GenealogyModule } from '../genealogy/genealogy.module';
 import { ProfileService } from '../genealogy/profile.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from '../notifications/notification.types';
+import { TreeModule } from '../tree/tree.module';
+import { PlacementMode } from './dto';
 import { JoinService } from './join.service';
 
 describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () => {
@@ -70,6 +72,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
         NotificationsModule,
         AuthModule,
         GenealogyModule,
+        TreeModule,
       ],
       providers: [JoinService],
     }).compile();
@@ -666,6 +669,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
           generation: 5,
           branchId: branchTruongId,
         },
+        placement: { mode: PlacementMode.UNDETERMINED },
         reason: 'Đã xác minh qua sổ hộ khẩu',
       });
 
@@ -758,6 +762,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       // Duyệt liên kết vào hồ sơ có sẵn chưa có chủ thuộc đúng Chi Trưởng
       const approveRes = await service.approveJoinRequest(branchHeadUser, req.data.id, {
         profileId: unlinkedBranch1ProfileId,
+        placement: { mode: PlacementMode.UNDETERMINED },
         reason: 'Khớp hồ sơ đã lập sẵn trên cây',
       });
 
@@ -818,7 +823,10 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
 
       try {
         await expect(
-          service.approveJoinRequest(branchHeadUser, req.data.id, { profileId: movingProfile.id }),
+          service.approveJoinRequest(branchHeadUser, req.data.id, {
+            profileId: movingProfile.id,
+            placement: { mode: PlacementMode.UNDETERMINED },
+          }),
         ).rejects.toThrow(
           new ConflictException(
             'Hồ sơ phả hệ đã được chuyển sang chi khác trong lúc duyệt, vui lòng tải lại và thử lại',
@@ -921,6 +929,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
             gender: Gender.MALE,
             branchId: branchThuId,
           },
+          placement: { mode: PlacementMode.UNDETERMINED },
           reason: 'Cố tình duyệt khi đã hủy',
         }),
       ).rejects.toThrow(ConflictException);
@@ -941,6 +950,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
             gender: Gender.MALE,
             branchId: branchThuId,
           },
+          placement: { mode: PlacementMode.UNDETERMINED },
           reason: 'Duyệt đồng thời',
         }),
       ]);
@@ -1023,6 +1033,7 @@ describe('JoinService Integration Test (UC-04, UC-05, B1-06, B1-07, B1-08)', () 
       expect(queuedItem?.targetScope.routedToRole).toBe(RoleType.CLAN_HEAD);
 
       const approveRes = await service.approveJoinRequest(clanHeadUser, crossReq.data.id, {
+        placement: { mode: PlacementMode.UNDETERMINED },
         reason: 'Trưởng họ xác minh và duyệt yêu cầu liên chi',
       });
       expect(approveRes.success).toBe(true);

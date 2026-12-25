@@ -7,7 +7,7 @@ import type {
   Relationship,
 } from '../lib/genealogy-api';
 import type { Me } from '../lib/me';
-import { mediaApi } from '../lib/media-api';
+import { MAX_VIDEO_SIZE_BYTES, mediaApi, validatePostMediaFile } from '../lib/media-api';
 import { mockApi, resetMockDb } from './handlers';
 
 describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-10)', () => {
@@ -631,5 +631,395 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     }
+  });
+
+  it('validatePostMediaFile và mock POST /posts hỗ trợ kết hợp ảnh + tối đa 1 video', async () => {
+    vi.stubEnv('VITE_USE_MOCK', 'true');
+    class MockFileReader {
+      result: string | ArrayBuffer | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL() {
+        this.result = 'data:image/jpeg;base64,MOCKIMG';
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal('FileReader', MockFileReader);
+    try {
+      const okImg = new File(['img'], 'photo.jpg', { type: 'image/jpeg' });
+      const okVideo = new File(['vid'], 'clip.mp4', { type: 'video/mp4' });
+      const badType = new File(['doc'], 'notes.pdf', { type: 'application/pdf' });
+      const hugeVideo = {
+        name: 'big.mp4',
+        type: 'video/mp4',
+        size: MAX_VIDEO_SIZE_BYTES + 1,
+      } as File;
+
+      expect(validatePostMediaFile(okImg)).toBeNull();
+      expect(validatePostMediaFile(okVideo)).toBeNull();
+      expect(validatePostMediaFile(badType)).toBeTruthy();
+      expect(validatePostMediaFile(hugeVideo)).toBeTruthy();
+
+      const loginHead = await mockApi<{ accessToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+      });
+      const token = loginHead.accessToken;
+
+      const uploadedImg = await mediaApi.uploadPostMedia(okImg);
+      const uploadedVid1 = await mediaApi.uploadPostMedia(okVideo);
+      const uploadedVid2 = await mediaApi.uploadPostMedia(
+        new File(['vid2'], 'clip2.webm', { type: 'video/webm' }),
+      );
+
+      // Kết hợp ảnh + 1 video thành công
+      const created = await mockApi<{
+        id: string;
+        mediaCount: number;
+        media: Array<{ kind: string; caption: string | null; sortOrder: number }>;
+      }>(
+        '/posts',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            content: 'Bài đăng có cả ảnh và video',
+            mediaItems: [
+              { mediaId: uploadedImg.id, caption: 'Ảnh gia đình', sortOrder: 0 },
+              { mediaId: uploadedVid1.id, caption: 'Video chúc Tết', sortOrder: 1 },
+            ],
+          }),
+        },
+        token,
+      );
+      expect(created.mediaCount).toBe(2);
+      expect(created.media.map((m) => m.kind)).toEqual(['IMAGE', 'VIDEO']);
+      expect(created.media[0].caption).toBe('Ảnh gia đình');
+      expect(created.media[1].caption).toBe('Video chúc Tết');
+
+      // Quá 1 video -> 400
+      await expect(
+        mockApi(
+          '/posts',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              content: 'Bài đăng 2 video',
+              mediaItems: [
+                { mediaId: uploadedVid1.id },
+                { mediaId: uploadedVid2.id },
+              ],
+            }),
+          },
+          token,
+        ),
+      ).rejects.toMatchObject({ status: 400 });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('mô phỏng đúng luật placement khi duyệt gia nhập (400 thiếu placement, 403 người thân chi khác, escalate, CONNECT/UNDETERMINED)', async () => {
+    const headToken = (
+      await mockApi<{ accessToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+      })
+    ).accessToken;
+    const branchHeadToken = (
+      await mockApi<{ accessToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000002', password: 'Dev@123456' }),
+      })
+    ).accessToken;
+    const newUserToken = (
+      await mockApi<{ accessToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000099', password: 'Dev@123456' }),
+      })
+    ).accessToken;
+
+    // Xin gia nhập bằng mã tài khoản Trưởng Chi Trưởng -> định tuyến Chi Trưởng
+    const jr = await mockApi<CreateJoinRequestResponse>(
+      '/join-requests',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'BY_ACCOUNT_CODE',
+          referenceCode: 'ACC00002',
+          relationKind: 'CHILD_OF',
+        }),
+      },
+      newUserToken,
+    );
+    expect(jr.routing.routedToRole).toBe('BRANCH_HEAD');
+
+    // Duyệt hồ sơ mới thiếu placement -> 400
+    await expect(
+      mockApi(
+        `/join-requests/${jr.data.id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            newProfileData: { fullName: 'Nguyễn Minh An', gender: 'MALE' },
+          }),
+        },
+        branchHeadToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // Trưởng chi chọn người thân thuộc Chi Thứ (33333333-...-3307) -> 403
+    await expect(
+      mockApi(
+        `/join-requests/${jr.data.id}/approve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            newProfileData: { fullName: 'Nguyễn Minh An', gender: 'MALE' },
+            placement: {
+              mode: 'CONNECT',
+              relation: 'CHILD_OF',
+              relativeProfileId: '33333333-3333-4333-8333-333333333307',
+            },
+          }),
+        },
+        branchHeadToken,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Trưởng chi chuyển cấp lên Trưởng họ -> Trưởng họ duyệt UNDETERMINED thành công -> viewerPlacement = WAITING
+    await expect(
+      mockApi(
+        `/join-requests/${jr.data.id}/escalate`,
+        { method: 'POST', body: JSON.stringify({ reason: 'Người thân thuộc chi khác' }) },
+        branchHeadToken,
+      ),
+    ).resolves.toMatchObject({ success: true });
+
+    const approved = await mockApi<{ success: boolean; placed: boolean; profileId: string }>(
+      `/join-requests/${jr.data.id}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          newProfileData: { fullName: 'Nguyễn Minh An', gender: 'MALE' },
+          placement: { mode: 'UNDETERMINED' },
+        }),
+      },
+      headToken,
+    );
+    expect(approved.success).toBe(true);
+    expect(approved.placed).toBe(false);
+
+    const treeForNewMember = await mockApi<{ viewerPlacement: string; unconnectedCount: number }>(
+      '/tree?depth=2',
+      {},
+      newUserToken,
+    );
+    expect(treeForNewMember.viewerPlacement).toBe('WAITING');
+    expect(treeForNewMember.unconnectedCount).toBe(1);
+
+    // Thành viên thường gọi /tree/unplaced -> 403
+    await expect(mockApi('/tree/unplaced', {}, newUserToken)).rejects.toMatchObject({ status: 403 });
+
+    // Trưởng họ thấy hồ sơ chờ trong /tree/unplaced
+    const unplaced = await mockApi<{ items: Array<{ id: string }> }>(
+      '/tree/unplaced',
+      {},
+      headToken,
+    );
+    expect(unplaced.items.some((i) => i.id === approved.profileId)).toBe(true);
+  });
+
+  it('mô phỏng POST /relationships/place: 409 hồ sơ đã có vị trí, 403 ngoài phạm vi, DIRECT vs REQUEST', async () => {
+    const headToken = (
+      await mockApi<{ accessToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+      })
+    ).accessToken;
+    const branchHeadToken = (
+      await mockApi<{ accessToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000002', password: 'Dev@123456' }),
+      })
+    ).accessToken;
+
+    // 409 khi hồ sơ đã có vị trí trên cây (Nguyễn Gia Bảo ...3308)
+    await expect(
+      mockApi(
+        '/relationships/place',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            profileId: '33333333-3333-4333-8333-333333333308',
+            relation: 'CHILD_OF',
+            relativeProfileId: '33333333-3333-4333-8333-333333333305',
+            reason: 'Thử nối hồ sơ đã có vị trí',
+          }),
+        },
+        headToken,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Tạo 1 hồ sơ chưa có vị trí ở Chi Trưởng (có Trưởng chi khác Trưởng họ) -> Trưởng họ nối với người thân cùng Chi Trưởng -> REQUEST
+    const waitingBranch1 = await mockApi<MemberProfile>(
+      '/profiles',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: '22222222-2222-4222-8222-222222222201',
+          fullName: 'Nguyễn Chờ Chi Trưởng',
+          gender: 'MALE',
+        }),
+      },
+      headToken,
+    );
+
+    const requestRes = await mockApi<{ mode: string; requestId?: string }>(
+      '/relationships/place',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          profileId: waitingBranch1.id,
+          relation: 'CHILD_OF',
+          relativeProfileId: '33333333-3333-4333-8333-333333333305',
+          reason: 'Nối vào Chi Trưởng có Trưởng chi duyệt',
+        }),
+      },
+      headToken,
+    );
+    expect(requestRes.mode).toBe('REQUEST');
+    expect(requestRes.requestId).toBeTruthy();
+
+    // Tạo 1 hồ sơ chưa có vị trí ở Chi Thứ (chưa có Trưởng chi) -> Trưởng chi Chi Trưởng gọi -> 403; Trưởng họ gọi -> DIRECT
+    const waitingBranch2 = await mockApi<MemberProfile>(
+      '/profiles',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: '22222222-2222-4222-8222-222222222202',
+          fullName: 'Nguyễn Chờ Chi Thứ',
+          gender: 'MALE',
+        }),
+      },
+      headToken,
+    );
+
+    await expect(
+      mockApi(
+        '/relationships/place',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            profileId: waitingBranch2.id,
+            relation: 'CHILD_OF',
+            relativeProfileId: '33333333-3333-4333-8333-333333333307',
+            reason: 'Trưởng chi khác cố nối',
+          }),
+        },
+        branchHeadToken,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    const directRes = await mockApi<{ mode: string }>(
+      '/relationships/place',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          profileId: waitingBranch2.id,
+          relation: 'CHILD_OF',
+          relativeProfileId: '33333333-3333-4333-8333-333333333307',
+          reason: 'Chi Thứ chưa có Trưởng chi, Trưởng họ nối trực tiếp',
+        }),
+      },
+      headToken,
+    );
+    expect(directRes.mode).toBe('DIRECT');
+  });
+
+  it('mô phỏng POST /clans hỗ trợ CHILD, DESCENDANT với intermediates và trả 400 khi gửi sai intermediates', async () => {
+    resetMockDb({ emptyClan: true });
+    const { accessToken } = await mockApi<{ accessToken: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: '0901000099', password: 'Dev@123456' }),
+    });
+
+    // CHILD nhưng gửi intermediates -> 400
+    await expect(
+      mockApi(
+        '/clans',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'Dòng họ Test',
+            ancestor: { fullName: 'Cụ Tổ', gender: 'MALE', status: 'DECEASED' },
+            creator: {
+              fullName: 'Con',
+              gender: 'MALE',
+              relationToAncestor: 'CHILD',
+              intermediates: [{ fullName: 'Thừa', gender: 'MALE', status: 'DECEASED' }],
+            },
+          }),
+        },
+        accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // DESCENDANT nhưng thiếu intermediates -> 400
+    await expect(
+      mockApi(
+        '/clans',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'Dòng họ Test',
+            ancestor: { fullName: 'Cụ Tổ', gender: 'MALE', status: 'DECEASED' },
+            creator: {
+              fullName: 'Cháu',
+              gender: 'MALE',
+              relationToAncestor: 'DESCENDANT',
+              intermediates: [],
+            },
+          }),
+        },
+        accessToken,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // DESCENDANT với 2 đời trung gian -> đủ chuỗi 4 đời, unconnectedCount = 0
+    const created = await mockApi<{
+      ancestorProfile: MemberProfile;
+      creatorProfile: MemberProfile;
+      intermediateProfiles: MemberProfile[];
+    }>(
+      '/clans',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Dòng họ Test',
+          ancestor: { fullName: 'Cụ Tổ', gender: 'MALE', status: 'DECEASED' },
+          creator: {
+            fullName: 'Chắt Đời 4',
+            gender: 'MALE',
+            relationToAncestor: 'DESCENDANT',
+            intermediates: [
+              { fullName: 'Ông Đời 2', gender: 'MALE', status: 'DECEASED' },
+              { fullName: 'Cha Đời 3', gender: 'MALE', status: 'ALIVE' },
+            ],
+          },
+        }),
+      },
+      accessToken,
+    );
+    expect(created.intermediateProfiles).toHaveLength(2);
+    expect(created.creatorProfile.generation).toBe(4);
+
+    const tree = await mockApi<{ unconnectedCount: number; viewerPlacement: string }>(
+      '/tree?depth=4',
+      {},
+      accessToken,
+    );
+    expect(tree.unconnectedCount).toBe(0);
+    expect(tree.viewerPlacement).toBe('PLACED');
   });
 });

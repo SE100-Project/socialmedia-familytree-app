@@ -7,10 +7,13 @@ import {
 } from '@tanstack/react-query';
 import {
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   FileEdit,
   FolderTree,
   Heart,
+  ImagePlus,
   Link2,
   Lock,
   MessageCircle,
@@ -23,19 +26,28 @@ import {
   ThumbsUp,
   UserCheck,
   Users,
+  Video,
+  X,
 } from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar, Button, Modal, Spinner, useToast } from '../components/ui';
 import { ApiError, api, isMockMode } from '../lib/api';
 import {
   feedApi,
   type FeedCommentView,
+  type FeedPostMediaItem,
   type FeedPostScope,
   type FeedPostView,
   type FeedReactionKind,
 } from '../lib/feed-api';
 import { genealogyApi, type PaginatedResult } from '../lib/genealogy-api';
+import {
+  ALLOWED_VIDEO_TYPES,
+  mediaApi,
+  UploadAbortedError,
+  validatePostMediaFile,
+} from '../lib/media-api';
 import {
   canViewAuditLogs,
   formatRoleLabel,
@@ -62,6 +74,166 @@ const REACTION_ICONS: Record<FeedReactionKind, typeof Heart> = {
   CARE: Sparkles,
   JOY: Smile,
 };
+
+const MAX_COMPOSER_MEDIA_ITEMS = 10;
+const MAX_COMPOSER_VIDEOS = 1;
+// Presigned URL media có hạn 30 phút -> làm mới định kỳ sau 20 phút
+export const FEED_SIGNED_URL_STALE_TIME_MS = 20 * 60 * 1000;
+const MIN_FEED_REFETCH_INTERVAL_MS = 1_000;
+export const FEED_ERROR_RETRY_BASE_MS = 60 * 1000;
+export const FEED_ERROR_RETRY_MAX_MS = 5 * 60 * 1000;
+const MAX_MEDIA_ERROR_REFETCHES = 2;
+const MEDIA_ERROR_REFETCH_COOLDOWN_MS = 3_000;
+
+export type FeedPostsPage = PaginatedResult<FeedPostView> & {
+  fetchedAt: number;
+};
+
+export function getRemainingSignedUrlMs(
+  data: InfiniteData<FeedPostsPage, string | undefined> | undefined,
+  now = Date.now(),
+  ttlMs = FEED_SIGNED_URL_STALE_TIME_MS,
+): number {
+  const pages = data?.pages;
+  if (!pages || pages.length === 0) return ttlMs;
+  let oldestFetchedAt = Infinity;
+  for (const page of pages) {
+    if (typeof page.fetchedAt === 'number' && page.fetchedAt < oldestFetchedAt) {
+      oldestFetchedAt = page.fetchedAt;
+    }
+  }
+  if (!Number.isFinite(oldestFetchedAt)) return ttlMs;
+  const elapsed = Math.max(0, now - oldestFetchedAt);
+  return Math.max(0, ttlMs - elapsed);
+}
+
+export function getFeedSignedUrlStaleTime(
+  data: InfiniteData<FeedPostsPage, string | undefined> | undefined,
+  dataUpdatedAt: number,
+  now = Date.now(),
+  ttlMs = FEED_SIGNED_URL_STALE_TIME_MS,
+): number {
+  const remaining = getRemainingSignedUrlMs(data, now, ttlMs);
+  if (remaining <= 0) return 0;
+  const sinceDataUpdated = dataUpdatedAt > 0 ? Math.max(0, now - dataUpdatedAt) : 0;
+  return sinceDataUpdated + remaining;
+}
+
+export function getFeedRefetchIntervalMs(
+  data: InfiniteData<FeedPostsPage, string | undefined> | undefined,
+  options?: { isError?: boolean; consecutiveErrors?: number; now?: number; ttlMs?: number },
+): number {
+  if (options?.isError) {
+    const attempts = Math.max(1, options.consecutiveErrors ?? 1);
+    const backoff = FEED_ERROR_RETRY_BASE_MS * 2 ** (attempts - 1);
+    return Math.min(FEED_ERROR_RETRY_MAX_MS, backoff);
+  }
+  const remaining = getRemainingSignedUrlMs(data, options?.now, options?.ttlMs);
+  return remaining > 0 ? remaining : MIN_FEED_REFETCH_INTERVAL_MS;
+}
+
+interface ComposerMediaDraft {
+  localId: string;
+  fileName: string;
+  kind: 'IMAGE' | 'VIDEO';
+  previewUrl: string | null;
+  progress: number;
+  status: 'uploading' | 'ready' | 'error';
+  error?: string;
+  mediaId?: string;
+  durationSec?: number | null;
+  caption: string;
+}
+
+interface LightboxItem {
+  mediaKey?: string;
+  url: string;
+  thumbUrl?: string;
+  caption?: string | null;
+  title?: string;
+}
+
+/**
+ * Giữ URL phát video ổn định khi `feedQuery` làm mới chữ ký Presigned URL (thả cảm xúc, bình luận, refetch định kỳ),
+ * tránh trình phát HTML5 `<video>` tự động reset về 0:00 giữa chừng. Chỉ chuyển sang URL mới khi trình phát đang ở
+ * trạng thái lỗi, khi video đang tạm dừng sau 20 phút, hoặc khi gặp lỗi tải do URL cũ hết hạn.
+ */
+function StableVideoPlayer({
+  src,
+  ariaLabel,
+  onMediaError,
+  onMediaLoaded,
+}: {
+  src: string;
+  ariaLabel: string;
+  onMediaError?: () => void;
+  onMediaLoaded?: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [activeSrc, setActiveSrc] = useState(src);
+  const [hasError, setHasError] = useState(false);
+  const loadedAtRef = useRef(Date.now());
+  const resumeTimeRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (src === activeSrc) return;
+    const el = videoRef.current;
+    const isPlaying = Boolean(el && !el.paused && !el.ended);
+    const isStale = Date.now() - loadedAtRef.current >= FEED_SIGNED_URL_STALE_TIME_MS;
+    if (hasError || (!isPlaying && isStale)) {
+      loadedAtRef.current = Date.now();
+      setHasError(false);
+      setActiveSrc(src);
+    }
+  }, [src, activeSrc, hasError]);
+
+  return (
+    <video
+      ref={videoRef}
+      controls
+      preload="metadata"
+      playsInline
+      src={activeSrc}
+      className="post-video-player"
+      aria-label={ariaLabel}
+      onLoadedMetadata={() => {
+        setHasError(false);
+        onMediaLoaded?.();
+        const resumeAt = resumeTimeRef.current;
+        if (resumeAt != null && videoRef.current && resumeAt > 0) {
+          resumeTimeRef.current = null;
+          try {
+            videoRef.current.currentTime = resumeAt;
+          } catch {
+            // Bỏ qua lỗi đặt currentTime sớm trên một số trình duyệt
+          }
+        }
+      }}
+      onError={() => {
+        const el = videoRef.current;
+        if (el && Number.isFinite(el.currentTime) && el.currentTime > 0) {
+          resumeTimeRef.current = el.currentTime;
+        }
+        if (src !== activeSrc) {
+          loadedAtRef.current = Date.now();
+          setHasError(false);
+          setActiveSrc(src);
+          return;
+        }
+        setHasError(true);
+        onMediaError?.();
+      }}
+    />
+  );
+}
+
+function formatDurationBadge(durationSec?: number | null): string | null {
+  if (durationSec == null || !Number.isFinite(durationSec) || durationSec <= 0) return null;
+  const total = Math.round(durationSec);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 function formatFeedError(err: unknown): string {
   if (err instanceof ApiError) return err.message;
@@ -239,15 +411,61 @@ export function HomePage() {
   const [stories] = useState<FamilyStory[]>(() => createInitialStories());
   const [composerText, setComposerText] = useState('');
   const [composerScope, setComposerScope] = useState<FeedPostScope>('TOAN_HO');
+  const [composerMedia, setComposerMedia] = useState<ComposerMediaDraft[]>([]);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
+  const composerMediaRef = useRef<ComposerMediaDraft[]>([]);
+  const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const mediaErrorRetryCountsRef = useRef<Map<string, number>>(new Map());
+  const lastMediaErrorRefetchAtRef = useRef(0);
+  const consecutiveFeedErrorsRef = useRef<Record<string, number>>({});
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'SAVED' | FeedPostScope>('ALL');
   const [savedPostIds, setSavedPostIds] = useState<ReadonlySet<string>>(() => new Set());
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
   const [openReactionPostId, setOpenReactionPostId] = useState<string | null>(null);
   const [activeLightbox, setActiveLightbox] = useState<{
+    postId?: string;
     title: string;
-    image: string;
-    caption?: string;
+    items: LightboxItem[];
+    index: number;
   } | null>(null);
+
+  useEffect(() => {
+    composerMediaRef.current = composerMedia;
+  }, [composerMedia]);
+
+  useEffect(() => {
+    const controllers = uploadControllersRef.current;
+    return () => {
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
+      for (const item of composerMediaRef.current) {
+        if (item.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeLightbox || activeLightbox.items.length <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') {
+        setActiveLightbox((prev) =>
+          prev
+            ? { ...prev, index: (prev.index - 1 + prev.items.length) % prev.items.length }
+            : prev,
+        );
+      } else if (e.key === 'ArrowRight') {
+        setActiveLightbox((prev) =>
+          prev ? { ...prev, index: (prev.index + 1) % prev.items.length } : prev,
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeLightbox]);
 
   const health = useQuery({
     queryKey: ['health'],
@@ -275,24 +493,80 @@ export function HomePage() {
 
   const feedQuery = useInfiniteQuery({
     queryKey: ['feed', 'posts', apiScopeParam],
-    queryFn: ({ pageParam }) =>
-      feedApi.listPosts({
-        scope: apiScopeParam,
-        cursor: pageParam,
-        limit: 10,
-      }),
+    queryFn: async ({ pageParam }): Promise<FeedPostsPage> => {
+      try {
+        const page = await feedApi.listPosts({
+          scope: apiScopeParam,
+          cursor: pageParam,
+          limit: 10,
+        });
+        consecutiveFeedErrorsRef.current[apiScopeParam] = 0;
+        return { ...page, fetchedAt: Date.now() };
+      } catch (err) {
+        consecutiveFeedErrorsRef.current[apiScopeParam] =
+          (consecutiveFeedErrorsRef.current[apiScopeParam] ?? 0) + 1;
+        throw err;
+      }
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    staleTime: (query) =>
+      getFeedSignedUrlStaleTime(query.state.data, query.state.dataUpdatedAt),
+    refetchInterval: (query) =>
+      getFeedRefetchIntervalMs(query.state.data, {
+        isError: query.state.status === 'error',
+        consecutiveErrors: consecutiveFeedErrorsRef.current[apiScopeParam] ?? 1,
+      }),
+    refetchOnWindowFocus: true,
+    refetchOnMount: 'always',
   });
 
+  const requestFeedMediaRefresh = useCallback(
+    (mediaKey: string) => {
+      if (feedQuery.isFetching) return;
+      const attempts = mediaErrorRetryCountsRef.current.get(mediaKey) ?? 0;
+      if (attempts >= MAX_MEDIA_ERROR_REFETCHES) return;
+      const now = Date.now();
+      if (now - lastMediaErrorRefetchAtRef.current < MEDIA_ERROR_REFETCH_COOLDOWN_MS) {
+        return;
+      }
+      mediaErrorRetryCountsRef.current.set(mediaKey, attempts + 1);
+      lastMediaErrorRefetchAtRef.current = now;
+      void feedQuery.refetch();
+    },
+    [feedQuery],
+  );
+
+  const markFeedMediaLoaded = useCallback((mediaKey: string) => {
+    mediaErrorRetryCountsRef.current.delete(mediaKey);
+  }, []);
+
+  const isUploadingComposerMedia = composerMedia.some((item) => item.status === 'uploading');
+  const hasComposerMediaError = composerMedia.some((item) => item.status === 'error');
+
   const createPostMutation = useMutation({
-    mutationFn: () =>
-      feedApi.createPost({
+    mutationFn: () => {
+      const readyMedia = composerMedia
+        .filter((item) => item.status === 'ready' && item.mediaId)
+        .map((item, idx) => ({
+          mediaId: item.mediaId!,
+          sortOrder: idx,
+          ...(item.caption.trim() ? { caption: item.caption.trim() } : {}),
+        }));
+      return feedApi.createPost({
         content: composerText.trim(),
         scope: composerScope,
-      }),
+        ...(readyMedia.length > 0 ? { mediaItems: readyMedia } : {}),
+      });
+    },
     onSuccess: () => {
+      for (const item of composerMedia) {
+        if (item.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
       setComposerText('');
+      setComposerMedia([]);
       toast.show('success', 'Đã đăng bài lên bảng tin gia đình!');
       void queryClient.invalidateQueries({ queryKey: ['feed', 'posts'] });
     },
@@ -304,8 +578,29 @@ export function HomePage() {
   const reactionMutation = useMutation({
     mutationFn: ({ postId, kind }: { postId: string; kind: FeedReactionKind | null }) =>
       feedApi.putReaction(postId, kind),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['feed', 'posts'] });
+    onSuccess: (result) => {
+      queryClient.setQueriesData<InfiniteData<FeedPostsPage, string | undefined>>(
+        { queryKey: ['feed', 'posts'] },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: old.pages.map((page) => ({
+              ...page,
+              items: page.items.map((post) =>
+                post.id === result.postId
+                  ? {
+                      ...post,
+                      myReaction: result.myReaction,
+                      reactionCount: result.reactionCount,
+                      reactionCounts: result.reactionCounts,
+                    }
+                  : post,
+              ),
+            })),
+          };
+        },
+      );
     },
     onError: (err) => {
       toast.show('error', formatFeedError(err));
@@ -351,9 +646,133 @@ export function HomePage() {
   const visiblePosts =
     scopeFilter === 'SAVED' ? loadedPosts.filter((post) => savedPostIds.has(post.id)) : loadedPosts;
 
+  function onSelectPostMedia(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const currentCount = composerMediaRef.current.length;
+    let currentVideos = composerMediaRef.current.filter((m) => m.kind === 'VIDEO').length;
+    let remainingSlots = MAX_COMPOSER_MEDIA_ITEMS - currentCount;
+
+    if (remainingSlots <= 0) {
+      toast.show('error', `Mỗi bài viết tối đa ${MAX_COMPOSER_MEDIA_ITEMS} tệp đính kèm.`);
+      return;
+    }
+
+    for (const file of files) {
+      if (remainingSlots <= 0) {
+        toast.show('error', `Đã đạt giới hạn tối đa ${MAX_COMPOSER_MEDIA_ITEMS} tệp đính kèm.`);
+        break;
+      }
+      const err = validatePostMediaFile(file);
+      if (err) {
+        toast.show('error', err);
+        continue;
+      }
+      const isVideo = (ALLOWED_VIDEO_TYPES as readonly string[]).includes(file.type);
+      if (isVideo) {
+        if (currentVideos >= MAX_COMPOSER_VIDEOS) {
+          toast.show('error', `Mỗi bài viết chỉ hỗ trợ tối đa ${MAX_COMPOSER_VIDEOS} video.`);
+          continue;
+        }
+        currentVideos++;
+      }
+      remainingSlots--;
+
+      const localId = `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const previewUrl =
+        typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file)
+          : null;
+
+      const draft: ComposerMediaDraft = {
+        localId,
+        fileName: file.name,
+        kind: isVideo ? 'VIDEO' : 'IMAGE',
+        previewUrl,
+        progress: 0,
+        status: 'uploading',
+        caption: '',
+      };
+      setComposerMedia((prev) => [...prev, draft]);
+
+      const controller = new AbortController();
+      uploadControllersRef.current.set(localId, controller);
+
+      void mediaApi
+        .uploadPostMedia(
+          file,
+          (pct) => {
+            setComposerMedia((prev) =>
+              prev.map((item) => (item.localId === localId ? { ...item, progress: pct } : item)),
+            );
+          },
+          controller.signal,
+        )
+        .then((uploaded) => {
+          uploadControllersRef.current.delete(localId);
+          setComposerMedia((prev) => {
+            const exists = prev.some((item) => item.localId === localId);
+            if (!exists) {
+              if (!isMockMode()) {
+                void mediaApi.deleteMedia(uploaded.id).catch(() => {});
+              }
+              return prev;
+            }
+            return prev.map((item) =>
+              item.localId === localId
+                ? {
+                    ...item,
+                    status: 'ready',
+                    progress: 100,
+                    mediaId: uploaded.id,
+                    durationSec: uploaded.durationSec,
+                  }
+                : item,
+            );
+          });
+        })
+        .catch((uploadErr) => {
+          uploadControllersRef.current.delete(localId);
+          if (
+            uploadErr instanceof UploadAbortedError ||
+            (uploadErr instanceof Error && uploadErr.name === 'AbortError')
+          ) {
+            return;
+          }
+          const msg =
+            uploadErr instanceof Error && uploadErr.message
+              ? uploadErr.message
+              : 'Không thể tải tệp lên. Vui lòng thử lại.';
+          setComposerMedia((prev) =>
+            prev.map((item) =>
+              item.localId === localId ? { ...item, status: 'error', error: msg } : item,
+            ),
+          );
+        });
+    }
+  }
+
+  function onRemoveComposerMedia(localId: string) {
+    const controller = uploadControllersRef.current.get(localId);
+    if (controller) {
+      controller.abort();
+      uploadControllersRef.current.delete(localId);
+    }
+    const target = composerMediaRef.current.find((item) => item.localId === localId);
+    setComposerMedia((prev) => prev.filter((item) => item.localId !== localId));
+    if (target?.previewUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(target.previewUrl);
+    }
+    if (target?.mediaId && !isMockMode()) {
+      void mediaApi.deleteMedia(target.mediaId).catch(() => {});
+    }
+  }
+
   function onPublishPost(e: FormEvent) {
     e.preventDefault();
-    if (!composerText.trim()) return;
+    if (!composerText.trim() || isUploadingComposerMedia || hasComposerMediaError) return;
     createPostMutation.mutate();
   }
 
@@ -490,8 +909,8 @@ export function HomePage() {
                 onClick={() =>
                   setActiveLightbox({
                     title: `${story.authorName} · ${formatRelativeTime(story.createdAt)}`,
-                    image: story.image,
-                    caption: story.caption,
+                    items: [{ url: story.image, caption: story.caption }],
+                    index: 0,
                   })
                 }
               >
@@ -526,28 +945,154 @@ export function HomePage() {
             />
           </div>
 
+          {composerMedia.length > 0 && (
+            <div className="composer-media-list" aria-label="Danh sách ảnh và video đính kèm">
+              {composerMedia.map((item) => {
+                const durationLabel = formatDurationBadge(item.durationSec);
+                return (
+                  <div key={item.localId} className="composer-media-item">
+                    <div className="composer-media-preview">
+                      {item.previewUrl ? (
+                        item.kind === 'VIDEO' ? (
+                          <video src={item.previewUrl} muted preload="metadata" playsInline />
+                        ) : (
+                          <img src={item.previewUrl} alt={item.fileName} />
+                        )
+                      ) : (
+                        <div
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            display: 'grid',
+                            placeItems: 'center',
+                            color: '#e5e7eb',
+                            fontSize: '0.75rem',
+                            padding: 8,
+                            textAlign: 'center',
+                          }}
+                        >
+                          {item.fileName}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        className="draft-image-remove"
+                        aria-label={`Gỡ ${item.fileName}`}
+                        onClick={() => onRemoveComposerMedia(item.localId)}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+
+                      {item.kind === 'VIDEO' && (
+                        <span className="composer-media-badge">
+                          <Video size={12} aria-hidden="true" />
+                          {durationLabel ?? 'Video'}
+                        </span>
+                      )}
+                      {item.status === 'uploading' && (
+                        <span
+                          className="composer-media-badge"
+                          style={{ left: 'auto', right: 6 }}
+                        >
+                          {item.progress}%
+                        </span>
+                      )}
+                    </div>
+
+                    {item.status === 'uploading' && (
+                      <div className="composer-media-progress" role="progressbar" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
+                        <div
+                          className="composer-media-progress-bar"
+                          style={{ width: `${item.progress}%` }}
+                        />
+                      </div>
+                    )}
+
+                    {item.status === 'error' ? (
+                      <div className="composer-media-error">{item.error ?? 'Tải lên thất bại'}</div>
+                    ) : (
+                      <input
+                        type="text"
+                        className="composer-media-caption"
+                        maxLength={300}
+                        placeholder="Chú thích (tùy chọn)..."
+                        aria-label={`Chú thích cho ${item.fileName}`}
+                        value={item.caption}
+                        disabled={createPostMutation.isPending}
+                        onChange={(e) => {
+                          const nextCaption = e.target.value;
+                          setComposerMedia((prev) =>
+                            prev.map((entry) =>
+                              entry.localId === item.localId
+                                ? { ...entry, caption: nextCaption }
+                                : entry,
+                            ),
+                          );
+                        }}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           <div className="feed-composer-footer">
-            <label className="feed-scope-select">
-              <Lock size={14} aria-hidden="true" />
-              <span>Phạm vi:</span>
-              <select
-                aria-label="Phạm vi hiển thị bài viết"
-                value={composerScope}
-                onChange={(e) => setComposerScope(e.target.value as FeedPostScope)}
+            <div className="row-wrap" style={{ gap: 8 }}>
+              <label className="feed-scope-select">
+                <Lock size={14} aria-hidden="true" />
+                <span>Phạm vi:</span>
+                <select
+                  aria-label="Phạm vi hiển thị bài viết"
+                  value={composerScope}
+                  onChange={(e) => setComposerScope(e.target.value as FeedPostScope)}
+                >
+                  <option value="TOAN_HO">Toàn gia tộc</option>
+                  <option value="TRONG_CHI">Chi của tôi</option>
+                </select>
+              </label>
+
+              <input
+                ref={mediaInputRef}
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+                className="visually-hidden"
+                aria-label="Chọn ảnh hoặc video đính kèm"
+                onChange={onSelectPostMedia}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={
+                  createPostMutation.isPending || composerMedia.length >= MAX_COMPOSER_MEDIA_ITEMS
+                }
+                onClick={() => mediaInputRef.current?.click()}
               >
-                <option value="TOAN_HO">Toàn gia tộc</option>
-                <option value="TRONG_CHI">Chi của tôi</option>
-              </select>
-            </label>
+                <ImagePlus size={15} aria-hidden="true" />
+                Ảnh / Video
+              </Button>
+            </div>
 
             <Button
               type="submit"
               size="sm"
               isLoading={createPostMutation.isPending}
-              disabled={!composerText.trim()}
+              disabled={!composerText.trim() || isUploadingComposerMedia || hasComposerMediaError}
+              title={
+                hasComposerMediaError
+                  ? 'Vui lòng gỡ các tệp tải lên thất bại trước khi đăng bài'
+                  : undefined
+              }
             >
               <Send size={15} aria-hidden="true" />
-              Đăng bài
+              {isUploadingComposerMedia
+                ? 'Đang tải tệp...'
+                : hasComposerMediaError
+                  ? 'Gỡ tệp lỗi để đăng'
+                  : 'Đăng bài'}
             </Button>
           </div>
         </form>
@@ -587,7 +1132,7 @@ export function HomePage() {
         {/* Feed Posts List (UC-20, UC-21) */}
         {feedQuery.isLoading ? (
           <Spinner />
-        ) : feedQuery.isError ? (
+        ) : feedQuery.isError && !feedQuery.data ? (
           <div role="alert" className="alert alert-error stack-sm">
             <span>{formatFeedError(feedQuery.error)}</span>
             <div>
@@ -654,29 +1199,108 @@ export function HomePage() {
 
                   {post.content && <p className="feed-post-body">{post.content}</p>}
 
-                  {post.images && post.images.length > 0 && (
-                    <div className="post-images-grid">
-                      {post.images.map((url, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          className="post-image-btn"
-                          onClick={() =>
-                            setActiveLightbox({
+                  {(() => {
+                    const mediaList: FeedPostMediaItem[] = post.media ?? [];
+                    const photoItems: LightboxItem[] =
+                      mediaList.length > 0
+                        ? mediaList
+                            .filter((m) => m.kind === 'IMAGE' && (m.url || m.thumbnailUrl))
+                            .map((m) => ({
+                              mediaKey: `${post.id}:${m.id}`,
+                              url: (m.url ?? m.thumbnailUrl)!,
+                              thumbUrl: (m.thumbnailUrl ?? m.url)!,
+                              caption: m.caption ?? post.content,
                               title: `Ảnh của ${post.authorName}`,
-                              image: url,
-                              caption: post.content,
-                            })
-                          }
-                        >
-                          <img
-                            src={url}
-                            alt={`Ảnh ${idx + 1} trong bài viết của ${post.authorName}`}
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                            }))
+                        : (post.images ?? []).map((url, imgIdx) => ({
+                            mediaKey: `${post.id}:img-${imgIdx}`,
+                            url,
+                            thumbUrl: url,
+                            caption: post.content,
+                            title: `Ảnh của ${post.authorName}`,
+                          }));
+                    const videoItems = mediaList.filter((m) => m.kind === 'VIDEO' && m.url);
+                    const displayedPhotos = photoItems.slice(0, 4);
+                    const extraPhotoCount = Math.max(0, photoItems.length - 4);
+                    const gridMod =
+                      displayedPhotos.length >= 4
+                        ? 'post-images-grid--4'
+                        : `post-images-grid--${displayedPhotos.length}`;
+
+                    return (
+                      <>
+                        {displayedPhotos.length > 0 && (
+                          <div className={`post-images-grid ${gridMod}`}>
+                            {displayedPhotos.map((photo, idx) => (
+                              <button
+                                key={photo.mediaKey ?? idx}
+                                type="button"
+                                className="post-image-btn"
+                                onClick={() =>
+                                  setActiveLightbox({
+                                    postId: post.id,
+                                    title: `Ảnh của ${post.authorName}`,
+                                    items: photoItems,
+                                    index: idx,
+                                  })
+                                }
+                              >
+                                <img
+                                  src={photo.thumbUrl ?? photo.url}
+                                  loading="lazy"
+                                  alt={
+                                    photo.caption ??
+                                    `Ảnh ${idx + 1} trong bài viết của ${post.authorName}`
+                                  }
+                                  onLoad={() => {
+                                    if (photo.mediaKey) markFeedMediaLoaded(photo.mediaKey);
+                                  }}
+                                  onError={() => {
+                                    if (photo.mediaKey) requestFeedMediaRefresh(photo.mediaKey);
+                                  }}
+                                />
+                                {idx === 3 && extraPhotoCount > 0 && (
+                                  <span className="post-image-more-overlay">
+                                    +{extraPhotoCount}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {videoItems.length > 0 && (
+                          <div className="post-video-list">
+                            {videoItems.map((video) => {
+                              const durationLabel = formatDurationBadge(video.durationSec);
+                              const videoKey = `${post.id}:${video.id}`;
+                              return (
+                                <div key={video.id} className="post-video-wrap">
+                                  <StableVideoPlayer
+                                    src={video.url!}
+                                    ariaLabel={
+                                      video.caption ??
+                                      `Video ${video.fileName} của ${post.authorName}`
+                                    }
+                                    onMediaLoaded={() => markFeedMediaLoaded(videoKey)}
+                                    onMediaError={() => requestFeedMediaRefresh(videoKey)}
+                                  />
+                                  {(video.caption || durationLabel) && (
+                                    <div className="post-video-caption">
+                                      <span>{video.caption ?? video.fileName}</span>
+                                      {durationLabel && (
+                                        <span className="badge badge-muted">{durationLabel}</span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   <div className="feed-post-stats">
                     <span>
@@ -779,7 +1403,19 @@ export function HomePage() {
             })}
 
             {feedQuery.hasNextPage && scopeFilter !== 'SAVED' && (
-              <div style={{ textAlign: 'center' }}>
+              <div className="stack-xs" style={{ textAlign: 'center', alignItems: 'center' }}>
+                {feedQuery.isFetchNextPageError && (
+                  <p
+                    role="alert"
+                    style={{
+                      margin: 0,
+                      fontSize: '0.85rem',
+                      color: 'var(--danger, #b91c1c)',
+                    }}
+                  >
+                    {formatFeedError(feedQuery.error)}
+                  </p>
+                )}
                 <Button
                   variant="secondary"
                   isLoading={feedQuery.isFetchingNextPage}
@@ -875,20 +1511,95 @@ export function HomePage() {
           </Button>
         }
       >
-        {activeLightbox && (
-          <div className="stack-sm">
-            <img
-              src={activeLightbox.image}
-              alt={activeLightbox.caption ?? activeLightbox.title}
-              className="lightbox-image"
-            />
-            {activeLightbox.caption && (
-              <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
-                {activeLightbox.caption}
-              </p>
-            )}
-          </div>
-        )}
+        {activeLightbox && (() => {
+          const livePost = activeLightbox.postId
+            ? loadedPosts.find((p) => p.id === activeLightbox.postId)
+            : undefined;
+          const liveItems: LightboxItem[] = livePost
+            ? (livePost.media ?? []).length > 0
+              ? (livePost.media ?? [])
+                  .filter((m) => m.kind === 'IMAGE' && (m.url || m.thumbnailUrl))
+                  .map((m) => ({
+                    mediaKey: `${livePost.id}:${m.id}`,
+                    url: (m.url ?? m.thumbnailUrl)!,
+                    thumbUrl: (m.thumbnailUrl ?? m.url)!,
+                    caption: m.caption ?? livePost.content,
+                    title: `Ảnh của ${livePost.authorName}`,
+                  }))
+              : (livePost.images ?? []).map((url, imgIdx) => ({
+                  mediaKey: `${livePost.id}:img-${imgIdx}`,
+                  url,
+                  thumbUrl: url,
+                  caption: livePost.content,
+                  title: `Ảnh của ${livePost.authorName}`,
+                }))
+            : activeLightbox.items;
+          const items = liveItems.length > 0 ? liveItems : activeLightbox.items;
+          const safeIndex = Math.min(activeLightbox.index, Math.max(0, items.length - 1));
+          const current = items[safeIndex];
+          const hasMultiple = items.length > 1;
+          if (!current) return null;
+          return (
+            <div className="stack-sm">
+              <div className="lightbox-stage">
+                <img
+                  src={current.url}
+                  alt={current.caption ?? activeLightbox.title}
+                  className="lightbox-image"
+                  onLoad={() => {
+                    if (current.mediaKey) markFeedMediaLoaded(current.mediaKey);
+                  }}
+                  onError={() => {
+                    if (current.mediaKey) requestFeedMediaRefresh(current.mediaKey);
+                  }}
+                />
+                {hasMultiple && (
+                  <>
+                    <button
+                      type="button"
+                      className="lightbox-nav lightbox-nav--prev"
+                      aria-label="Ảnh trước"
+                      onClick={() =>
+                        setActiveLightbox((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                index: (prev.index - 1 + items.length) % items.length,
+                              }
+                            : prev,
+                        )
+                      }
+                    >
+                      <ChevronLeft size={20} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="lightbox-nav lightbox-nav--next"
+                      aria-label="Ảnh tiếp theo"
+                      onClick={() =>
+                        setActiveLightbox((prev) =>
+                          prev ? { ...prev, index: (prev.index + 1) % items.length } : prev,
+                        )
+                      }
+                    >
+                      <ChevronRight size={20} aria-hidden="true" />
+                    </button>
+                  </>
+                )}
+              </div>
+              {hasMultiple && (
+                <div className="lightbox-counter">
+                  Ảnh {safeIndex + 1} / {items.length}
+                </div>
+              )}
+              {current.caption && (
+                <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+                  {current.caption}
+                </p>
+              )}
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

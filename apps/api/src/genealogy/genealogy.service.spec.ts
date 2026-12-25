@@ -27,6 +27,7 @@ import {
   CreateClanDto,
   CreateProfileDto,
   CreateRelationshipDto,
+  CreatorRelationToAncestor,
   ListProfilesQueryDto,
   SoftDeleteProfileQueryDto,
   UpdateBranchDto,
@@ -37,6 +38,27 @@ import { GenealogyService } from './genealogy.service';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
 import { StubTreeAncestorChecker, TreeAncestorChecker } from './tree-ancestor.port';
+
+/** Mô phỏng toán tử `{ increment: n }` của Prisma. */
+function applyIncrements(row: any, data: any): any {
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]: [string, any]) => [
+      key,
+      typeof value?.increment === 'number' ? row[key] + value.increment : value,
+    ]),
+  );
+}
+
+/** So khớp một nhánh OR khi đọc quan hệ, gồm cả `{ in }` và lọc hồ sơ đầu kia đang thiếu đời. */
+function matchesEdgeCondition(rel: any, from: any, to: any, cond: any): boolean {
+  const idMatches = (id: string, filter: any) =>
+    filter === undefined || (filter?.in ? filter.in.includes(id) : id === filter);
+  if (!idMatches(rel.fromId, cond.fromId) || !idMatches(rel.toId, cond.toId)) return false;
+  if (cond.type && rel.type !== cond.type) return false;
+  if (cond.from?.generation === null && from?.generation !== null) return false;
+  if (cond.to?.generation === null && to?.generation !== null) return false;
+  return true;
+}
 
 interface InMemoryStore {
   clans: Clan[];
@@ -81,10 +103,17 @@ function makeGenealogyMockDb() {
           id: nextId('clan'),
           clanCode: data.clanCode,
           name: data.name,
+          rootProfileId: data.rootProfileId ?? null,
           createdAt: nextDate(),
         };
         store.clans.push(row);
         return { ...row };
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const idx = store.clans.findIndex((c) => c.id === where.id);
+        if (idx === -1) throw new Error('Clan not found');
+        store.clans[idx] = { ...store.clans[idx], ...data };
+        return { ...store.clans[idx] };
       }),
       findUnique: jest.fn(
         async ({ where }: any) => store.clans.find((c) => c.id === where.id) ?? null,
@@ -198,6 +227,7 @@ function makeGenealogyMockDb() {
         return store.profiles.filter((p) => {
           if (where.id?.in && !where.id.in.includes(p.id)) return false;
           if (where.clanId && p.clanId !== where.clanId) return false;
+          if (where.generation?.not === null && p.generation === null) return false;
           if (where.accountId?.in && (!p.accountId || !where.accountId.in.includes(p.accountId))) {
             return false;
           }
@@ -214,11 +244,12 @@ function makeGenealogyMockDb() {
         for (let i = 0; i < store.profiles.length; i++) {
           const p = store.profiles[i];
           if (
-            p.id === where.id &&
+            (where.id?.not ? p.id !== where.id.not : p.id === where.id) &&
             (!where.clanId || p.clanId === where.clanId) &&
+            (where.generation?.not !== null || p.generation !== null) &&
             (!where.status?.not || p.status !== where.status.not)
           ) {
-            store.profiles[i] = { ...p, ...data, updatedAt: nextDate() };
+            store.profiles[i] = { ...p, ...applyIncrements(p, data), updatedAt: nextDate() };
             count++;
           }
         }
@@ -227,7 +258,11 @@ function makeGenealogyMockDb() {
       update: jest.fn(async ({ where, data }: any) => {
         const idx = store.profiles.findIndex((p) => p.id === where.id);
         if (idx === -1) throw new Error('Profile not found');
-        store.profiles[idx] = { ...store.profiles[idx], ...data, updatedAt: nextDate() };
+        store.profiles[idx] = {
+          ...store.profiles[idx],
+          ...applyIncrements(store.profiles[idx], data),
+          updatedAt: nextDate(),
+        };
         return { ...store.profiles[idx] };
       }),
       count: jest.fn(
@@ -387,7 +422,7 @@ function makeGenealogyMockDb() {
           if (where?.from?.clanId && from?.clanId !== where.from.clanId) return false;
           if (where?.to?.clanId && to?.clanId !== where.to.clanId) return false;
           if (where?.OR) {
-            return where.OR.some((c: any) => rel.fromId === c.fromId || rel.toId === c.toId);
+            return where.OR.some((c: any) => matchesEdgeCondition(rel, from, to, c));
           }
           return true;
         });
@@ -601,10 +636,11 @@ function buildGenealogyFacade(
   profileService: ProfileService,
   ancestorChecker: TreeAncestorChecker,
 ): GenealogyService {
+  const relationshipService = new RelationshipService(prisma, policy, audit, ancestorChecker);
   return new GenealogyService(
-    new ClanService(prisma, policy, audit, profileService),
+    new ClanService(prisma, policy, audit, profileService, relationshipService),
     new BranchService(prisma, policy, audit),
-    new RelationshipService(prisma, policy, audit, ancestorChecker),
+    relationshipService,
   );
 }
 
@@ -637,6 +673,7 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         policy,
         auditMock as unknown as AuditService,
         profileService,
+        relationshipService,
       ),
       new BranchService(
         db.prisma as unknown as PrismaService,
@@ -732,6 +769,210 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
           creator: { fullName: 'KTV', gender: Gender.MALE },
         }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('1.5: hỗ trợ CHILD, DESCENDANT với các đời trung gian, UNKNOWN mặc định và luôn gán Clan.rootProfileId = Cụ Tổ', async () => {
+      // CHILD: nối Cụ Tổ -> người khởi tạo, đời 2
+      const childInit = await service.createClan(unlinkedUser('acc-child-init'), {
+        name: 'Dòng họ Con Trực Tiếp',
+        clanCode: 'CLAN-CHILD-1',
+        ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+        creator: {
+          fullName: 'Con Trực Tiếp',
+          gender: Gender.MALE,
+          generation: 5,
+          relationToAncestor: CreatorRelationToAncestor.CHILD,
+        },
+      });
+      expect(childInit.clan.rootProfileId).toBe(childInit.ancestorProfile.id);
+      expect(childInit.creatorProfile.generation).toBe(2);
+      expect(db.getStore().relationships).toHaveLength(1);
+      expect(db.getStore().relationships[0]).toMatchObject({
+        type: RelationType.PARENT_CHILD,
+        fromId: childInit.ancestorProfile.id,
+        toId: childInit.creatorProfile.id,
+      });
+
+      // Reset store để kiểm thử DESCENDANT và validation
+      db = makeGenealogyMockDb();
+      const policy = new PolicyService();
+      profileService = new ProfileService(
+        db.prisma as unknown as PrismaService,
+        policy,
+        auditMock as unknown as AuditService,
+      );
+      relationshipService = new RelationshipService(
+        db.prisma as unknown as PrismaService,
+        policy,
+        auditMock as unknown as AuditService,
+        makeInMemoryAncestorChecker(db.getStore),
+      );
+      service = new GenealogyService(
+        new ClanService(
+          db.prisma as unknown as PrismaService,
+          policy,
+          auditMock as unknown as AuditService,
+          profileService,
+          relationshipService,
+        ),
+        new BranchService(
+          db.prisma as unknown as PrismaService,
+          policy,
+          auditMock as unknown as AuditService,
+        ),
+        relationshipService,
+      );
+
+      // DESCENDANT thiếu intermediates -> 400
+      await expect(
+        service.createClan(unlinkedUser('acc-desc-err'), {
+          name: 'Họ Thiếu Trung Gian',
+          ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+          creator: {
+            fullName: 'Hậu Duệ',
+            gender: Gender.MALE,
+            relationToAncestor: CreatorRelationToAncestor.DESCENDANT,
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // CHILD hoặc UNKNOWN gửi intermediates -> 400
+      await expect(
+        service.createClan(unlinkedUser('acc-child-err'), {
+          name: 'Họ Sai Tham Số',
+          ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+          creator: {
+            fullName: 'Con',
+            gender: Gender.MALE,
+            relationToAncestor: CreatorRelationToAncestor.CHILD,
+            intermediates: [
+              { fullName: 'Thừa', gender: Gender.MALE, status: MemberStatus.DECEASED },
+            ],
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createClan(unlinkedUser('acc-unk-err'), {
+          name: 'Họ Sai Tham Số 2',
+          ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+          creator: {
+            fullName: 'Chưa Rõ',
+            gender: Gender.MALE,
+            relationToAncestor: CreatorRelationToAncestor.UNKNOWN,
+            intermediates: [
+              { fullName: 'Thừa', gender: Gender.MALE, status: MemberStatus.DECEASED },
+            ],
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // DESCENDANT với 2 đời trung gian -> tạo chuỗi 4 đời (1..4) và gán rootProfileId = Cụ Tổ
+      const descInit = await service.createClan(unlinkedUser('acc-desc-ok'), {
+        name: 'Dòng họ Bốn Đời',
+        clanCode: 'CLAN-DESC-4',
+        ancestor: { fullName: 'Cụ Tổ Đời 1', gender: Gender.MALE },
+        creator: {
+          fullName: 'Cháu Đời 4',
+          gender: Gender.MALE,
+          relationToAncestor: CreatorRelationToAncestor.DESCENDANT,
+          intermediates: [
+            { fullName: 'Ông Đời 2', gender: Gender.MALE, status: MemberStatus.DECEASED },
+            { fullName: 'Cha Đời 3', gender: Gender.MALE, status: MemberStatus.ALIVE },
+          ],
+        },
+      });
+      expect(descInit.clan.rootProfileId).toBe(descInit.ancestorProfile.id);
+      expect(descInit.ancestorProfile.generation).toBe(1);
+      expect(descInit.intermediateProfiles).toHaveLength(2);
+      expect(descInit.intermediateProfiles![0].generation).toBe(2);
+      expect(descInit.intermediateProfiles![1].generation).toBe(3);
+      expect(descInit.creatorProfile.generation).toBe(4);
+      expect(db.getStore().relationships).toHaveLength(3);
+      expect(db.getStore().relationships.map((r) => [r.fromId, r.toId])).toEqual([
+        [descInit.ancestorProfile.id, descInit.intermediateProfiles![0].id],
+        [descInit.intermediateProfiles![0].id, descInit.intermediateProfiles![1].id],
+        [descInit.intermediateProfiles![1].id, descInit.creatorProfile.id],
+      ]);
+
+      // UNKNOWN không gửi generation -> để trống (null), không tự gán 2
+      db = makeGenealogyMockDb();
+      profileService = new ProfileService(
+        db.prisma as unknown as PrismaService,
+        policy,
+        auditMock as unknown as AuditService,
+      );
+      relationshipService = new RelationshipService(
+        db.prisma as unknown as PrismaService,
+        policy,
+        auditMock as unknown as AuditService,
+        makeInMemoryAncestorChecker(db.getStore),
+      );
+      service = new GenealogyService(
+        new ClanService(
+          db.prisma as unknown as PrismaService,
+          policy,
+          auditMock as unknown as AuditService,
+          profileService,
+          relationshipService,
+        ),
+        new BranchService(
+          db.prisma as unknown as PrismaService,
+          policy,
+          auditMock as unknown as AuditService,
+        ),
+        relationshipService,
+      );
+
+      const unknownNoGen = await service.createClan(unlinkedUser('acc-unk-nogen'), {
+        name: 'Dòng họ Chưa Rõ Đời',
+        clanCode: 'CLAN-UNK-NULL',
+        ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+        creator: {
+          fullName: 'Người Tạo Chưa Rõ Đời',
+          gender: Gender.MALE,
+          relationToAncestor: CreatorRelationToAncestor.UNKNOWN,
+        },
+      });
+      expect(unknownNoGen.clan.rootProfileId).toBe(unknownNoGen.ancestorProfile.id);
+      expect(unknownNoGen.creatorProfile.generation).toBeNull();
+      expect(db.getStore().relationships).toHaveLength(0);
+    });
+
+    it('1.2: applyCreateRelationshipInTx chuyển Clan.rootProfileId lên người cha/mẹ khi con đang là gốc và ghi CHANGE_TREE_ROOT', async () => {
+      const init = await service.createClan(unlinkedUser('acc-root-promo'), {
+        name: 'Dòng họ Nâng Gốc',
+        clanCode: 'CLAN-PROMO',
+        ancestor: { fullName: 'Cụ Tổ Cũ', gender: Gender.MALE },
+        creator: { fullName: 'Trưởng Họ', gender: Gender.MALE },
+      });
+      const clanHead = memberUser('acc-root-promo', init.clan.id, init.creatorProfile.id, [
+        { type: RoleType.CLAN_HEAD, clanId: init.clan.id, branchId: null },
+      ]);
+      const olderAncestor = await profileService.createProfile(clanHead, {
+        fullName: 'Cụ Tổ Mới Cao Hơn',
+        gender: Gender.MALE,
+        status: MemberStatus.DECEASED,
+      });
+
+      auditMock.log.mockClear();
+      const rel = await service.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: olderAncestor.id,
+        toId: init.ancestorProfile.id,
+      });
+
+      const updatedClan = db.getStore().clans.find((c) => c.id === init.clan.id)!;
+      expect(updatedClan.rootProfileId).toBe(olderAncestor.id);
+      expect(auditMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'CHANGE_TREE_ROOT',
+          entityType: 'CLAN',
+          entityId: init.clan.id,
+          before: { rootProfileId: init.ancestorProfile.id },
+          after: { rootProfileId: olderAncestor.id, relationshipId: rel.id, shiftedProfiles: 1 },
+        }),
+      );
     });
 
     it('reports init-status availability before showing the UC-07 form (Sequence Diagram Fig. 13)', async () => {

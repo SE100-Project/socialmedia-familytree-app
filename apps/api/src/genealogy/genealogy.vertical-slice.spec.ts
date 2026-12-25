@@ -101,10 +101,17 @@ function createVerticalSliceDb() {
           id: randomUUID(),
           clanCode: data.clanCode,
           name: data.name,
+          rootProfileId: data.rootProfileId ?? null,
           createdAt: nextDate(),
         };
         store.clans.push(row);
         return { ...row };
+      }),
+      update: jest.fn(async ({ where, data }: any) => {
+        const idx = store.clans.findIndex((c) => c.id === where.id);
+        if (idx === -1) throw new Error('Clan not found');
+        store.clans[idx] = { ...store.clans[idx], ...data };
+        return { ...store.clans[idx] };
       }),
       findUnique: jest.fn(
         async ({ where }: any) => store.clans.find((c) => c.id === where.id) ?? null,
@@ -156,6 +163,10 @@ function createVerticalSliceDb() {
       }),
     },
     memberProfile: {
+      findFirst: jest.fn(
+        async ({ where }: any) =>
+          store.profiles.find((p) => p.id === where.id && p.clanId === where.clanId) ?? null,
+      ),
       create: jest.fn(async ({ data }: any) => {
         const now = nextDate();
         const row: MemberProfile = {
@@ -227,7 +238,11 @@ function createVerticalSliceDb() {
           if (where?.id?.not && p.id === where.id.not) return false;
           if (where?.clanId && p.clanId !== where.clanId) return false;
           if (where?.branchId !== undefined && p.branchId !== where.branchId) return false;
-          if (where?.generation !== undefined && p.generation !== where.generation) return false;
+          if (where?.generation?.not === null) {
+            if (p.generation === null) return false;
+          } else if (where?.generation !== undefined && p.generation !== where.generation) {
+            return false;
+          }
           if (where?.status !== undefined) {
             if (
               typeof where.status === 'object' &&
@@ -507,7 +522,12 @@ function createVerticalSliceDb() {
           if (where?.from?.clanId && from?.clanId !== where.from.clanId) return false;
           if (where?.to?.clanId && to?.clanId !== where.to.clanId) return false;
           if (where?.OR) {
-            return where.OR.some((c: any) => rel.fromId === c.fromId || rel.toId === c.toId);
+            return where.OR.some((c: any) => {
+              if (c.type && rel.type !== c.type) return false;
+              if (c.fromId?.in) return c.fromId.in.includes(rel.fromId) && to?.generation == null;
+              if (c.toId?.in) return c.toId.in.includes(rel.toId) && from?.generation == null;
+              return rel.fromId === c.fromId || rel.toId === c.toId;
+            });
           }
           return true;
         }),
@@ -655,6 +675,18 @@ function createVerticalSliceDb() {
         count: Array.isArray(data) ? data.length : 0,
       })),
     },
+    // Câu raw duy nhất của lát cắt này: các hồ sơ nối được tới gốc cây
+    $queryRaw: jest.fn(async (sql: any) => {
+      const rootId = sql.values.find((value: any) => store.profiles.some((p) => p.id === value));
+      const connected = new Set<string>([rootId]);
+      for (const id of connected) {
+        for (const rel of store.relationships.filter((r) => r.active)) {
+          if (rel.fromId === id) connected.add(rel.toId);
+          if (rel.toId === id) connected.add(rel.fromId);
+        }
+      }
+      return Array.from(connected, (id) => ({ id }));
+    }),
     $executeRaw: jest.fn(async () => 1),
     auditLog: {
       create: jest.fn(async ({ data }: any) => {

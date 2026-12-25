@@ -21,6 +21,8 @@ enum AccountStatus {
 enum MediaKind {
   IMAGE
   VIDEO
+  /// Tệp PDF, chỉ dùng cho chứng từ tài chính.
+  DOCUMENT
 }
 
 enum MediaStatus {
@@ -92,6 +94,13 @@ enum JoinRequestKind {
   BY_CLAN_CODE
 }
 
+enum JoinRelationKind {
+  CHILD_OF
+  PARENT_OF
+  SPOUSE_OF
+  OTHER
+}
+
 enum ProfileRequestType {
   ADD_CHILD
   ADD_SPOUSE
@@ -134,11 +143,13 @@ enum TransactionType {
 
 /// 3.1 Bảng dong_ho
 model Clan {
-  id        String   @id @default(uuid())
-  clanCode  String   @unique
-  name      String
-  createdAt DateTime @default(now())
+  id            String   @id @default(uuid())
+  clanCode      String   @unique
+  name          String
+  rootProfileId String?  @unique
+  createdAt     DateTime @default(now())
 
+  rootProfile         MemberProfile?       @relation("ClanRoot", fields: [rootProfileId], references: [id], onDelete: SetNull)
   branches            Branch[]
   members             MemberProfile[]
   roles               RoleAssignment[]
@@ -150,6 +161,7 @@ model Clan {
   electionVotes       ElectionVote[]
   joinRequests        JoinRequest[]
   mediaAssets         MediaAsset[]
+  supportTickets SupportTicket[]
 }
 
 /// 3.2 Bảng chi
@@ -166,6 +178,7 @@ model Branch {
   posts         Post[]
   electionVotes ElectionVote[]
   joinRequests  JoinRequest[]
+  supportTickets SupportTicket[]
 
   @@unique([clanId, name])
 }
@@ -196,16 +209,19 @@ model MemberProfile {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  clan                 Clan                @relation(fields: [clanId], references: [id])
-  branch               Branch?             @relation(fields: [branchId], references: [id])
-  account              Account?            @relation(fields: [accountId], references: [id])
-  portraitMedia        MediaAsset?         @relation("ProfilePortrait", fields: [portraitMediaId], references: [id], onDelete: SetNull)
-  privacy              PrivacySetting?
-  relationsFrom        Relationship[]      @relation("RelFrom")
-  relationsTo          Relationship[]      @relation("RelTo")
-  accountProfileLink   AccountProfileLink?
-  selectedForElections ElectionSession[]   @relation("SelectedCandidate")
-  candidateVotes       ElectionVote[]      @relation("CandidateProfile")
+  clan                   Clan                @relation(fields: [clanId], references: [id])
+  rootOfClan             Clan?               @relation("ClanRoot")
+  branch                 Branch?             @relation(fields: [branchId], references: [id])
+  account                Account?            @relation(fields: [accountId], references: [id])
+  portraitMedia          MediaAsset?         @relation("ProfilePortrait", fields: [portraitMediaId], references: [id], onDelete: SetNull)
+  privacy                PrivacySetting?
+  relationsFrom          Relationship[]      @relation("RelFrom")
+  relationsTo            Relationship[]      @relation("RelTo")
+  accountProfileLink     AccountProfileLink?
+  selectedForElections   ElectionSession[]   @relation("SelectedCandidate")
+  candidateVotes         ElectionVote[]      @relation("CandidateProfile")
+  joinRequestsAsRelative JoinRequest[]       @relation("JoinRequestRelative")
+  supportTickets         SupportTicket[]
 
   @@index([clanId, fullName])
   @@index([branchId])
@@ -248,6 +264,10 @@ model Account {
   confirmedElections    ElectionSession[]      @relation("ConfirmedElection")
   voterVotes            ElectionVote[]         @relation("VoterAccount")
   uploadedMedia         MediaAsset[]           @relation("MediaUploader")
+  supportTickets        SupportTicket[]        @relation("SupportTicketRequester")
+  confirmedTickets      SupportTicket[]        @relation("SupportTicketConfirmer")
+  assignedTickets       SupportTicket[]        @relation("SupportTicketAssignee")
+  supportTicketEntries  SupportTicketEntry[]
 }
 
 /// Bảo mật xác thực TOTP (Google Authenticator) - Bảng bảo mật riêng biệt
@@ -334,25 +354,30 @@ model PrivacySetting {
 
 /// 3.9 Bảng yeu_cau_gia_nhap
 model JoinRequest {
-  id               String          @id @default(uuid())
-  requesterId      String
-  kind             JoinRequestKind
-  referenceCode    String
-  declaredRelation String?
-  targetClanId     String?
-  targetBranchId   String?
-  targetProfileId  String?
-  status           RequestStatus   @default(PENDING)
-  createdAt        DateTime        @default(now())
+  id                String            @id @default(uuid())
+  requesterId       String
+  kind              JoinRequestKind
+  referenceCode     String
+  declaredRelation  String?
+  relationKind      JoinRelationKind?
+  relativeName      String?
+  relativeProfileId String?
+  targetClanId      String?
+  targetBranchId    String?
+  targetProfileId   String?
+  status            RequestStatus     @default(PENDING)
+  createdAt         DateTime          @default(now())
 
-  requester    Account           @relation(fields: [requesterId], references: [id])
-  targetClan   Clan?             @relation(fields: [targetClanId], references: [id], onDelete: Restrict)
-  targetBranch Branch?           @relation(fields: [targetBranchId], references: [id], onDelete: Restrict)
-  decision     ApprovalDecision?
+  requester       Account           @relation(fields: [requesterId], references: [id])
+  targetClan      Clan?             @relation(fields: [targetClanId], references: [id], onDelete: Restrict)
+  targetBranch    Branch?           @relation(fields: [targetBranchId], references: [id], onDelete: Restrict)
+  relativeProfile MemberProfile?    @relation("JoinRequestRelative", fields: [relativeProfileId], references: [id], onDelete: SetNull)
+  decision        ApprovalDecision?
 
   @@index([targetClanId, status, createdAt])
   @@index([targetBranchId, status])
   @@index([requesterId, createdAt])
+  @@index([relativeProfileId])
 }
 
 /// 3.10 Bảng loi_moi_gia_nhap
@@ -510,6 +535,7 @@ model MediaAsset {
   accountAvatar   Account?       @relation("AccountAvatar")
   profilePortrait MemberProfile? @relation("ProfilePortrait")
   attachments     Attachment[]
+  financialVouchers FinancialVoucher[]
 
   @@index([clanId, createdAt])
   @@index([uploaderId, status])
@@ -729,7 +755,12 @@ model ContributionRequest {
   campaignId    String
   requesterId   String
   amount        Decimal       @db.Decimal(18, 0)
+  /// Ngày chuyển tiền, lưu ở mốc 00:00 giờ Việt Nam.
   transferredAt DateTime
+  /// Nội dung chuyển khoản để người quản lý đối chiếu.
+  transferContent String?
+  /// Người đóng góp đồng ý hiện tên trong danh sách ghi nhận (FR-36); mặc định không hiện.
+  honorConsent  Boolean       @default(false)
   status        RequestStatus @default(PENDING)
   createdAt     DateTime      @default(now())
 
@@ -778,14 +809,91 @@ model FinancialVoucher {
   fileName              String
   fileType              String
   fileSize              Int?
+  /// Khóa object trong private bucket, không phải URL công khai.
   storageUrl            String
+  /// Một biên lai không gửi được cho hai yêu cầu đóng góp (partial unique index trong migration);
+  /// chứng từ khoản chi được dùng cho nhiều giao dịch.
+  mediaAssetId          String?
   createdAt             DateTime @default(now())
 
   fundTransaction     FundTransaction?     @relation(fields: [fundTransactionId], references: [id], onDelete: Restrict)
   contributionRequest ContributionRequest? @relation(fields: [contributionRequestId], references: [id], onDelete: Restrict)
+  mediaAsset          MediaAsset?          @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
 
   @@index([fundTransactionId])
   @@index([contributionRequestId])
+  @@index([mediaAssetId])
+}
+
+// ───────── HỖ TRỢ KỸ THUẬT (UC-39 / FR-47) ─────────
+
+enum SupportTicketCategory {
+  /// Sai thông tin hồ sơ (hồ sơ Đã mất không sửa được bằng luồng thường)
+  PROFILE_DATA
+  /// Sai liên kết giữa tài khoản và hồ sơ
+  ACCOUNT_LINK
+  SYSTEM_ERROR
+  OTHER
+}
+
+enum SupportTicketStatus {
+  /// Chờ Trưởng chi / Trưởng họ xác nhận nhu cầu
+  PENDING
+  /// Đã xác nhận, chờ Kỹ thuật viên tiếp nhận
+  CONFIRMED
+  IN_PROGRESS
+  /// Kỹ thuật viên chưa xử lý được, cần bổ sung hoặc chuyển hướng
+  NEEDS_FURTHER
+  RESOLVED
+  REJECTED
+  CANCELLED
+}
+
+/// Phiếu hỗ trợ: Kỹ thuật viên chỉ can thiệp dữ liệu khi có phiếu đã được xác nhận.
+model SupportTicket {
+  id              String                @id @default(uuid())
+  clanId          String
+  /// Chi có thẩm quyền xác nhận; null = Trưởng họ xác nhận.
+  branchId        String?
+  requesterId     String
+  category        SupportTicketCategory
+  title           String
+  /// Mô tả lỗi và dữ liệu cần sửa.
+  description     String
+  /// Lý do cần can thiệp.
+  reason          String
+  targetProfileId String?
+  status          SupportTicketStatus   @default(PENDING)
+  confirmedById   String?
+  assigneeId      String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @default(now()) @updatedAt
+
+  clan          Clan                 @relation(fields: [clanId], references: [id])
+  branch        Branch?              @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  requester     Account              @relation("SupportTicketRequester", fields: [requesterId], references: [id])
+  confirmedBy   Account?             @relation("SupportTicketConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
+  assignee      Account?             @relation("SupportTicketAssignee", fields: [assigneeId], references: [id], onDelete: Restrict)
+  targetProfile MemberProfile?       @relation(fields: [targetProfileId], references: [id], onDelete: Restrict)
+  entries       SupportTicketEntry[]
+
+  @@index([clanId, status, createdAt])
+  @@index([requesterId, createdAt])
+}
+
+/// Diễn biến của phiếu, chỉ thêm. Giá trị trước/sau của dữ liệu nằm ở AuditLog.
+model SupportTicketEntry {
+  id        String   @id @default(uuid())
+  ticketId  String
+  actorId   String
+  action    String
+  note      String?
+  createdAt DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+  actor  Account       @relation(fields: [actorId], references: [id])
+
+  @@index([ticketId, createdAt])
 }
 
 // ───────── BẢO MẬT PHIÊN & CHỐNG BRUTE-FORCE CHIA SẺ (FR-02 / NFR-02) ─────────

@@ -2,6 +2,8 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CalendarType, Gender, MemberStatus, RelationType, VisibilityScope } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEmail,
   IsEnum,
@@ -20,7 +22,16 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CursorPaginationDto } from '../common/pagination.dto';
+import { PlacementRelation } from './genealogy.helpers';
 import { normalizeVisibilityScopeInput } from './profile-privacy.mapper';
+
+export { PlacementRelation };
+
+export enum CreatorRelationToAncestor {
+  CHILD = 'CHILD',
+  DESCENDANT = 'DESCENDANT',
+  UNKNOWN = 'UNKNOWN',
+}
 
 const trimString = () =>
   Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
@@ -82,6 +93,33 @@ export class AncestorProfileInputDto {
   bio?: string;
 }
 
+export class IntermediateProfileInputDto {
+  @ApiProperty({ example: 'Nguyễn Văn Trung', description: 'Họ tên thành viên đời trung gian' })
+  @trimString()
+  @IsString()
+  @IsNotEmpty({ message: 'Họ tên thành viên đời trung gian không được để trống' })
+  @MaxLength(120)
+  fullName: string;
+
+  @ApiProperty({ enum: Gender, example: Gender.MALE })
+  @IsEnum(Gender, { message: 'Giới tính không hợp lệ' })
+  gender: Gender;
+
+  @ApiProperty({
+    enum: [MemberStatus.ALIVE, MemberStatus.DECEASED],
+    example: MemberStatus.DECEASED,
+  })
+  @IsIn([MemberStatus.ALIVE, MemberStatus.DECEASED], {
+    message: 'Trạng thái chỉ được là ALIVE hoặc DECEASED',
+  })
+  status: MemberStatus;
+
+  @ApiPropertyOptional({ example: '1945-01-01', description: 'Ngày sinh (ISO 8601)' })
+  @IsOptional()
+  @IsISO8601({}, { message: 'Ngày sinh phải đúng định dạng ISO 8601' })
+  birthDate?: string;
+}
+
 export class CreatorProfileInputDto {
   @ApiProperty({
     example: 'Nguyễn Văn An',
@@ -97,7 +135,11 @@ export class CreatorProfileInputDto {
   @IsEnum(Gender, { message: 'Giới tính không hợp lệ' })
   gender: Gender;
 
-  @ApiPropertyOptional({ example: 3, default: 2, description: 'Đời thứ (mặc định 2)' })
+  @ApiPropertyOptional({
+    example: 3,
+    description:
+      'Đời thứ của người khởi tạo (chỉ dùng khi relationToAncestor là UNKNOWN; để trống nếu chưa rõ)',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -116,6 +158,29 @@ export class CreatorProfileInputDto {
   @IsString()
   @MaxLength(1000)
   bio?: string;
+
+  @ApiPropertyOptional({
+    enum: CreatorRelationToAncestor,
+    default: CreatorRelationToAncestor.UNKNOWN,
+    description: 'Quan hệ của người khởi tạo với Cụ Tổ: CHILD, DESCENDANT hoặc UNKNOWN',
+  })
+  @IsOptional()
+  @IsEnum(CreatorRelationToAncestor, {
+    message: 'relationToAncestor phải là CHILD, DESCENDANT hoặc UNKNOWN',
+  })
+  relationToAncestor?: CreatorRelationToAncestor;
+
+  @ApiPropertyOptional({
+    type: [IntermediateProfileInputDto],
+    description:
+      'Danh sách các đời trung gian từ con của Cụ Tổ xuống cha/mẹ của người khởi tạo (tối đa 20 người, chỉ dùng với DESCENDANT)',
+  })
+  @IsOptional()
+  @IsArray({ message: 'intermediates phải là một danh sách' })
+  @ArrayMaxSize(20, { message: 'Tối đa 20 đời trung gian khi khởi tạo dòng họ' })
+  @ValidateNested({ each: true })
+  @Type(() => IntermediateProfileInputDto)
+  intermediates?: IntermediateProfileInputDto[];
 }
 
 export class CreateClanDto {
@@ -443,6 +508,41 @@ export class ListRelationshipsQueryDto {
   @IsOptional()
   @IsUUID('all', { message: 'profileId phải là UUID hợp lệ' })
   profileId?: string;
+}
+
+export class PlaceProfileDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'ID hồ sơ đang chờ xếp vị trí cần nối vào cây',
+  })
+  @IsUUID('all', { message: 'profileId phải là UUID hợp lệ' })
+  profileId: string;
+
+  @ApiProperty({
+    enum: PlacementRelation,
+    description: 'Quan hệ của profileId với relativeProfileId (CHILD_OF, PARENT_OF, SPOUSE_OF)',
+  })
+  @IsEnum(PlacementRelation, {
+    message: 'Quan hệ phải là CHILD_OF, PARENT_OF hoặc SPOUSE_OF',
+  })
+  relation: PlacementRelation;
+
+  @ApiProperty({
+    format: 'uuid',
+    description: 'ID hồ sơ người thân để nối quan hệ',
+  })
+  @IsUUID('all', { message: 'relativeProfileId phải là UUID hợp lệ' })
+  relativeProfileId: string;
+
+  @ApiProperty({
+    example: 'Bổ sung vị trí trên cây theo xác minh của dòng họ',
+    description: 'Lý do nối hồ sơ vào cây gia phả (bắt buộc)',
+  })
+  @trimString()
+  @IsString({ message: 'Lý do phải là chuỗi văn bản' })
+  @IsNotEmpty({ message: 'Vui lòng nhập lý do nối hồ sơ vào cây gia phả' })
+  @MaxLength(1000, { message: 'Lý do không vượt quá 1000 ký tự' })
+  reason: string;
 }
 
 const normalizeScope = () => Transform(({ value }) => normalizeVisibilityScopeInput(value));

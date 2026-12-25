@@ -51,6 +51,16 @@ export class TokenRevocationService {
     }
   }
 
+  /** Kiểm tra nhiều token bằng một truy vấn, trả về các token đã bị thu hồi. */
+  async findRevokedTokens(tokens: string[]): Promise<Set<string>> {
+    const tokenByHash = new Map(tokens.map((token) => [this.hashToken(token), token]));
+    const rows = await this.prisma.revokedToken.findMany({
+      where: { tokenHash: { in: Array.from(tokenByHash.keys()) }, expiresAt: { gt: new Date() } },
+      select: { tokenHash: true },
+    });
+    return new Set(rows.map((row) => tokenByHash.get(row.tokenHash)!));
+  }
+
   async isRevoked(token: string): Promise<boolean> {
     if (!token) return false;
     const tokenHash = this.hashToken(token);

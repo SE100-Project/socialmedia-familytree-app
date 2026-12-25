@@ -11,7 +11,13 @@ import {
 } from '@nestjs/swagger';
 import { AuthUser, JwtAuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { GetTreeQueryDto, TreeBranchChildrenResponseDto, TreeRootResponseDto } from './dto';
+import {
+  GetTreeQueryDto,
+  GetUnplacedProfilesQueryDto,
+  TreeBranchChildrenResponseDto,
+  TreeRootResponseDto,
+  UnplacedProfilesResponseDto,
+} from './dto';
 import { TreeService } from './tree.service';
 
 @ApiTags('Tree')
@@ -40,6 +46,27 @@ export class TreeController {
     @Query() query: GetTreeQueryDto,
   ): Promise<TreeRootResponseDto> {
     return this.treeService.getTreeRoot(user, query);
+  }
+
+  @Get('unplaced')
+  @ApiOperation({
+    summary: 'Danh sách hồ sơ đang chờ xếp vị trí trên cây gia phả (UC-16)',
+    description:
+      'Trưởng họ thấy toàn họ, Trưởng chi thấy chi mình phụ trách; thành viên thường và KTV bị chặn 403.',
+  })
+  @ApiOkResponse({
+    type: UnplacedProfilesResponseDto,
+    description: 'Danh sách phân trang cursor các hồ sơ chưa có vị trí',
+  })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({
+    description: 'Chỉ Trưởng họ hoặc Trưởng chi mới có quyền xem danh sách chờ xếp vị trí',
+  })
+  getUnplaced(
+    @CurrentUser() user: AuthUser,
+    @Query() query: GetUnplacedProfilesQueryDto,
+  ): Promise<UnplacedProfilesResponseDto> {
+    return this.treeService.getUnplacedProfiles(user, query);
   }
 
   @Get(':profileId/children')

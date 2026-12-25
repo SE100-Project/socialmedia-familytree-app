@@ -17,9 +17,9 @@ Web (React)  ──REST/JSON──▶  Controller  ▶  Service (nghiệp vụ, 
 | `feed` (bài, bình luận, cảm xúc, ghim, kiểm duyệt) | UC-19–24, 38 | đã có nền tảng bài viết, bình luận, cảm xúc (`FeedService`) |
 | `media` (tải lên & quản lý ảnh/video nội bộ) | NFR-08 (dùng chung) | đã có nền tảng media/ảnh (`MediaAsset`, avatar, chân dung, đính kèm — PR #44, #45) |
 | `events` + `notifications` + `event-reminders` | UC-25, 26, 27 (+ UC-15 sinh giỗ) | đã có `events` (quản lý sự kiện, lịch âm/dương Việt Nam, sinh giỗ tự động UC-15), `notifications` (UC-27 / FR-48: thông báo trong app + email outbox — xem `docs/notifications.md`) và `event-reminders` (nhắc sự kiện/lịch giỗ mốc T-7/T-1, đối chiếu hủy/đổi ngày, kiểm tra trước khi gửi email và che tên BR-13) |
-| `funds` | UC-28–33 | đã có quỹ và đợt huy động (UC-28, 29) — xem [funds.md](./funds.md); chưa có đóng góp (UC-30, 31), khoản chi (UC-32) và sổ thu chi (UC-33) |
+| `funds` | UC-28–33 | đã có quỹ, đợt huy động và đóng góp (UC-28–31) — xem [funds.md](./funds.md); chưa có khoản chi (UC-32) và sổ thu chi (UC-33) |
 | `reports` | UC-34, 35, 36 | chưa |
-| `audit` + `support` | UC-39, 40 | đã có `AuditService` ghi nhật ký chỉ-thêm và API tra cứu nhật ký (`AuditQueryService`, UC-40 — PR #23); chưa có luồng hỗ trợ xử lý lỗi dữ liệu theo yêu cầu hỗ trợ (UC-39) |
+| `audit` + `support` | UC-39, 40 | đã có `AuditService` ghi nhật ký chỉ-thêm và API tra cứu nhật ký (`AuditQueryService`, UC-40 — PR #23); `support`: phiếu hỗ trợ và sửa hồ sơ Đã mất theo phiếu (UC-39) — xem [support.md](./support.md) |
 
 Thứ tự gợi ý (theo mức ưu tiên "Bắt buộc" ở P2_05): **auth → genealogy + join + tree + audit → feed + events/notifications → funds + reports**.
 Lát cắt dọc đầu tiên nên là *UC-07 Khởi tạo phả hệ → UC-08 → UC-10 → UC-16 xem cây*: chạm đủ DB, phân quyền, audit và UI cây, giúp lộ rủi ro sớm.

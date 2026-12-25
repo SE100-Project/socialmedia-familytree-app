@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { MediaKind, MediaStatus, MemberStatus } from '@prisma/client';
@@ -22,6 +22,8 @@ describe('Account Avatar (PATCH /api/auth/me/avatar & GET /api/auth/me)', () => 
   function createSut(options?: {
     account?: Record<string, unknown> | null;
     mediaAsset?: Record<string, unknown> | null;
+    mediaUsage?: { profilePortrait?: { id: string } | null; _count?: { attachments: number } } | null;
+    pendingProfileRequestCount?: number;
     resolveSignedUrls?: jest.Mock;
   }) {
     const prismaMock = {
@@ -32,6 +34,16 @@ describe('Account Avatar (PATCH /api/auth/me/avatar & GET /api/auth/me)', () => 
             : { id: userId, status: 'ACTIVE', avatarMedia: null, profile: null },
         ),
         update: jest.fn().mockResolvedValue({ id: userId }),
+      },
+      mediaAsset: {
+        findUnique: jest.fn().mockResolvedValue(
+          options?.mediaUsage !== undefined
+            ? options.mediaUsage
+            : { profilePortrait: null, _count: { attachments: 0 } },
+        ),
+      },
+      profileUpdateRequest: {
+        count: jest.fn().mockResolvedValue(options?.pendingProfileRequestCount ?? 0),
       },
       $queryRaw: jest.fn().mockResolvedValue(options?.mediaAsset ? [options.mediaAsset] : []),
       $transaction: jest.fn(),
@@ -285,6 +297,41 @@ describe('Account Avatar (PATCH /api/auth/me/avatar & GET /api/auth/me)', () => 
       expect(me.id).toBe(userId);
       expect(me.avatarUrl).toBeNull();
       expect(me.portraitUrl).toBeNull();
+    });
+
+    it('chặn 409 Conflict khi mediaId đang dùng làm chân dung hồ sơ, đính kèm bài viết hoặc nằm trong đề nghị chờ duyệt', async () => {
+      const readyImg = {
+        id: validMediaId,
+        uploaderId: userId,
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        storageKey: 'avatar.jpg',
+        thumbnailKey: 'avatar.webp',
+      };
+
+      const withPortrait = createSut({
+        mediaAsset: readyImg,
+        mediaUsage: { profilePortrait: { id: 'prof-1' }, _count: { attachments: 0 } },
+      });
+      await expect(
+        withPortrait.service.updateAvatar(userId, { mediaId: validMediaId }),
+      ).rejects.toThrow(ConflictException);
+
+      const withAttachment = createSut({
+        mediaAsset: readyImg,
+        mediaUsage: { profilePortrait: null, _count: { attachments: 1 } },
+      });
+      await expect(
+        withAttachment.service.updateAvatar(userId, { mediaId: validMediaId }),
+      ).rejects.toThrow(ConflictException);
+
+      const withPendingReq = createSut({
+        mediaAsset: readyImg,
+        pendingProfileRequestCount: 1,
+      });
+      await expect(
+        withPendingReq.service.updateAvatar(userId, { mediaId: validMediaId }),
+      ).rejects.toThrow(ConflictException);
     });
   });
 });

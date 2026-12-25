@@ -25,7 +25,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
-import { lockMediaForAttach } from '../media/media-lock';
+import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -174,6 +174,7 @@ export async function assertPortraitMediaValidInTx(
   if (asset.kind !== MediaKind.IMAGE) {
     throw new BadRequestException('Ảnh chân dung hồ sơ phải là tệp ảnh');
   }
+  assertNotVoucher(locked);
 
   const alreadyAttachedToCurrent =
     Boolean(options?.currentProfileId) &&
@@ -933,7 +934,15 @@ export class ProfileService {
       return { before: existing, after: updated };
     });
 
-    // Đồng bộ lịch giỗ (UC-15 / B2-09) sau khi transaction commit nếu chỉnh sửa ngày mất trên hồ sơ DECEASED.
+    this.publishDeathDateChange(before, after, user.id);
+    return after;
+  }
+
+  /**
+   * Đồng bộ lịch giỗ (UC-15 / B2-09) khi ngày mất, loại lịch hoặc họ tên của hồ sơ DECEASED thay đổi.
+   * Chỉ gọi sau khi transaction đã commit; không làm gì nếu các thông tin đó giữ nguyên.
+   */
+  publishDeathDateChange(before: MemberProfile, after: MemberProfile, actorId: string): void {
     if (
       before.status === MemberStatus.DECEASED &&
       after.status === MemberStatus.DECEASED &&
@@ -943,11 +952,12 @@ export class ProfileService {
       const nextDateKey = toUtcDateKey(after.deathDate);
       const prevCal = before.deathCalendar ?? null;
       const nextCal = after.deathCalendar ?? CalendarType.SOLAR;
-      if (prevDateKey !== nextDateKey || prevCal !== nextCal) {
+      const nameChanged = before.fullName.trim() !== after.fullName.trim();
+      if (prevDateKey !== nextDateKey || prevCal !== nextCal || nameChanged) {
         const event: MemberDeceasedEvent = {
           eventType: GENEALOGY_DEATH_DATE_UPDATED_EVENT,
           eventId: randomUUID(),
-          clanId,
+          clanId: after.clanId,
           branchId: after.branchId,
           profileId: after.id,
           fullName: after.fullName,
@@ -956,7 +966,7 @@ export class ProfileService {
           previousDeathDate: prevDateKey,
           previousDeathCalendar: prevCal,
           requestId: null,
-          approverId: user.id,
+          approverId: actorId,
           approvedAt: after.updatedAt.toISOString(),
           lockedAccountId: null,
           revokedRoleIds: [],
@@ -964,8 +974,6 @@ export class ProfileService {
         this.domainEvents?.publishMemberDeceased(event);
       }
     }
-
-    return after;
   }
 
   /**
