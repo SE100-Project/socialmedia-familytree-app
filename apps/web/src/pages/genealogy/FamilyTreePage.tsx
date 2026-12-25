@@ -510,6 +510,10 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const viewerPlacement = rootQuery.data?.viewerPlacement ?? null;
   const branches = rootQuery.data?.branches ?? [];
   const unplacedItems = unplacedQuery.data ?? [];
+  // Trưởng chi chỉ thấy hồ sơ chờ thuộc chi mình; phần còn lại do Trưởng họ xếp
+  const outOfScopeUnplacedCount = unplacedQuery.isSuccess
+    ? Math.max(0, unconnectedCount - unplacedItems.length)
+    : 0;
 
   return (
     <div className="family-tree-page">
@@ -638,6 +642,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         <div className="family-tree-budget-banner" role="status">
           Có {unconnectedCount.toLocaleString('vi-VN')} hồ sơ chưa nối quan hệ về gốc cây nên chưa
           hiển thị trên sơ đồ này.
+        </div>
+      )}
+
+      {canManagePlacement && !isClanHead(user) && outOfScopeUnplacedCount > 0 && (
+        <div className="family-tree-budget-banner" role="status">
+          Còn {outOfScopeUnplacedCount.toLocaleString('vi-VN')} hồ sơ chờ xếp vị trí ngoài chi bạn
+          quản lý, do Trưởng họ xử lý.
         </div>
       )}
 

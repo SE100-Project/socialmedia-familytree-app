@@ -1245,6 +1245,13 @@ export function JoinRequestsPage() {
                       </small>
                     )}
 
+                    {selectedRelative && unplacedIdSet.has(selectedRelative.id) && (
+                      <div role="status" className="alert alert-info">
+                        Người thân này chưa có vị trí trên cây, nên sau khi duyệt hồ sơ vẫn chờ xếp
+                        vị trí.
+                      </div>
+                    )}
+
                     {selectedRelative && (
                       <p className="muted-text" role="status">
                         Đời dự kiến:{' '}

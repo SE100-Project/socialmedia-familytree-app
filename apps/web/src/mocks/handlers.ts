@@ -371,6 +371,12 @@ function applyCreateRelationshipMock(
   // Khi thêm cha/mẹ cho hồ sơ đang là gốc cây -> chuyển gốc sang người cha/mẹ
   if (edge.type === 'PARENT_CHILD' && db.clan?.id === clanId && db.clan.rootProfileId === edge.toId) {
     db.clan.rootProfileId = edge.fromId;
+    if (db.profiles.find((p) => p.id === edge.toId)?.generation === 1) {
+      for (const profile of db.profiles) {
+        if (profile.id === edge.fromId) profile.generation = 1;
+        else if (profile.clanId === clanId && profile.generation != null) profile.generation += 1;
+      }
+    }
   }
   return created;
 }
@@ -2107,6 +2113,12 @@ async function executeMockApi<T>(
     if (connectedIds.has(targetProfile.id)) {
       throw new ApiError('Hồ sơ này đã có vị trí trên cây gia phả', 409);
     }
+    if (!connectedIds.has(relativeProfile.id)) {
+      throw new ApiError(
+        'Người thân được chọn chưa có vị trí trên cây. Vui lòng chọn người đã có trên cây gia phả.',
+        400,
+      );
+    }
 
     const edge = mapPlacementRelationToEdgeMock(
       targetProfile.id,
@@ -2116,6 +2128,7 @@ async function executeMockApi<T>(
     assertValidRelationshipEdgeMock(edge.type, edge.fromId, edge.toId);
 
     const hasOtherApprover =
+      !(body.relation === 'PARENT_OF' && relativeProfile.id === clanRootId) &&
       targetProfile.branchId !== null &&
       targetProfile.branchId === relativeProfile.branchId &&
       db.accounts.some(
@@ -2135,9 +2148,7 @@ async function executeMockApi<T>(
       const activeCount = db.relationships.filter(
         (r) => r.active && (r.fromId === targetProfile.id || r.toId === targetProfile.id),
       ).length;
-      if (activeCount === 0) {
-        targetProfile.generation = computedGen;
-      } else if (targetProfile.generation === null && computedGen !== null) {
+      if (computedGen !== null && (activeCount === 0 || targetProfile.generation === null)) {
         targetProfile.generation = computedGen;
       }
       const relationship = applyCreateRelationshipMock(user.clanId, edge);

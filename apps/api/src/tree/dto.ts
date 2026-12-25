@@ -279,7 +279,12 @@ export class TreeBranchChildrenResponseDto {
   edges!: TreeGraphEdgeDto[];
 }
 
-export class GetUnplacedProfilesQueryDto extends CursorPaginationDto {}
+export class GetUnplacedProfilesQueryDto extends CursorPaginationDto {
+  @ApiPropertyOptional({ format: 'uuid', description: 'nextCursor của trang trước' })
+  @IsOptional()
+  @IsUUID('all', { message: 'Con trỏ phân trang không hợp lệ' })
+  cursor?: string = undefined;
+}
 
 export class UnplacedProfileItemDto {
   @ApiProperty({ format: 'uuid' })

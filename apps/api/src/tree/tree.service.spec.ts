@@ -347,7 +347,19 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
             skip?: number;
             orderBy?: Array<Record<string, 'asc' | 'desc'>>;
           }) => {
-            let list = profiles.filter((p) => matchesProfileWhere(p, args?.where));
+            const { OR: keyset, ...where } = (args?.where ?? {}) as {
+              OR?: Array<{ createdAt: Date | { lt: Date }; id?: { lt: string } }>;
+            };
+            let list = profiles.filter(
+              (p) =>
+                matchesProfileWhere(p, where) &&
+                (!keyset ||
+                  keyset.some(({ createdAt, id }) =>
+                    createdAt instanceof Date
+                      ? p.createdAt.getTime() === createdAt.getTime() && p.id < id!.lt
+                      : p.createdAt < createdAt.lt,
+                  )),
+            );
             const firstOrder = args?.orderBy?.[0];
             if (firstOrder && 'createdAt' in firstOrder && firstOrder.createdAt === 'desc') {
               list = [...list].sort((a, b) => {

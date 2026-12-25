@@ -48,6 +48,33 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 - Tạo mới [docs/adr/0005-join-tree-placement.md](docs/adr/0005-join-tree-placement.md) (trạng thái *"Đề xuất — chờ nhóm xác nhận"*) ghi nhận 3 quyết định, hai ngoại lệ BR-01, ngoại lệ BR-12 (nêu rõ bế tắc đề nghị cấp họ do Trưởng họ gửi trước đây) và giới hạn hiển thị của sơ đồ cây.
 - Bổ sung kiểm thử cho `OnboardingPage`, `JoinRequestsPage`, `FamilyTreePage`, `SendInvitation` và `mocks/handlers`.
 
+### Điều chỉnh sau review
+
+- Chỉ Trưởng họ đổi được gốc cây; Trưởng chi nhận `403`. Khi thêm đời trên gốc đang là đời 1, gốc mới nhận đời 1 và cả dòng họ lùi một đời.
+- Không chuyển cấp được yêu cầu gia nhập khi không có Trưởng họ nào khác người gửi (`409`).
+- `POST /relationships/place` bắt buộc người thân đã có vị trí trên cây; hộp thoại nối không còn liệt kê hồ sơ đang chờ.
+- Nối cụm rời thì điền đời cho các hồ sơ thiếu đời trong cụm; không xóa đời cũ khi không tính được đời mới.
+- `GET /tree/unplaced` trả `400` với con trỏ không hợp lệ. Trưởng chi thấy số hồ sơ chờ nằm ngoài chi mình.
+
+---
+
+## [2026-12-25] - Quỹ và đợt huy động (B1-14 / UC-28, UC-29)
+
+### CSDL
+
+- Migration `20261225100000_fund_and_campaign`: thêm mã, mục đích, `version` cho `Fund`; đối tượng, mục tiêu, `closedAt`, `version` cho `Campaign`; `adjustmentOfId`, `beneficiaryName` và khóa ngoại tự tham chiếu cho `FundTransaction`. `FundTransaction` thành bảng chỉ-thêm, số tiền phải dương, mỗi giao dịch chỉ bị đảo một lần (ADR-0004 mục 3).
+
+### API & Nghiệp vụ
+
+- Thêm `FundsModule`: tạo, sửa, xem quỹ (`/api/funds`) và tạo, sửa, đóng, xem đợt huy động (`/api/campaigns`) theo phạm vi toàn họ hoặc chi.
+- Số dư và tiến độ đợt luôn tính từ sổ giao dịch, không nhập tay (BR-09). Thao tác ngoài phạm vi bị từ chối và ghi nhật ký (BR-10).
+- Phát sự kiện tạo, sửa, đóng đợt cho bảng tin (B3-17).
+
+### Kiểm thử & Tài liệu
+
+- Bổ sung kiểm thử tích hợp HTTP và PostgreSQL cho quỹ và đợt huy động.
+- Thêm `docs/funds.md`, [ADR-0007](docs/adr/0007-funds-and-campaigns.md) (*Đề xuất — chờ nhóm xác nhận*); cập nhật `docs/database.md`, `docs/architecture.md`.
+
 ---
 
 ## [2026-12-23] - Nhắc sự kiện, Lịch giỗ & Đối chiếu Hủy/Đổi ngày (UC-25, UC-26, UC-27)

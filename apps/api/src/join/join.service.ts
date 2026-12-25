@@ -721,6 +721,23 @@ export class JoinService {
         );
       }
 
+      // BR-12: người gửi không được tự duyệt, nên phải có Trưởng họ khác người gửi mới chuyển cấp được
+      const otherClanHead = await tx.roleAssignment.findFirst({
+        where: {
+          clanId: scope.clanId,
+          type: RoleType.CLAN_HEAD,
+          accountId: { not: req.requesterId },
+          account: { status: AccountStatus.ACTIVE },
+          OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+        },
+        select: { id: true },
+      });
+      if (!otherClanHead) {
+        throw new ConflictException(
+          'Không có Trưởng họ nào khác người gửi để duyệt yêu cầu này. Vui lòng xử lý yêu cầu ở cấp chi.',
+        );
+      }
+
       const updated = await tx.joinRequest.updateMany({
         where: {
           id: requestId,

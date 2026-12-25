@@ -323,15 +323,11 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
     expect(unplacedCalls).toBeGreaterThan(initialUnplacedCalls);
   });
 
-  it('PlaceProfileDialog báo vẫn chờ xếp vị trí khi DIRECT trả placed = false', async () => {
-    let treeCalls = 0;
-    let unplacedCalls = 0;
-
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+  it('PlaceProfileDialog không cho chọn người thân cũng đang chờ xếp vị trí', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(clanHeadMe);
       if (url.includes('/api/tree/unplaced')) {
-        unplacedCalls += 1;
         return jsonResponse({
           items: [
             {
@@ -343,12 +339,20 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
               branchName: 'Chi Trưởng',
               hasAccount: true,
             },
+            {
+              id: 'prof-waiting-rel',
+              fullName: 'Nguyễn Người Thân Rời',
+              gender: 'MALE',
+              generation: null,
+              branchId: 'branch-1',
+              branchName: 'Chi Trưởng',
+              hasAccount: false,
+            },
           ],
           nextCursor: null,
         });
       }
       if (url.includes('/api/tree')) {
-        treeCalls += 1;
         return jsonResponse(baseTreeResponse);
       }
       if (url.includes('/api/branches')) {
@@ -377,11 +381,11 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
               updatedAt: '2026-01-01T00:00:00.000Z',
             },
             {
-              id: 'prof-waiting-1',
+              id: 'prof-on-tree',
               clanId: 'clan-1',
               branchId: 'branch-1',
-              accountId: 'acc-waiting-member',
-              fullName: 'Nguyễn Chờ Xếp',
+              accountId: null,
+              fullName: 'Nguyễn Trên Cây',
               gender: 'MALE',
               bio: null,
               birthDate: null,
@@ -395,9 +399,6 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
           ],
           nextCursor: null,
         });
-      }
-      if (url.endsWith('/api/relationships/place') && init?.method === 'POST') {
-        return jsonResponse({ mode: 'DIRECT', relationship: { id: 'rel-2' }, placed: false });
       }
       return jsonResponse({});
     });
@@ -418,9 +419,6 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
     });
     await flushUi();
 
-    const initialTreeCalls = treeCalls;
-    const initialUnplacedCalls = unplacedCalls;
-
     const placeBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Nối vào cây'),
     );
@@ -435,31 +433,11 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
       relPicker.dispatchEvent(new Event('focus', { bubbles: true }));
     });
     await flushUi(2);
-    const opt = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
-      el.textContent?.includes('Nguyễn Người Thân Rời'),
+    const options = Array.from(container.querySelectorAll('[role="option"]')).map(
+      (el) => el.textContent ?? '',
     );
-    expect(opt).toBeDefined();
-    await act(async () => {
-      (opt as HTMLElement).click();
-    });
-    const reasonArea = container.querySelector('#place-profile-reason') as HTMLTextAreaElement;
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-    await act(async () => {
-      setter?.call(reasonArea, 'Nối tạm với người thân chưa có vị trí');
-      reasonArea.dispatchEvent(new Event('input', { bubbles: true }));
-      reasonArea.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    const dialogForm = container.querySelector('#place-profile-dialog-form') as HTMLFormElement;
-    await act(async () => {
-      dialogForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi();
-
-    expect(container.textContent).toContain(
-      'Đã nối quan hệ cho Nguyễn Chờ Xếp, nhưng hồ sơ vẫn chờ xếp vị trí vì người thân được chọn chưa có vị trí trên cây.',
-    );
-    expect(treeCalls).toBeGreaterThan(initialTreeCalls);
-    expect(unplacedCalls).toBeGreaterThan(initialUnplacedCalls);
+    expect(options.some((text) => text.includes('Nguyễn Trên Cây'))).toBe(true);
+    expect(options.some((text) => text.includes('Nguyễn Người Thân Rời'))).toBe(false);
   });
 
   it('SendInvitation cảnh báo khi chọn hồ sơ chưa có vị trí, mở được hộp thoại nối và vẫn cho gửi lời mời', async () => {

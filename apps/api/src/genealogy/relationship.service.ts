@@ -1,15 +1,25 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { MemberProfile, MemberStatus, Prisma, Relationship, RelationType } from '@prisma/client';
+import {
+  MemberProfile,
+  MemberStatus,
+  Prisma,
+  Relationship,
+  RelationType,
+  RoleType,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { TreeRepository } from '../tree/tree.repository';
 import { CreateRelationshipDto, ListRelationshipsQueryDto } from './dto';
 import {
   acquireProfileLifecycleLocks,
@@ -38,6 +48,8 @@ export class RelationshipService {
     private readonly audit: AuditService,
     @Inject(TREE_ANCESTOR_CHECKER)
     private readonly treeAncestorChecker: TreeAncestorChecker,
+    @Optional()
+    private readonly treeRepo?: TreeRepository,
   ) {}
 
   /**
@@ -139,6 +151,12 @@ export class RelationshipService {
 
     await this.assertNoDuplicateOrCycleInTx(tx, dto);
 
+    // UC-16: thêm cha/mẹ cho gốc cây là đổi gốc của cả dòng họ, nên chỉ Trưởng họ được thực hiện.
+    const changesClanRoot = await this.isClanRootChangeInTx(tx, clanId, dto);
+    if (changesClanRoot) {
+      await this.assertActorIsClanHeadInTx(tx, clanId, actorId);
+    }
+
     const existingInactiveSameEdge = await tx.relationship.findFirst({
       where: {
         type: dto.type,
@@ -185,31 +203,25 @@ export class RelationshipService {
       throw err;
     }
 
-    await this.syncMissingGenerationsInTx(tx, dto.type, fromProfile, toProfile);
-
-    // UC-16: Khi thêm quan hệ cha/mẹ–con mà con đang là gốc cây cố định của dòng họ,
-    // chuyển gốc sang người cha/mẹ trong cùng transaction và ghi AuditLog CHANGE_TREE_ROOT.
-    if (dto.type === RelationType.PARENT_CHILD && tx.clan) {
-      const clan = await tx.clan.findUnique({
+    // UC-16: người cha/mẹ mới trở thành gốc cây, trong cùng transaction.
+    if (changesClanRoot) {
+      const shiftedProfiles = await this.renumberForNewRootInTx(tx, clanId, dto.fromId, dto.toId);
+      await tx.clan.update({
         where: { id: clanId },
-        select: { id: true, rootProfileId: true },
+        data: { rootProfileId: dto.fromId },
       });
-      if (clan && clan.rootProfileId === dto.toId) {
-        await tx.clan.update({
-          where: { id: clanId },
-          data: { rootProfileId: dto.fromId },
-        });
-        await this.audit.log({
-          actorId,
-          action: 'CHANGE_TREE_ROOT',
-          entityType: AUDIT_ENTITY_TYPES.CLAN,
-          entityId: clanId,
-          before: { rootProfileId: dto.toId },
-          after: { rootProfileId: dto.fromId, relationshipId: created.id },
-          tx,
-        });
-      }
+      await this.audit.log({
+        actorId,
+        action: 'CHANGE_TREE_ROOT',
+        entityType: AUDIT_ENTITY_TYPES.CLAN,
+        entityId: clanId,
+        before: { rootProfileId: dto.toId },
+        after: { rootProfileId: dto.fromId, relationshipId: created.id, shiftedProfiles },
+        tx,
+      });
     }
+
+    await this.fillMissingGenerationsInTx(tx, clanId, [dto.fromId, dto.toId]);
 
     await this.audit.log({
       actorId,
@@ -563,32 +575,132 @@ export class RelationshipService {
     }
   }
 
-  private async syncMissingGenerationsInTx(
+  private async isConnectedToRootInTx(
     tx: Prisma.TransactionClient,
-    type: RelationType,
-    fromProfile: MemberProfile,
-    toProfile: MemberProfile,
+    clanId: string,
+    profileId: string,
+  ): Promise<boolean> {
+    if (!this.treeRepo) return false;
+    const rootId = await this.treeRepo.resolveClanRootProfileId(clanId, tx);
+    if (!rootId) return false;
+    return (await this.treeRepo.getConnectedProfileIds(clanId, rootId, tx)).has(profileId);
+  }
+
+  private async isClanRootChangeInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    dto: CreateRelationshipDto,
+  ): Promise<boolean> {
+    if (dto.type !== RelationType.PARENT_CHILD) return false;
+    const clan = await tx.clan.findUnique({
+      where: { id: clanId },
+      select: { rootProfileId: true },
+    });
+    return clan?.rootProfileId === dto.toId;
+  }
+
+  /** Đọc vai trò trong transaction vì đây là lối vào chung của mọi luồng duyệt phả hệ. */
+  private async assertActorIsClanHeadInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    actorId: string,
   ): Promise<void> {
-    if (type === RelationType.PARENT_CHILD) {
-      if (fromProfile.generation !== null && toProfile.generation === null) {
+    const clanHead = await tx.roleAssignment.findFirst({
+      where: {
+        clanId,
+        accountId: actorId,
+        type: RoleType.CLAN_HEAD,
+        OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+      },
+      select: { id: true },
+    });
+    if (!clanHead) {
+      throw new ForbiddenException(
+        'Thêm cha/mẹ cho gốc cây sẽ đổi gốc của cả dòng họ, chỉ Trưởng họ được thực hiện. Vui lòng chuyển yêu cầu lên Trưởng họ.',
+      );
+    }
+  }
+
+  /**
+   * Gốc cũ đang là đời 1 thì gốc mới nhận đời 1 và mọi hồ sơ đã có đời trong dòng họ lùi một đời.
+   * Gốc cũ ở đời lớn hơn 1 thì chỉ điền đời còn thiếu cho gốc mới. Trả về số hồ sơ đã lùi đời.
+   */
+  private async renumberForNewRootInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    newRootId: string,
+    oldRootId: string,
+  ): Promise<number> {
+    const oldRoot = await tx.memberProfile.findUniqueOrThrow({
+      where: { id: oldRootId },
+      select: { generation: true },
+    });
+    if (oldRoot.generation !== 1) return 0;
+
+    const shifted = await tx.memberProfile.updateMany({
+      where: { clanId, id: { not: newRootId }, generation: { not: null } },
+      data: { generation: { increment: 1 }, version: { increment: 1 } },
+    });
+    await tx.memberProfile.update({
+      where: { id: newRootId },
+      data: { generation: 1, version: { increment: 1 } },
+    });
+    return shifted.count;
+  }
+
+  /**
+   * Lan truyền đời từ hai đầu quan hệ vừa tạo sang các hồ sơ đang thiếu đời trong cùng cụm.
+   * Không ghi đè đời đã có và không đi xuyên qua hồ sơ đã có đời. Chỉ suy ngược lên cha/mẹ khi cụm
+   * đã nối vào cây: đời của cụm rời do người dùng nhập, suy ngược từ đó có thể sai khi xếp vị trí sau.
+   */
+  private async fillMissingGenerationsInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    seedIds: string[],
+  ): Promise<void> {
+    const seeds = await tx.memberProfile.findMany({
+      where: { id: { in: seedIds }, clanId, generation: { not: null } },
+      select: { id: true, generation: true },
+    });
+    if (seeds.length === 0) return;
+    const inTree = await this.isConnectedToRootInTx(tx, clanId, seedIds[0]);
+    let frontier = new Map(seeds.map((seed) => [seed.id, seed.generation as number]));
+
+    while (frontier.size > 0) {
+      const ids = Array.from(frontier.keys());
+      const edges = await tx.relationship.findMany({
+        where: {
+          active: true,
+          OR: [
+            { fromId: { in: ids }, to: { clanId, generation: null } },
+            {
+              toId: { in: ids },
+              from: { clanId, generation: null },
+              ...(inTree ? {} : { type: RelationType.SPOUSE }),
+            },
+          ],
+        },
+        select: { type: true, fromId: true, toId: true },
+        orderBy: { id: 'asc' },
+      });
+
+      const next = new Map<string, number>();
+      for (const edge of edges) {
+        const step = edge.type === RelationType.PARENT_CHILD ? 1 : 0;
+        const fromGeneration = frontier.get(edge.fromId);
+        const [profileId, generation] =
+          fromGeneration !== undefined
+            ? [edge.toId, fromGeneration + step]
+            : [edge.fromId, frontier.get(edge.toId)! - step];
+        if (generation >= 1 && !next.has(profileId)) next.set(profileId, generation);
+      }
+      for (const [id, generation] of next) {
         await tx.memberProfile.update({
-          where: { id: toProfile.id },
-          data: { generation: fromProfile.generation + 1 },
+          where: { id },
+          data: { generation, version: { increment: 1 } },
         });
       }
-      return;
-    }
-
-    if (fromProfile.generation !== null && toProfile.generation === null) {
-      await tx.memberProfile.update({
-        where: { id: toProfile.id },
-        data: { generation: fromProfile.generation },
-      });
-    } else if (toProfile.generation !== null && fromProfile.generation === null) {
-      await tx.memberProfile.update({
-        where: { id: fromProfile.id },
-        data: { generation: toProfile.generation },
-      });
+      frontier = next;
     }
   }
 

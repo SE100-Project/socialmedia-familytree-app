@@ -781,6 +781,18 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
       expect(tree.nodes.map((n) => n.id)).toEqual(
         expect.arrayContaining([superAncestor.id, ancestorId]),
       );
+
+      // Gốc mới nhận đời 1, cả dòng họ lùi một đời; trả lại đời ban đầu cho các kịch bản sau
+      const generationOf = async (id: string) =>
+        (await h.prisma.memberProfile.findUniqueOrThrow({ where: { id } })).generation;
+      expect(await generationOf(superAncestor.id)).toBe(1);
+      expect(await generationOf(ancestorId)).toBe(2);
+      expect(await generationOf(clanHead.profileId!)).toBe(3);
+      expect(await generationOf(branchBRelativeId)).toBe(3);
+      await h.prisma.memberProfile.updateMany({
+        where: { clanId, generation: { not: null } },
+        data: { generation: { decrement: 1 } },
+      });
     });
 
     it('Vòng 2 (#2): chuyển cấp xong Trưởng chi duyệt/từ chối bằng phạm vi cũ đều lỗi (kể cả đua thật trên Postgres), yêu cầu vẫn PENDING', async () => {
@@ -1044,6 +1056,15 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
         generation: null,
         status: MemberStatus.ALIVE,
       });
+      await h.relationshipService.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: branchBRelativeId,
+        toId: relativeNoGen.id,
+      });
+      await h.prisma.memberProfile.update({
+        where: { id: relativeNoGen.id },
+        data: { generation: null },
+      });
       const targetKeepDirect = await h.profileService.createUnlinkedProfile({
         clanId,
         branchId: branchBId,
@@ -1096,8 +1117,8 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
       expect(existingJoinAfter.version).toBe(2);
     });
 
-    it('Vòng 3: placeProfile DIRECT trả placed = false khi người thân chưa có vị trí, và placed = true khi nối vào cây hoặc nối cha cho gốc đổi gốc', async () => {
-      // 1. Nối hai hồ sơ đều chưa có vị trí -> DIRECT nhưng placed = false
+    it('Vòng 3: placeProfile từ chối người thân chưa có vị trí; placed = true khi nối vào cây hoặc nối cha cho gốc đổi gốc', async () => {
+      // 1. Nối hai hồ sơ đều chưa có vị trí -> 400; cụm rời chỉ tạo được qua quan hệ thường
       const waitingRel = await h.profileService.createUnlinkedProfile({
         clanId,
         branchId: branchBId,
@@ -1113,25 +1134,19 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
         status: MemberStatus.ALIVE,
       });
 
-      const unplacedRes = await h.updateRequestService.placeProfile(clanHead, {
-        profileId: waitingChild.id,
-        relation: PlacementRelation.CHILD_OF,
-        relativeProfileId: waitingRel.id,
-        reason: 'Nối quan hệ trước khi người thân lên cây',
+      await expect(
+        h.updateRequestService.placeProfile(clanHead, {
+          profileId: waitingChild.id,
+          relation: PlacementRelation.CHILD_OF,
+          relativeProfileId: waitingRel.id,
+          reason: 'Nối quan hệ trước khi người thân lên cây',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      await h.relationshipService.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: waitingRel.id,
+        toId: waitingChild.id,
       });
-      expect(unplacedRes.mode).toBe('DIRECT');
-      if (unplacedRes.mode !== 'DIRECT') throw new Error('Expected DIRECT');
-      expect(unplacedRes.placed).toBe(false);
-
-      const unplacedAudit = await h.prisma.auditLog.findFirst({
-        where: {
-          action: 'PLACE_PROFILE_DIRECT',
-          entityId: waitingChild.id,
-          actorId: clanHead.id,
-        },
-        orderBy: { at: 'desc' },
-      });
-      expect((unplacedAudit?.after as Record<string, unknown>)?.placed).toBe(false);
 
       const unplacedBefore = await h.treeService.getUnplacedProfiles(clanHead, { limit: 100 });
       expect(unplacedBefore.items.map((i) => i.id)).toEqual(
@@ -1196,6 +1211,150 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
         orderBy: { at: 'desc' },
       });
       expect((rootAudit?.after as Record<string, unknown>)?.placed).toBe(true);
+    });
+
+    it('Review #58: Trưởng chi không đổi được gốc toàn họ dù qua duyệt gia nhập; Trưởng họ duyệt được sau khi chuyển cấp', async () => {
+      const clan = await h.prisma.clan.findUniqueOrThrow({ where: { id: clanId } });
+      const rootBefore = clan.rootProfileId!;
+      await h.prisma.memberProfile.update({
+        where: { id: rootBefore },
+        data: { branchId: branchAId },
+      });
+      const requester = await createAccount(h.prisma, 'ROOT');
+      const req = await h.joinService.createJoinRequest(requester, {
+        kind: JoinRequestKind.BY_CLAN_CODE,
+        referenceCode: clanCode,
+        branchId: branchAId,
+        relationKind: JoinRelationKind.PARENT_OF,
+        relativeName: 'Cụ Tổ',
+      });
+      const approval = {
+        newProfileData: { fullName: 'Người Muốn Làm Gốc', gender: Gender.MALE, branchId: branchAId },
+        placement: {
+          mode: PlacementMode.CONNECT as const,
+          relation: PlacementRelation.PARENT_OF,
+          relativeProfileId: rootBefore,
+        },
+      };
+
+      await expect(
+        h.joinService.approveJoinRequest(branchAHead, req.data.id, approval),
+      ).rejects.toThrow(ForbiddenException);
+      const rolledBack = await h.prisma.clan.findUniqueOrThrow({ where: { id: clanId } });
+      expect(rolledBack.rootProfileId).toBe(rootBefore);
+      expect(
+        await h.prisma.memberProfile.count({ where: { fullName: 'Người Muốn Làm Gốc' } }),
+      ).toBe(0);
+
+      await h.joinService.escalateJoinRequest(branchAHead, req.data.id, { reason: 'Đổi gốc cây' });
+      const approved = await h.joinService.approveJoinRequest(clanHead, req.data.id, approval);
+      const clanAfter = await h.prisma.clan.findUniqueOrThrow({ where: { id: clanId } });
+      expect(clanAfter.rootProfileId).toBe(approved.profileId);
+    });
+
+    it('Review #58: không chuyển cấp được yêu cầu khi người gửi là Trưởng họ duy nhất', async () => {
+      const requester = await createAccount(h.prisma, 'SELF');
+      const req = await h.joinService.createJoinRequest(requester, {
+        kind: JoinRequestKind.BY_CLAN_CODE,
+        referenceCode: clanCode,
+        branchId: branchAId,
+        relationKind: JoinRelationKind.OTHER,
+        declaredRelation: 'Con cháu Chi A',
+      });
+      await h.prisma.roleAssignment.updateMany({
+        where: { clanId, type: RoleType.CLAN_HEAD },
+        data: { accountId: requester.id },
+      });
+      try {
+        await expect(
+          h.joinService.escalateJoinRequest(branchAHead, req.data.id, { reason: 'Chuyển cấp' }),
+        ).rejects.toThrow(ConflictException);
+        const after = await h.prisma.joinRequest.findUniqueOrThrow({ where: { id: req.data.id } });
+        expect(after.targetBranchId).toBe(branchAId);
+      } finally {
+        await h.prisma.roleAssignment.updateMany({
+          where: { clanId, type: RoleType.CLAN_HEAD },
+          data: { accountId: clanHead.id },
+        });
+      }
+    });
+
+    it('Review #58: nối cụm rời thiếu đời thì cả cụm được điền đời, không ghi đè đời đã có', async () => {
+      const make = (fullName: string, generation: number | null = null) =>
+        h.profileService.createUnlinkedProfile({
+          clanId,
+          branchId: branchBId,
+          fullName,
+          gender: Gender.MALE,
+          generation,
+          status: MemberStatus.ALIVE,
+        });
+      const parent = await make('Cụm Cha');
+      const placedChild = await make('Cụm Con Được Nối');
+      const sibling = await make('Cụm Em');
+      const grandchild = await make('Cụm Cháu');
+      const known = await make('Cụm Đã Có Đời', 20);
+      for (const [fromId, toId] of [
+        [parent.id, placedChild.id],
+        [parent.id, sibling.id],
+        [sibling.id, grandchild.id],
+        [sibling.id, known.id],
+      ]) {
+        await h.relationshipService.createRelationship(clanHead, {
+          type: RelationType.PARENT_CHILD,
+          fromId,
+          toId,
+        });
+      }
+      const relative = await h.prisma.memberProfile.findUniqueOrThrow({
+        where: { id: branchBRelativeId },
+      });
+      const base = relative.generation!;
+      await h.updateRequestService.placeProfile(clanHead, {
+        profileId: placedChild.id,
+        relation: PlacementRelation.CHILD_OF,
+        relativeProfileId: branchBRelativeId,
+        reason: 'Nối cụm rời',
+      });
+
+      const rows = await h.prisma.memberProfile.findMany({
+        where: { id: { in: [parent.id, placedChild.id, sibling.id, grandchild.id, known.id] } },
+      });
+      const generationById = new Map(rows.map((row) => [row.id, row.generation]));
+      expect(generationById.get(placedChild.id)).toBe(base + 1);
+      expect(generationById.get(parent.id)).toBe(base);
+      expect(generationById.get(sibling.id)).toBe(base + 1);
+      expect(generationById.get(grandchild.id)).toBe(base + 2);
+      expect(generationById.get(known.id)).toBe(20);
+    });
+
+    it('Review #58: /tree/unplaced trả 400 với con trỏ lạ và không sót khi hồ sơ con trỏ vừa lên cây', async () => {
+      await expect(
+        h.treeService.getUnplacedProfiles(clanHead, { cursor: randomUUID() }),
+      ).rejects.toThrow(BadRequestException);
+
+      for (const fullName of ['Chờ 1', 'Chờ 2', 'Chờ 3']) {
+        await h.profileService.createUnlinkedProfile({
+          clanId,
+          branchId: branchBId,
+          fullName,
+          gender: Gender.MALE,
+          status: MemberStatus.ALIVE,
+        });
+      }
+      const all = await h.treeService.getUnplacedProfiles(clanHead, { limit: 100 });
+      const first = await h.treeService.getUnplacedProfiles(clanHead, { limit: 1 });
+      await h.updateRequestService.placeProfile(clanHead, {
+        profileId: first.nextCursor!,
+        relation: PlacementRelation.CHILD_OF,
+        relativeProfileId: branchBRelativeId,
+        reason: 'Lên cây giữa hai lần tải',
+      });
+      const rest = await h.treeService.getUnplacedProfiles(clanHead, {
+        limit: 100,
+        cursor: first.nextCursor!,
+      });
+      expect(rest.items.map((item) => item.id)).toEqual(all.items.slice(1).map((item) => item.id));
     });
 
     it('Vòng 4: chuyển cấp rồi Trưởng họ duyệt CONNECT kèm branchId thì hồ sơ thuộc đúng chi; branchId của họ khác bị từ chối và không để lại hồ sơ mới', async () => {

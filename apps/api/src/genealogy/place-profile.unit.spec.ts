@@ -59,6 +59,7 @@ describe('ProfileUpdateRequestService.placeProfile Unit Tests (1.6)', () => {
     activeRelationshipCount?: number;
     connectedIds?: string[];
     connectedIdsAfter?: string[];
+    rootIdBefore?: string;
     rootIdAfter?: string | null;
     branchHeads?: Array<{ id: string; accountId: string; branchId: string; status?: AccountStatus }>;
   }) {
@@ -164,7 +165,7 @@ describe('ProfileUpdateRequestService.placeProfile Unit Tests (1.6)', () => {
     const initialConnected = opts?.connectedIds ?? [rootId, relativeId];
     const treeRepoMock = {
       resolveClanRootProfileId: jest.fn(async () =>
-        hasAppliedRelationship && opts?.rootIdAfter !== undefined ? opts.rootIdAfter : rootId,
+        hasAppliedRelationship && opts?.rootIdAfter !== undefined ? opts.rootIdAfter : (opts?.rootIdBefore ?? rootId),
       ),
       getConnectedProfileIds: jest.fn(async () => {
         if (!hasAppliedRelationship) {
@@ -446,45 +447,42 @@ describe('ProfileUpdateRequestService.placeProfile Unit Tests (1.6)', () => {
     expect(targetProfile.version).toBe(1);
   });
 
-  it('DIRECT: trả placed = false và ghi AuditLog placed = false khi người thân được chọn chưa có vị trí trên cây', async () => {
-    const { service, auditMock, treeRepoMock } = setup({
-      targetBranchId: branchB,
-      relativeBranchId: branchB,
-      connectedIds: [rootId],
-      connectedIdsAfter: [rootId],
+  it('từ chối (400) khi người thân được chọn cũng đang chờ xếp vị trí', async () => {
+    const { service, relationshipServiceMock } = setup({ connectedIds: [rootId] });
+
+    await expect(
+      service.placeProfile(clanHeadUser, {
+        profileId: waitingId,
+        relation: PlacementRelation.CHILD_OF,
+        relativeProfileId: relativeId,
+        reason: 'Nối tạm với người thân chưa có vị trí',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(relationshipServiceMock.applyCreateRelationshipInTx).not.toHaveBeenCalled();
+  });
+
+  it('nối cha cho gốc cây: Trưởng họ nối trực tiếp dù chi có Trưởng chi, vì Trưởng chi không được đổi gốc', async () => {
+    const { service } = setup({
+      rootIdBefore: relativeId,
+      branchHeads: [{ id: 'role-bh', accountId: branchAHeadUser.id, branchId: branchA }],
     });
 
     const res = await service.placeProfile(clanHeadUser, {
       profileId: waitingId,
-      relation: PlacementRelation.CHILD_OF,
+      relation: PlacementRelation.PARENT_OF,
       relativeProfileId: relativeId,
-      reason: 'Nối tạm với người thân chưa có vị trí',
+      reason: 'Bổ sung đời trên Cụ Tổ',
     });
-
     expect(res.mode).toBe('DIRECT');
-    if (res.mode !== 'DIRECT') throw new Error('Expected DIRECT');
-    expect(res.placed).toBe(false);
-    expect(treeRepoMock.resolveClanRootProfileId).toHaveBeenCalledTimes(2);
-    expect(treeRepoMock.getConnectedProfileIds).toHaveBeenCalledTimes(2);
-    expect(auditMock.log).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'PLACE_PROFILE_DIRECT',
-        entityId: waitingId,
-        after: expect.objectContaining({
-          placed: false,
-          br12Exception: true,
-        }),
-      }),
-    );
   });
 
   it('DIRECT: xác định lại gốc cây sau khi nối (nối cha cho gốc đổi gốc) -> placed = true và ghi AuditLog placed = true', async () => {
     const { service, auditMock, treeRepoMock } = setup({
       targetBranchId: branchB,
       relativeBranchId: branchB,
-      connectedIds: [rootId],
+      connectedIds: [rootId, relativeId],
       rootIdAfter: waitingId,
-      connectedIdsAfter: [waitingId, rootId],
+      connectedIdsAfter: [waitingId, rootId, relativeId],
     });
 
     const res = await service.placeProfile(clanHeadUser, {

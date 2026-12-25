@@ -39,6 +39,27 @@ import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
 import { StubTreeAncestorChecker, TreeAncestorChecker } from './tree-ancestor.port';
 
+/** Mô phỏng toán tử `{ increment: n }` của Prisma. */
+function applyIncrements(row: any, data: any): any {
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]: [string, any]) => [
+      key,
+      typeof value?.increment === 'number' ? row[key] + value.increment : value,
+    ]),
+  );
+}
+
+/** So khớp một nhánh OR khi đọc quan hệ, gồm cả `{ in }` và lọc hồ sơ đầu kia đang thiếu đời. */
+function matchesEdgeCondition(rel: any, from: any, to: any, cond: any): boolean {
+  const idMatches = (id: string, filter: any) =>
+    filter === undefined || (filter?.in ? filter.in.includes(id) : id === filter);
+  if (!idMatches(rel.fromId, cond.fromId) || !idMatches(rel.toId, cond.toId)) return false;
+  if (cond.type && rel.type !== cond.type) return false;
+  if (cond.from?.generation === null && from?.generation !== null) return false;
+  if (cond.to?.generation === null && to?.generation !== null) return false;
+  return true;
+}
+
 interface InMemoryStore {
   clans: Clan[];
   branches: Branch[];
@@ -206,6 +227,7 @@ function makeGenealogyMockDb() {
         return store.profiles.filter((p) => {
           if (where.id?.in && !where.id.in.includes(p.id)) return false;
           if (where.clanId && p.clanId !== where.clanId) return false;
+          if (where.generation?.not === null && p.generation === null) return false;
           if (where.accountId?.in && (!p.accountId || !where.accountId.in.includes(p.accountId))) {
             return false;
           }
@@ -222,11 +244,12 @@ function makeGenealogyMockDb() {
         for (let i = 0; i < store.profiles.length; i++) {
           const p = store.profiles[i];
           if (
-            p.id === where.id &&
+            (where.id?.not ? p.id !== where.id.not : p.id === where.id) &&
             (!where.clanId || p.clanId === where.clanId) &&
+            (where.generation?.not !== null || p.generation !== null) &&
             (!where.status?.not || p.status !== where.status.not)
           ) {
-            store.profiles[i] = { ...p, ...data, updatedAt: nextDate() };
+            store.profiles[i] = { ...p, ...applyIncrements(p, data), updatedAt: nextDate() };
             count++;
           }
         }
@@ -235,7 +258,11 @@ function makeGenealogyMockDb() {
       update: jest.fn(async ({ where, data }: any) => {
         const idx = store.profiles.findIndex((p) => p.id === where.id);
         if (idx === -1) throw new Error('Profile not found');
-        store.profiles[idx] = { ...store.profiles[idx], ...data, updatedAt: nextDate() };
+        store.profiles[idx] = {
+          ...store.profiles[idx],
+          ...applyIncrements(store.profiles[idx], data),
+          updatedAt: nextDate(),
+        };
         return { ...store.profiles[idx] };
       }),
       count: jest.fn(
@@ -395,7 +422,7 @@ function makeGenealogyMockDb() {
           if (where?.from?.clanId && from?.clanId !== where.from.clanId) return false;
           if (where?.to?.clanId && to?.clanId !== where.to.clanId) return false;
           if (where?.OR) {
-            return where.OR.some((c: any) => rel.fromId === c.fromId || rel.toId === c.toId);
+            return where.OR.some((c: any) => matchesEdgeCondition(rel, from, to, c));
           }
           return true;
         });
@@ -943,7 +970,7 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
           entityType: 'CLAN',
           entityId: init.clan.id,
           before: { rootProfileId: init.ancestorProfile.id },
-          after: { rootProfileId: olderAncestor.id, relationshipId: rel.id },
+          after: { rootProfileId: olderAncestor.id, relationshipId: rel.id, shiftedProfiles: 1 },
         }),
       );
     });

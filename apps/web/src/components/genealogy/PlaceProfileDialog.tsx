@@ -10,6 +10,7 @@ import {
   type PlacementRelation,
 } from '../../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
+import { treeApi } from '../../lib/tree-api';
 
 export interface PlaceProfileTarget {
   id: string;
@@ -62,6 +63,13 @@ export function PlaceProfileDialog({
     enabled: isOpen && Boolean(target),
   });
 
+  // Chỉ nối được vào người đã có vị trí trên cây, nên loại các hồ sơ cũng đang chờ
+  const unplacedQuery = useQuery({
+    queryKey: ['tree-unplaced', 'place-dialog', user?.id],
+    queryFn: () => treeApi.listAllUnplacedProfiles(),
+    enabled: isOpen && Boolean(target),
+  });
+
   const branchesQuery = useQuery({
     queryKey: ['branches', 'place-dialog'],
     queryFn: () => genealogyApi.listBranches(100),
@@ -75,7 +83,9 @@ export function PlaceProfileDialog({
 
   const candidateRelatives = useMemo(() => {
     const all = profilesQuery.data ?? [];
+    const unplacedIds = new Set((unplacedQuery.data ?? []).map((p) => p.id));
     return all.filter((p) => {
+      if (unplacedIds.has(p.id)) return false;
       if (p.status === 'REMOVED') return false;
       if (target && p.id === target.id) return false;
       if (user?.clanId && p.clanId !== user.clanId) return false;
@@ -84,7 +94,7 @@ export function PlaceProfileDialog({
       }
       return true;
     });
-  }, [profilesQuery.data, target, user?.clanId, clanHead, managedBranchIds]);
+  }, [profilesQuery.data, unplacedQuery.data, target, user?.clanId, clanHead, managedBranchIds]);
 
   const selectedRelative = useMemo(
     () => candidateRelatives.find((p) => p.id === relativeProfileId) ?? null,
@@ -109,17 +119,7 @@ export function PlaceProfileDialog({
     },
     onSuccess: async (result) => {
       if (result.mode === 'DIRECT') {
-        if (result.placed) {
-          toast.show(
-            'success',
-            `Đã nối trực tiếp ${target?.fullName ?? 'hồ sơ'} vào cây gia phả.`,
-          );
-        } else {
-          toast.show(
-            'warning',
-            `Đã nối quan hệ cho ${target?.fullName ?? 'hồ sơ'}, nhưng hồ sơ vẫn chờ xếp vị trí vì người thân được chọn chưa có vị trí trên cây.`,
-          );
-        }
+        toast.show('success', `Đã nối trực tiếp ${target?.fullName ?? 'hồ sơ'} vào cây gia phả.`);
       } else {
         toast.show(
           'info',

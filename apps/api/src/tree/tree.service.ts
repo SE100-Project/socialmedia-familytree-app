@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -423,13 +424,16 @@ export class TreeService {
     const effectiveClanRootId = query.rootId ? clanRootId : (rootProfile?.id ?? null);
 
     if (!rootProfile || (totalProfiles === 0 && !query.rootId)) {
+      const unconnectedCount = await this.prisma.memberProfile.count({
+        where: { clanId, status: { not: MemberStatus.REMOVED } },
+      });
       return {
         clanId,
         rootId: null,
         depth,
         totalProfiles,
         connectedProfiles: 0,
-        unconnectedCount: totalProfiles,
+        unconnectedCount,
         viewerPlacement: null,
         root: null,
         childrenByFamilyId: {},
@@ -762,6 +766,17 @@ export class TreeService {
       return { items: [], nextCursor: null };
     }
 
+    // Hồ sơ làm con trỏ có thể vừa được nối vào cây giữa hai lần tải, nên chỉ kiểm tra theo dòng họ
+    const cursorRow = query.cursor
+      ? await this.prisma.memberProfile.findFirst({
+          where: { id: query.cursor, clanId },
+          select: { id: true, createdAt: true },
+        })
+      : null;
+    if (query.cursor && !cursorRow) {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ');
+    }
+
     const connectedIds = await this.treeRepo.getConnectedProfileIds(clanId, clanRootId);
     const connectedIdArray = Array.from(connectedIds);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
@@ -771,6 +786,14 @@ export class TreeService {
       status: { not: MemberStatus.REMOVED },
       ...(connectedIdArray.length > 0 ? { id: { notIn: connectedIdArray } } : {}),
       ...(!isClanHead ? { branchId: { in: managedBranchIds } } : {}),
+      ...(cursorRow
+        ? {
+            OR: [
+              { createdAt: { lt: cursorRow.createdAt } },
+              { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } },
+            ],
+          }
+        : {}),
     };
 
     const rows = await this.prisma.memberProfile.findMany({
@@ -787,7 +810,6 @@ export class TreeService {
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
     const hasMore = rows.length > limit;

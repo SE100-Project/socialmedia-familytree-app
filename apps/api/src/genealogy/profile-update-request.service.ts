@@ -438,12 +438,22 @@ export class ProfileUpdateRequestService {
       if (connectedIds.has(targetProfile.id)) {
         throw new ConflictException('Hồ sơ này đã có vị trí trên cây gia phả');
       }
+      // Người thân cũng đang chờ thì nối xong vẫn là cụm rời, không phải xếp vị trí (ADR-0005)
+      if (!connectedIds.has(relativeProfile.id)) {
+        throw new BadRequestException(
+          'Người thân được chọn chưa có vị trí trên cây. Vui lòng chọn người đã có trên cây gia phả.',
+        );
+      }
 
       // Kiểm tra "Có người khác đủ quyền duyệt":
       // hai hồ sơ cùng một chi và chi đó có Trưởng chi hiệu lực, tài khoản ACTIVE, khác người gọi.
       const isClanHead = this.policy.isClanHead(user, clanId);
+      // Nối cha/mẹ cho gốc cây là đổi gốc toàn họ: Trưởng chi không duyệt được, chỉ Trưởng họ.
+      const changesClanRoot =
+        dto.relation === PlacementRelation.PARENT_OF && relativeProfile.id === clanRootId;
       let hasOtherApprover = false;
       if (
+        !changesClanRoot &&
         targetProfile.branchId !== null &&
         targetProfile.branchId === relativeProfile.branchId
       ) {

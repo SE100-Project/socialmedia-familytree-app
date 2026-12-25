@@ -67,7 +67,8 @@ export function computeGenerationFromRelative(
  * Đồng bộ `generation` của hồ sơ hiện có trước khi nối quan hệ với người thân
  * (dùng chung cho `JoinService.approveJoinRequest` và `ProfileUpdateRequestService.placeProfile` nhánh `DIRECT`):
  * - Người thân chưa có đời (`relativeGeneration === null`): giữ nguyên đời cũ, không cập nhật.
- * - Hồ sơ chưa có quan hệ `active` nào: đặt đời theo `computeGenerationFromRelative` (tăng `version` nếu đổi).
+ * - Hồ sơ chưa có quan hệ `active` nào: đặt đời theo `computeGenerationFromRelative` (tăng `version` nếu đổi);
+ *   không tính được đời thì giữ nguyên đời cũ.
  * - Hồ sơ đã có ít nhất một quan hệ `active`: chỉ điền khi đời hiện tại đang trống (`null`)
  *   và đời tính được khác `null` (tăng `version`).
  */
@@ -94,9 +95,7 @@ export async function syncProfileGenerationBeforePlacementInTx(
   });
 
   let nextGeneration = currentGeneration;
-  if (activeRelCount === 0) {
-    nextGeneration = computedGeneration;
-  } else if (currentGeneration === null && computedGeneration !== null) {
+  if (computedGeneration !== null && (activeRelCount === 0 || currentGeneration === null)) {
     nextGeneration = computedGeneration;
   }
 

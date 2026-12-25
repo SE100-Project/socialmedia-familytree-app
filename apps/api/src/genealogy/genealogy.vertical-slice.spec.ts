@@ -234,7 +234,11 @@ function createVerticalSliceDb() {
           if (where?.id?.not && p.id === where.id.not) return false;
           if (where?.clanId && p.clanId !== where.clanId) return false;
           if (where?.branchId !== undefined && p.branchId !== where.branchId) return false;
-          if (where?.generation !== undefined && p.generation !== where.generation) return false;
+          if (where?.generation?.not === null) {
+            if (p.generation === null) return false;
+          } else if (where?.generation !== undefined && p.generation !== where.generation) {
+            return false;
+          }
           if (where?.status !== undefined) {
             if (
               typeof where.status === 'object' &&
@@ -514,7 +518,12 @@ function createVerticalSliceDb() {
           if (where?.from?.clanId && from?.clanId !== where.from.clanId) return false;
           if (where?.to?.clanId && to?.clanId !== where.to.clanId) return false;
           if (where?.OR) {
-            return where.OR.some((c: any) => rel.fromId === c.fromId || rel.toId === c.toId);
+            return where.OR.some((c: any) => {
+              if (c.type && rel.type !== c.type) return false;
+              if (c.fromId?.in) return c.fromId.in.includes(rel.fromId) && to?.generation == null;
+              if (c.toId?.in) return c.toId.in.includes(rel.toId) && from?.generation == null;
+              return rel.fromId === c.fromId || rel.toId === c.toId;
+            });
           }
           return true;
         }),
