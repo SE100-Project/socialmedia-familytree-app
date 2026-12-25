@@ -479,4 +479,39 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     expect(alertEl!.textContent).toContain('Thử tải lại');
     queryClient.clear();
   });
+
+  it('bấm Xem thêm bài viết bị lỗi vẫn giữ bài đang xem và hiện dòng lỗi cạnh nút', async () => {
+    let postsFetchCount = 0;
+    mockBaseApi(
+      () => [makePost()],
+      () => {
+        postsFetchCount += 1;
+        if (postsFetchCount === 1) {
+          return jsonResponse({ items: [makePost()], nextCursor: 'cursor-page-2' });
+        }
+        return jsonResponse({ message: 'Không thể tải thêm bài viết' }, 503);
+      },
+    );
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const loadMoreBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Xem thêm bài viết'),
+    );
+    expect(loadMoreBtn).toBeDefined();
+
+    await act(async () => {
+      loadMoreBtn!.click();
+    });
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(2);
+    expect(container.textContent).toContain('Bài viết ban đầu');
+    const alertEl = container.querySelector('[role="alert"]');
+    expect(alertEl).not.toBeNull();
+    expect(alertEl!.textContent).toContain('Không thể tải thêm bài viết');
+    queryClient.clear();
+  });
 });

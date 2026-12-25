@@ -1403,7 +1403,19 @@ export function HomePage() {
             })}
 
             {feedQuery.hasNextPage && scopeFilter !== 'SAVED' && (
-              <div style={{ textAlign: 'center' }}>
+              <div className="stack-xs" style={{ textAlign: 'center', alignItems: 'center' }}>
+                {feedQuery.isFetchNextPageError && (
+                  <p
+                    role="alert"
+                    style={{
+                      margin: 0,
+                      fontSize: '0.85rem',
+                      color: 'var(--danger, #b91c1c)',
+                    }}
+                  >
+                    {formatFeedError(feedQuery.error)}
+                  </p>
+                )}
                 <Button
                   variant="secondary"
                   isLoading={feedQuery.isFetchingNextPage}
