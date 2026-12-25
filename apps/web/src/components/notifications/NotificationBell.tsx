@@ -30,6 +30,10 @@ import {
   type NotificationCategory,
   type NotificationItem,
 } from '../../lib/notifications-api';
+import {
+  NOTIFICATION_FALLBACK_POLL_MS,
+  useRealtimeNotifications,
+} from '../../lib/use-realtime-notifications';
 import { Button } from '../ui';
 import { useOptionalToast } from '../ui/Toast';
 
@@ -83,12 +87,13 @@ export function NotificationBell() {
   const inFlightReadIdsRef = useRef<Set<string>>(new Set());
 
   const userId = user?.id;
+  const realtime = useRealtimeNotifications(userId);
 
   const unreadQuery = useQuery({
     queryKey: NOTIFICATION_QUERY_KEYS.unreadCount(userId),
     queryFn: () => notificationsApi.unreadCount(),
     enabled: Boolean(userId),
-    refetchInterval: 60_000,
+    refetchInterval: realtime.isPollingFallback ? NOTIFICATION_FALLBACK_POLL_MS : false,
     refetchOnWindowFocus: true,
     staleTime: 30_000,
   });

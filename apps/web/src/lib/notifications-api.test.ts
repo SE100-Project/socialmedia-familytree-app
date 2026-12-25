@@ -2,12 +2,14 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Me } from './me';
 import {
+  dedupeNotificationsById,
   formatNotificationRelativeTime,
   getNotificationCategory,
   getNotificationVisualKind,
   groupNotificationsByTime,
   NOTIFICATION_QUERY_KEYS,
   notificationsApi,
+  parseNotificationSseBuffer,
   resolveNotificationTarget,
   syncAllNotificationsReadInCache,
   syncNotificationReadInCache,
@@ -83,6 +85,18 @@ describe('notifications-api helpers', () => {
     expect(
       resolveNotificationTarget({ type: 'INVITATION_RECEIVED', refType: 'INVITATION' }, onboardingUser),
     ).toEqual({ to: '/onboarding', label: 'Xem lời mời gia nhập' });
+
+    expect(
+      resolveNotificationTarget({ type: 'INVITATION_RECEIVED', refType: 'INVITATION' }, clanHead),
+    ).toBeNull();
+
+    expect(
+      resolveNotificationTarget({ type: 'INVITATION_RECEIVED', refType: 'INVITATION' }, branchHead),
+    ).toBeNull();
+
+    expect(
+      resolveNotificationTarget({ type: 'INVITATION_RECEIVED', refType: 'INVITATION' }, baseMember),
+    ).toBeNull();
 
     expect(
       resolveNotificationTarget({ type: 'INVITATION_ACCEPTED', refType: 'INVITATION' }, branchHead),
@@ -263,5 +277,49 @@ describe('notifications-api helpers', () => {
       ['this_week', 'Tuần này', ['2']],
       ['earlier', 'Trước đó', ['3']],
     ]);
+  });
+
+  it('dedupeNotificationsById bỏ trùng và giữ bản xuất hiện đầu tiên', () => {
+    const first = {
+      id: 'n-1',
+      type: 'POST_COMMENTED',
+      content: 'Bản mới nhất',
+      refType: 'POST',
+      refId: 'p-1',
+      read: false,
+      createdAt: '2026-12-25T10:05:00.000Z',
+    };
+    const duplicate = { ...first, content: 'Bản cũ hơn', read: true };
+    const second = { ...first, id: 'n-2', content: 'Thông báo khác' };
+
+    const deduped = dedupeNotificationsById([first, second, duplicate]);
+    expect(deduped).toEqual([first, second]);
+  });
+
+  it('parseNotificationSseBuffer xử lý LF/CRLF, ping, retry, chunk dở dang và JSON lỗi', () => {
+    const chunk1 = [
+      'retry: 5000',
+      '',
+      ': ping',
+      '',
+      'event: notifications',
+      'data: {"unreadCount":3,"latestAt":"2026-12-25T02:00:00.000Z"}',
+      '',
+      'event: notifications',
+      'data: {broken-json}',
+      '',
+      'event: notifications\r\ndata: {"unread',
+    ].join('\n');
+
+    const res1 = parseNotificationSseBuffer(chunk1);
+    expect(res1.retryMs).toBe(5000);
+    expect(res1.signals).toEqual([
+      { unreadCount: 3, latestAt: '2026-12-25T02:00:00.000Z' },
+    ]);
+    expect(res1.rest).toBe('event: notifications\ndata: {"unread');
+
+    const res2 = parseNotificationSseBuffer(`${res1.rest}Count":4,"latestAt":null}\r\n\r\n`);
+    expect(res2.signals).toEqual([{ unreadCount: 4, latestAt: null }]);
+    expect(res2.rest).toBe('');
   });
 });
