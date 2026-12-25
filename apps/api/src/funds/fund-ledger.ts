@@ -89,6 +89,8 @@ export async function getCampaignProgress(
     FROM "FundTransaction" ft
     JOIN "ContributionRequest" cr ON cr."id" = ft."contributionRequestId"
     WHERE cr."campaignId" = ANY(${[...campaignIds]}::text[])
+      AND ft."type" = 'INCOME'::"TransactionType"
+      AND cr."status" = 'APPROVED'::"RequestStatus"
       AND NOT EXISTS (SELECT 1 FROM "FundTransaction" rv WHERE rv."reversesId" = ft."id")
     GROUP BY cr."campaignId"`;
   return new Map(rows.map(({ campaignId, ...progress }) => [campaignId, progress]));

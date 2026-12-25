@@ -161,16 +161,26 @@ export class CampaignService {
     campaignId: string,
     dto: CloseCampaignDto,
   ): Promise<CampaignViewDto> {
-    const before = await this.loadManaged(user, campaignId, 'CLOSE_CAMPAIGN');
-    if (before.closedAt) throw new ConflictException('Đợt huy động đã được đóng trước đó');
+    await this.loadManaged(user, campaignId, 'CLOSE_CAMPAIGN');
     const reason = dto.reason?.trim() || null;
-    if (!reason && resolveCampaignStatus(before) !== 'ENDED') {
-      throw new BadRequestException('Vui lòng nhập lý do khi đóng đợt trước ngày kết thúc');
-    }
 
     const closed = await this.prisma.$transaction(async (tx) => {
+      // Khóa dòng Campaign để tuần tự hóa với updateCampaign / closeCampaign đồng thời,
+      // tránh đóng sớm không lý do khi đợt vừa được gia hạn và giữ AuditLog.before chính xác.
+      await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${campaignId} FOR UPDATE`;
+      const before = await tx.campaign.findUniqueOrThrow({
+        where: { id: campaignId },
+        include: { fund: true },
+      });
+      if (before.closedAt) {
+        throw new ConflictException('Đợt huy động đã được đóng trước đó');
+      }
+      if (!reason && resolveCampaignStatus(before) !== 'ENDED') {
+        throw new BadRequestException('Vui lòng nhập lý do khi đóng đợt trước ngày kết thúc');
+      }
+
       const result = await tx.campaign.updateMany({
-        where: { id: campaignId, closedAt: null },
+        where: { id: campaignId, closedAt: null, version: before.version },
         data: { closedAt: new Date(), version: { increment: 1 } },
       });
       if (result.count === 0) {
@@ -193,16 +203,42 @@ export class CampaignService {
   ): Promise<PaginatedResult<CampaignViewDto>> {
     const viewer = await this.access.resolveViewer(user);
     const limit = query.limit ?? 20;
+    const visibleFundFilter = this.access.visibleWhere(viewer);
+
+    let cursorFilter: Prisma.CampaignWhereInput | undefined;
+    if (query.cursor) {
+      const trimmedCursor = query.cursor.trim();
+      const cursorRow = await this.prisma.campaign.findFirst({
+        where: { id: trimmedCursor, fund: visibleFundFilter },
+        select: { id: true, createdAt: true },
+      });
+      if (!cursorRow) {
+        throw new BadRequestException(
+          'Con trỏ phân trang không hợp lệ hoặc ngoài phạm vi được xem',
+        );
+      }
+      cursorFilter = {
+        OR: [
+          { createdAt: { lt: cursorRow.createdAt } },
+          { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } },
+        ],
+      };
+    }
+
     const rows = await this.prisma.campaign.findMany({
       where: {
-        fundId: query.fundId,
-        fund: this.access.visibleWhere(viewer),
-        ...(query.status ? statusWhere(query.status, new Date()) : {}),
+        AND: [
+          {
+            fundId: query.fundId,
+            fund: visibleFundFilter,
+            ...(query.status ? statusWhere(query.status, new Date()) : {}),
+          },
+          ...(cursorFilter ? [cursorFilter] : []),
+        ],
       },
       include: { fund: true },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
     const page = rows.slice(0, limit);
     return {

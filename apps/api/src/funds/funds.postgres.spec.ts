@@ -11,6 +11,7 @@ import {
   FundScope,
   Prisma,
   PrismaClient,
+  RequestStatus,
   RoleType,
   TransactionType,
 } from '@prisma/client';
@@ -313,23 +314,32 @@ describePg('Quỹ và đợt huy động trên PostgreSQL (B1-14 / UC-28, UC-29)
   it('số dư và tiến độ tính từ sổ: bỏ khoản chờ, bù trừ khoản đảo', async () => {
     const fund = await createFund('clanHead');
     const campaign = (await call('clanHead', 'POST', '/campaigns', campaignBody(fund.id))).body;
-    const contribution = (amount: number) =>
+    const contribution = (amount: number, status: RequestStatus = RequestStatus.APPROVED) =>
       prisma.contributionRequest.create({
-        data: { campaignId: campaign.id, requesterId: ids.memberA, amount, transferredAt: new Date() },
+        data: {
+          campaignId: campaign.id,
+          requesterId: ids.memberA,
+          amount,
+          status,
+          transferredAt: new Date(),
+        },
       });
     const [kept, reversed] = [await contribution(300_000), await contribution(200_000)];
-    await contribution(999_000); // còn chờ duyệt
+    const pendingWithTx = await contribution(150_000, RequestStatus.PENDING);
+    await contribution(999_000, RequestStatus.PENDING); // còn chờ duyệt, chưa có giao dịch
 
     await addTransaction(fund.id, 'INCOME', 300_000, { contributionRequestId: kept.id });
     const wrong = await addTransaction(fund.id, 'INCOME', 200_000, {
       contributionRequestId: reversed.id,
     });
     await addTransaction(fund.id, 'EXPENSE', 200_000, { reversesId: wrong.id });
+    // Phòng thủ: giao dịch gắn vào yêu cầu chưa APPROVED không được tính vào tiến độ đợt
+    await addTransaction(fund.id, 'INCOME', 150_000, { contributionRequestId: pendingWithTx.id });
     await addTransaction(fund.id, 'EXPENSE', 50_000, { beneficiaryName: 'Cửa hàng sách' });
 
     expect((await call('memberB', 'GET', `/funds/${fund.id}`)).body).toMatchObject({
-      balance: 250_000,
-      totalIncome: 500_000,
+      balance: 400_000,
+      totalIncome: 650_000,
       totalExpense: 250_000,
     });
     expect((await call('memberB', 'GET', `/campaigns/${campaign.id}`)).body).toMatchObject({
@@ -426,7 +436,46 @@ describePg('Quỹ và đợt huy động trên PostgreSQL (B1-14 / UC-28, UC-29)
     expect(audit[0].reason).toBe('Đủ mục tiêu');
   });
 
-  it('phân trang không lặp, không sót', async () => {
+  it('đóng đợt đồng thời với gia hạn: đọc lại trạng thái trong transaction, giữ đúng lý do và AuditLog.before', async () => {
+    const fund = await createFund('clanHead');
+    const ended = await prisma.campaign.create({
+      data: {
+        fundId: fund.id,
+        name: 'Đợt vừa hết hạn',
+        startAt: new Date(Date.now() - 10 * DAY),
+        endAt: new Date(Date.now() - DAY),
+      },
+    });
+
+    const [updateRes, closeRes] = await Promise.all([
+      call('clanHead', 'PATCH', `/campaigns/${ended.id}`, {
+        endDate: dateKey(5),
+        expectedVersion: 1,
+      }),
+      call('clanHead', 'POST', `/campaigns/${ended.id}/close`, {}),
+    ]);
+
+    // Hoặc đóng trước khi gia hạn (close 200 + update 409), hoặc gia hạn trước khi đóng (update 200 + close 400 vì thiếu lý do)
+    expect([
+      [409, 200],
+      [200, 400],
+    ]).toContainEqual([updateRes.status, closeRes.status]);
+
+    // Nếu gia hạn thắng (đợt đang OPEN, version = 2) rồi đóng có lý do -> AuditLog.before phải là version 2
+    if (updateRes.status === 200) {
+      const closedWithReason = await call('clanHead', 'POST', `/campaigns/${ended.id}/close`, {
+        reason: 'Đóng sau khi gia hạn',
+      });
+      expect(closedWithReason.status).toBe(200);
+      const closeAudit = await prisma.auditLog.findFirstOrThrow({
+        where: { entityId: ended.id, action: 'CLOSE_CAMPAIGN' },
+      });
+      expect((closeAudit.before as { version: number }).version).toBe(2);
+      expect((closeAudit.after as { version: number }).version).toBe(3);
+    }
+  });
+
+  it('phân trang không lặp, không sót và từ chối con trỏ không hợp lệ hoặc ngoài phạm vi', async () => {
     for (let i = 0; i < 3; i += 1) await createFund('otherClan');
     const total = (await call('otherClan', 'GET', '/funds?limit=100')).body.items.length;
     const seen: string[] = [];
@@ -438,6 +487,36 @@ describePg('Quỹ và đợt huy động trên PostgreSQL (B1-14 / UC-28, UC-29)
     } while (cursor);
     expect(seen).toHaveLength(total);
     expect(new Set(seen).size).toBe(total);
+
+    // Con trỏ rác hoặc thuộc chi/dòng họ khác phải trả 400 (không âm thầm trả rỗng)
+    const branchAFund = await createFund('headA', { scope: 'BRANCH', branchId: branchA });
+    const branchACampaign = (await call('headA', 'POST', '/campaigns', campaignBody(branchAFund.id)))
+      .body;
+    expect((await call('memberB', 'GET', `/funds?cursor=${branchAFund.id}`)).status).toBe(400);
+    expect((await call('memberB', 'GET', '/funds?cursor=khong-ton-tai')).status).toBe(400);
+    expect((await call('memberB', 'GET', `/campaigns?cursor=${branchACampaign.id}`)).status).toBe(400);
+    expect((await call('memberB', 'GET', '/campaigns?cursor=khong-ton-tai')).status).toBe(400);
+
+    // Phân trang đợt huy động đi qua đầy đủ các trang bằng keyset (createdAt, id)
+    for (let i = 0; i < 2; i += 1) {
+      expect((await call('headA', 'POST', '/campaigns', campaignBody(branchAFund.id))).status).toBe(
+        201,
+      );
+    }
+    const seenCampaigns: string[] = [];
+    let campaignCursor: string | null = null;
+    do {
+      const page = await call(
+        'headA',
+        'GET',
+        `/campaigns?fundId=${branchAFund.id}&limit=2${campaignCursor ? `&cursor=${campaignCursor}` : ''}`,
+      );
+      expect(page.status).toBe(200);
+      seenCampaigns.push(...page.body.items.map((c: { id: string }) => c.id));
+      campaignCursor = page.body.nextCursor;
+    } while (campaignCursor);
+    expect(seenCampaigns).toHaveLength(3);
+    expect(new Set(seenCampaigns).size).toBe(3);
   });
 
   it('CSDL chặn sửa/xóa giao dịch, đảo hai lần, số tiền không dương và xóa chi còn quỹ', async () => {
