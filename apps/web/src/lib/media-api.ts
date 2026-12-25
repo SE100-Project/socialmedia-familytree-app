@@ -1,10 +1,11 @@
 import { api, isMockMode } from './api';
 
-export type MediaPurpose = 'AVATAR' | 'PORTRAIT' | 'POST_MEDIA';
+export type MediaPurpose = 'AVATAR' | 'PORTRAIT' | 'POST_MEDIA' | 'VOUCHER';
+export type MediaKind = 'IMAGE' | 'VIDEO' | 'DOCUMENT';
 
 export interface PresignUploadResponse {
   mediaId: string;
-  kind: 'IMAGE' | 'VIDEO';
+  kind: MediaKind;
   storageKey: string;
   uploadUrl: string;
   expiresInSeconds: number;
@@ -15,7 +16,7 @@ export interface MediaAssetView {
   id: string;
   clanId: string | null;
   uploaderId: string;
-  kind: 'IMAGE' | 'VIDEO';
+  kind: MediaKind;
   status: 'PENDING' | 'READY' | 'DELETED';
   fileName: string;
   mimeType: string;
@@ -31,7 +32,10 @@ export interface MediaAssetView {
 
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm'] as const;
+export const ALLOWED_DOCUMENT_TYPES = ['application/pdf'] as const;
+export const ALLOWED_VOUCHER_TYPES = [...ALLOWED_IMAGE_TYPES, ...ALLOWED_DOCUMENT_TYPES] as const;
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
+export const MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 export const MAX_VIDEO_SIZE_BYTES = 100 * 1024 * 1024; // 100MB
 
 export function validateImageFile(file: File): string | null {
@@ -70,9 +74,25 @@ export function validatePostMediaFile(file: File): string | null {
   return 'Chỉ hỗ trợ ảnh (JPEG, PNG, WebP) hoặc video (MP4, WebM).';
 }
 
+export function validateVoucherFile(file: File): string | null {
+  if ((ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)) {
+    return validateImageFile(file);
+  }
+  if ((ALLOWED_DOCUMENT_TYPES as readonly string[]).includes(file.type)) {
+    if (file.size <= 0) {
+      return 'Tệp PDF trống hoặc không hợp lệ.';
+    }
+    if (file.size > MAX_DOCUMENT_SIZE_BYTES) {
+      return 'Tệp PDF vượt quá giới hạn tối đa 10MB. Vui lòng chọn tệp nhỏ hơn.';
+    }
+    return null;
+  }
+  return 'Chứng từ chỉ hỗ trợ ảnh (JPEG, PNG, WebP) tối đa 5MB hoặc tệp PDF tối đa 10MB.';
+}
+
 export interface MockMediaMeta {
   url: string;
-  kind: 'IMAGE' | 'VIDEO';
+  kind: MediaKind;
   fileName: string;
   mimeType: string;
   sizeBytes: number;
@@ -372,5 +392,72 @@ export const mediaApi = {
       purpose: 'POST_MEDIA',
       ...(durationSec !== null ? { durationSec } : {}),
     });
+  },
+
+  /**
+   * Luồng tải biên lai / chứng từ tài chính (ảnh JPEG/PNG/WebP ≤ 5MB hoặc PDF ≤ 10MB)
+   * với purpose VOUCHER. Có báo tiến trình upload thực tế qua XMLHttpRequest.
+   */
+  async uploadVoucher(
+    file: File,
+    onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
+  ): Promise<MediaAssetView> {
+    const err = validateVoucherFile(file);
+    if (err) throw new Error(err);
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    const isPdf = (ALLOWED_DOCUMENT_TYPES as readonly string[]).includes(file.type);
+    const kind: MediaKind = isPdf ? 'DOCUMENT' : 'IMAGE';
+
+    if (isMockMode()) {
+      const url = isPdf
+        ? typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file)
+          : `mock://pdf/${encodeURIComponent(file.name)}`
+        : await readFileAsDataUrl(file);
+      if (signal?.aborted) throw new UploadAbortedError();
+      const id = `mock-voucher-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      mockMediaUrlRegistry.set(id, url);
+      mockMediaMetaRegistry.set(id, {
+        url,
+        kind,
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        durationSec: null,
+      });
+      onProgress?.(100);
+      return {
+        id,
+        clanId: null,
+        uploaderId: 'mock',
+        kind,
+        status: 'READY',
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        width: null,
+        height: null,
+        durationSec: null,
+        createdAt: new Date().toISOString(),
+        url,
+        thumbnailUrl: isPdf ? null : url,
+        expiresInSeconds: 1800,
+      };
+    }
+
+    const presigned = await this.presignUpload({
+      fileName: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      purpose: 'VOUCHER',
+    });
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    await putFileWithProgress(presigned.uploadUrl, file, onProgress, signal);
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    return this.completeUpload(presigned.mediaId, { purpose: 'VOUCHER' });
   },
 };
