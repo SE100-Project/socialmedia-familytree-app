@@ -231,8 +231,9 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
       }
 
       if (where.id !== undefined && typeof where.id === 'object' && where.id !== null) {
-        const idCmp = where.id as { lt?: string; in?: string[] };
+        const idCmp = where.id as { lt?: string; not?: string; in?: string[] };
         if (idCmp.lt && !(post.id < idCmp.lt)) return false;
+        if (idCmp.not && post.id === idCmp.not) return false;
         if (Array.isArray(idCmp.in) && !idCmp.in.includes(post.id)) return false;
       }
 

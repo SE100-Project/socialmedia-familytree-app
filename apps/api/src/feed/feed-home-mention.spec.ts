@@ -140,8 +140,9 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
     }
 
     if (where.id !== undefined && typeof where.id === 'object' && where.id !== null) {
-      const idCmp = where.id as { lt?: string; in?: string[] };
+      const idCmp = where.id as { lt?: string; not?: string; in?: string[] };
       if (idCmp.lt && !(post.id < idCmp.lt)) return false;
+      if (idCmp.not && post.id === idCmp.not) return false;
       if (Array.isArray(idCmp.in) && !idCmp.in.includes(post.id)) return false;
     }
 
@@ -637,6 +638,61 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
         controller.listHomeFeed(memberA, { cursor: 'invalid-cursor-payload' }),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('không trả lặp chính bài tại cursor khi bài ghim cuối trang 1 bị bỏ ghim trước khi tải trang 2', async () => {
+      const pinnedCursorPost: HomePostRecord = {
+        id: '10000000-0000-4000-8000-000000000011',
+        clanId,
+        branchId: null,
+        authorId: clanHead.id,
+        category: 'BAO_HY',
+        content: 'Bài ghim tại vị trí cursor',
+        embedType: PostEmbedType.NORMAL,
+        embedPayload: null,
+        pinned: true,
+        official: true,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-20T10:00:00.000Z'),
+        branch: null,
+        author: makeAuthor(clanHead.id, 'Trưởng Họ', branchB),
+        attachments: [],
+      };
+      const regularPost: HomePostRecord = {
+        id: '10000000-0000-4000-8000-000000000012',
+        clanId,
+        branchId: null,
+        authorId: memberA.id,
+        category: 'KY_NIEM_GIA_DINH',
+        content: 'Bài thường nằm ở trang 2',
+        embedType: PostEmbedType.NORMAL,
+        embedPayload: null,
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-20T09:00:00.000Z'),
+        branch: null,
+        author: makeAuthor(memberA.id, 'Nguyễn Văn Tác Giả', branchA),
+        attachments: [],
+      };
+
+      const { controller, posts } = makeHarness({ posts: [pinnedCursorPost, regularPost] });
+
+      // Trang 1 (limit = 1): trả về bài ghim (0011) kèm nextCursor có pinned = true
+      const page1 = await controller.listHomeFeed(memberA, { limit: 1 });
+      expect(page1.items.map((p) => p.id)).toEqual([pinnedCursorPost.id]);
+      expect(page1.nextCursor).toBeTruthy();
+
+      // Trước khi tải trang 2, bài tại cursor (0011) bị bỏ ghim
+      posts.find((p) => p.id === pinnedCursorPost.id)!.pinned = false;
+
+      // Trang 2 KHÔNG được lặp lại chính bài 0011; chỉ trả về bài 0012
+      const page2 = await controller.listHomeFeed(memberA, {
+        limit: 5,
+        cursor: page1.nextCursor!,
+      });
+      expect(page2.items.map((p) => p.id)).toEqual([regularPost.id]);
+      expect(page2.items.map((p) => p.id)).not.toContain(pinnedCursorPost.id);
+    });
   });
 
   // ───────────────────────── Nhắc tên @thành viên, trùng tên & NotificationService ─────────────────────────
@@ -802,51 +858,63 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
       expect(JSON.stringify(commentsAfter.items[0])).not.toContain('Nguyễn Văn An');
     });
 
-    it('che token nhắc tên thủ công trỏ tới hồ sơ ngoài phạm vi chi (không có quyền xem bài) để không lộ tên thật và UUID trên cả createPost, createComment, listPosts, listHomeFeed và listComments', async () => {
-      const { controller } = makeHarness();
+    it('che token nhắc tên ngoài phạm vi chi (không có quyền xem bài), giữ nguyên tên thành viên DECEASED/LOCKED trong phạm vi hợp lệ (BR-13) và hỗ trợ UUID viết hoa', async () => {
+      const { controller, profiles } = makeHarness();
 
-      // Tác giả Chi A tự gõ thủ công token nhắc tên của thành viên Chi B (dupAnBranchBProfileId) và tài khoản bị khóa (lockedProfileId)
+      // 1) Tác giả Chi A gõ token:
+      //    - dupAnBranchBProfileId (Chi B -> ngoài phạm vi bài Chi A -> BỊ CHE @Khuyết danh, không lộ UUID)
+      //    - lockedProfileId (Chi A, tài khoản LOCKED -> thuộc phạm vi chi A & không REMOVED -> GIỮ TÊN hiển thị, nhưng không vào mentions)
+      //    - dupAn2BranchAProfileId VIẾT HOA (Chi A, ACTIVE -> chuẩn hóa .toLowerCase() -> giữ tên & vào mentions)
+      const upperBranchAId = dupAn2BranchAProfileId.toUpperCase();
       const createdPost = await controller.createPost(memberA, {
-        content: `Nội bộ Chi A: @[Nguyễn Văn An](${dupAnBranchBProfileId}), @[Nguyễn Văn Bị Khóa](${lockedProfileId}) và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+        content: `Nội bộ Chi A: @[Nguyễn Văn An](${dupAnBranchBProfileId}), @[Nguyễn Văn Bị Khóa](${lockedProfileId}) và @[Nguyễn Văn An](${upperBranchAId})`,
         scope: 'TRONG_CHI',
         branchId: branchA,
       });
 
-      // Ngay lúc tạo bài viết: token ngoài phạm vi chi và tài khoản bị khóa phải bị che thành @Khuyết danh, không lộ UUID
       expect(createdPost.content).toBe(
-        `Nội bộ Chi A: @Khuyết danh, @Khuyết danh và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+        `Nội bộ Chi A: @Khuyết danh, @[Nguyễn Văn Bị Khóa](${lockedProfileId}) và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
       );
       expect(createdPost.mentions?.map((m) => m.profileId)).toEqual([dupAn2BranchAProfileId]);
       expect(JSON.stringify(createdPost)).not.toContain(dupAnBranchBProfileId);
-      expect(JSON.stringify(createdPost)).not.toContain(lockedProfileId);
-      expect(JSON.stringify(createdPost)).not.toContain('Nguyễn Văn Bị Khóa');
 
-      // Khi tải lại bảng tin (listPosts & listHomeFeed): vẫn che triệt để
+      // Khi tải lại bảng tin (listPosts & listHomeFeed): vẫn che người Chi B, giữ tên người LOCKED cùng chi và UUID viết hoa
       const feed = await controller.listPosts(memberA, {});
       expect(feed.items[0].content).toBe(
-        `Nội bộ Chi A: @Khuyết danh, @Khuyết danh và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+        `Nội bộ Chi A: @Khuyết danh, @[Nguyễn Văn Bị Khóa](${lockedProfileId}) và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
       );
       expect(JSON.stringify(feed.items[0])).not.toContain(dupAnBranchBProfileId);
 
       const home = await controller.listHomeFeed(memberA, {});
       expect(home.items[0].content).toBe(
-        `Nội bộ Chi A: @Khuyết danh, @Khuyết danh và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+        `Nội bộ Chi A: @Khuyết danh, @[Nguyễn Văn Bị Khóa](${lockedProfileId}) và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
       );
       expect(JSON.stringify(home.items[0])).not.toContain(dupAnBranchBProfileId);
 
-      // Tương tự cho bình luận (cả lúc tạo lẫn khi tải danh sách listComments)
+      // 2) Thành viên từng được nhắc hợp lệ sau này qua đời (UC-14: status = DECEASED, account = LOCKED) -> BR-13 PHẢI giữ nguyên tên, KHÔNG che @Khuyết danh!
+      const deceasedTarget = profiles.find((p) => p.id === dupAn2BranchAProfileId)!;
+      deceasedTarget.status = MemberStatus.DECEASED;
+      deceasedTarget.account!.status = AccountStatus.LOCKED;
+
+      const feedAfterDeceased = await controller.listPosts(memberA, {});
+      expect(feedAfterDeceased.items[0].content).toBe(
+        `Nội bộ Chi A: @Khuyết danh, @[Nguyễn Văn Bị Khóa](${lockedProfileId}) và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+      );
+      expect(feedAfterDeceased.items[0].mentions).toEqual([]);
+
+      // 3) Tương tự cho bình luận (cả lúc tạo lẫn listComments): che người ngoài chi, giữ nguyên tên người DECEASED/LOCKED trong chi và hỗ trợ UUID viết hoa
       const createdComment = await controller.createComment(memberA, createdPost.id, {
-        content: `Bình luận nhắc ngoài chi @[Nguyễn Văn An](${dupAnBranchBProfileId}) và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
+        content: `Bình luận nhắc ngoài chi @[Nguyễn Văn An](${dupAnBranchBProfileId}), người đã mất @[Nguyễn Văn An](${upperBranchAId}) và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId.toUpperCase()})`,
       });
       expect(createdComment.content).toBe(
-        `Bình luận nhắc ngoài chi @Khuyết danh và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
+        `Bình luận nhắc ngoài chi @Khuyết danh, người đã mất @[Nguyễn Văn An](${dupAn2BranchAProfileId}) và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
       );
       expect(createdComment.mentions?.map((m) => m.profileId)).toEqual([dupAnBranchAProfileId]);
       expect(JSON.stringify(createdComment)).not.toContain(dupAnBranchBProfileId);
 
       const listedComments = await controller.listComments(memberA, createdPost.id, {});
       expect(listedComments.items[0].content).toBe(
-        `Bình luận nhắc ngoài chi @Khuyết danh và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
+        `Bình luận nhắc ngoài chi @Khuyết danh, người đã mất @[Nguyễn Văn An](${dupAn2BranchAProfileId}) và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
       );
       expect(JSON.stringify(listedComments.items[0])).not.toContain(dupAnBranchBProfileId);
     });

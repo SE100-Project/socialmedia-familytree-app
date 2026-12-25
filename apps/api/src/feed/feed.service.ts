@@ -1893,7 +1893,7 @@ export class FeedService {
     const seen = new Set<string>();
 
     const addId = (raw: string) => {
-      const trimmed = raw.trim();
+      const trimmed = raw.trim().toLowerCase();
       if (!UUID_REGEX.test(trimmed)) {
         throw new BadRequestException('Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ');
       }
@@ -1922,7 +1922,7 @@ export class FeedService {
     const tokenRegex = new RegExp(MENTION_TOKEN_REGEX.source, 'gi');
     let match: RegExpExecArray | null;
     while ((match = tokenRegex.exec(content)) !== null) {
-      const tokenId = match[1];
+      const tokenId = match[1]?.toLowerCase();
       if (tokenId && !seen.has(tokenId) && collected.length < MAX_MENTIONS_PER_CONTENT) {
         seen.add(tokenId);
         collected.push(tokenId);
@@ -2009,12 +2009,12 @@ export class FeedService {
       },
     });
 
-    const byId = new Map(profiles.map((p) => [p.id, p]));
+    const byId = new Map(profiles.map((p) => [p.id.toLowerCase(), p]));
     const resolved: ResolvedMentionDto[] = [];
     const seenAccountIds = new Set<string>();
 
     for (const profileId of candidateProfileIds) {
-      const profile = byId.get(profileId);
+      const profile = byId.get(profileId.toLowerCase());
       if (!profile || profile.status === MemberStatus.REMOVED) {
         continue;
       }
@@ -2077,7 +2077,7 @@ export class FeedService {
       const seen = new Set<string>();
       let match: RegExpExecArray | null;
       while ((match = tokenRegex.exec(item.content)) !== null) {
-        const pid = match[1];
+        const pid = match[1]?.toLowerCase();
         if (pid && !seen.has(pid)) {
           seen.add(pid);
           ids.push(pid);
@@ -2139,7 +2139,7 @@ export class FeedService {
         },
       },
     });
-    const profileMap = new Map(profiles.map((p) => [p.id, p]));
+    const profileMap = new Map(profiles.map((p) => [p.id.toLowerCase(), p]));
 
     for (const item of items) {
       const ids = itemProfileIds.get(item.id);
@@ -2152,25 +2152,29 @@ export class FeedService {
       const sanitizedContent = item.content.replace(
         new RegExp(MENTION_TOKEN_REGEX.source, 'gi'),
         (_fullMatch, profileId: string) => {
-          const profile = profileMap.get(profileId);
+          const profile = profileMap.get(profileId.toLowerCase());
           if (!profile || profile.status === MemberStatus.REMOVED) {
             return `@${ANONYMOUS_AUTHOR_NAME}`;
           }
           const linkedAccount = profile.account ?? profile.accountProfileLink?.account ?? null;
           const activeRoles = linkedAccount?.roles ?? [];
-          const canViewPost =
-            linkedAccount !== null &&
-            linkedAccount.status === AccountStatus.ACTIVE &&
-            this.canProfileAccountViewPostScope(
-              profile.branchId ?? null,
-              clanId,
-              postBranchId,
-              activeRoles,
-            );
-          if (!canViewPost) {
+          // BR-13: chỉ che `@Khuyết danh` nếu hồ sơ bị `REMOVED` hoặc nằm ngoài phạm vi chi của bài viết.
+          // Thành viên đã qua đời (`DECEASED`) hoặc tài khoản đang bị khóa (`LOCKED`) vẫn giữ nguyên tên hiển thị
+          // trong phạm vi hợp lệ; chỉ yêu cầu `AccountStatus.ACTIVE` cho mảng `mentions` / gửi thông báo.
+          const isInPostScope = this.canProfileAccountViewPostScope(
+            profile.branchId ?? null,
+            clanId,
+            postBranchId,
+            activeRoles,
+          );
+          if (!isInPostScope) {
             return `@${ANONYMOUS_AUTHOR_NAME}`;
           }
-          if (!seenAccounts.has(linkedAccount.id)) {
+          if (
+            linkedAccount &&
+            linkedAccount.status === AccountStatus.ACTIVE &&
+            !seenAccounts.has(linkedAccount.id)
+          ) {
             seenAccounts.add(linkedAccount.id);
             mentions.push({
               profileId: profile.id,
@@ -2438,7 +2442,7 @@ export class FeedService {
               { createdAt: cursor.createdAt, id: { lt: cursor.id } },
             ],
           },
-          { pinned: false },
+          { pinned: false, id: { not: cursor.id } },
         ],
       };
     }
@@ -3101,7 +3105,9 @@ export class FeedService {
   /**
    * UC-20 mở rộng (B3-16): Bảng tin trang chủ tổng hợp gộp bài `TOAN_HO` và `TRONG_CHI` thuộc phạm vi người xem,
    * sắp xếp ưu tiên bài ghim + thời gian giảm dần (`pinned DESC, createdAt DESC, id DESC`),
-   * dùng keyset cursor mã hóa `(pinned, createdAt, id)` để không lặp/mất bài giữa các trang ngay cả khi bài tại cursor bị ẩn/xóa/bỏ ghim.
+   * dùng keyset cursor mã hóa `(pinned, createdAt, id)` để tránh lỗi 400 khi bài tại cursor bị ẩn/xóa
+   * và loại trừ chính bài tại cursor nếu bài đó bị bỏ ghim. Lưu ý: vì `pinned` có thể thay đổi giữa các lần cuộn,
+   * FE nên dedupe theo `id` khi nối trang.
    */
   async listHomeFeed(
     user: AuthUser,
@@ -3144,7 +3150,7 @@ export class FeedService {
                 { createdAt: decoded.createdAt, id: { lt: decoded.id } },
               ],
             },
-            { pinned: false },
+            { pinned: false, id: { not: decoded.id } },
           ],
         });
       } else {
@@ -4058,7 +4064,11 @@ export class FeedService {
     const parentCommentId = dto.parentCommentId ?? null;
     const mentionCandidateIds = this.extractMentionProfileIds(content, dto.mentionedProfileIds);
 
-    const { comment: created, resolvedMentions } = await this.prisma.$transaction(async (tx) => {
+    const {
+      comment: created,
+      resolvedMentions,
+      postBranchId,
+    } = await this.prisma.$transaction(async (tx) => {
       const post = await this.assertPostInteractable(postId, viewer, tx);
       let depth = 0;
       let parentComment: { id: string; authorId: string } | null = null;
@@ -4131,7 +4141,7 @@ export class FeedService {
         parentComment,
       });
 
-      return { comment, resolvedMentions: resolvedInTx };
+      return { comment, resolvedMentions: resolvedInTx, postBranchId: post.branchId };
     });
 
     await this.dispatchMentionNotifications(user.id, resolvedMentions, {
@@ -4139,27 +4149,39 @@ export class FeedService {
       groupKey: created.id,
     });
 
-    const resolvedByProfileId = new Map(resolvedMentions.map((m) => [m.profileId, m]));
-    const sanitizedCommentContent = created.content.replace(
-      new RegExp(MENTION_TOKEN_REGEX.source, 'gi'),
-      (_fullMatch, profileId: string) => {
-        const resolved = resolvedByProfileId.get(profileId);
-        return resolved
-          ? `@[${resolved.fullName}](${resolved.profileId})`
-          : `@${ANONYMOUS_AUTHOR_NAME}`;
-      },
-    );
+    const [avatarUrl, mentionHydration] = await Promise.all([
+      this.resolveAuthorAvatarUrl(created.author, {
+        user,
+        clanId: viewer.clanId,
+        isClanHead: viewer.isClanHead,
+        viewerBranchId: viewer.profile?.branchId ?? null,
+      }),
+      this.hydrateMentionsAndMaskContent([created], viewer.clanId, postBranchId).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `Không thể hydrate token nhắc tên sau khi tạo bình luận (${created.id}): ${message}`,
+        );
+        return new Map<string, { content: string; mentions: ResolvedMentionDto[] }>();
+      }),
+    ]);
 
-    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author, {
-      user,
-      clanId: viewer.clanId,
-      isClanHead: viewer.isClanHead,
-      viewerBranchId: viewer.profile?.branchId ?? null,
-    });
+    const hydrated = mentionHydration.get(created.id);
+    const resolvedByProfileId = new Map(
+      resolvedMentions.map((m) => [m.profileId.toLowerCase(), m]),
+    );
+    const finalContent = hydrated
+      ? hydrated.content
+      : created.content.replace(
+          new RegExp(MENTION_TOKEN_REGEX.source, 'gi'),
+          (_fullMatch, profileId: string) => {
+            const resolved = resolvedByProfileId.get(profileId.toLowerCase());
+            return resolved
+              ? `@[${resolved.fullName}](${resolved.profileId})`
+              : `@${ANONYMOUS_AUTHOR_NAME}`;
+          },
+        );
     return this.mapCommentView(
-      sanitizedCommentContent !== created.content
-        ? { ...created, content: sanitizedCommentContent }
-        : created,
+      finalContent !== created.content ? { ...created, content: finalContent } : created,
       undefined,
       avatarUrl,
       resolvedMentions,

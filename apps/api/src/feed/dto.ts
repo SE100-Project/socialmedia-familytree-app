@@ -481,7 +481,7 @@ export class ListPostsQueryDto {
 
   @ApiPropertyOptional({
     description:
-      'Con trỏ keyset ổn định (base64url của (pinned, createdAt, id)) trả về từ trang trước — không lặp/mất bài kể cả khi bài tại cursor bị ẩn/xóa hoặc bỏ ghim (tương thích ngược UUID)',
+      'Con trỏ keyset mã hóa (base64url của (pinned, createdAt, id)) trả về từ trang trước — tránh lỗi 400 khi bài tại cursor bị ẩn/xóa và loại trừ chính bài tại cursor nếu bài đó bị bỏ ghim (tương thích ngược UUID). Lưu ý: vì trạng thái pinned có thể thay đổi giữa các lần cuộn, FE nên dedupe theo id.',
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -513,7 +513,7 @@ export class ListHomeFeedQueryDto {
 
   @ApiPropertyOptional({
     description:
-      'Con trỏ keyset ổn định (base64url của (pinned, createdAt, id)) trả về từ trang trước — không lặp/mất bài ngay cả khi bài tại cursor bị ẩn/xóa hoặc đổi ghim',
+      'Con trỏ keyset mã hóa (base64url của (pinned, createdAt, id)) trả về từ trang trước — tránh lỗi 400 khi bài tại cursor bị ẩn/xóa và loại trừ chính bài tại cursor nếu bài đó bị bỏ ghim. Lưu ý: vì trạng thái pinned có thể thay đổi giữa các lần cuộn, FE nên dedupe theo id.',
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
