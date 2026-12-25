@@ -320,22 +320,78 @@ describePg('Phiếu hỗ trợ trên PostgreSQL (B1-17 / UC-39)', () => {
     }
   });
 
-  it('hai Kỹ thuật viên cùng tiếp nhận: không ghi đè ngầm, lượt sau chỉ có thể là tiếp quản có ghi diễn biến', async () => {
+  it('hai Kỹ thuật viên cùng tiếp nhận: chỉ một người nhận được phiếu', async () => {
     const { id } = (await submit('memberA')).body;
     await act('headA', id, 'confirm');
     const results = await Promise.all([act('tech1', id, 'accept'), act('tech2', id, 'accept')]);
-    const ok = results.filter((res) => res.status === 200);
+    const winner = results.findIndex((res) => res.status === 200);
+    expect(winner).toBeGreaterThanOrEqual(0);
+    // Người sau: 409 nếu chạy chồng lên nhau, 403 nếu chạy sau khi phiếu đã có người xử lý
+    expect([403, 409]).toContain(results[1 - winner].status);
     const ticket = await prisma.supportTicket.findUniqueOrThrow({ where: { id } });
-    const accepted = await prisma.supportTicketEntry.count({
-      where: { ticketId: id, action: 'ACCEPTED' },
-    });
-    // Nếu hai lượt chạy nối tiếp, lượt sau là một lần tiếp quản hợp lệ và có ghi diễn biến
-    expect(accepted).toBe(ok.length);
-    expect(ok.length).toBeGreaterThanOrEqual(1);
-    expect([ids.tech1, ids.tech2]).toContain(ticket.assigneeId);
+    expect(ticket.assigneeId).toBe([ids.tech1, ids.tech2][winner]);
+    expect(
+      await prisma.supportTicketEntry.count({ where: { ticketId: id, action: 'ACCEPTED' } }),
+    ).toBe(1);
   });
 
-  it('cần xử lý thêm nhiều lần: người gửi bổ sung, người khác tiếp quản, lần nào cũng báo', async () => {
+  it('chỉ tiếp quản được phiếu khi người đang xử lý không còn hoạt động', async () => {
+    const { id } = await inProgress();
+    const actions = async () =>
+      (await call('tech2', 'GET', `/support-tickets/${id}`)).body.availableActions;
+    expect(await actions()).toEqual([]);
+    expect((await act('tech2', id, 'accept')).status).toBe(403);
+
+    await prisma.account.update({ where: { id: ids.tech1 }, data: { status: 'LOCKED' } });
+    try {
+      expect(await actions()).toEqual(['accept']);
+      expect((await act('tech2', id, 'accept')).status).toBe(200);
+    } finally {
+      await prisma.account.update({ where: { id: ids.tech1 }, data: { status: 'ACTIVE' } });
+    }
+    expect((await act('tech1', id, 'resolve', { note: 'x' })).status).toBe(403);
+    expect((await act('tech1', id, 'accept')).status).toBe(403);
+    expect((await act('tech2', id, 'resolve', { note: 'Xong' })).status).toBe(200);
+  });
+
+  it('phân trang: con trỏ sai hoặc ngoài phạm vi trả 400, các trang không trùng không sót', async () => {
+    const own = (await submit('memberB', { targetProfileId: undefined })).body.id;
+    for (const cursor of ['khong-hop-le', randomUUID(), own]) {
+      expect((await call('memberA', 'GET', `/support-tickets?cursor=${cursor}`)).status).toBe(400);
+    }
+    const all = (await call('memberA', 'GET', '/support-tickets?limit=100')).body.items;
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { body: { items: { id: string }[]; nextCursor: string | null } } = await call(
+        'memberA',
+        'GET',
+        `/support-tickets?limit=3${cursor ? `&cursor=${cursor}` : ''}`,
+      );
+      seen.push(...page.body.items.map((item) => item.id));
+      cursor = page.body.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(all.map((item: { id: string }) => item.id));
+  });
+
+  it('tài khoản cũ chỉ liên kết qua hồ sơ vẫn hiện đúng tên', async () => {
+    const { id } = (await submit('memberA')).body;
+    const link = await prisma.accountProfileLink.findFirstOrThrow({
+      where: { accountId: ids.memberA },
+    });
+    await prisma.accountProfileLink.delete({ where: { id: link.id } });
+    try {
+      const view = (await call('headA', 'GET', `/support-tickets/${id}`)).body;
+      expect(view.requesterName).toBe('Tên memberA');
+      expect(view.entries.map((entry: { actorName: string }) => entry.actorName)).toEqual([
+        'Tên memberA',
+      ]);
+    } finally {
+      await prisma.accountProfileLink.create({ data: link });
+    }
+  });
+
+  it('cần xử lý thêm nhiều lần: người gửi bổ sung, người khác nhận tiếp, lần nào cũng báo', async () => {
     const { id } = await inProgress({ category: 'ACCOUNT_LINK', targetProfileId: undefined });
     for (let round = 0; round < 2; round += 1) {
       expect((await act('tech1', id, 'needs-further', { note: 'Thiếu giấy tờ' })).status).toBe(200);
@@ -346,6 +402,8 @@ describePg('Phiếu hỗ trợ trên PostgreSQL (B1-17 / UC-39)', () => {
     expect(await count('SUPPORT_TICKET_NEEDS_FURTHER')).toBe(2);
     expect(await count('SUPPORT_TICKET_SUPPLEMENTED')).toBe(2);
     expect((await act('tech2', id, 'resolve', { note: 'x' })).status).toBe(403);
+    // Phiếu chờ bổ sung thì Kỹ thuật viên nào cũng nhận tiếp được
+    await act('tech1', id, 'needs-further', { note: 'Chờ thêm' });
     expect((await act('tech2', id, 'accept')).status).toBe(200);
     expect((await act('tech1', id, 'resolve', { note: 'x' })).status).toBe(403);
     expect((await act('tech2', id, 'resolve', { note: 'Xong' })).status).toBe(200);

@@ -157,12 +157,30 @@ export class SupportService {
     query: ListSupportTicketsQueryDto,
   ): Promise<PaginatedResult<SupportTicketViewDto>> {
     const limit = query.limit ?? 20;
+    const scope = this.listWhere(user, query.scope ?? 'mine');
+    let after: Prisma.SupportTicketWhereInput = {};
+    if (query.cursor) {
+      const cursor = await this.prisma.supportTicket.findFirst({
+        where: { AND: [scope, { id: query.cursor.trim() }] },
+        select: { id: true, createdAt: true },
+      });
+      if (!cursor) {
+        throw new BadRequestException(
+          'Con trỏ phân trang không hợp lệ hoặc ngoài phạm vi được xem',
+        );
+      }
+      after = {
+        OR: [
+          { createdAt: { lt: cursor.createdAt } },
+          { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+        ],
+      };
+    }
     const rows = await this.prisma.supportTicket.findMany({
-      where: { AND: [this.listWhere(user, query.scope ?? 'mine'), { status: query.status }] },
+      where: { AND: [scope, { status: query.status }, after] },
       include: WITH_DETAILS,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
     const page = rows.slice(0, limit);
     return {
@@ -280,7 +298,7 @@ export class SupportService {
     dto: CorrectProfileDto,
   ): Promise<SupportTicketViewDto> {
     const ticket = await this.loadVisible(user, id);
-    this.assertAllowed(user, ticket, 'profile-correction');
+    await this.assertAllowed(user, ticket, 'profile-correction');
     const { note, expectedUpdatedAt, ...changes } = dto;
     const fields = Object.entries(changes)
       .filter(([, value]) => value !== undefined)
@@ -329,7 +347,7 @@ export class SupportService {
   ): Promise<SupportTicketViewDto> {
     const ticket = await this.loadVisible(user, id);
     const step = build(ticket);
-    this.assertAllowed(user, ticket, step.action);
+    await this.assertAllowed(user, ticket, step.action);
 
     await this.prisma.$transaction(async (tx) => {
       await this.claim(tx, ticket, { status: step.to, ...step.data });
@@ -377,7 +395,31 @@ export class SupportService {
     return user.roles.some((role) => role.type === RoleType.TECH_SUPPORT && role.clanId === clanId);
   }
 
-  private availableActions(user: AuthUser, ticket: TicketRow): TicketAction[] {
+  /** Phiếu đang xử lý mà người tiếp nhận không còn là Kỹ thuật viên hoạt động của dòng họ đó. */
+  private async abandonedIds(rows: TicketRow[]): Promise<Set<string>> {
+    const active = rows.filter((row) => row.status === Status.IN_PROGRESS && row.assigneeId);
+    if (active.length === 0) return new Set();
+    const roles = await this.prisma.roleAssignment.findMany({
+      where: {
+        type: RoleType.TECH_SUPPORT,
+        clanId: { in: active.map((row) => row.clanId) },
+        accountId: { in: active.map((row) => row.assigneeId!) },
+        account: { status: AccountStatus.ACTIVE },
+        OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+      },
+      select: { accountId: true, clanId: true },
+    });
+    const working = new Set(roles.map((role) => `${role.clanId}:${role.accountId}`));
+    return new Set(
+      active.filter((row) => !working.has(`${row.clanId}:${row.assigneeId}`)).map((row) => row.id),
+    );
+  }
+
+  private availableActions(
+    user: AuthUser,
+    ticket: TicketRow,
+    abandoned: ReadonlySet<string>,
+  ): TicketAction[] {
     const isRequester = ticket.requesterId === user.id;
     const canConfirm =
       !isRequester && this.policy.canManageBranch(user, ticket.clanId, ticket.branchId);
@@ -404,8 +446,8 @@ export class SupportService {
         ];
       case Status.IN_PROGRESS:
         if (!canHandle) return [];
-        // Tiếp quản khi người đang xử lý nghỉ hoặc bị thu hồi vai trò
-        if (ticket.assigneeId !== user.id) return ['accept'];
+        // Chỉ tiếp quản khi người đang xử lý nghỉ hoặc bị thu hồi vai trò
+        if (ticket.assigneeId !== user.id) return abandoned.has(ticket.id) ? ['accept'] : [];
         return [
           ...(ticket.category === SupportTicketCategory.PROFILE_DATA &&
           ticket.targetProfile?.status === MemberStatus.DECEASED
@@ -420,8 +462,13 @@ export class SupportService {
     }
   }
 
-  private assertAllowed(user: AuthUser, ticket: TicketRow, action: TicketAction): void {
-    if (this.availableActions(user, ticket).includes(action)) return;
+  private async assertAllowed(
+    user: AuthUser,
+    ticket: TicketRow,
+    action: TicketAction,
+  ): Promise<void> {
+    const abandoned = await this.abandonedIds([ticket]);
+    if (this.availableActions(user, ticket, abandoned).includes(action)) return;
     const closed: Status[] = [Status.RESOLVED, Status.REJECTED, Status.CANCELLED];
     if (closed.includes(ticket.status)) {
       throw new ConflictException('Phiếu hỗ trợ đã kết thúc');
@@ -532,25 +579,32 @@ export class SupportService {
       row.requesterId,
       ...row.entries.map((entry) => entry.actorId),
     ]);
-    const links = await this.prisma.accountProfileLink.findMany({
-      where: {
-        accountId: { in: Array.from(new Set(accountIds)) },
-        clanId: { in: Array.from(new Set(rows.map((row) => row.clanId))) },
-      },
-      select: {
-        accountId: true,
-        clanId: true,
-        profile: { select: { fullName: true, status: true } },
-      },
-    });
+    const where = {
+      accountId: { in: Array.from(new Set(accountIds)) },
+      clanId: { in: Array.from(new Set(rows.map((row) => row.clanId))) },
+    };
+    const profileFields = { fullName: true, status: true } as const;
+    // Dữ liệu cũ chỉ liên kết qua `MemberProfile.accountId` (ADR-0002)
+    const [links, ownProfiles, abandoned] = await Promise.all([
+      this.prisma.accountProfileLink.findMany({
+        where,
+        select: { accountId: true, clanId: true, profile: { select: profileFields } },
+      }),
+      this.prisma.memberProfile.findMany({
+        where,
+        select: { accountId: true, clanId: true, ...profileFields },
+      }),
+      this.abandonedIds(rows),
+    ]);
     const nameOf = (profile: { fullName: string; status: MemberStatus }) =>
       profile.status === MemberStatus.REMOVED ? ANONYMOUS_PROFILE_NAME : profile.fullName;
-    const names = new Map(
-      links.map((link) => [`${link.clanId}:${link.accountId}`, nameOf(link.profile)]),
-    );
+    const names = new Map([
+      ...ownProfiles.map((own) => [`${own.clanId}:${own.accountId}`, nameOf(own)] as const),
+      ...links.map((link) => [`${link.clanId}:${link.accountId}`, nameOf(link.profile)] as const),
+    ]);
 
     return rows.map((row) => {
-      const availableActions = this.availableActions(user, row);
+      const availableActions = this.availableActions(user, row, abandoned);
       const profile = row.targetProfile;
       return {
         id: row.id,

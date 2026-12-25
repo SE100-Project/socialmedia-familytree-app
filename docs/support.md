@@ -11,7 +11,7 @@ Kỹ thuật viên (KTV) chỉ can thiệp dữ liệu khi có phiếu đã đư
 | `PENDING` | `reject` | `REJECTED` | Như trên |
 | `PENDING`, `CONFIRMED` | `cancel` | `CANCELLED` | Người gửi |
 | `CONFIRMED`, `NEEDS_FURTHER` | `accept` | `IN_PROGRESS` | KTV của dòng họ, không phải người gửi hoặc người xác nhận |
-| `IN_PROGRESS` | `accept` | `IN_PROGRESS` | KTV khác tiếp quản |
+| `IN_PROGRESS` | `accept` | `IN_PROGRESS` | KTV khác, chỉ khi KTV đang xử lý đã bị khóa hoặc hết vai trò |
 | `IN_PROGRESS` | `needs-further` | `NEEDS_FURTHER` | KTV đang xử lý |
 | `NEEDS_FURTHER` | `supplement` | `NEEDS_FURTHER` | Người gửi |
 | `IN_PROGRESS` | `resolve`, `reject` | `RESOLVED`, `REJECTED` | KTV đang xử lý |
@@ -23,6 +23,7 @@ Chi liên quan lấy theo hồ sơ được chọn (`targetProfileId`), nếu kh
 ## 2. Đọc phiếu
 
 - `GET /api/support-tickets?scope=mine|managed|technical&status=&cursor=&limit=`
+- Con trỏ không hợp lệ hoặc ngoài phạm vi được xem trả `400`.
 - `GET /api/support-tickets/:id`: có `entries` (diễn biến) và `availableActions`.
 
 ## 3. Sửa hồ sơ Đã mất
