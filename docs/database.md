@@ -58,10 +58,10 @@ Quy ước của schema `public`:
 | `ElectionSession`                                                      | `phien_chon_truong_ho`       | Phiên lấy ý kiến kế nhiệm Trưởng họ                                                                                                    |
 | `ElectionVote`                                                         | `phieu_bau_truong_ho`        | Phiếu của Trưởng chi; mỗi chi 1 phiếu / phiên                                                                                          |
 | `PasswordResetRequest`                                                 | `yeu_cau_khoi_phuc_mat_khau` | Phiên khôi phục mật khẩu (token băm, có hạn)                                                                                           |
-| `Fund`                                                                 | `quy`                        | Quỹ toàn họ (`CLAN`) hoặc quỹ chi (`BRANCH`)                                                                                           |
-| `Campaign`                                                             | `dot_dong_gop`               | Đợt huy động đóng góp                                                                                                                  |
+| `Fund`                                                                 | `quy`                        | Quỹ toàn họ (`CLAN`) hoặc quỹ chi (`BRANCH`); `code` duy nhất trong dòng họ, `version` khóa lạc quan                                                                                       |
+| `Campaign`                                                             | `dot_dong_gop`               | Đợt huy động đóng góp: `targetAmount`, `startAt`–`endAt`, `closedAt`; trạng thái suy ra, không lưu                                                                                                       |
 | `ContributionRequest`                                                  | `yeu_cau_dong_gop`           | Khai báo đóng góp chờ đối chiếu                                                                                                        |
-| `FundTransaction`                                                      | `giao_dich_quy`              | Giao dịch thu/chi đã hoàn tất; điều chỉnh bằng bút toán đảo (`reversesId`)                                                             |
+| `FundTransaction`                                                      | `giao_dich_quy`              | Giao dịch thu/chi đã hoàn tất; bảng chỉ-thêm; điều chỉnh bằng bút toán đảo (`reversesId`) và khoản chi thay thế (`adjustmentOfId`)                                                           |
 | `FinancialVoucher`                                                     | `chung_tu`                   | Chứng từ của giao dịch / yêu cầu đóng góp                                                                                              |
 | **Hỗ trợ kỹ thuật (2 bảng — bổ sung ngoài Báo cáo CSDL v1.2)** | | |
 | `SupportTicket` | — | Phiếu hỗ trợ: loại lỗi, lý do, trạng thái, người xác nhận, KTV xử lý (UC-39) |
@@ -102,7 +102,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 14 migration trên schema `public`
+### 4.1. Toàn bộ 15 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -119,7 +119,8 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 11 | `20261220153000_profile_personal_info_and_privacy_7_fields` | Mở rộng thông tin cá nhân trên `MemberProfile` và 7 phạm vi riêng tư trên `PrivacySetting`                        |
 | 12 | `20261221000000_integrity_constraints`                | Pre-check trùng vai trò hiệu lực; `uq_role_clan_head_active`, `uq_role_branch_head_active`; trigger chuyển trạng thái `JoinRequest`/`ProfileUpdateRequest`; trigger chỉ-thêm `AuditLog`/`ApprovalDecision` |
 | 13 | `20261223090000_notification_outbox`                  | Thêm `dedupeKey` (unique), `attempts`, `nextAttemptAt`, `failedAt`, `lastError` trên `Notification`; cập nhật partial index `Notification_email_pending_idx` theo `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL` |
-| 14 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
+| 14 | `20261225100000_fund_and_campaign` | Mã, mục đích, `version` cho `Fund`; mục tiêu, đối tượng, `closedAt`, `version` cho `Campaign`; `adjustmentOfId`, `beneficiaryName` cho `FundTransaction`; các ràng buộc sổ quỹ ở mục 4.2 |
+| 15 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -141,6 +142,9 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `uq_role_branch_head_active`                                                                                 | `RoleAssignment`                      | Tối đa 1 `BRANCH_HEAD` hiệu lực (`validTo IS NULL`) / chi                                 | `20261221000000_integrity_constraints`                 |
 | `trg_join_request_status_transition`, `trg_profile_update_request_status_transition`                         | `JoinRequest`, `ProfileUpdateRequest` | Chỉ cho phép `PENDING → APPROVED/REJECTED/CANCELLED`                                      | `20261221000000_integrity_constraints`                 |
 | `trg_audit_log_append_only`, `trg_approval_decision_append_only`                                             | `AuditLog`, `ApprovalDecision`        | Chặn mọi `UPDATE`/`DELETE` theo dòng (chỉ-thêm)                                           | `20261221000000_integrity_constraints`                 |
+| `trg_fund_transaction_append_only`, `chk_fund_transaction_amount_positive` | `FundTransaction` | Chặn sửa/xóa giao dịch đã ghi sổ; số tiền phải dương | `20261225100000_fund_and_campaign` |
+| `chk_fund_scope_branch` | `Fund` | Quỹ `CLAN` không có chi, quỹ `BRANCH` phải có chi | `20261225100000_fund_and_campaign` |
+| `chk_campaign_target_positive`, `chk_campaign_dates` | `Campaign` | Mục tiêu dương; kết thúc sau bắt đầu | `20261225100000_fund_and_campaign` |
 | `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
 
 **Lối thoát chỉ-thêm cho seed/test:** trong một transaction gọi `SELECT set_config('app.allow_append_only_purge', 'on', true)` (hoặc dùng helper `withAppendOnlyPurge` trong `apps/api/src/prisma/testing/append-only-purge.ts`) rồi mới xóa. Tham số `is_local = true` bảo đảm lối thoát tự động tắt khi kết thúc transaction. **Cấm dùng trong code nghiệp vụ.**
@@ -168,7 +172,7 @@ Mã BR/FR theo sheet `P2_05_DacTaYeuCau` của biểu mẫu OOAD.
 Các quy tắc **chưa** có ở DB (thực hiện ở tầng service khi làm use case tương ứng):
 
 - BR-06 — Khóa tài khoản và kết thúc vai trò khi hồ sơ được xác nhận qua đời (đã thực hiện ở service UC-14 `ProfileUpdateRequestService`/`ProfileService`).
-- BR-09 — Số dư quỹ tính từ giao dịch (không có view `v_so_du_quy` ở schema `public`).
+- BR-09 — Số dư quỹ tính từ giao dịch bằng `getFundTotals` (`apps/api/src/funds/fund-ledger.ts`), không có view `v_so_du_quy` ở schema `public`.
 - FR-53 — Kiểm tra quyền xem trường riêng tư.
 
 ---
