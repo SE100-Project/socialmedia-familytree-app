@@ -9,7 +9,7 @@ Tài liệu mô tả kiến trúc, luồng tải tệp, kiểm tra nội dung, p
 Tất cả tệp media đều lưu trong **private bucket** (không mở public read). API không làm proxy truyền binary trực tiếp mà cấp URL ký tạm thời (Presigned URL) cho trình duyệt làm việc trực tiếp với Object Storage:
 
 1. **Xin URL tải lên (`POST /api/media/presign-upload`)**:
-   - Client gửi `fileName`, `mimeType`, `sizeBytes` và tùy chọn `purpose` (`AVATAR` | `PORTRAIT` | `POST_MEDIA`, mặc định `POST_MEDIA`).
+   - Client gửi `fileName`, `mimeType`, `sizeBytes` và tùy chọn `purpose` (`AVATAR` | `PORTRAIT` | `POST_MEDIA` | `VOUCHER`, mặc định `POST_MEDIA`).
    - Server kiểm tra định dạng, giới hạn dung lượng và sự phù hợp với `purpose`.
    - Server tạo bản ghi `MediaAsset` trạng thái `PENDING` với `storageKey` theo phạm vi (`clans/{clanId}/{YYYY-MM}/{id}.{ext}` hoặc `personal/{userId}/{YYYY-MM}/{id}.{ext}`) và trả về `mediaId`, `uploadUrl` (Presigned PUT URL).
 2. **Tải thẳng lên Object Storage (`PUT <uploadUrl>`)**:
@@ -28,8 +28,9 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
 
 | Loại (`MediaKind`) | MIME được hỗ trợ | Đuôi tệp | Dung lượng tối đa | Mục đích (`purpose`) cho phép |
 | :--- | :--- | :--- | :--- | :--- |
-| `IMAGE` | `image/jpeg`, `image/png`, `image/webp` | `.jpg`, `.png`, `.webp` | **5 MB** (`5.242.880` byte) | `AVATAR`, `PORTRAIT`, `POST_MEDIA` |
-| `VIDEO` | `video/mp4`, `video/webm` | `.mp4`, `.webm` | **100 MB** (`104.857.600` byte) | `POST_MEDIA` (chặn `AVATAR`, `PORTRAIT`) |
+| `IMAGE` | `image/jpeg`, `image/png`, `image/webp` | `.jpg`, `.png`, `.webp` | **5 MB** (`5.242.880` byte) | `AVATAR`, `PORTRAIT`, `POST_MEDIA`, `VOUCHER` |
+| `VIDEO` | `video/mp4`, `video/webm` | `.mp4`, `.webm` | **100 MB** (`104.857.600` byte) | `POST_MEDIA` |
+| `DOCUMENT` | `application/pdf` | `.pdf` | **10 MB** (`10.485.760` byte) | `VOUCHER` |
 
 ---
 
@@ -45,6 +46,9 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
   - `video/webm`: byte 0–3 phải là chữ ký EBML **`0x1A 0x45 0xDF 0xA3`**.
 - Nếu sai chữ ký → server xóa object khỏi Object Storage và trả `400 Bad Request` với thông báo: *"Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)"*.
 - **Lưu ý giới hạn kiểm tra**: chữ ký `0x1A 0x45 0xDF 0xA3` là header **EBML** dùng chung cho cả WebM lẫn Matroska (MKV); mức kiểm tra 16 byte đầu chỉ nhằm chặn tệp giả mạo đổi đuôi (spoofing), **không** xác thực đầy đủ cấu trúc container hay codec bên trong tệp video.
+
+### Kiểm tra PDF (`MediaKind.DOCUMENT`)
+- 5 byte đầu phải là `%PDF-`; sai thì xóa object và trả `400`. Không sinh thumbnail và không quét mã độc.
 
 ### Sinh ảnh thu nhỏ (Thumbnail)
 - Áp dụng tự động cho ảnh hợp lệ trong bước `completeUpload`, xuất định dạng **`image/webp`** (`quality: 82`), tự động xoay theo hướng EXIF (`.rotate()`), lưu cùng đường dẫn với hậu tố `.thumb.webp`:
@@ -73,7 +77,8 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
    - Nếu tệp là ảnh chân dung của hồ sơ `REMOVED` (`profilePortrait.status === REMOVED`) hoặc là ảnh đại diện của tài khoản gắn với hồ sơ `REMOVED` (`accountAvatar.profile.status === REMOVED`), API không bao giờ cấp URL đọc và trả `404 Not Found`.
 3. **Phạm vi bài viết / chi và giới hạn ảnh trên mỗi bài viết *(khi PR #46 được merge)***:
    - Kiểm soát truy cập media đính kèm theo phạm vi bài viết / chi nhánh (không để thành viên chi khác đọc tệp của bài viết nội bộ chi hoặc bài viết đã ẩn/xóa) và giới hạn tối đa **10 ảnh/bài viết** được bổ sung bởi **PR #46** *(áp dụng đầy đủ khi PR #46 được merge vào `develop`)*.
-4. **Chặn xóa tệp đang được sử dụng (`DELETE /api/media/:id`)**:
+4. **Chứng từ tài chính** (`FinancialVoucher.mediaAssetId`): không theo quy tắc cùng dòng họ. Biên lai đóng góp chỉ người tải lên và người quản lý quỹ lấy được URL đọc; chứng từ khoản chi thì mọi thành viên xem được quỹ đều lấy được; tệp dùng cho cả hai theo quy tắc của biên lai. PDF chưa gắn vào chứng từ nào chỉ người tải lên xem được. Chứng từ không xóa được và không bị lượt dọn tệp mồ côi xóa.
+5. **Chặn xóa tệp đang được sử dụng (`DELETE /api/media/:id`)**:
    - Chỉ chính người tải lên (`uploaderId === user.id`) mới được xóa (`403 Forbidden` nếu là người khác).
    - Thực thi trong `prisma.$transaction`: khóa dòng `MediaAsset` bằng `SELECT ... FOR UPDATE`, sau đó kiểm tra các nơi tham chiếu — **ảnh đại diện** (`Account.avatarMediaId`), **ảnh chân dung** (`MemberProfile.portraitMediaId`), **bài viết / chứng từ** (`Attachment.mediaAssetId`), hoặc **yêu cầu cập nhật hồ sơ đang chờ duyệt** (`ProfileUpdateRequest` trạng thái `PENDING` ở cả hai đường dẫn JSON `proposed->>'portraitMediaId'` và `proposed->'profile'->>'portraitMediaId'`).
    - Nếu đang được sử dụng ở ít nhất một nơi → API trả về **`409 Conflict`** kèm thông báo tiếng Việt nêu rõ nơi tệp đang được dùng và hướng dẫn gỡ tệp khỏi nơi sử dụng trước khi xóa. Trạng thái bản ghi và object trên kho lưu trữ được giữ nguyên.
@@ -87,6 +92,7 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
 
 - **Bắt buộc gọi trong cùng transaction với lệnh ghi tham chiếu**: mọi luồng gắn một `MediaAsset` vào bản ghi nghiệp vụ (ảnh đại diện, ảnh chân dung, tệp đính kèm bài viết, yêu cầu cập nhật hồ sơ) phải gọi `lockMediaForAttach(tx, mediaId)` (`SELECT ... FROM "MediaAsset" WHERE "id" = $1 FOR SHARE`), sau đó kiểm tra `status === READY` (cùng quyền sở hữu / `kind`) trên dòng vừa khóa rồi mới ghi tham chiếu vào bảng đích. Chỉ ký Presigned URL (`resolveSignedUrls`) sau khi transaction commit.
 - **Cơ chế tuần tự hóa**:
+  - Hai luồng cùng gắn một tệp tuần tự hóa bằng khóa advisory `media_attach` theo `mediaId`, lấy trước khi khóa dòng.
   - Luồng gắn giữ khóa dòng `FOR SHARE`.
   - `MediaService.deleteMedia` lấy khóa `FOR UPDATE` nên sẽ chờ luồng gắn commit rồi mới đếm tham chiếu (hoặc ngược lại, luồng gắn chờ xóa commit và thấy trạng thái `DELETED`).
   - `MediaCleanupService.markOrphansDeleted` lấy khóa `FOR UPDATE SKIP LOCKED` nên bỏ qua các tệp đang trong quá trình gắn tham chiếu, tránh dọn nhầm tệp vừa được gắn.
@@ -121,11 +127,3 @@ Hệ thống tích hợp bộ dọn dẹp tự động `MediaCleanupService` (kh
     - `entityType`: `'MEDIA_ASSET'`
     - `entityId`: `'batch'`
     - `after`: `{ pendingExpired, unreferenced, ids }`
-
----
-
-## 8. Chưa làm (Phạm vi chuyển tiếp)
-
-- **Chứng từ tài chính (`FinancialVoucher` — chuyển sang `B1-15`)**:
-  - Hiện bảng `FinancialVoucher` lưu cột `storageUrl` độc lập và module Quỹ dòng họ / Đóng góp / Chứng từ chưa được triển khai trong đợt này.
-  - Việc tích hợp tải, phân quyền xem chứng từ thu/chi theo vai trò quản lý quỹ và cơ chế bảo lưu chứng từ kiểm toán bất biến sẽ được thực hiện đồng bộ ở đầu việc **B1-15** khi module tài chính sẵn sàng.

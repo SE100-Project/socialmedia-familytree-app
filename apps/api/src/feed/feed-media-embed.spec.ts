@@ -38,6 +38,9 @@ interface MockAssetRecord {
   sizeBytes: number;
   width: number | null;
   height: number | null;
+  durationSec?: number | null;
+  accountAvatar?: { id: string } | null;
+  profilePortrait?: { id: string } | null;
   attachments: Array<{ id: string; postId: string | null }>;
 }
 
@@ -60,6 +63,7 @@ interface MockAttachmentRecord {
     thumbnailKey: string | null;
     width: number | null;
     height: number | null;
+    durationSec?: number | null;
   } | null;
   post: {
     id: string;
@@ -627,6 +631,16 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
           .mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) =>
             assets.filter((a) => where.id.in.includes(a.id)),
           ),
+        updateMany: jest.fn().mockImplementation(async ({ where, data }: any) => {
+          let count = 0;
+          for (const a of assets) {
+            if (where.id?.in?.includes(a.id) && (where.clanId === undefined || a.clanId === where.clanId)) {
+              Object.assign(a, data);
+              count++;
+            }
+          }
+          return { count };
+        }),
       },
       reaction: {
         groupBy: jest.fn().mockResolvedValue([]),
@@ -683,6 +697,7 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
                     thumbnailKey: asset.thumbnailKey,
                     width: asset.width,
                     height: asset.height,
+                    durationSec: asset.durationSec ?? null,
                   }
                 : null,
             };
@@ -727,10 +742,15 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
               return false;
             }
             if (args?.where?.mediaAsset) {
+              const kindFilter = args.where.mediaAsset.kind;
+              const kindMatches =
+                typeof kindFilter === 'object' && kindFilter !== null && Array.isArray(kindFilter.in)
+                  ? kindFilter.in.includes(row.mediaAsset?.kind)
+                  : row.mediaAsset?.kind === kindFilter;
               if (
                 !row.mediaAsset ||
                 row.mediaAsset.status !== args.where.mediaAsset.status ||
-                row.mediaAsset.kind !== args.where.mediaAsset.kind
+                !kindMatches
               ) {
                 return false;
               }
@@ -853,16 +873,31 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
       );
     });
 
-    it('chặn đính kèm ảnh trùng lặp, vượt 10 ảnh, chưa READY, là VIDEO, của người khác hoặc đã gắn bài khác', async () => {
+    it('chặn đính kèm ảnh trùng lặp, vượt 10 tệp, vượt 1 video, chưa READY, dùng chung avatar/chân dung, của người khác hoặc đã gắn bài khác', async () => {
       const { service } = makeHarness({
         assets: [
           makeAsset(media1Id),
           makeAsset('aaaa3333-3333-4333-8333-333333333333', { status: MediaStatus.PENDING }),
-          makeAsset('aaaa4444-4444-4444-8444-444444444444', { kind: MediaKind.VIDEO }),
+          makeAsset('aaaa4444-4444-4444-8444-444444444444', {
+            kind: MediaKind.VIDEO,
+            mimeType: 'video/mp4',
+            durationSec: 15,
+          }),
+          makeAsset('aaaa4444-4444-4444-8444-444444444445', {
+            kind: MediaKind.VIDEO,
+            mimeType: 'video/webm',
+            durationSec: 20,
+          }),
           makeAsset('aaaa5555-5555-4555-8555-555555555555', { uploaderId: 'acc-other' }),
           makeAsset('aaaa6666-6666-4666-8666-666666666666', { clanId: otherClanId }),
           makeAsset('aaaa7777-7777-4777-8777-777777777777', {
             attachments: [{ id: 'att-used', postId: postPublicId }],
+          }),
+          makeAsset('aaaa8888-8888-4888-8888-888888888888', {
+            accountAvatar: { id: 'acc-avatar-owner' },
+          }),
+          makeAsset('aaaa1212-1212-4212-8212-121212121212', {
+            profilePortrait: { id: 'prof-portrait-owner' },
           }),
         ],
       });
@@ -891,13 +926,44 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         }),
       ).rejects.toThrow(BadRequestException);
 
-      // Tệp VIDEO -> 400
+      // Quá 1 VIDEO trong 1 bài viết -> 400
       await expect(
         service.createPost(memberBranchA, {
-          content: 'Đính kèm video',
-          mediaItems: [{ mediaId: 'aaaa4444-4444-4444-8444-444444444444' }],
+          content: 'Đính kèm 2 video',
+          mediaItems: [
+            { mediaId: 'aaaa4444-4444-4444-8444-444444444444' },
+            { mediaId: 'aaaa4444-4444-4444-8444-444444444445' },
+          ],
         }),
       ).rejects.toThrow(BadRequestException);
+
+      // Ảnh đang dùng làm Account.avatarMediaId -> 409 Conflict
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Dùng ảnh đại diện tài khoản',
+          mediaItems: [{ mediaId: 'aaaa8888-8888-4888-8888-888888888888' }],
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      // Ảnh đang dùng làm MemberProfile.portraitMediaId -> 409 Conflict
+      await expect(
+        service.createPost(memberBranchA, {
+          content: 'Dùng ảnh chân dung hồ sơ',
+          mediaItems: [{ mediaId: 'aaaa1212-1212-4212-8212-121212121212' }],
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      // Ảnh đang nằm trong đề nghị cập nhật hồ sơ PENDING -> 409 Conflict
+      const pendingReqHarness = makeHarness({ assets: [makeAsset(media1Id)] });
+      (pendingReqHarness.prisma as any).profileUpdateRequest = {
+        count: jest.fn().mockResolvedValue(1),
+      };
+      await expect(
+        pendingReqHarness.service.createPost(memberBranchA, {
+          content: 'Dùng ảnh đang chờ duyệt chân dung',
+          mediaItems: [{ mediaId: media1Id }],
+        }),
+      ).rejects.toThrow(ConflictException);
 
       // Ảnh của người tải khác -> 403
       await expect(
@@ -1699,6 +1765,148 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
         category: 'BAO_HY',
         limit: 12,
       });
+    });
+
+    it('Phase 4: cho phép đăng bài kết hợp ảnh + 1 video (trả kind, durationSec, tự gắn clanId nếu null); listPostMedia trả cả hai nhưng listAlbum chỉ trả IMAGE', async () => {
+      const videoId = 'aaaa4444-4444-4444-8444-444444444499';
+      const imgAsset = makeAsset(media1Id, { clanId: null });
+      const videoAsset = makeAsset(videoId, {
+        kind: MediaKind.VIDEO,
+        mimeType: 'video/mp4',
+        fileName: 'clip.mp4',
+        storageKey: `clans/${clanId}/2026-12/${videoId}.mp4`,
+        thumbnailKey: null,
+        durationSec: 42,
+      });
+
+      const createdAt = new Date('2026-12-24T05:00:00.000Z');
+      const albumDataset: MockAttachmentRecord[] = [
+        {
+          id: 'e1000000-0000-4000-8000-000000000001',
+          postId: postPublicId,
+          mediaAssetId: media1Id,
+          fileName: imgAsset.fileName,
+          mimeType: imgAsset.mimeType,
+          sizeBytes: imgAsset.sizeBytes,
+          storageKey: imgAsset.storageKey,
+          sortOrder: 0,
+          caption: 'Ảnh kỷ niệm',
+          createdAt,
+          mediaAsset: {
+            id: imgAsset.id,
+            status: imgAsset.status,
+            kind: MediaKind.IMAGE,
+            storageKey: imgAsset.storageKey,
+            thumbnailKey: imgAsset.thumbnailKey,
+            width: imgAsset.width,
+            height: imgAsset.height,
+            durationSec: null,
+          },
+          post: {
+            id: postPublicId,
+            clanId,
+            branchId: null,
+            category: 'KY_NIEM_GIA_DINH',
+            status: ContentStatus.PUBLISHED,
+            authorId: memberBranchA.id,
+            createdAt,
+            branch: null,
+            author: {
+              id: memberBranchA.id,
+              displayName: 'Nguyễn Văn A',
+              profile: {
+                id: 'prof-a',
+                fullName: 'Nguyễn Văn A',
+                status: MemberStatus.ALIVE,
+                branchId: branchA,
+                generation: 3,
+              },
+            },
+          },
+        },
+        {
+          id: 'e1000000-0000-4000-8000-000000000002',
+          postId: postPublicId,
+          mediaAssetId: videoId,
+          fileName: videoAsset.fileName,
+          mimeType: videoAsset.mimeType,
+          sizeBytes: videoAsset.sizeBytes,
+          storageKey: videoAsset.storageKey,
+          sortOrder: 1,
+          caption: 'Video kỷ niệm',
+          createdAt,
+          mediaAsset: {
+            id: videoAsset.id,
+            status: videoAsset.status,
+            kind: MediaKind.VIDEO,
+            storageKey: videoAsset.storageKey,
+            thumbnailKey: null,
+            width: null,
+            height: null,
+            durationSec: 42,
+          },
+          post: {
+            id: postPublicId,
+            clanId,
+            branchId: null,
+            category: 'KY_NIEM_GIA_DINH',
+            status: ContentStatus.PUBLISHED,
+            authorId: memberBranchA.id,
+            createdAt,
+            branch: null,
+            author: {
+              id: memberBranchA.id,
+              displayName: 'Nguyễn Văn A',
+              profile: {
+                id: 'prof-a',
+                fullName: 'Nguyễn Văn A',
+                status: MemberStatus.ALIVE,
+                branchId: branchA,
+                generation: 3,
+              },
+            },
+          },
+        },
+      ];
+
+      const { service, prisma } = makeHarness({
+        assets: [imgAsset, videoAsset],
+        albumRows: albumDataset,
+      });
+
+      const created = await service.createPost(memberBranchA, {
+        content: 'Chia sẻ ảnh và video họp mặt gia đình',
+        mediaItems: [
+          { mediaId: media1Id, caption: 'Ảnh kỷ niệm', sortOrder: 0 },
+          { mediaId: videoId, caption: 'Video kỷ niệm', sortOrder: 1 },
+        ],
+      });
+
+      expect(created.media).toHaveLength(2);
+      expect(created.media[0]).toMatchObject({
+        kind: MediaKind.IMAGE,
+        caption: 'Ảnh kỷ niệm',
+        durationSec: null,
+      });
+      expect(created.media[1]).toMatchObject({
+        kind: MediaKind.VIDEO,
+        caption: 'Video kỷ niệm',
+        durationSec: 42,
+      });
+      // Ảnh có clanId = null được tự gắn vào dòng họ của bài viết
+      expect(imgAsset.clanId).toBe(clanId);
+      expect((prisma as any).mediaAsset.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: [media1Id] }, clanId: null },
+        data: { clanId },
+      });
+
+      // listPostMedia trả cả IMAGE và VIDEO
+      const postMedia = await service.listPostMedia(memberBranchA, postPublicId);
+      expect(postMedia.map((m) => m.kind)).toEqual([MediaKind.IMAGE, MediaKind.VIDEO]);
+
+      // listAlbum vẫn chỉ trả IMAGE (không lẫn video)
+      const album = await service.listAlbum(memberBranchA, { scope: 'ALL' });
+      expect(album.items.map((m) => m.kind)).toEqual([MediaKind.IMAGE]);
     });
 
     it('BR-13 & recurringYearly trên embed EVENT: che tên thật hồ sơ REMOVED và tính kỳ kế tiếp cho lịch giỗ có solarDate đã qua', async () => {

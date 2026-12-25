@@ -119,8 +119,10 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 11 | `20261220153000_profile_personal_info_and_privacy_7_fields` | Mở rộng thông tin cá nhân trên `MemberProfile` và 7 phạm vi riêng tư trên `PrivacySetting`                        |
 | 12 | `20261221000000_integrity_constraints`                | Pre-check trùng vai trò hiệu lực; `uq_role_clan_head_active`, `uq_role_branch_head_active`; trigger chuyển trạng thái `JoinRequest`/`ProfileUpdateRequest`; trigger chỉ-thêm `AuditLog`/`ApprovalDecision` |
 | 13 | `20261223090000_notification_outbox`                  | Thêm `dedupeKey` (unique), `attempts`, `nextAttemptAt`, `failedAt`, `lastError` trên `Notification`; cập nhật partial index `Notification_email_pending_idx` theo `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL` |
-| 14 | `20261225100000_fund_and_campaign` | Mã, mục đích, `version` cho `Fund`; mục tiêu, đối tượng, `closedAt`, `version` cho `Campaign`; `adjustmentOfId`, `beneficiaryName` cho `FundTransaction`; các ràng buộc sổ quỹ ở mục 4.2 |
-| 15 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
+| 14 | `20261225090000_clan_root_and_join_relation` | `Clan.rootProfileId`; enum `JoinRelationKind`; `relationKind`, `relativeName`, `relativeProfileId` trên `JoinRequest` |
+| 15 | `20261225100000_fund_and_campaign` | Mã, mục đích, `version` cho `Fund`; mục tiêu, đối tượng, `closedAt`, `version` cho `Campaign`; `adjustmentOfId`, `beneficiaryName` cho `FundTransaction`; các ràng buộc sổ quỹ ở mục 4.2 |
+| 16 | `20261225110000_contribution_and_voucher_media` | `MediaKind.DOCUMENT`; `ContributionRequest.transferContent`, `honorConsent`; `FinancialVoucher.mediaAssetId` (FK `RESTRICT`; duy nhất trong các biên lai đóng góp, và trong từng giao dịch quỹ) |
+| 17 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -145,6 +147,7 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `trg_fund_transaction_append_only`, `chk_fund_transaction_amount_positive` | `FundTransaction` | Chặn sửa/xóa giao dịch đã ghi sổ; số tiền phải dương | `20261225100000_fund_and_campaign` |
 | `chk_fund_scope_branch` | `Fund` | Quỹ `CLAN` không có chi, quỹ `BRANCH` phải có chi | `20261225100000_fund_and_campaign` |
 | `chk_campaign_target_positive`, `chk_campaign_dates` | `Campaign` | Mục tiêu dương; kết thúc sau bắt đầu | `20261225100000_fund_and_campaign` |
+| `chk_contribution_amount_positive` | `ContributionRequest` | Số tiền phải dương | `20261225110000_contribution_and_voucher_media` |
 | `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
 
 **Lối thoát chỉ-thêm cho seed/test:** trong một transaction gọi `SELECT set_config('app.allow_append_only_purge', 'on', true)` (hoặc dùng helper `withAppendOnlyPurge` trong `apps/api/src/prisma/testing/append-only-purge.ts`) rồi mới xóa. Tham số `is_local = true` bảo đảm lối thoát tự động tắt khi kết thúc transaction. **Cấm dùng trong code nghiệp vụ.**

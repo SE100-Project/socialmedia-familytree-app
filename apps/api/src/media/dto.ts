@@ -13,12 +13,19 @@ import {
 
 export const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const ALLOWED_VIDEO_MIMES = ['video/mp4', 'video/webm'] as const;
-export const ALLOWED_MEDIA_MIMES = [...ALLOWED_IMAGE_MIMES, ...ALLOWED_VIDEO_MIMES] as const;
+export const ALLOWED_DOCUMENT_MIMES = ['application/pdf'] as const;
+export const ALLOWED_MEDIA_MIMES = [
+  ...ALLOWED_IMAGE_MIMES,
+  ...ALLOWED_VIDEO_MIMES,
+  ...ALLOWED_DOCUMENT_MIMES,
+] as const;
 
 export type AllowedMediaMime = (typeof ALLOWED_MEDIA_MIMES)[number];
-export type MediaPurpose = 'AVATAR' | 'PORTRAIT' | 'POST_MEDIA';
+export const MEDIA_PURPOSES = ['AVATAR', 'PORTRAIT', 'POST_MEDIA', 'VOUCHER'] as const;
+export type MediaPurpose = (typeof MEDIA_PURPOSES)[number];
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
 
 export class PresignUploadDto {
@@ -32,16 +39,16 @@ export class PresignUploadDto {
   @ApiProperty({
     enum: ALLOWED_MEDIA_MIMES,
     example: 'image/jpeg',
-    description: 'Định dạng MIME của ảnh hoặc video',
+    description: 'Định dạng MIME; application/pdf chỉ dùng với purpose VOUCHER',
   })
   @IsIn(ALLOWED_MEDIA_MIMES, {
-    message: 'Định dạng tệp không được hỗ trợ (chỉ chấp nhận JPEG, PNG, WebP, MP4, WebM)',
+    message: 'Định dạng tệp không được hỗ trợ (chỉ chấp nhận JPEG, PNG, WebP, MP4, WebM, PDF)',
   })
   mimeType: AllowedMediaMime;
 
   @ApiProperty({
     example: 512000,
-    description: 'Kích thước tệp tính theo byte (ảnh tối đa 5MB, video tối đa 100MB)',
+    description: 'Kích thước tệp tính theo byte (ảnh tối đa 5MB, PDF tối đa 10MB, video tối đa 100MB)',
   })
   @IsInt({ message: 'Kích thước tệp phải là số nguyên' })
   @Min(1, { message: 'Kích thước tệp phải lớn hơn 0' })
@@ -49,13 +56,13 @@ export class PresignUploadDto {
   sizeBytes: number;
 
   @ApiPropertyOptional({
-    enum: ['AVATAR', 'PORTRAIT', 'POST_MEDIA'],
+    enum: MEDIA_PURPOSES,
     default: 'POST_MEDIA',
     description: 'Mục đích sử dụng để tối ưu kích thước ảnh thu nhỏ (thumbnail)',
   })
   @IsOptional()
-  @IsIn(['AVATAR', 'PORTRAIT', 'POST_MEDIA'], {
-    message: 'purpose phải là AVATAR, PORTRAIT hoặc POST_MEDIA',
+  @IsIn(MEDIA_PURPOSES, {
+    message: 'purpose phải là AVATAR, PORTRAIT, POST_MEDIA hoặc VOUCHER',
   })
   purpose?: MediaPurpose;
 }
@@ -79,15 +86,15 @@ export class CompleteUploadDto {
   @IsOptional()
   @IsInt()
   @Min(0)
-  @Max(3600)
+  @Max(86400)
   durationSec?: number;
 
   @ApiPropertyOptional({
-    enum: ['AVATAR', 'PORTRAIT', 'POST_MEDIA'],
+    enum: MEDIA_PURPOSES,
     default: 'POST_MEDIA',
   })
   @IsOptional()
-  @IsIn(['AVATAR', 'PORTRAIT', 'POST_MEDIA'])
+  @IsIn(MEDIA_PURPOSES)
   purpose?: MediaPurpose;
 }
 

@@ -4,6 +4,25 @@ import type { PaginatedResult } from './genealogy-api';
 export type FeedPostScope = 'TOAN_HO' | 'TRONG_CHI';
 export type FeedReactionKind = 'LOVE' | 'LIKE' | 'CARE' | 'JOY';
 
+export interface FeedPostMediaItem {
+  id: string;
+  postId: string;
+  mediaAssetId: string | null;
+  kind: 'IMAGE' | 'VIDEO';
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  durationSec: number | null;
+  sortOrder: number;
+  caption: string | null;
+  url: string | null;
+  thumbnailUrl: string | null;
+  expiresInSeconds: number | null;
+  createdAt: string;
+}
+
 export interface FeedPostView {
   id: string;
   clanId: string;
@@ -30,7 +49,9 @@ export interface FeedPostView {
   reactionCounts: Record<string, number>;
   myReaction: FeedReactionKind | null;
   commentCount: number;
-  /** Optional preview images (used when backend attachments or mock demo photos exist) */
+  media?: FeedPostMediaItem[];
+  mediaCount?: number;
+  /** Optional preview images (legacy mock demo photos) */
   images?: string[];
 }
 
@@ -88,6 +109,11 @@ export const feedApi = {
     scope?: FeedPostScope;
     branchId?: string;
     category?: string;
+    mediaItems?: Array<{
+      mediaId: string;
+      caption?: string | null;
+      sortOrder?: number;
+    }>;
   }) {
     return api<FeedPostView>('/posts', {
       method: 'POST',

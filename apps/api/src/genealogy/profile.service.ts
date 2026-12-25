@@ -25,7 +25,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
-import { lockMediaForAttach } from '../media/media-lock';
+import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -174,6 +174,7 @@ export async function assertPortraitMediaValidInTx(
   if (asset.kind !== MediaKind.IMAGE) {
     throw new BadRequestException('Ảnh chân dung hồ sơ phải là tệp ảnh');
   }
+  assertNotVoucher(locked);
 
   const alreadyAttachedToCurrent =
     Boolean(options?.currentProfileId) &&

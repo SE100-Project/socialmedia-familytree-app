@@ -214,6 +214,11 @@ async function main() {
     },
   });
 
+  await prisma.clan.update({
+    where: { id: clan.id },
+    data: { rootProfileId: p1Khang.id },
+  });
+
   const p1Mo = await prisma.memberProfile.create({
     data: {
       clanId: clan.id,

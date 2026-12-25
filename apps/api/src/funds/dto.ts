@@ -1,7 +1,12 @@
 import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
-import { FundScope } from '@prisma/client';
+import { FundScope, RequestStatus } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -155,6 +160,144 @@ export class ListCampaignsQueryDto extends CursorPaginationDto {
   @IsOptional()
   @IsIn(CAMPAIGN_STATUSES, { message: 'Trạng thái đợt huy động không hợp lệ' })
   status?: CampaignStatus;
+}
+
+export const CONTRIBUTION_LIST_SCOPES = ['mine', 'managed'] as const;
+export const MAX_RECEIPTS = 5;
+
+export class CreateContributionDto {
+  @ApiProperty()
+  @IsUUID('all', { message: 'campaignId phải là UUID hợp lệ' })
+  campaignId: string;
+
+  @ApiProperty({ example: 500000, description: 'Số tiền đã chuyển (VND, số nguyên dương)' })
+  @IsInt({ message: 'Số tiền phải là số nguyên (VND)' })
+  @Min(1, { message: 'Số tiền phải lớn hơn 0' })
+  @Max(MAX_MONEY_AMOUNT, { message: 'Số tiền vượt quá giới hạn cho phép' })
+  amount: number;
+
+  @ApiProperty({ example: '2027-01-05', description: 'Ngày chuyển tiền, giờ Việt Nam' })
+  @Matches(DATE_ONLY, { message: 'Ngày chuyển tiền phải có dạng YYYY-MM-DD' })
+  transferredDate: string;
+
+  @ApiProperty({ example: 'NGUYEN VAN A ung ho khuyen hoc' })
+  @trimString()
+  @IsString()
+  @IsNotEmpty({ message: 'Vui lòng nhập nội dung chuyển tiền' })
+  @MaxLength(500, { message: 'Nội dung chuyển tiền không được vượt quá 500 ký tự' })
+  transferContent: string;
+
+  @ApiProperty({
+    type: [String],
+    description: 'mediaId của biên lai đã tải lên với purpose VOUCHER (ảnh hoặc PDF)',
+  })
+  @IsArray({ message: 'Vui lòng đính kèm biên lai' })
+  @ArrayMinSize(1, { message: 'Vui lòng đính kèm biên lai' })
+  @ArrayMaxSize(MAX_RECEIPTS, { message: `Chỉ được đính kèm tối đa ${MAX_RECEIPTS} biên lai` })
+  @ArrayUnique({ message: 'Biên lai bị lặp' })
+  @IsUUID('all', { each: true, message: 'Mã biên lai phải là UUID hợp lệ' })
+  receiptMediaIds: string[];
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Đồng ý hiện tên trong danh sách ghi nhận sau khi được xác nhận',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'honorConsent phải là true hoặc false' })
+  honorConsent?: boolean;
+}
+
+export class RejectContributionDto {
+  @ApiProperty({ example: 'Không tìm thấy khoản tiền tương ứng trong sao kê' })
+  @trimString()
+  @IsString()
+  @IsNotEmpty({ message: 'Vui lòng nhập lý do từ chối' })
+  @MaxLength(500, { message: 'Lý do không được vượt quá 500 ký tự' })
+  reason: string;
+}
+
+export class UpdateHonorConsentDto {
+  @ApiProperty()
+  @IsBoolean({ message: 'honorConsent phải là true hoặc false' })
+  honorConsent: boolean;
+}
+
+export class ListContributionsQueryDto extends CursorPaginationDto {
+  @ApiPropertyOptional({
+    enum: CONTRIBUTION_LIST_SCOPES,
+    default: 'mine',
+    description: 'mine: yêu cầu của tôi; managed: yêu cầu thuộc quỹ tôi quản lý',
+  })
+  @IsOptional()
+  @IsIn(CONTRIBUTION_LIST_SCOPES, { message: 'scope phải là mine hoặc managed' })
+  scope?: (typeof CONTRIBUTION_LIST_SCOPES)[number];
+
+  @ApiPropertyOptional({ enum: RequestStatus })
+  @IsOptional()
+  @IsEnum(RequestStatus, { message: 'Trạng thái yêu cầu không hợp lệ' })
+  status?: RequestStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID('all', { message: 'fundId phải là UUID hợp lệ' })
+  fundId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID('all', { message: 'campaignId phải là UUID hợp lệ' })
+  campaignId?: string;
+}
+
+export class ListHonorsQueryDto extends CursorPaginationDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID('all', { message: 'campaignId phải là UUID hợp lệ' })
+  campaignId?: string;
+}
+
+export class ContributionReceiptDto {
+  @ApiProperty({ nullable: true, type: String, description: 'Xem tệp qua GET /media/:id/url' })
+  mediaId: string | null;
+  @ApiProperty() fileName: string;
+  @ApiProperty() mimeType: string;
+  @ApiProperty({ nullable: true, type: Number }) sizeBytes: number | null;
+}
+
+export class ContributionDecisionDto {
+  @ApiProperty() approved: boolean;
+  @ApiProperty({ nullable: true, type: String }) reason: string | null;
+  @ApiProperty() decidedAt: string;
+  @ApiProperty() decidedByName: string;
+}
+
+export class ContributionViewDto {
+  @ApiProperty({ description: 'Mã yêu cầu, dùng để tra cứu' }) id: string;
+  @ApiProperty() campaignId: string;
+  @ApiProperty() campaignName: string;
+  @ApiProperty() fundId: string;
+  @ApiProperty() fundName: string;
+  @ApiProperty() contributorName: string;
+  @ApiProperty({ example: 'VND' }) currency: 'VND';
+  @ApiProperty() amount: number;
+  @ApiProperty() transferredDate: string;
+  @ApiProperty({ nullable: true, type: String }) transferContent: string | null;
+  @ApiProperty() honorConsent: boolean;
+  @ApiProperty({ enum: RequestStatus }) status: RequestStatus;
+  @ApiProperty() createdAt: string;
+  @ApiProperty({ type: [ContributionReceiptDto] }) receipts: ContributionReceiptDto[];
+  @ApiProperty({ nullable: true, type: ContributionDecisionDto })
+  decision: ContributionDecisionDto | null;
+  @ApiProperty({ nullable: true, type: String }) transactionId: string | null;
+  @ApiProperty({ description: 'Người đang xem được xác nhận hoặc từ chối yêu cầu này' })
+  canReview: boolean;
+}
+
+export class ContributionHonorDto {
+  @ApiProperty() contributionId: string;
+  @ApiProperty() contributorName: string;
+  @ApiProperty() campaignId: string;
+  @ApiProperty() campaignName: string;
+  @ApiProperty() transferredDate: string;
 }
 
 export class FundViewDto {

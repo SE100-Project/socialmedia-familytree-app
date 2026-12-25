@@ -17,6 +17,7 @@ import { AuthModule } from '../auth/auth.module';
 import { AuthUser } from '../auth/auth.guard';
 import { GenealogyModule } from '../genealogy/genealogy.module';
 import { JoinService } from '../join/join.service';
+import { TreeModule } from '../tree/tree.module';
 
 /**
  * Kiểm thử ràng buộc toàn vẹn ở tầng DB (migration 20261221000000_integrity_constraints
@@ -87,6 +88,7 @@ describe('Ràng buộc toàn vẹn CSDL (migration 20261221000000_integrity_cons
         AuditModule,
         AuthModule,
         GenealogyModule,
+        TreeModule,
       ],
       providers: [JoinService],
     }).compile();

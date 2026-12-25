@@ -32,6 +32,12 @@ async function flushUi(rounds = 6) {
   }
 }
 
+function setNativeSelectValue(select: HTMLSelectElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+  setter?.call(select, value);
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
 function setNativeInputValue(input: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   setter?.call(input, value);
@@ -288,9 +294,16 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
 
     // Cache PENDING cũ đã bị xóa vì backend trả CANCELLED -> hiện lại form
     const codeInput = container.querySelector('#join-ref-code') as HTMLInputElement;
-    const relInput = container.querySelector('#join-declared-relation') as HTMLInputElement;
+    const relationKindSelect = container.querySelector('#join-relation-kind') as HTMLSelectElement;
     const form = container.querySelector('form') as HTMLFormElement;
     expect(codeInput).not.toBeNull();
+    expect(relationKindSelect).not.toBeNull();
+
+    // Chọn "Khác" để nhập quan hệ bằng chữ (declaredRelation)
+    await act(async () => {
+      setNativeSelectValue(relationKindSelect, 'OTHER');
+    });
+    const relInput = container.querySelector('#join-declared-relation') as HTMLInputElement;
     expect(relInput).not.toBeNull();
     expect(relInput.maxLength).toBe(200);
 
@@ -341,5 +354,227 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
 
     expect(postBodies).toHaveLength(1);
     expect(postBodies[0].declaredRelation).toBe(valid200);
+    expect(postBodies[0].relationKind).toBe('OTHER');
+  });
+
+  it('form xin gia nhập có cấu trúc: BY_CLAN_CODE bắt buộc tên người thân, BY_ACCOUNT_CODE không hỏi tên người thân', async () => {
+    const postBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.endsWith('/api/join-requests') && init?.method === 'POST') {
+        const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+        postBodies.push(parsed);
+        return jsonResponse(
+          {
+            message: 'Gửi yêu cầu thành công.',
+            data: {
+              id: 'jr-structured',
+              requesterId: unlinkedUser.id,
+              kind: parsed.kind,
+              referenceCode: parsed.referenceCode,
+              relationKind: parsed.relationKind,
+              relativeName: parsed.relativeName ?? null,
+              declaredRelation: 'Tự ghép',
+              targetProfileId: null,
+              status: 'PENDING',
+              createdAt: '2026-12-24T00:00:00.000Z',
+            },
+            routing: { clanId: 'clan-1', branchId: null, routedToRole: 'CLAN_HEAD' },
+          },
+          201,
+        );
+      }
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+
+    const codeInput = container.querySelector('#join-ref-code') as HTMLInputElement;
+    const relationKindSelect = container.querySelector('#join-relation-kind') as HTMLSelectElement;
+    const relativeNameInput = container.querySelector('#join-relative-name') as HTMLInputElement;
+    const form = container.querySelector('form') as HTMLFormElement;
+    expect(relationKindSelect.value).toBe('CHILD_OF');
+    expect(relativeNameInput).not.toBeNull();
+
+    // BY_CLAN_CODE thiếu tên người thân -> báo lỗi, không gửi
+    await act(async () => {
+      setNativeInputValue(codeInput, 'CLAN-NGUYEN-DG');
+      setNativeInputValue(relativeNameInput, '');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi(2);
+    expect(container.querySelector('#join-relative-name-error')?.textContent).toContain(
+      'tên người thân',
+    );
+    expect(postBodies).toHaveLength(0);
+
+    // Chuyển sang BY_ACCOUNT_CODE + SPOUSE_OF -> ẩn ô tên người thân và gửi đúng payload
+    const byAccountBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Mã tài khoản người thân'),
+    );
+    expect(byAccountBtn).toBeDefined();
+    await act(async () => {
+      byAccountBtn!.click();
+    });
+    await act(async () => {
+      setNativeSelectValue(relationKindSelect, 'SPOUSE_OF');
+      setNativeInputValue(codeInput, 'acc00001');
+    });
+    expect(container.querySelector('#join-relative-name')).toBeNull();
+
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    expect(postBodies).toHaveLength(1);
+    expect(postBodies[0]).toEqual({
+      kind: 'BY_ACCOUNT_CODE',
+      referenceCode: 'ACC00001',
+      relationKind: 'SPOUSE_OF',
+    });
+  });
+
+  it('form khởi tạo dòng họ: hỗ trợ CHILD, DESCENDANT (thêm/bớt đời trung gian) và UNKNOWN (generation tùy chọn)', async () => {
+    const clanBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.endsWith('/api/clans') && init?.method === 'POST') {
+        const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+        clanBodies.push(parsed);
+        return jsonResponse({
+          clan: { id: 'clan-new', clanCode: 'CLAN-NEW', name: parsed.name },
+          ancestorProfile: { id: 'p-anc' },
+          creatorProfile: { id: 'p-cre' },
+          role: 'CLAN_HEAD',
+        });
+      }
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+
+    // Chuyển sang chế độ khởi tạo dòng họ
+    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Khởi tạo dòng họ mới'),
+    );
+    expect(initBtn).toBeDefined();
+    await act(async () => {
+      initBtn!.click();
+    });
+    await flushUi(2);
+
+    const clanNameInput = container.querySelector('#init-clan-name') as HTMLInputElement;
+    const ancestorInput = container.querySelector('#init-ancestor-name') as HTMLInputElement;
+    const creatorInput = container.querySelector('#init-creator-name') as HTMLInputElement;
+    const relSelect = container.querySelector('#init-creator-relation') as HTMLSelectElement;
+    const form = container.querySelector('form') as HTMLFormElement;
+
+    await act(async () => {
+      setNativeInputValue(clanNameInput, 'Dòng họ Trần');
+      setNativeInputValue(ancestorInput, 'Trần Cụ Tổ');
+      setNativeInputValue(creatorInput, 'Trần Minh Đức');
+    });
+
+    // Chọn DESCENDANT -> tự tạo 1 đời trung gian, bấm thêm 1 đời nữa rồi xóa 1 đời
+    await act(async () => {
+      setNativeSelectValue(relSelect, 'DESCENDANT');
+    });
+    const addMidBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Thêm đời trung gian'),
+    );
+    expect(addMidBtn).toBeDefined();
+    await act(async () => {
+      addMidBtn!.click();
+    });
+    expect(container.querySelectorAll('input[id^="init-intermediate-name-"]')).toHaveLength(2);
+    expect(container.textContent).toContain('Đời 4');
+
+    // Xóa bớt 1 đời -> còn 1 đời trung gian, điền tên rồi submit
+    const removeButtons = Array.from(
+      container.querySelectorAll('button[aria-label^="Xóa đời trung gian"]'),
+    );
+    await act(async () => {
+      (removeButtons[1] as HTMLButtonElement).click();
+    });
+    const midInputs = container.querySelectorAll<HTMLInputElement>(
+      'input[id^="init-intermediate-name-"]',
+    );
+    expect(midInputs).toHaveLength(1);
+    await act(async () => {
+      setNativeInputValue(midInputs[0], 'Trần Văn Hai');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    expect(clanBodies).toHaveLength(1);
+    expect(clanBodies[0].creator).toEqual({
+      fullName: 'Trần Minh Đức',
+      gender: 'MALE',
+      relationToAncestor: 'DESCENDANT',
+      intermediates: [{ fullName: 'Trần Văn Hai', gender: 'MALE', status: 'DECEASED' }],
+    });
+  });
+
+  it('form khởi tạo dòng họ với UNKNOWN cho phép bỏ trống generation và không gửi intermediates', async () => {
+    const clanBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.endsWith('/api/clans') && init?.method === 'POST') {
+        clanBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return jsonResponse({
+          clan: { id: 'clan-new', clanCode: 'CLAN-NEW', name: 'Dòng họ Lê' },
+          ancestorProfile: { id: 'p-anc' },
+          creatorProfile: { id: 'p-cre' },
+          role: 'CLAN_HEAD',
+        });
+      }
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Khởi tạo dòng họ mới'),
+    );
+    await act(async () => {
+      initBtn!.click();
+    });
+    await flushUi(2);
+
+    const relSelect = container.querySelector('#init-creator-relation') as HTMLSelectElement;
+    await act(async () => {
+      setNativeInputValue(container.querySelector('#init-clan-name') as HTMLInputElement, 'Dòng họ Lê');
+      setNativeInputValue(container.querySelector('#init-ancestor-name') as HTMLInputElement, 'Lê Cụ Tổ');
+      setNativeInputValue(container.querySelector('#init-creator-name') as HTMLInputElement, 'Lê Minh');
+      setNativeSelectValue(relSelect, 'UNKNOWN');
+    });
+    const genInput = container.querySelector('#init-creator-generation') as HTMLInputElement;
+    expect(genInput).not.toBeNull();
+    expect(genInput.value).toBe('');
+
+    const form = container.querySelector('form') as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    expect(clanBodies).toHaveLength(1);
+    expect(clanBodies[0].creator).toEqual({
+      fullName: 'Lê Minh',
+      gender: 'MALE',
+      relationToAncestor: 'UNKNOWN',
+    });
+    expect((clanBodies[0].creator as Record<string, unknown>).intermediates).toBeUndefined();
+    expect((clanBodies[0].creator as Record<string, unknown>).generation).toBeUndefined();
   });
 });

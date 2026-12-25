@@ -13,6 +13,7 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `JOIN_REQUEST_CREATED` | Gửi yêu cầu gia nhập (UC-04) | Người duyệt đúng phạm vi (Trưởng chi còn hiệu lực và tài khoản `ACTIVE`; nếu chi trống / không gắn chi / Trưởng chi hết hạn hoặc bị khóa thì Trưởng họ còn hiệu lực và `ACTIVE`) | `JOIN_REQUEST` | Không |
 | `JOIN_REQUEST_APPROVED` | Phê duyệt yêu cầu gia nhập (UC-05) | Người gửi yêu cầu | `JOIN_REQUEST` | Có |
 | `JOIN_REQUEST_REJECTED` | Từ chối yêu cầu gia nhập (UC-05) | Người gửi yêu cầu | `JOIN_REQUEST` | Có |
+| `JOIN_REQUEST_ESCALATED` | Chuyển cấp yêu cầu gia nhập lên Trưởng họ (UC-05) | Trưởng họ còn hiệu lực và tài khoản `ACTIVE` (loại trừ người gửi yêu cầu theo BR-12) | `JOIN_REQUEST` | Không |
 | `INVITATION_RECEIVED` | Tạo lời mời gia nhập (UC-06) | Người được mời | `INVITATION` | Có |
 | `INVITATION_ACCEPTED` | Người được mời chấp nhận lời mời (UC-06) | Người gửi lời mời | `INVITATION` | Không |
 | `INVITATION_DECLINED` | Người được mời từ chối lời mời (UC-06) | Người gửi lời mời | `INVITATION` | Không |
@@ -29,6 +30,17 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `SUPPORT_TICKET_SUPPLEMENTED` | Người gửi bổ sung thông tin | KTV đang xử lý | `SUPPORT_TICKET` | Không |
 | `SUPPORT_TICKET_RESOLVED` | Phiếu xử lý xong | Người gửi | `SUPPORT_TICKET` | Không |
 | `SUPPORT_TICKET_REJECTED` | Phiếu bị từ chối | Người gửi | `SUPPORT_TICKET` | Không |
+| `CONTRIBUTION_CREATED` | Gửi yêu cầu ghi nhận đóng góp (UC-30) | Người quản lý quỹ (loại trừ người gửi) | `CONTRIBUTION_REQUEST` | Không |
+| `CONTRIBUTION_APPROVED` | Xác nhận đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
+| `CONTRIBUTION_REJECTED` | Từ chối đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
+| `POST_COMMENTED` | Có bình luận mới trong bài viết (UC-21) | Tác giả bài viết | `POST` | Không |
+| `COMMENT_REPLIED` | Có trả lời cho một bình luận (UC-21) | Tác giả bình luận cha; nếu cũng là tác giả bài thì chỉ nhận loại này | `POST` | Không |
+| `POST_REACTED` | Có người bày tỏ cảm xúc lần đầu về bài viết (UC-21) | Tác giả bài viết | `POST` | Không |
+| `COMMENT_REACTED` | Có người bày tỏ cảm xúc lần đầu về bình luận (UC-21) | Tác giả bình luận | `POST` | Không |
+| `POST_MENTIONED` | Dành cho nhắc tên (B3-16), chưa phát sinh | Người được nhắc | `POST` | Không |
+| `POST_SHARED` | Dành cho chia sẻ (B3-15), chưa phát sinh | Tác giả bài gốc | `POST` | Không |
+
+> **Thông báo bảng tin** được gộp theo bài hoặc bình luận (mục 6.1), `refId` luôn là mã bài viết. Không tự báo cho chính mình; người nhận phải `ACTIVE` và còn quyền xem bài. Khi đọc, nếu bài đã ẩn/xóa hoặc người đọc không còn quyền xem thì `content` thành `Nội dung này không còn hiển thị.` và `refId = null`, không sửa CSDL.
 
 > **Lưu ý:** Hủy yêu cầu gia nhập, hủy lời mời gia nhập và hủy yêu cầu cập nhật phả hệ **không** tạo thông báo. Tiêu đề email của các loại `EVENT_*` là tiêu đề chung, không chứa tên sự kiện; nội dung không chứa mô tả sự kiện hay lý do hủy. Khi đọc thông báo (`GET /api/notifications`, `PATCH /api/notifications/:id/read`), các dòng `refType = EVENT` thuộc lịch giỗ của hồ sơ `REMOVED` được che tên động thành `Thông báo về ngày giỗ (Khuyết danh).` (BR-13) mà không sửa dữ liệu trong CSDL.
 
@@ -88,6 +100,63 @@ Mọi truy vấn đều lọc cứng theo `accountId = user.id` và `channel = I
 - **Response `200 OK`:**
 ```json
 { "updated": 5 }
+```
+
+### 2.5. Kênh thời gian thực (SSE — B1-20)
+`GET /api/notifications/stream`
+
+Trả luồng `text/event-stream`. Token chỉ đọc từ header `Authorization`, không nhận qua URL. `EventSource` của trình duyệt không gửi được header này nên client phải đọc luồng bằng `fetch`.
+
+```
+retry: 5000
+
+event: notifications
+data: {"unreadCount":3,"latestAt":"2026-12-25T02:00:00.000Z"}
+
+: ping
+```
+
+- Luồng chỉ báo **có thay đổi**, không chứa nội dung. Nhận tín hiệu thì cập nhật badge bằng `unreadCount` và tải lại `GET /api/notifications`.
+- Máy chủ gửi một tín hiệu ngay khi mở, nên nối lại sau khi mất mạng không bỏ sót thông báo. Tín hiệu tới trễ tối đa khoảng `NOTIFICATION_STREAM_POLL_MS` (mặc định 2 giây).
+- `: ping` mỗi 25 giây để giữ kết nối; client bỏ qua dòng này.
+- Mỗi tài khoản tối đa 5 kết nối; mở thêm thì kết nối cũ nhất bị đóng. Tab bị đóng luồng theo cách này nên lùi dần thời gian nối lại hoặc chuyển sang hỏi định kỳ, để các tab không đóng lẫn nhau liên tục.
+- Mỗi 30 giây máy chủ kiểm lại phiên: token hết hạn, bị thu hồi hoặc tài khoản không còn `ACTIVE` thì luồng đóng.
+- **Lỗi:** `401` phiên không hợp lệ (không tự nối lại); `503` kênh đang tắt.
+- **Dự phòng:** khi nhận `503` hoặc nối lại thất bại nhiều lần, gọi `GET /api/notifications/unread-count` mỗi 30 giây.
+- Thông báo gộp được đưa lên đầu khi có người mới tương tác, nên có thể xuất hiện lại ở trang khác khi đang cuộn. Client bỏ trùng theo `id` và tải lại từ trang đầu khi có tín hiệu.
+
+Đoạn mã tham khảo cho F1-19:
+
+```ts
+async function readNotificationStream(
+  token: string,
+  signal: AbortSignal,
+  onSignal: (data: { unreadCount: number; latestAt: string | null }) => void,
+) {
+  const res = await fetch('/api/notifications/stream', {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+  if (!res.ok || !res.body) throw new Error(String(res.status));
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return; // máy chủ đóng luồng: chờ rồi nối lại
+    buffer += value;
+    let end = buffer.indexOf('\n\n');
+    while (end !== -1) {
+      const data = buffer
+        .slice(0, end)
+        .split('\n')
+        .find((line) => line.startsWith('data: '));
+      if (data) onSignal(JSON.parse(data.slice(6)));
+      buffer = buffer.slice(end + 2);
+      end = buffer.indexOf('\n\n');
+    }
+  }
+}
 ```
 
 ---
@@ -157,6 +226,7 @@ Module `apps/api/src/event-reminders/` tích hợp `EventsModule` và `Notificat
 | `SMTP_SECURE` | `false` | Đặt `true` nếu dùng TLS trực tiếp (thường cổng `465`). |
 | `EMAIL_OUTBOX_INTERVAL_SECONDS` | `30` | Chu kỳ quét hàng đợi email outbox (giây). Đặt `0` để tắt worker định kỳ. |
 | `EVENT_REMINDER_INTERVAL_MINUTES` | `60` | Chu kỳ quét nhắc sự kiện / lịch giỗ và đối chiếu hủy/đổi ngày (phút). Đặt `0` để tắt lịch định kỳ. |
+| `NOTIFICATION_STREAM_POLL_MS` | `2000` | Chu kỳ quét thông báo mới cho kênh SSE (mili-giây). Đặt `0` để tắt kênh, API trả `503`. |
 | `WEB_ORIGIN` | `http://localhost:5173` | Origin trang chủ gắn ở cuối email thông báo. |
 
 ---
@@ -195,3 +265,30 @@ await this.notifications.notifyInTx(tx, {
 - Khóa chống trùng lặp có dạng `"{type}:{dedupeScope}:{accountId}:{channel}"` và ghi bằng `createMany({ skipDuplicates: true })`, đảm bảo gọi lặp không làm hỏng transaction đang mở.
 - Khi cần gửi thông báo kèm email (ví dụ kết quả phê duyệt quan trọng), truyền `email: true`. Hệ thống tự động bỏ qua tạo dòng `EMAIL` nếu SMTP chưa cấu hình hoặc tài khoản không có email.
 - Tham số tùy chọn `createdAt?: Date` của `notifyInTx` cho phép ấn định cùng một mốc thời gian tạo cho mọi dòng `IN_APP` và `EMAIL` sinh ra (khi bỏ trống sẽ dùng thời gian mặc định của CSDL); dùng trong `reconcileSingleEvent` để bảo toàn thứ tự đọc dòng mới nhất.
+
+### 6.1. Thông báo gộp cho bảng tin (B3-15, B3-16)
+
+`notifyGroupedInTx` giữ **một dòng** cho mỗi cặp (loại, nhóm, người nhận). Lần đầu thì tạo; các lần sau cập nhật nội dung, đặt lại chưa đọc và đưa lên đầu. Hàm không kiểm quyền xem bài, nên nơi gọi phải lọc trước bằng `filterActivePostViewersInTx`.
+
+```ts
+const eligible = await filterActivePostViewersInTx(tx, post, [recipientId]);
+if (recipientId !== actorId && eligible.has(recipientId)) {
+  const type = NOTIFICATION_TYPES.POST_SHARED;
+  // Khóa TRƯỚC khi đếm, nếu không hai người thao tác cùng lúc sẽ đếm thiếu
+  await acquireNotificationGroupLocksInTx(tx, [
+    buildGroupedNotificationDedupeKey(type, post.id, recipientId),
+  ]);
+  const actorCount = await countDistinctSharers(tx, post.id, recipientId); // nơi gọi tự viết
+  await this.notifications.notifyGroupedInTx(tx, {
+    type,
+    recipientId,
+    groupKey: post.id,
+    refId: post.id,
+    content: buildFeedNotificationContent(type, actorCount),
+  });
+}
+```
+
+- Một hành động có nhiều người nhận: truyền **tất cả** khóa vào một lần gọi `acquireNotificationGroupLocksInTx` để hàm tự sắp thứ tự, tránh deadlock.
+- `reRaiseCooldownMs`: dòng đã đọc chỉ được đưa lên lại sau khoảng này kể từ `createdAt`. Cảm xúc dùng 10 phút để bật/tắt liên tục không làm phiền người nhận. Mốc tính là lúc dòng thông báo được đưa lên, không phải lúc đọc (không có cột `readAt`): nếu dòng đã đưa lên hơn 10 phút thì cảm xúc mới sẽ bật lại chưa đọc ngay cả khi người nhận vừa đọc xong.
+- Nội dung không chứa tên người thao tác hay trích bài viết.

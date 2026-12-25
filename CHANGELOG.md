@@ -21,6 +21,98 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-25] - Gửi và đối chiếu đóng góp (B1-15 / UC-30, UC-31)
+
+### CSDL
+
+- Migration `20261225110000_contribution_and_voucher_media`: thêm `MediaKind.DOCUMENT`, nội dung chuyển tiền và sự đồng ý hiện tên trên `ContributionRequest`, nối `FinancialVoucher` với `MediaAsset`.
+
+### API & Nghiệp vụ
+
+- Thêm `/api/contributions`: gửi yêu cầu kèm biên lai, xác nhận, từ chối có lý do, danh sách ghi nhận đóng góp. Mỗi yêu cầu chỉ sinh một khoản thu, kể cả khi duyệt đồng thời (BR-08, BR-12).
+- Media nhận PDF cho chứng từ (`purpose: VOUCHER`). Biên lai đóng góp chỉ người gửi và người quản lý quỹ xem được; chứng từ khoản chi mở cho người xem được quỹ. Chứng từ đang dùng không bị xóa hoặc dọn.
+- Thêm thông báo gửi, xác nhận, từ chối đóng góp và sự kiện `funds.contribution.approved`, `funds.contribution.honor-changed` cho bảng tin (B3-17).
+
+### Kiểm thử & Tài liệu
+
+- Bổ sung kiểm thử tích hợp cho đóng góp và chứng từ. Thêm [ADR-0008](docs/adr/0008-contributions.md) (*Đề xuất — chờ nhóm xác nhận*); cập nhật `docs/funds.md`, `docs/media-storage.md`, `docs/database.md`, `docs/architecture.md`.
+
+---
+
+## [2026-12-25] - Thông báo thời gian thực & Thông báo từ bảng tin (B1-20 / UC-27)
+
+### API & Nghiệp vụ
+
+- Thêm `GET /api/notifications/stream` (SSE) và `NotificationStreamService`: chỉ đẩy tín hiệu `{ unreadCount, latestAt }`, một câu truy vấn gộp cho mọi kết nối mỗi 2 giây, tối đa 5 kết nối mỗi tài khoản, đóng luồng khi phiên hết hiệu lực hoặc tài khoản bị khóa. Kênh tắt thì trả `503` để client hỏi định kỳ.
+- Bảng tin tạo thông báo khi có bình luận, trả lời và cảm xúc mới (`POST_COMMENTED`, `COMMENT_REPLIED`, `POST_REACTED`, `COMMENT_REACTED`), gộp theo bài hoặc bình luận, không nêu tên người hay trích nội dung. Chỉ gửi cho người còn quyền xem bài.
+- Khai báo sẵn `POST_MENTIONED`, `POST_SHARED` và `notifyGroupedInTx` cho nhắc tên (B3-16) và chia sẻ (B3-15).
+- Khi đọc thông báo của bài đã ẩn/xóa hoặc ngoài phạm vi, nội dung được che và `refId = null`.
+- Tách quy tắc xem bài viết thành `post-visibility.helper.ts`, dùng chung cho bảng tin và thông báo.
+
+### Kiểm thử, Cấu hình & Tài liệu
+
+- Bổ sung kiểm thử tích hợp HTTP và PostgreSQL cho kênh SSE và thông báo bảng tin.
+- Thêm biến `NOTIFICATION_STREAM_POLL_MS` vào `.env.example` và `docker-compose.yml`.
+- Tạo [ADR-0006](docs/adr/0006-realtime-notifications.md) (*Đề xuất — chờ nhóm xác nhận*) và cập nhật `docs/notifications.md`.
+
+---
+
+## [2026-12-24] - Nối cây ngay khi gia nhập, gốc cây cố định & xếp vị trí hồ sơ chờ (UC-04, UC-05, UC-06, UC-07, UC-16)
+
+### API & Cơ sở dữ liệu
+
+- **Cơ sở dữ liệu & Migration `20261225090000_clan_root_and_join_relation` (`apps/api/prisma/`):**
+  - Thêm cột `Clan.rootProfileId` (`String? @unique`, khóa ngoại tới `MemberProfile`, `ON DELETE SET NULL`, quan hệ `ClanRoot`) và backfill từ `AuditLog` (`action = 'INIT_CLAN'`, `after->>'ancestorProfileId'`) chỉ khi hồ sơ tồn tại và cùng `clanId`; dòng họ không có dữ liệu giữ `NULL`. Cập nhật `seed.ts` gán gốc cây cho dòng họ mẫu.
+  - Thêm enum `JoinRelationKind` (`CHILD_OF`, `PARENT_OF`, `SPOUSE_OF`, `OTHER`) và 3 cột mới trên `JoinRequest`: `relationKind`, `relativeName`, `relativeProfileId` (khóa ngoại tới `MemberProfile`, `ON DELETE SET NULL`, kèm index `JoinRequest_relativeProfileId_idx`).
+- **Xin gia nhập & Khởi tạo dòng họ (UC-04, UC-07):**
+  - `POST /api/join-requests` (`CreateJoinRequestDto`): nhận thêm `relationKind?` (bỏ trống xem là `OTHER`) và `relativeName?` (tối đa 120 ký tự, bắt buộc khi `BY_CLAN_CODE` với `CHILD_OF`/`PARENT_OF`/`SPOUSE_OF`); tự lưu `relativeProfileId` khi `BY_ACCOUNT_CODE` và tự ghép `declaredRelation` nếu bỏ trống.
+  - `POST /api/clans` (`ClanService.createClan`): luôn gán `Clan.rootProfileId` là Cụ Tổ; hỗ trợ `creator.relationToAncestor` (`CHILD`, `DESCENDANT`, `UNKNOWN`, mặc định `UNKNOWN`) và `creator.intermediates` (tối đa 20 đời trung gian khi `DESCENDANT`, trả `400` nếu thiếu với `DESCENDANT` hoặc gửi kèm `CHILD`/`UNKNOWN`).
+- **Duyệt gia nhập & Chuyển cấp (UC-05):**
+  - **Thay đổi phá vỡ tương thích:** `POST /api/join-requests/:id/approve` (`ApproveJoinRequestDto`) bắt buộc trường `placement` (`{ mode: 'CONNECT', relation, relativeProfileId }` hoặc `{ mode: 'UNDETERMINED' }`, thiếu trả `400`), trừ khi duyệt liên kết vào hồ sơ có sẵn đã có vị trí trên cây (khi đó bỏ qua `placement`).
+  - Nhánh `CONNECT` kiểm tra quyền quản lý chi của người thân (`403` hướng dẫn chuyển lên Trưởng họ nếu ngoài phạm vi), nối quan hệ qua `RelationshipService.applyCreateRelationshipInTx` trong cùng transaction với tạo hồ sơ/liên kết tài khoản/quyết định/nhật ký (khóa `acquireProfileLifecycleLocks` trước `FOR UPDATE` trên `Account` và `MemberProfile`), trả thêm `placement` và `placed` trong response và `AuditLog.after`.
+  - Tính đời từ người thân (`computeGenerationFromRelative`, `syncProfileGenerationBeforePlacementInTx`): `CHILD_OF` = đời + 1, `SPOUSE_OF` = cùng đời, `PARENT_OF` = đời − 1 (`< 1` để trống); bỏ qua `generation` client gửi khi tạo hồ sơ mới `CONNECT`; với hồ sơ có sẵn chỉ đặt lại đời khi chưa có quan hệ `active` nào, ngược lại chỉ điền khi đang trống (tăng `version` nếu đổi; giữ nguyên nếu người thân chưa có đời).
+  - Bổ sung `POST /api/join-requests/:id/escalate` (bắt buộc `reason`): chuyển yêu cầu gia nhập `PENDING` từ cấp chi lên Trưởng họ (`targetBranchId = null`), ghi `AuditLog` (`ESCALATE_JOIN_REQUEST`) và gửi thông báo loại `JOIN_REQUEST_ESCALATED` (bổ sung trong `notification.types.ts` và `docs/notifications.md`).
+  - Chặn duyệt và từ chối bằng phạm vi cũ tại hai chỗ (`JoinService.approveJoinRequest` và `JoinService.rejectJoinRequest`): ràng buộc điều kiện `targetClanId` và `targetBranchId` trong câu `updateMany` nguyên tử (`status = PENDING`), trả `409 Conflict` nếu phạm vi duyệt đã thay đổi (ví dụ vừa được chuyển cấp song song).
+- **Cây gia phả & Nối hồ sơ đang chờ (UC-16):**
+  - `TreeRepository.resolveClanRootProfileId` & `TreeService.resolveRootProfile`: ưu tiên `rootId` trong query, rồi `Clan.rootProfileId`, cuối cùng mới fallback cách đoán cũ; `RelationshipService.applyCreateRelationshipInTx` tự chuyển `Clan.rootProfileId` sang người cha/mẹ kèm `AuditLog` `CHANGE_TREE_ROOT` khi thêm cha/mẹ cho hồ sơ đang là gốc cây.
+  - `GET /api/tree`: trả thêm `viewerPlacement` (`'PLACED' | 'WAITING' | null`); tính `connectedProfiles` và `unconnectedCount` dựa trên gốc dòng họ qua `TreeRepository.getConnectedProfileIds` (Recursive CTE dùng `UNION` theo cả `PARENT_CHILD` và `SPOUSE` `active`, không phụ thuộc `rootId` trong query), đếm mọi hồ sơ không `REMOVED` chưa nối tới gốc (kể cả cụm rời).
+  - Bổ sung `GET /api/tree/unplaced` (khai báo trước `:profileId/children`, phân trang cursor): Trưởng họ thấy toàn họ, Trưởng chi thấy chi mình quản lý, người khác và KTV bị chặn `403`.
+  - Bổ sung `POST /api/relationships/place` (`ProfileUpdateRequestService.placeProfile`): bắt buộc `reason`, chỉ cho Trưởng họ/Trưởng chi quản lý cả hai hồ sơ, chặn `409` nếu `profileId` đã có vị trí; dùng khóa `branch_head` kiểm tra có Trưởng chi `ACTIVE` khác người gọi cùng chi hay không — Trưởng họ khi không còn ai khác đủ quyền thì đồng bộ đời, nối trực tiếp (`mode: 'DIRECT'`, trả `relationship` và `placed` tính lại gốc sau khi nối), ghi `AuditLog` `PLACE_PROFILE_DIRECT` kèm `placed` và `br12Exception: true`; ngược lại tạo yêu cầu `ADD_RELATIVE` / `CREATE_RELATIONSHIP` (`mode: 'REQUEST', requestId`).
+
+### Giao diện Web (`apps/web/`)
+
+- **Xin gia nhập & Khởi tạo dòng họ (`OnboardingPage`):**
+  - Form xin gia nhập hỗ trợ chọn loại quan hệ có cấu trúc (`CHILD_OF`, `PARENT_OF`, `SPOUSE_OF`, `OTHER`) và tên người thân (bắt buộc khi xin theo mã gia phả; tự ẩn khi xin theo mã tài khoản người thân; chọn "Khác" giữ mô tả bằng chữ tối đa 200 ký tự).
+  - Form khởi tạo dòng họ bổ sung lựa chọn quan hệ với Cụ Tổ (`CHILD`, `DESCENDANT`, `UNKNOWN`), cho phép thêm/bớt tối đa 20 đời trung gian khi chọn `DESCENDANT` (chỉ gửi `intermediates` với `DESCENDANT`), và để `generation` tùy chọn khi chọn `UNKNOWN`.
+- **Duyệt gia nhập & Mời thành viên (`JoinRequestsPage`, `components/Invitations.tsx`):**
+  - Hiển thị quan hệ khai báo có cấu trúc trong danh sách và chi tiết yêu cầu.
+  - Modal duyệt yêu cầu gia nhập bắt buộc chọn **"Nối vào cây"** (`CONNECT` kèm loại quan hệ, `ProfilePicker` điền sẵn từ yêu cầu và hiển thị đời dự kiến mà không gửi `generation`) hoặc **"Chưa xác định vị trí"** (`UNDETERMINED`); tự ẩn bước này khi hồ sơ có sẵn đã có vị trí theo `GET /tree/unplaced` (đọc đủ mọi trang; giữ nguyên bước chọn nếu chưa tải xong hoặc lỗi).
+  - Tải đủ mọi trang hồ sơ cho các bộ chọn (không dừng ở 100 người); với Trưởng chi, bộ chọn người thân chỉ gồm hồ sơ chi mình kèm hướng dẫn chuyển cấp và nút **"Chuyển lên Trưởng họ"** (`POST /join-requests/:id/escalate`), còn Trưởng họ không thấy nút này.
+  - Khi Trưởng họ duyệt và chọn **"Tạo hồ sơ mới"**, bổ sung ô chọn **"Chi của hồ sơ mới"** (`join-new-profile-branch`, tải đủ mọi trang chi của dòng họ) gửi `newProfileData.branchId`; chỉ hiện lựa chọn *"Không thuộc chi nào (toàn họ)"* (không gửi `branchId`) khi `targetScope.branchId = null`, mặc định theo chi yêu cầu → chi người thân khi nối cây (kèm gợi ý và giữ nguyên khi đã tự chọn) → toàn họ, đồng thời báo lỗi cạnh ô và chặn gửi khi chưa tải xong hoặc lỗi tải danh sách chi.
+  - `SendInvitation`: cảnh báo khi chọn hồ sơ chưa có vị trí trên cây kèm nút mở hộp thoại nối ngay, đồng thời vẫn cho phép gửi lời mời.
+- **Trang Cây gia phả & Hộp thoại nối chung (`FamilyTreePage`, `components/genealogy/PlaceProfileDialog.tsx`):**
+  - Hiển thị thông báo `"Bạn đã gia nhập, đang chờ xếp vị trí trên cây."` cho thành viên có `viewerPlacement = WAITING`.
+  - Hiển thị danh sách **"Chờ xếp vị trí"** cho Trưởng họ / Trưởng chi kèm nút **"Nối vào cây"**, mở `PlaceProfileDialog` dùng chung (`POST /relationships/place`), thông báo phân biệt kết quả `DIRECT` và `REQUEST` và tự động làm mới cả cây lẫn danh sách chờ sau khi nối.
+- **API Client & Mock (`lib/genealogy-api.ts`, `lib/tree-api.ts`, `mocks/handlers.ts`):**
+  - Đồng bộ đầy đủ kiểu dữ liệu, hàm tải đủ trang (`listAllProfiles`, `listAllUnplacedProfiles`), `escalateJoinRequest`, `placeProfile`, `getUnplacedProfiles` và mô phỏng mock cho các luật 400/403/409 và `DIRECT`/`REQUEST`.
+
+### Tài liệu & Kiểm thử
+
+- Tạo mới [docs/adr/0005-join-tree-placement.md](docs/adr/0005-join-tree-placement.md) (trạng thái *"Đề xuất — chờ nhóm xác nhận"*) ghi nhận 3 quyết định, hai ngoại lệ BR-01, ngoại lệ BR-12 (nêu rõ bế tắc đề nghị cấp họ do Trưởng họ gửi trước đây) và giới hạn hiển thị của sơ đồ cây.
+- Bổ sung kiểm thử cho `OnboardingPage`, `JoinRequestsPage`, `FamilyTreePage`, `SendInvitation` và `mocks/handlers`.
+
+### Điều chỉnh sau review
+
+- Chỉ Trưởng họ đổi được gốc cây; Trưởng chi nhận `403`. Khi thêm đời trên gốc đang là đời 1, gốc mới nhận đời 1 và cả dòng họ lùi một đời.
+- Không chuyển cấp được yêu cầu gia nhập khi không có Trưởng họ nào khác người gửi (`409`).
+- `POST /relationships/place` bắt buộc người thân đã có vị trí trên cây; hộp thoại nối không còn liệt kê hồ sơ đang chờ.
+- Nối cụm rời thì điền đời cho các hồ sơ thiếu đời trong cụm; không xóa đời cũ khi không tính được đời mới.
+- Trưởng họ nối hồ sơ của một Trưởng chi thì nối trực tiếp, thay vì tạo yêu cầu không ai duyệt được. Duyệt yêu cầu nối hồ sơ chờ tính đời giống nối trực tiếp.
+- `POST /join-requests` kiểm tra kiểu và độ dài của `relativeName`, `declaredRelation` với mọi loại quan hệ; không còn trả mã hồ sơ người thân cho người xin gia nhập qua `targetProfileId`.
+- `GET /tree/unplaced` trả `400` với con trỏ không hợp lệ. Trưởng chi thấy số hồ sơ chờ nằm ngoài chi mình.
+
+---
+
 ## [2026-12-25] - Quỹ và đợt huy động (B1-14 / UC-28, UC-29)
 
 ### CSDL

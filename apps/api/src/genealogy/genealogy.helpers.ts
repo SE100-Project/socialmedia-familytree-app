@@ -1,7 +1,116 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, RelationType } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+
+export enum PlacementRelation {
+  CHILD_OF = 'CHILD_OF',
+  PARENT_OF = 'PARENT_OF',
+  SPOUSE_OF = 'SPOUSE_OF',
+}
+
+/**
+ * Ánh xạ `PlacementRelation` (quan hệ của `profileId` đối với `relativeProfileId`)
+ * sang cạnh `Relationship` (`type`, `fromId`, `toId`).
+ */
+export function mapPlacementRelationToEdge(
+  profileId: string,
+  relation: PlacementRelation,
+  relativeProfileId: string,
+): { type: RelationType; fromId: string; toId: string } {
+  switch (relation) {
+    case PlacementRelation.CHILD_OF:
+      return {
+        type: RelationType.PARENT_CHILD,
+        fromId: relativeProfileId,
+        toId: profileId,
+      };
+    case PlacementRelation.PARENT_OF:
+      return {
+        type: RelationType.PARENT_CHILD,
+        fromId: profileId,
+        toId: relativeProfileId,
+      };
+    case PlacementRelation.SPOUSE_OF:
+      return {
+        type: RelationType.SPOUSE,
+        fromId: relativeProfileId,
+        toId: profileId,
+      };
+  }
+}
+
+/**
+ * Tính đời của hồ sơ mới/được nối dựa trên đời của người thân:
+ * - CHILD_OF: đời người thân + 1
+ * - SPOUSE_OF: cùng đời người thân
+ * - PARENT_OF: đời người thân - 1 (nếu < 1 thì để trống / null)
+ */
+export function computeGenerationFromRelative(
+  relation: PlacementRelation,
+  relativeGeneration: number | null,
+): number | null {
+  if (relativeGeneration === null) {
+    return null;
+  }
+  switch (relation) {
+    case PlacementRelation.CHILD_OF:
+      return relativeGeneration + 1;
+    case PlacementRelation.SPOUSE_OF:
+      return relativeGeneration;
+    case PlacementRelation.PARENT_OF:
+      return relativeGeneration - 1 >= 1 ? relativeGeneration - 1 : null;
+  }
+}
+
+/**
+ * Đồng bộ `generation` của hồ sơ hiện có trước khi nối quan hệ với người thân
+ * (dùng chung cho `JoinService.approveJoinRequest` và `ProfileUpdateRequestService.placeProfile` nhánh `DIRECT`):
+ * - Người thân chưa có đời (`relativeGeneration === null`): giữ nguyên đời cũ, không cập nhật.
+ * - Hồ sơ chưa có quan hệ `active` nào: đặt đời theo `computeGenerationFromRelative` (tăng `version` nếu đổi);
+ *   không tính được đời thì giữ nguyên đời cũ.
+ * - Hồ sơ đã có ít nhất một quan hệ `active`: chỉ điền khi đời hiện tại đang trống (`null`)
+ *   và đời tính được khác `null` (tăng `version`).
+ */
+export async function syncProfileGenerationBeforePlacementInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    profileId: string;
+    currentGeneration: number | null;
+    relation: PlacementRelation;
+    relativeGeneration: number | null;
+  },
+): Promise<number | null> {
+  const { profileId, currentGeneration, relation, relativeGeneration } = params;
+  if (relativeGeneration === null) {
+    return currentGeneration;
+  }
+
+  const computedGeneration = computeGenerationFromRelative(relation, relativeGeneration);
+  const activeRelCount = await tx.relationship.count({
+    where: {
+      active: true,
+      OR: [{ fromId: profileId }, { toId: profileId }],
+    },
+  });
+
+  let nextGeneration = currentGeneration;
+  if (computedGeneration !== null && (activeRelCount === 0 || currentGeneration === null)) {
+    nextGeneration = computedGeneration;
+  }
+
+  if (nextGeneration !== currentGeneration) {
+    await tx.memberProfile.update({
+      where: { id: profileId },
+      data: {
+        generation: nextGeneration,
+        version: { increment: 1 },
+      },
+    });
+  }
+
+  return nextGeneration;
+}
 
 /**
  * Chuẩn hóa tên loại đối tượng ghi vào AuditLog (đồng bộ UPPER_SNAKE_CASE với `AuditService` và `JoinService`).
