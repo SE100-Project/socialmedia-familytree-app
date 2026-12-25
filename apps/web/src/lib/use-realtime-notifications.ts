@@ -14,6 +14,7 @@ import {
 export const NOTIFICATION_FALLBACK_POLL_MS = 30_000;
 const BASE_RECONNECT_MS = 2_000;
 const MAX_RECONNECT_MS = 30_000;
+const STREAM_STABILITY_MS = 15_000;
 const MAX_CONSECUTIVE_FAILURES_BEFORE_POLLING = 3;
 const STREAM_RETRY_AFTER_POLLING_MS = 5 * 60_000;
 const TOAST_COOLDOWN_MS = 3_000;
@@ -95,19 +96,25 @@ export function useRealtimeNotifications(
       };
     }
 
-    const activeToken = getToken();
-    if (isMockMode() || !activeToken) {
+    if (isMockMode()) {
       setStatus('polling');
+      return;
+    }
+
+    const activeToken = getToken();
+    if (!activeToken) {
+      setStatus('idle');
       return;
     }
 
     let disposed = false;
     let activeController: AbortController | null = null;
     let reconnectTimer: number | null = null;
+    let stabilityTimer: number | null = null;
     let consecutiveFailures = 0;
     let serverRetryHintMs: number | null = null;
     let unauthorizedStopped = false;
-    let streamDisabledByServer = false;
+    let serverDisabledUntil = 0;
 
     const clearReconnectTimer = () => {
       if (reconnectTimer !== null) {
@@ -116,7 +123,15 @@ export function useRealtimeNotifications(
       }
     };
 
+    const clearStabilityTimer = () => {
+      if (stabilityTimer !== null) {
+        window.clearTimeout(stabilityTimer);
+        stabilityTimer = null;
+      }
+    };
+
     const abortActiveStream = () => {
+      clearStabilityTimer();
       if (activeController) {
         activeController.abort();
         activeController = null;
@@ -126,7 +141,6 @@ export function useRealtimeNotifications(
     const handleSignal = (signalData: NotificationStreamSignal) => {
       if (disposed || getToken() !== activeToken) return;
 
-      consecutiveFailures = 0;
       setStatus('connected');
 
       queryClient.setQueryData<UnreadCountResponse>(
@@ -165,7 +179,7 @@ export function useRealtimeNotifications(
           queryKey: NOTIFICATION_QUERY_KEYS.preview(userId),
         });
         void queryClient.invalidateQueries({
-          queryKey: ['notifications', 'list', userId],
+          queryKey: NOTIFICATION_QUERY_KEYS.lists(userId),
         });
       }
 
@@ -216,7 +230,15 @@ export function useRealtimeNotifications(
         await readNotificationStream(activeToken, controller.signal, {
           onOpen: () => {
             if (!disposed && activeController === controller) {
+              serverDisabledUntil = 0;
               setStatus('connected');
+              clearStabilityTimer();
+              stabilityTimer = window.setTimeout(() => {
+                stabilityTimer = null;
+                if (!disposed && activeController === controller) {
+                  consecutiveFailures = 0;
+                }
+              }, STREAM_STABILITY_MS);
             }
           },
           onRetryHint: (retryMs) => {
@@ -231,15 +253,16 @@ export function useRealtimeNotifications(
         if (disposed || controller.signal.aborted) return;
 
         // Máy chủ đóng luồng (vd: vượt quá 5 kết nối hoặc khởi động lại):
-        // nếu kết nối sống lâu hơn 15s thì nối lại nhẹ, nếu bị đóng nhanh thì lùi dần.
+        // chỉ đặt lại bộ đếm khi luồng đã sống ổn định >= 15s; đóng nhanh thì lùi dần.
         const lifetimeMs = Date.now() - openedAt;
-        if (receivedAnySignal && lifetimeMs >= 15_000) {
+        if (receivedAnySignal && lifetimeMs >= STREAM_STABILITY_MS) {
           consecutiveFailures = 1;
         } else {
           consecutiveFailures += 1;
         }
 
         if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES_BEFORE_POLLING) {
+          serverDisabledUntil = Date.now() + STREAM_RETRY_AFTER_POLLING_MS;
           scheduleReconnect(STREAM_RETRY_AFTER_POLLING_MS, 'polling');
         } else {
           scheduleReconnect(
@@ -260,7 +283,7 @@ export function useRealtimeNotifications(
             return;
           }
           if (err.status === 503) {
-            streamDisabledByServer = true;
+            serverDisabledUntil = Date.now() + STREAM_RETRY_AFTER_POLLING_MS;
             scheduleReconnect(STREAM_RETRY_AFTER_POLLING_MS, 'polling');
             return;
           }
@@ -268,6 +291,7 @@ export function useRealtimeNotifications(
 
         consecutiveFailures += 1;
         if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES_BEFORE_POLLING) {
+          serverDisabledUntil = Date.now() + STREAM_RETRY_AFTER_POLLING_MS;
           scheduleReconnect(STREAM_RETRY_AFTER_POLLING_MS, 'polling');
         } else {
           scheduleReconnect(
@@ -276,10 +300,25 @@ export function useRealtimeNotifications(
           );
         }
       } finally {
+        clearStabilityTimer();
         if (activeController === controller) {
           activeController = null;
         }
       }
+    };
+
+    const resumeStreamOrCooldown = () => {
+      if (disposed || unauthorizedStopped || activeController) return;
+      if (serverDisabledUntil > 0) {
+        const remainingMs = serverDisabledUntil - Date.now();
+        if (remainingMs > 0) {
+          scheduleReconnect(remainingMs, 'polling');
+          return;
+        }
+        serverDisabledUntil = 0;
+      }
+      consecutiveFailures = 0;
+      void connect();
     };
 
     const handleVisibilityChange = () => {
@@ -289,18 +328,12 @@ export function useRealtimeNotifications(
         abortActiveStream();
         return;
       }
-      if (!activeController && !streamDisabledByServer) {
-        consecutiveFailures = 0;
-        void connect();
-      }
+      resumeStreamOrCooldown();
     };
 
     const handleOnline = () => {
-      if (disposed || unauthorizedStopped || streamDisabledByServer) return;
-      if (!activeController) {
-        consecutiveFailures = 0;
-        void connect();
-      }
+      if (disposed || unauthorizedStopped) return;
+      resumeStreamOrCooldown();
     };
 
     const handleOffline = () => {

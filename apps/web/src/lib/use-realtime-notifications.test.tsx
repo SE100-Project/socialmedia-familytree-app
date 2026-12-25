@@ -4,9 +4,18 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
+import * as apiModule from './api';
 import { getToken, setToken } from './api';
 import { NOTIFICATION_QUERY_KEYS } from './notifications-api';
 import { useRealtimeNotifications } from './use-realtime-notifications';
+
+function setVisibility(state: 'visible' | 'hidden') {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: state,
+  });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
 
 function createSseController() {
   const encoder = new TextEncoder();
@@ -58,6 +67,7 @@ function renderHarness(queryClient: QueryClient, userId?: string, extra?: ReactN
 
 afterEach(() => {
   cleanup();
+  setVisibility('visible');
   vi.useRealTimers();
   vi.restoreAllMocks();
   setToken(null);
@@ -111,7 +121,7 @@ describe('useRealtimeNotifications', () => {
       queryKey: NOTIFICATION_QUERY_KEYS.preview('acc-1'),
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ['notifications', 'list', 'acc-1'],
+      queryKey: NOTIFICATION_QUERY_KEYS.lists('acc-1'),
     });
 
     sse.close();
@@ -188,8 +198,23 @@ describe('useRealtimeNotifications', () => {
     sse2.close();
   });
 
-  it('không mở SSE khi chưa có token và bật polling dự phòng', async () => {
+  it('không mở SSE và giữ trạng thái idle khi chưa có token ở chế độ API thật', async () => {
     setToken(null);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const queryClient = new QueryClient();
+
+    renderHarness(queryClient, 'acc-1');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toBe('idle');
+      expect(screen.getByTestId('fallback').textContent).toBe('false');
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('bật polling dự phòng ở chế độ mock và không mở SSE', async () => {
+    vi.spyOn(apiModule, 'isMockMode').mockReturnValue(true);
+    setToken('mock-token');
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const queryClient = new QueryClient();
 
@@ -200,5 +225,136 @@ describe('useRealtimeNotifications', () => {
       expect(screen.getByTestId('fallback').textContent).toBe('true');
     });
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('từ chối phản hồi 200 OK không phải text/event-stream (vd text/html fallback)', async () => {
+    vi.useFakeTimers();
+    setToken('jwt-html');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<html>SPA fallback</html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    const queryClient = new QueryClient();
+
+    renderHarness(queryClient, 'acc-1');
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('status').textContent).toBe('reconnecting');
+    expect(screen.getByTestId('fallback').textContent).toBe('true');
+  });
+
+  it('sau 503 chuyển tab đi/về vẫn giữ lịch thử lại 5 phút, và sau khi hồi phục 200 OK chuyển tab vẫn mở lại SSE', async () => {
+    vi.useFakeTimers();
+    setToken('jwt-503-recover');
+    const sseRecovered1 = createSseController();
+    const sseRecovered2 = createSseController();
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(sseRecovered1.response)
+      .mockResolvedValueOnce(sseRecovered2.response);
+
+    const queryClient = new QueryClient();
+    renderHarness(queryClient, 'acc-1');
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status').textContent).toBe('polling');
+
+    // Trong thời gian chờ 5 phút, chuyển tab sang hidden rồi quay lại visible
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      setVisibility('hidden');
+      await vi.advanceTimersByTimeAsync(60_000);
+      setVisibility('visible');
+    });
+    // Chưa hết 5 phút nên chưa gọi lại ngay
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status').textContent).toBe('polling');
+
+    // Hết 3 phút còn lại -> tự thử nối lại SSE và hồi phục 200 OK
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_000);
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('status').textContent).toBe('connected');
+
+    // Sau khi đã hồi phục, chuyển tab đi/về vẫn mở lại SSE bình thường
+    await act(async () => {
+      setVisibility('hidden');
+      setVisibility('visible');
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('status').textContent).toBe('connected');
+
+    sseRecovered1.close();
+    sseRecovered2.close();
+  });
+
+  it('bị server gửi tín hiệu đầu rồi đóng luồng nhanh 3 lần liên tiếp sẽ tăng backoff và chuyển sang polling', async () => {
+    vi.useFakeTimers();
+    setToken('jwt-evicted');
+
+    const createQuickCloseStream = () => {
+      const sse = createSseController();
+      sse.send('event: notifications\ndata: {"unreadCount":1,"latestAt":"2026-12-25T10:00:00.000Z"}\n\n');
+      sse.close();
+      return sse.response;
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => createQuickCloseStream())
+      .mockImplementationOnce(async () => createQuickCloseStream())
+      .mockImplementationOnce(async () => createQuickCloseStream());
+
+    const queryClient = new QueryClient();
+    renderHarness(queryClient, 'acc-1');
+
+    // Lần 1 đóng nhanh -> failure = 1 -> reconnecting (~2s-2.5s)
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status').textContent).toBe('reconnecting');
+
+    // Lần 2 sau ~2.6s -> failure = 2 -> reconnecting (~4s-4.5s)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_600);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('status').textContent).toBe('reconnecting');
+
+    // Sau 2.6s chưa gọi lần 3 vì backoff đã tăng lên ~4s
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_600);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Đủ ~4.6s -> gọi lần 3 -> failure = 3 -> chuyển hẳn sang polling dự phòng
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('status').textContent).toBe('polling');
+    expect(screen.getByTestId('fallback').textContent).toBe('true');
   });
 });

@@ -74,6 +74,7 @@ export const NOTIFICATION_QUERY_KEYS = {
   all: ['notifications'] as const,
   unreadCount: (userId?: string) => ['notifications', 'unread-count', userId ?? 'anon'] as const,
   preview: (userId?: string) => ['notifications', 'preview', userId ?? 'anon'] as const,
+  lists: (userId?: string) => ['notifications', 'list', userId ?? 'anon'] as const,
   list: (userId: string | undefined, filter: NotificationFilter) =>
     ['notifications', 'list', userId ?? 'anon', filter] as const,
 };
@@ -563,6 +564,10 @@ export async function readNotificationStream(
   if (!res.ok) {
     throw new NotificationStreamError(res.status);
   }
+  const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+  if (!contentType.includes('text/event-stream')) {
+    throw new NotificationStreamError(502, 'Phản hồi không phải luồng thông báo hợp lệ');
+  }
   if (!res.body) {
     throw new NotificationStreamError(502, 'Luồng thông báo không có dữ liệu');
   }
@@ -577,9 +582,9 @@ export async function readNotificationStream(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) {
-        const tail = decoder.decode();
-        if (tail) {
-          const parsed = parseNotificationSseBuffer(`${buffer}${tail}\n\n`);
+        buffer += decoder.decode();
+        if (buffer) {
+          const parsed = parseNotificationSseBuffer(buffer);
           if (parsed.retryMs) callbacks.onRetryHint?.(parsed.retryMs);
           for (const sig of parsed.signals) callbacks.onSignal(sig);
         }
