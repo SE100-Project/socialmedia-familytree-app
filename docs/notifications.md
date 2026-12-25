@@ -280,5 +280,5 @@ if (recipientId !== actorId && eligible.has(recipientId)) {
 ```
 
 - Một hành động có nhiều người nhận: truyền **tất cả** khóa vào một lần gọi `acquireNotificationGroupLocksInTx` để hàm tự sắp thứ tự, tránh deadlock.
-- `reRaiseCooldownMs`: dòng đã đọc chỉ được đưa lên lại sau khoảng này kể từ `createdAt`. Cảm xúc dùng 10 phút để bật/tắt liên tục không làm phiền người nhận.
+- `reRaiseCooldownMs`: dòng đã đọc chỉ được đưa lên lại sau khoảng này kể từ `createdAt`. Cảm xúc dùng 10 phút để bật/tắt liên tục không làm phiền người nhận. Mốc tính là lúc dòng thông báo được đưa lên, không phải lúc đọc (không có cột `readAt`): nếu dòng đã đưa lên hơn 10 phút thì cảm xúc mới sẽ bật lại chưa đọc ngay cả khi người nhận vừa đọc xong.
 - Nội dung không chứa tên người thao tác hay trích bài viết.

@@ -159,8 +159,19 @@ export class NotificationStreamService implements OnModuleDestroy {
       );
     }
 
-    const snapshots = await this.queryAccountSnapshots([accountId]);
-    if (this.isDestroyed || res.writableEnded || res.destroyed) {
+    // Client có thể ngắt trong lúc chờ DB, khi đó sự kiện `close` phát trước lúc đăng ký kết nối
+    let aborted = false;
+    const onEarlyClose = () => {
+      aborted = true;
+    };
+    res.once('close', onEarlyClose);
+    let snapshots: Map<string, NotificationStreamSnapshot>;
+    try {
+      snapshots = await this.queryAccountSnapshots([accountId]);
+    } finally {
+      res.off('close', onEarlyClose);
+    }
+    if (aborted || this.isDestroyed || res.closed || res.writableEnded || res.destroyed) {
       return;
     }
 
@@ -299,22 +310,21 @@ export class NotificationStreamService implements OnModuleDestroy {
           await this.jwt.verifyAsync<{ sub: string }>(token);
         } catch {
           invalidTokens.add(token);
-          continue;
         }
+      }
 
-        if (this.tokenRevocation) {
-          try {
-            const revoked = await this.tokenRevocation.isRevoked(token);
-            if (revoked) {
-              invalidTokens.add(token);
-            }
-          } catch (err) {
-            this.logger.warn(
-              `Lỗi kiểm tra thu hồi token cho kênh SSE (sẽ thử lại ở lượt sau): ${
-                err instanceof Error ? err.message : String(err)
-              }`,
-            );
+      const tokensToCheck = uniqueTokens.filter((token) => !invalidTokens.has(token));
+      if (this.tokenRevocation && tokensToCheck.length > 0) {
+        try {
+          for (const token of await this.tokenRevocation.findRevokedTokens(tokensToCheck)) {
+            invalidTokens.add(token);
           }
+        } catch (err) {
+          this.logger.warn(
+            `Lỗi kiểm tra thu hồi token cho kênh SSE (sẽ thử lại ở lượt sau): ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
         }
       }
 

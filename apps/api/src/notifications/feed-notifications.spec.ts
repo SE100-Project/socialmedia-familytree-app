@@ -6,6 +6,7 @@ import {
   Gender,
   MemberStatus,
   NotificationChannel,
+  Prisma,
   RoleType,
 } from '@prisma/client';
 import { AuditModule } from '../audit/audit.module';
@@ -380,6 +381,40 @@ describe('Thông báo bảng tin gộp & kiểm phạm vi khi đọc trên Postg
     expect(afterChangeAndRemove).toHaveLength(1);
     expect(afterChangeAndRemove[0].read).toBe(true);
     expect(afterChangeAndRemove[0].createdAt.getTime()).toBe(afterRead.createdAt.getTime());
+  });
+
+  it('R12b: hai yêu cầu thả cảm xúc cùng lúc của một người chỉ báo và ghi vết một lần', async () => {
+    const post = await createClanPost(authorA, 'TOAN_HO');
+    const comment = await feedService.createComment(authorA, post.id, { content: 'Gốc' });
+    const notify = jest.spyOn(notificationService, 'notifyGroupedInTx');
+
+    // Giao dịch kia đã thêm cảm xúc nhưng chưa commit: yêu cầu của B đọc thấy "chưa có" rồi phải chờ
+    const race = async (
+      insert: (tx: Prisma.TransactionClient) => Promise<unknown>,
+      request: () => Promise<unknown>,
+    ) => {
+      let pending!: Promise<unknown>;
+      await prisma.$transaction(async (tx) => {
+        await insert(tx);
+        pending = request();
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+      await pending;
+    };
+    const mine = { accountId: commenterB.id, kind: 'LIKE' as const };
+    await race(
+      (tx) => tx.reaction.create({ data: { postId: post.id, ...mine } }),
+      () => feedService.putReaction(commenterB, post.id, { kind: 'LIKE' }),
+    );
+    await race(
+      (tx) => tx.commentReaction.create({ data: { commentId: comment.id, ...mine } }),
+      () => feedService.putCommentReaction(commenterB, post.id, comment.id, { kind: 'LIKE' }),
+    );
+
+    expect(notify).not.toHaveBeenCalled();
+    notify.mockRestore();
+    expect(await prisma.reaction.count({ where: { postId: post.id } })).toBe(1);
+    expect(await prisma.commentReaction.count({ where: { commentId: comment.id } })).toBe(1);
   });
 
   it('R13: bật/tắt cảm xúc liên tục không đẩy lại dòng đã đọc trong 10 phút; quá 10 phút hoặc khi chưa đọc thì đẩy lên lại', async () => {

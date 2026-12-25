@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AccountStatus, NotificationChannel } from '@prisma/client';
+import type { Response as ExpressResponse } from 'express';
 import { AuthModule } from '../auth/auth.module';
 import { TokenRevocationService } from '../auth/token-revocation.service';
 import { HttpExceptionFilter } from '../common/http-exception.filter';
@@ -598,12 +600,47 @@ describe('NotificationStreamService & SSE Endpoint Integration Test (B1-20: R1�
     // 5c. Token hết hạn
     const shortLivedToken = await jwtService.signAsync(
       { sub: accountAId, jti: randomUUID() },
-      { expiresIn: '1s' },
+      { expiresIn: '3s' }, // 1 giây có thể hết hạn trước khi kịp mở luồng
     );
     const clientExpired = await openSse(shortLivedToken);
     await clientExpired.waitForEvent((_, idx) => idx === 0);
-    await clientExpired.waitForClose(3000);
+    await clientExpired.waitForClose(6000);
     expect(clientExpired.closed).toBe(true);
+  });
+
+  it('R5b: kiểm lại nhiều phiên chỉ dùng một truy vấn thu hồi token và chỉ đóng phiên bị thu hồi', async () => {
+    const tokens = await Promise.all(
+      [1, 2, 3].map(() => jwtService.signAsync({ sub: accountAId, jti: randomUUID() })),
+    );
+    const clients = await Promise.all(tokens.map((token) => openSse(token)));
+    await Promise.all(clients.map((client) => client.waitForEvent((_, idx) => idx === 0)));
+    const batch = jest.spyOn(tokenRevocation, 'findRevokedTokens');
+    const single = jest.spyOn(tokenRevocation, 'isRevoked');
+    await tokenRevocation.revoke(tokens[1], Math.floor(Date.now() / 1000) + 300);
+    await clients[1].waitForClose(2000);
+    expect(batch.mock.calls.some(([list]) => list.length === 3)).toBe(true);
+    expect(single).not.toHaveBeenCalled();
+    batch.mockRestore();
+    single.mockRestore();
+    expect(clients[0].closed).toBe(false);
+    expect(clients[2].closed).toBe(false);
+  });
+
+  it('R5c: client ngắt trong lúc chờ truy vấn đầu tiên thì không được đăng ký', async () => {
+    const res = Object.assign(new EventEmitter(), {
+      writableEnded: false,
+      destroyed: false,
+      closed: false,
+      status: jest.fn(),
+      setHeader: jest.fn(),
+      write: jest.fn(),
+    });
+    const opening = streamService.openStream(accountAId, tokenA, res as unknown as ExpressResponse);
+    res.emit('close');
+    await opening;
+    expect(res.status).not.toHaveBeenCalled();
+    expect(streamService.getAccountConnectionCount(accountAId)).toBe(0);
+    expect(res.listenerCount('close')).toBe(0);
   });
 
   it('R6: vượt quá 5 kết nối mỗi tài khoản -> đóng kết nối cũ nhất và giữ tối đa 5 kết nối', async () => {

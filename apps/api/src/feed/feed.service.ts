@@ -2171,6 +2171,7 @@ export class FeedService {
 
       let nextReaction: ReactionKindDto | null = (existing?.kind as ReactionKindDto) ?? null;
       let changed = false;
+      let isNew = false;
 
       if (!desiredKind && !existing) {
         nextReaction = null;
@@ -2181,13 +2182,22 @@ export class FeedService {
         nextReaction = null;
         changed = deleted.count > 0;
       } else {
-        await tx.commentReaction.upsert({
-          where: { commentId_accountId: { commentId, accountId: user.id } },
-          create: { commentId, accountId: user.id, kind: desiredKind },
-          update: { kind: desiredKind },
+        // Bấm đúp gửi hai yêu cầu cùng lúc: chỉ yêu cầu thật sự thêm được dòng mới báo cho tác giả
+        const inserted = await tx.commentReaction.createMany({
+          data: [{ commentId, accountId: user.id, kind: desiredKind }],
+          skipDuplicates: true,
         });
+        isNew = inserted.count > 0;
+        if (!isNew) {
+          const updated = await tx.commentReaction.updateMany({
+            where: { commentId, accountId: user.id, kind: { not: desiredKind } },
+            data: { kind: desiredKind },
+          });
+          changed = updated.count > 0;
+        } else {
+          changed = true;
+        }
         nextReaction = desiredKind;
-        changed = existing?.kind !== desiredKind;
       }
 
       if (changed) {
@@ -2207,7 +2217,7 @@ export class FeedService {
           tx,
         });
 
-        if (!existing && nextReaction !== null) {
+        if (isNew) {
           await this.notifyCommentReactedInTx(tx, {
             actorId: user.id,
             post,
@@ -2263,6 +2273,7 @@ export class FeedService {
 
       let nextReaction: ReactionKindDto | null = (existing?.kind as ReactionKindDto) ?? null;
       let changed = false;
+      let isNew = false;
 
       if (!desiredKind && !existing) {
         nextReaction = null;
@@ -2273,13 +2284,22 @@ export class FeedService {
         nextReaction = null;
         changed = deleted.count > 0;
       } else {
-        await tx.reaction.upsert({
-          where: { postId_accountId: { postId, accountId: user.id } },
-          create: { postId, accountId: user.id, kind: desiredKind },
-          update: { kind: desiredKind },
+        // Bấm đúp gửi hai yêu cầu cùng lúc: chỉ yêu cầu thật sự thêm được dòng mới báo cho tác giả
+        const inserted = await tx.reaction.createMany({
+          data: [{ postId, accountId: user.id, kind: desiredKind }],
+          skipDuplicates: true,
         });
+        isNew = inserted.count > 0;
+        if (!isNew) {
+          const updated = await tx.reaction.updateMany({
+            where: { postId, accountId: user.id, kind: { not: desiredKind } },
+            data: { kind: desiredKind },
+          });
+          changed = updated.count > 0;
+        } else {
+          changed = true;
+        }
         nextReaction = desiredKind;
-        changed = existing?.kind !== desiredKind;
       }
 
       if (changed) {
@@ -2298,7 +2318,7 @@ export class FeedService {
           tx,
         });
 
-        if (!existing && nextReaction !== null) {
+        if (isNew) {
           await this.notifyPostReactedInTx(tx, {
             actorId: user.id,
             post,
