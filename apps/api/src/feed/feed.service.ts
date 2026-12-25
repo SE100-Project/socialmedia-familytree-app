@@ -64,6 +64,9 @@ import {
   ReactionKindDto,
   ReactionResultDto,
   resolveCategoryLabel,
+  SHARE_TARGET_TYPES,
+  ShareTargetDto,
+  ShareTargetTypeDto,
 } from './dto';
 
 export {
@@ -287,23 +290,15 @@ export class FeedService {
         const accountId = profile.accountId ?? author.id ?? null;
         const hasPrivacyOwner = accountId !== null || profile.privacy != null;
         if (hasPrivacyOwner) {
-          const isOwner = isProfileOwner(
-            { id: profile.id ?? '', accountId },
-            viewerCtx.user,
-          );
+          const isOwner = isProfileOwner({ id: profile.id ?? '', accountId }, viewerCtx.user);
           const avatarScope = profile.privacy?.avatarScope ?? DEFAULT_PRIVACY_SCOPES.avatarScope;
           if (!isOwner && !viewerCtx.isClanHead && avatarScope !== VisibilityScope.CLAN) {
-            canUsePortrait = canViewerSeeScope(
-              avatarScope,
-              profile.branchId ?? null,
-              false,
-              {
-                user: viewerCtx.user,
-                clanId: viewerCtx.clanId,
-                viewerBranchId: viewerCtx.viewerBranchId,
-                policy: this.policy,
-              },
-            ).allowed;
+            canUsePortrait = canViewerSeeScope(avatarScope, profile.branchId ?? null, false, {
+              user: viewerCtx.user,
+              clanId: viewerCtx.clanId,
+              viewerBranchId: viewerCtx.viewerBranchId,
+              policy: this.policy,
+            }).allowed;
           }
         }
       }
@@ -582,6 +577,62 @@ export class FeedService {
     return resolved.filter((item): item is PostMediaItemDto => item !== null);
   }
 
+  private async aggregateShareCountsForPosts(
+    postIds: readonly string[],
+    viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (postIds.length === 0) {
+      return counts;
+    }
+    for (const id of postIds) {
+      counts.set(id, 0);
+    }
+
+    const scopeWhere: Prisma.PostWhereInput = viewer.isClanHead
+      ? {}
+      : {
+          OR: [
+            { branchId: null },
+            ...(viewer.allowedBranchIds.length > 0
+              ? [{ branchId: { in: viewer.allowedBranchIds } }]
+              : []),
+          ],
+        };
+
+    const shareRows = await this.prisma.post.findMany({
+      where: {
+        clanId: viewer.clanId,
+        status: ContentStatus.PUBLISHED,
+        embedType: PostEmbedType.SHARE,
+        AND: [
+          scopeWhere,
+          {
+            OR: postIds.map((id) => ({
+              embedPayload: {
+                path: ['targetPostId'],
+                equals: id,
+              },
+            })),
+          },
+        ],
+      },
+      select: {
+        embedPayload: true,
+      },
+    });
+
+    for (const row of shareRows) {
+      const raw = this.readStoredEmbedObject(row.embedPayload);
+      const targetPostId = this.readStoredUuid(raw, 'targetPostId');
+      if (targetPostId && counts.has(targetPostId)) {
+        counts.set(targetPostId, (counts.get(targetPostId) ?? 0) + 1);
+      }
+    }
+
+    return counts;
+  }
+
   private async mapPostView(
     post: {
       id: string;
@@ -609,6 +660,7 @@ export class FeedService {
     authorAvatarUrl: string | null = null,
     mediaUrlCache?: Map<string, Promise<MediaAssetUrls | null>>,
     hydratedEmbedPayload: Record<string, unknown> | null = null,
+    shareCount = 0,
   ): Promise<PostViewDto> {
     const author = this.mapSafeAuthor(post.authorId, post.author, authorAvatarUrl);
     const media = await this.mapPostMediaList(post.attachments, mediaUrlCache);
@@ -641,6 +693,7 @@ export class FeedService {
       reactionCounts: reactionSummary.reactionCounts,
       myReaction: reactionSummary.myReaction,
       commentCount: post._count?.comments ?? 0,
+      shareCount,
     };
   }
 
@@ -805,8 +858,20 @@ export class FeedService {
         const campaignId = this.readStoredUuid(raw, 'campaignId');
         if (campaignId) campaignIds.add(campaignId);
       } else if (embedType === PostEmbedType.SHARE) {
-        const targetPostId = this.readStoredUuid(raw, 'targetPostId');
-        if (targetPostId) sharedPostIds.add(targetPostId);
+        const shareKind = this.resolveStoredShareTargetType(raw);
+        if (shareKind === 'POST') {
+          const targetPostId = this.readStoredUuid(raw, 'targetPostId');
+          if (targetPostId) sharedPostIds.add(targetPostId);
+        } else if (shareKind === 'PROFILE') {
+          const targetProfileId = this.readStoredUuid(raw, 'targetProfileId');
+          if (targetProfileId) memorialProfileIds.add(targetProfileId);
+        } else if (shareKind === 'EVENT') {
+          const targetEventId = this.readStoredUuid(raw, 'targetEventId');
+          if (targetEventId) eventIds.add(targetEventId);
+        } else if (shareKind === 'FUNDRAISING') {
+          const targetCampaignId = this.readStoredUuid(raw, 'targetCampaignId');
+          if (targetCampaignId) campaignIds.add(targetCampaignId);
+        }
       }
     }
 
@@ -1102,23 +1167,195 @@ export class FeedService {
         }
 
         case PostEmbedType.SHARE: {
-          const targetPostId = this.readStoredUuid(parsed.raw, 'targetPostId');
-          if (!targetPostId) {
-            result.set(post.id, null);
-            break;
-          }
+          const shareKind = this.resolveStoredShareTargetType(parsed.raw);
           const rawQuote = parsed.raw.quote;
           const quote =
             typeof rawQuote === 'string' && rawQuote.trim().length > 0
               ? rawQuote.trim().slice(0, MAX_SHARE_QUOTE_LENGTH)
               : null;
+
+          if (shareKind === 'PROFILE') {
+            const targetProfileId = this.readStoredUuid(parsed.raw, 'targetProfileId');
+            if (!targetProfileId) {
+              result.set(post.id, null);
+              break;
+            }
+            const profile = profileMap.get(targetProfileId);
+            if (!profile) {
+              result.set(post.id, {
+                targetType: 'PROFILE',
+                targetProfileId,
+                available: false,
+                unavailableReason: 'NOT_FOUND',
+                isAnonymous: false,
+                fullName: null,
+                status: null,
+                generation: null,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            if (profile.status === MemberStatus.REMOVED) {
+              result.set(post.id, {
+                targetType: 'PROFILE',
+                targetProfileId: null,
+                available: false,
+                unavailableReason: 'PROFILE_REMOVED',
+                isAnonymous: true,
+                fullName: ANONYMOUS_AUTHOR_NAME,
+                status: MemberStatus.REMOVED,
+                generation: null,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            result.set(post.id, {
+              targetType: 'PROFILE',
+              targetProfileId: profile.id,
+              available: true,
+              isAnonymous: false,
+              fullName: profile.fullName,
+              status: profile.status,
+              generation: profile.generation ?? null,
+              branchId: profile.branchId ?? null,
+              branchName: profile.branch?.name ?? null,
+            });
+            break;
+          }
+
+          if (shareKind === 'EVENT') {
+            const targetEventId = this.readStoredUuid(parsed.raw, 'targetEventId');
+            if (!targetEventId) {
+              result.set(post.id, null);
+              break;
+            }
+            const event = eventMap.get(targetEventId);
+            if (!event || !canViewBranch(event.branchId) || event.cancelled) {
+              result.set(post.id, {
+                targetType: 'EVENT',
+                targetEventId,
+                available: false,
+                unavailableReason: !event
+                  ? 'NOT_FOUND'
+                  : !canViewBranch(event.branchId)
+                    ? 'FORBIDDEN'
+                    : 'CANCELLED',
+                cancelled: Boolean(event?.cancelled && canViewBranch(event.branchId)),
+                title: null,
+                description: null,
+                location: null,
+                calendar: null,
+                originalDate: null,
+                solarDate: null,
+                recurringYearly: false,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            const sourceProfile = event.sourceProfileId
+              ? eventSourceStatusMap.get(event.sourceProfileId)
+              : undefined;
+            const display = resolveEventDisplayFields(
+              {
+                title: event.title,
+                description: event.description ?? null,
+                sourceProfileId: event.sourceProfileId ?? null,
+              },
+              sourceProfile
+                ? {
+                    displayName: sourceProfile.fullName,
+                    isRemoved: sourceProfile.status === MemberStatus.REMOVED,
+                  }
+                : null,
+            );
+            const effectiveOccurrence = resolveEffectiveEventOccurrence(event, todayDateKey);
+            result.set(post.id, {
+              targetType: 'EVENT',
+              targetEventId: event.id,
+              available: true,
+              cancelled: false,
+              title: display.title,
+              description: display.description,
+              location: event.location ?? null,
+              calendar: event.calendar,
+              originalDate: event.originalDate,
+              solarDate:
+                effectiveOccurrence?.solarDate ??
+                (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
+              recurringYearly: event.recurringYearly,
+              branchId: event.branchId ?? null,
+              branchName: event.branch?.name ?? null,
+            });
+            break;
+          }
+
+          if (shareKind === 'FUNDRAISING') {
+            const targetCampaignId = this.readStoredUuid(parsed.raw, 'targetCampaignId');
+            if (!targetCampaignId) {
+              result.set(post.id, null);
+              break;
+            }
+            const campaign = campaignMap.get(targetCampaignId);
+            const fundBranchId = campaign?.fund?.branchId ?? null;
+            if (!campaign || !campaign.fund || !canViewBranch(fundBranchId)) {
+              result.set(post.id, {
+                targetType: 'FUNDRAISING',
+                targetCampaignId,
+                available: false,
+                unavailableReason: !campaign || !campaign.fund ? 'NOT_FOUND' : 'FORBIDDEN',
+                name: null,
+                purpose: null,
+                startAt: null,
+                endAt: null,
+                fundId: null,
+                fundName: null,
+                fundScope: null,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            result.set(post.id, {
+              targetType: 'FUNDRAISING',
+              targetCampaignId: campaign.id,
+              available: true,
+              name: campaign.name,
+              purpose: campaign.purpose ?? null,
+              startAt: campaign.startAt ? campaign.startAt.toISOString() : null,
+              endAt: campaign.endAt ? campaign.endAt.toISOString() : null,
+              fundId: campaign.fund.id,
+              fundName: campaign.fund.name,
+              fundScope: campaign.fund.scope,
+              branchId: fundBranchId,
+              branchName: campaign.fund.branch?.name ?? null,
+            });
+            break;
+          }
+
+          const targetPostId = this.readStoredUuid(parsed.raw, 'targetPostId');
+          if (!targetPostId) {
+            result.set(post.id, null);
+            break;
+          }
+          const isExplicitPostShare = parsed.raw.targetType === 'POST';
           const shared = sharedPostMap.get(targetPostId);
           if (
             !shared ||
             !canViewBranch(shared.branchId) ||
             shared.status !== ContentStatus.PUBLISHED
           ) {
+            const unavailableReason = !shared
+              ? 'NOT_FOUND'
+              : !canViewBranch(shared.branchId)
+                ? 'FORBIDDEN'
+                : shared.status === ContentStatus.HIDDEN
+                  ? 'HIDDEN'
+                  : 'DELETED';
             result.set(post.id, {
+              ...(isExplicitPostShare ? { targetType: 'POST', unavailableReason } : {}),
               targetPostId,
               available: false,
               ...(quote ? { quote } : {}),
@@ -1142,6 +1379,7 @@ export class FeedService {
           );
           const safeAuthor = this.mapSafeAuthor(shared.authorId, shared.author, sharedAvatarUrl);
           result.set(post.id, {
+            ...(isExplicitPostShare ? { targetType: 'POST' } : {}),
             targetPostId: shared.id,
             available: true,
             ...(quote ? { quote } : {}),
@@ -1664,6 +1902,257 @@ export class FeedService {
     );
   }
 
+  private resolveStoredShareTargetType(raw: Record<string, unknown> | null): ShareTargetTypeDto {
+    const declared = raw?.targetType;
+    if (
+      typeof declared === 'string' &&
+      (SHARE_TARGET_TYPES as readonly string[]).includes(declared)
+    ) {
+      return declared as ShareTargetTypeDto;
+    }
+    if (this.readStoredUuid(raw, 'targetProfileId')) return 'PROFILE';
+    if (this.readStoredUuid(raw, 'targetEventId')) return 'EVENT';
+    if (this.readStoredUuid(raw, 'targetCampaignId')) return 'FUNDRAISING';
+    return 'POST';
+  }
+
+  private async validateShareTargetInTx(
+    targetType: ShareTargetTypeDto,
+    targetId: string,
+    viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+    targetBranchId: string | null,
+    tx: Prisma.TransactionClient,
+  ): Promise<Record<string, unknown>> {
+    switch (targetType) {
+      case 'POST': {
+        const sharedPost = await tx.post.findUnique({
+          where: { id: targetId },
+          select: { id: true, clanId: true, branchId: true, status: true },
+        });
+        if (!sharedPost || sharedPost.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy bài viết gốc để chia sẻ');
+        }
+        this.assertCanViewPostScope(sharedPost, viewer);
+        if (sharedPost.status !== ContentStatus.PUBLISHED) {
+          throw new BadRequestException('Không thể chia sẻ bài viết đã bị ẩn hoặc đã xóa');
+        }
+        if (sharedPost.branchId && sharedPost.branchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ bài viết nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return { targetType: 'POST', targetPostId: targetId };
+      }
+
+      case 'PROFILE': {
+        const profile = await tx.memberProfile.findUnique({
+          where: { id: targetId },
+          select: { id: true, clanId: true, status: true },
+        });
+        if (!profile || profile.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy hồ sơ thành viên trong dòng họ để chia sẻ');
+        }
+        if (profile.status === MemberStatus.REMOVED) {
+          throw new BadRequestException('Không thể chia sẻ hồ sơ đã xóa mềm (Khuyết danh)');
+        }
+        return { targetType: 'PROFILE', targetProfileId: targetId };
+      }
+
+      case 'EVENT': {
+        const event = await tx.event.findUnique({
+          where: { id: targetId },
+          select: { id: true, clanId: true, branchId: true, cancelled: true },
+        });
+        if (!event || event.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy sự kiện trong dòng họ để chia sẻ');
+        }
+        if (
+          event.branchId &&
+          !viewer.isClanHead &&
+          !viewer.allowedBranchIds.includes(event.branchId)
+        ) {
+          throw new ForbiddenException('Bạn không có quyền chia sẻ sự kiện của chi khác');
+        }
+        if (event.cancelled) {
+          throw new BadRequestException('Không thể chia sẻ sự kiện đã bị hủy');
+        }
+        if (event.branchId && event.branchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ sự kiện nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return { targetType: 'EVENT', targetEventId: targetId };
+      }
+
+      case 'FUNDRAISING': {
+        const campaign = await tx.campaign.findUnique({
+          where: { id: targetId },
+          select: {
+            id: true,
+            fund: { select: { id: true, clanId: true, branchId: true, scope: true } },
+          },
+        });
+        if (!campaign || !campaign.fund || campaign.fund.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy đợt vận động quỹ trong dòng họ để chia sẻ');
+        }
+        const fundBranchId = campaign.fund.branchId ?? null;
+        if (fundBranchId && !viewer.isClanHead && !viewer.allowedBranchIds.includes(fundBranchId)) {
+          throw new ForbiddenException('Bạn không có quyền chia sẻ đợt vận động quỹ của chi khác');
+        }
+        if (fundBranchId && fundBranchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ đợt vận động quỹ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return { targetType: 'FUNDRAISING', targetCampaignId: targetId };
+      }
+
+      default:
+        throw new BadRequestException(
+          'targetType chỉ chấp nhận POST, PROFILE, EVENT hoặc FUNDRAISING',
+        );
+    }
+  }
+
+  /**
+   * B3-15: Chia sẻ bài viết hoặc đối tượng (`POST`, `PROFILE`, `EVENT`, `FUNDRAISING`) vào bảng tin kèm lời nhắn.
+   * - Kiểm tra quyền người chia sẻ (`assertMember` + quyền xem đối tượng gốc).
+   * - Tuyệt đối không cho nới rộng phạm vi xem của nội dung nội bộ chi ra Toàn họ hoặc sang chi khác (`403`).
+   * - Ghi `AuditLog` trong cùng transaction và nạp lại dữ liệu hiển thị trực tiếp từ bản ghi gốc.
+   */
+  async shareContent(user: AuthUser, dto: ShareTargetDto): Promise<PostViewDto> {
+    if (!(SHARE_TARGET_TYPES as readonly string[]).includes(dto.targetType)) {
+      throw new BadRequestException(
+        'targetType chỉ chấp nhận POST, PROFILE, EVENT hoặc FUNDRAISING',
+      );
+    }
+    const targetId = dto.targetId?.trim() ?? '';
+    if (!UUID_REGEX.test(targetId)) {
+      throw new BadRequestException('targetId phải là UUID hợp lệ');
+    }
+
+    const viewer = await this.resolveViewerContext(user);
+    const scope: PostScopeDto = dto.scope ?? 'TOAN_HO';
+    if (scope === 'TOAN_HO' && dto.branchId !== undefined) {
+      throw new BadRequestException(
+        'Không được truyền branchId khi chia sẻ bài ở phạm vi Toàn họ (TOAN_HO)',
+      );
+    }
+
+    let targetBranchId: string | null = null;
+    if (scope === 'TRONG_CHI') {
+      targetBranchId =
+        dto.branchId ?? viewer.profile?.branchId ?? viewer.allowedBranchIds[0] ?? null;
+      if (!targetBranchId) {
+        throw new BadRequestException('Bạn chưa thuộc chi phái nào để chia sẻ phạm vi Trong chi');
+      }
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: targetBranchId },
+        select: { id: true, clanId: true },
+      });
+      if (!branch || branch.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
+      }
+      const canPostToBranch =
+        viewer.allowedBranchIds.includes(targetBranchId) ||
+        this.policy.canManageBranch(user, viewer.clanId, targetBranchId);
+      if (!canPostToBranch) {
+        throw new ForbiddenException('Bạn không có quyền chia sẻ vào chi phái khác');
+      }
+    }
+
+    const defaultMessageByTarget: Record<ShareTargetTypeDto, string> = {
+      POST: 'Đã chia sẻ một bài viết',
+      PROFILE: 'Đã chia sẻ hồ sơ thành viên',
+      EVENT: 'Đã chia sẻ một sự kiện dòng họ',
+      FUNDRAISING: 'Đã chia sẻ một đợt vận động quỹ',
+    };
+    const trimmedMessage = typeof dto.message === 'string' ? dto.message.trim() : '';
+    if (trimmedMessage.length > 5000) {
+      throw new BadRequestException('Lời nhắn chia sẻ tối đa 5000 ký tự');
+    }
+    const content =
+      trimmedMessage.length > 0 ? trimmedMessage : defaultMessageByTarget[dto.targetType];
+
+    const category = dto.category
+      ? this.resolveValidatedCategory(dto.category)
+      : dto.targetType === 'FUNDRAISING'
+        ? 'KHUYEN_HOC_THANH_TICH'
+        : DEFAULT_POST_CATEGORY;
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const normalizedEmbedPayload = await this.validateShareTargetInTx(
+        dto.targetType,
+        targetId,
+        viewer,
+        targetBranchId,
+        tx,
+      );
+
+      const post = await tx.post.create({
+        data: {
+          clanId: viewer.clanId,
+          branchId: targetBranchId,
+          authorId: user.id,
+          category,
+          content,
+          embedType: PostEmbedType.SHARE,
+          embedPayload: normalizedEmbedPayload as Prisma.InputJsonValue,
+          status: ContentStatus.PUBLISHED,
+        },
+        include: {
+          branch: { select: { name: true } },
+          author: { select: SAFE_AUTHOR_SELECT },
+          attachments: {
+            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+            include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+          },
+          _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
+        },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'POST_SHARED',
+        entityType: 'POST',
+        entityId: post.id,
+        after: {
+          clanId: viewer.clanId,
+          branchId: targetBranchId,
+          scope,
+          category,
+          embedType: PostEmbedType.SHARE,
+          targetType: dto.targetType,
+          targetId,
+          status: ContentStatus.PUBLISHED,
+        },
+        tx,
+      });
+
+      return post;
+    });
+
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
+    const [avatarUrl, hydratedEmbeds] = await Promise.all([
+      this.resolveAuthorAvatarUrl(created.author, avatarViewer, avatarCache),
+      this.hydrateEmbedPayloads([created], viewer, avatarCache, avatarViewer),
+    ]);
+    return this.mapPostView(
+      created,
+      undefined,
+      avatarUrl,
+      undefined,
+      hydratedEmbeds.get(created.id) ?? null,
+      0,
+    );
+  }
+
   /**
    * UC-20 (B3-04, B3-13): Xem bảng tin phân trang con trỏ (`{ items, nextCursor }`).
    * - Chỉ lấy bài `PUBLISHED` (loại `HIDDEN`, `DELETED`).
@@ -1722,10 +2211,16 @@ export class FeedService {
     const hasMore = rows.length > limit;
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
-    const reactionSummaries = await this.aggregateReactionsForPosts(
-      sliced.map((row) => row.id),
-      user.id,
-    );
+    const [reactionSummaries, shareCounts] = await Promise.all([
+      this.aggregateReactionsForPosts(
+        sliced.map((row) => row.id),
+        user.id,
+      ),
+      this.aggregateShareCountsForPosts(
+        sliced.map((row) => row.id),
+        viewer,
+      ),
+    ]);
 
     const avatarCache = new Map<string, Promise<string | null>>();
     const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
@@ -1735,7 +2230,12 @@ export class FeedService {
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     };
-    const hydratedEmbeds = await this.hydrateEmbedPayloads(sliced, viewer, avatarCache, avatarViewer);
+    const hydratedEmbeds = await this.hydrateEmbedPayloads(
+      sliced,
+      viewer,
+      avatarCache,
+      avatarViewer,
+    );
 
     const items = await Promise.all(
       sliced.map(async (row) => {
@@ -1746,6 +2246,7 @@ export class FeedService {
           avatarUrl,
           mediaUrlCache,
           hydratedEmbeds.get(row.id) ?? null,
+          shareCounts.get(row.id) ?? 0,
         );
       }),
     );

@@ -112,6 +112,9 @@ export const POST_EMBED_TYPES = [
   PostEmbedType.SHARE,
 ] as const;
 
+export const SHARE_TARGET_TYPES = ['POST', 'PROFILE', 'EVENT', 'FUNDRAISING'] as const;
+export type ShareTargetTypeDto = (typeof SHARE_TARGET_TYPES)[number];
+
 export const MAX_POST_MEDIA_ITEMS = 10;
 export const MAX_POST_VIDEOS = 1;
 export const MAX_COMMENT_DEPTH = 2;
@@ -233,6 +236,74 @@ export class CreatePostDto {
   @ValidateIf((_, value) => value !== null)
   @IsObject({ message: 'embedPayload phải là một đối tượng JSON hợp lệ' })
   embedPayload?: Record<string, unknown> | null;
+}
+
+export class SharePostBodyDto {
+  @ApiPropertyOptional({
+    description: 'Lời nhắn đi kèm khi chia sẻ (tối đa 5000 ký tự)',
+    maxLength: 5000,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) return value;
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  })
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Lời nhắn chia sẻ phải là chuỗi ký tự' })
+  @MaxLength(5000, { message: 'Lời nhắn chia sẻ tối đa 5000 ký tự' })
+  message?: string | null;
+
+  @ApiPropertyOptional({
+    enum: POST_SCOPES,
+    default: 'TOAN_HO',
+    description:
+      'Phạm vi hiển thị của bài chia sẻ (TOAN_HO hoặc TRONG_CHI). Tuyệt đối không nới rộng phạm vi xem của nội dung gốc.',
+  })
+  @IsOptional()
+  @IsIn(POST_SCOPES, { message: 'Phạm vi bài viết chỉ chấp nhận TOAN_HO hoặc TRONG_CHI' })
+  scope?: PostScopeDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'UUID chi phái khi scope = TRONG_CHI (bắt buộc trùng chi của đối tượng gốc nếu đối tượng gốc là nội bộ chi)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
+  branchId?: string;
+
+  @ApiPropertyOptional({
+    enum: POST_CATEGORIES,
+    description: 'Chuyên mục bài chia sẻ (tùy chọn)',
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizePostCategoryInput(value))
+  @IsIn(POST_CATEGORIES, {
+    message:
+      'Chuyên mục không hợp lệ (chỉ chấp nhận: Báo hỷ, Tin buồn, Kỷ niệm gia đình, Khuyến học–Thành tích, Góc hoài niệm)',
+  })
+  category?: PostCategoryDto;
+}
+
+export class ShareTargetDto extends SharePostBodyDto {
+  @ApiProperty({
+    enum: SHARE_TARGET_TYPES,
+    description: 'Loại đối tượng chia sẻ vào bảng tin: POST | PROFILE | EVENT | FUNDRAISING',
+  })
+  @IsIn(SHARE_TARGET_TYPES, {
+    message: 'targetType chỉ chấp nhận POST, PROFILE, EVENT hoặc FUNDRAISING',
+  })
+  targetType!: ShareTargetTypeDto;
+
+  @ApiProperty({
+    format: 'uuid',
+    description: 'UUID của bài viết, hồ sơ, sự kiện hoặc đợt vận động quỹ cần chia sẻ',
+  })
+  @IsUUID('all', { message: 'targetId phải là UUID hợp lệ' })
+  targetId!: string;
 }
 
 export class ListAlbumQueryDto {
@@ -589,6 +660,12 @@ export class PostViewDto {
 
   @ApiProperty({ description: 'Số lượng bình luận đang hiển thị (PUBLISHED)' })
   commentCount!: number;
+
+  @ApiPropertyOptional({
+    description: 'Số lượt chia sẻ bài viết này đang hiển thị trong phạm vi xem (B3-15)',
+    default: 0,
+  })
+  shareCount?: number;
 }
 
 export class PaginatedPostsResponseDto {

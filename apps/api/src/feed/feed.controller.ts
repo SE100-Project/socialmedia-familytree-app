@@ -41,6 +41,8 @@ import {
   PostViewDto,
   PutReactionDto,
   ReactionResultDto,
+  SharePostBodyDto,
+  ShareTargetDto,
 } from './dto';
 import { FeedService } from './feed.service';
 
@@ -72,6 +74,54 @@ export class FeedController {
   })
   createPost(@CurrentUser() user: AuthUser, @Body() dto: CreatePostDto): Promise<PostViewDto> {
     return this.feedService.createPost(user, dto);
+  }
+
+  @Post('share')
+  @ApiOperation({
+    summary:
+      'Chia sẻ bài viết hoặc đối tượng (POST, PROFILE, EVENT, FUNDRAISING) vào bảng tin kèm lời nhắn (B3-15)',
+    description:
+      'Kiểm tra quyền người chia sẻ và tuyệt đối không nới rộng phạm vi xem của nội dung gốc. Hỗ trợ chia sẻ bài viết, hồ sơ thành viên, sự kiện và đợt vận động quỹ; tự động cập nhật bộ đếm lượt chia sẻ.',
+  })
+  @ApiCreatedResponse({
+    type: PostViewDto,
+    description: 'Bài chia sẻ đã xuất bản kèm dữ liệu nhúng được nạp trực tiếp từ bản ghi gốc',
+  })
+  @ApiBadRequestResponse({
+    description: 'Loại đối tượng/ID không hợp lệ hoặc đối tượng gốc đã ẩn/xóa/hủy',
+  })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({
+    description:
+      'Không có quyền xem đối tượng gốc hoặc cố nới rộng nội dung nội bộ chi ra Toàn họ / sang chi khác',
+  })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy đối tượng gốc hoặc chi phái trong dòng họ' })
+  shareContent(@CurrentUser() user: AuthUser, @Body() dto: ShareTargetDto): Promise<PostViewDto> {
+    return this.feedService.shareContent(user, dto);
+  }
+
+  @Post(':id/share')
+  @ApiOperation({
+    summary: 'Chia sẻ một bài viết cụ thể vào bảng tin kèm lời nhắn (B3-15)',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết cần chia sẻ' })
+  @ApiCreatedResponse({ type: PostViewDto, description: 'Bài chia sẻ đã xuất bản' })
+  @ApiBadRequestResponse({ description: 'Bài viết gốc đã bị ẩn/xóa hoặc dữ liệu không hợp lệ' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({
+    description: 'Không có quyền xem bài viết gốc hoặc cố nới rộng phạm vi bài nội bộ chi',
+  })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết gốc trong dòng họ' })
+  sharePost(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SharePostBodyDto,
+  ): Promise<PostViewDto> {
+    return this.feedService.shareContent(user, {
+      ...dto,
+      targetType: 'POST',
+      targetId: id,
+    });
   }
 
   @Get()
