@@ -18,6 +18,8 @@ export const NOTIFICATION_TYPES = {
   EVENT_REMINDER: 'EVENT_REMINDER',
   EVENT_CANCELLED: 'EVENT_CANCELLED',
   EVENT_RESCHEDULED: 'EVENT_RESCHEDULED',
+  POST_MENTIONED: 'POST_MENTIONED',
+  COMMENT_MENTIONED: 'COMMENT_MENTIONED',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];
@@ -30,6 +32,8 @@ export const NOTIFICATION_REF_TYPES = {
   INVITATION: 'INVITATION',
   PROFILE_UPDATE_REQUEST: 'PROFILE_UPDATE_REQUEST',
   EVENT: 'EVENT',
+  POST: 'POST',
+  COMMENT: 'COMMENT',
 } as const;
 
 export type NotificationRefType =
@@ -92,6 +96,10 @@ export function buildNotificationContent(
       return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã được phê duyệt.`;
     case NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED:
       return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã bị từ chối.`;
+    case NOTIFICATION_TYPES.POST_MENTIONED:
+      return `Bạn vừa được nhắc tên trong một bài viết (#${shortCode}).`;
+    case NOTIFICATION_TYPES.COMMENT_MENTIONED:
+      return `Bạn vừa được nhắc tên trong một bình luận (#${shortCode}).`;
     default:
       return `Bạn có thông báo mới (#${shortCode}).`;
   }
@@ -114,6 +122,10 @@ export function getEmailSubject(type: string): string {
       return '[Gia phả] Thông báo hủy sự kiện';
     case NOTIFICATION_TYPES.EVENT_RESCHEDULED:
       return '[Gia phả] Thông báo thay đổi ngày sự kiện';
+    case NOTIFICATION_TYPES.POST_MENTIONED:
+      return '[Gia phả] Bạn được nhắc tên trong một bài viết';
+    case NOTIFICATION_TYPES.COMMENT_MENTIONED:
+      return '[Gia phả] Bạn được nhắc tên trong một bình luận';
     default:
       return '[Gia phả] Thông báo từ hệ thống gia phả';
   }

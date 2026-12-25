@@ -8,6 +8,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  AccountStatus,
   ContentStatus,
   MediaKind,
   MediaStatus,
@@ -33,6 +34,12 @@ import {
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
 import { lockMediaForAttach, pendingProfileRequestMediaWhere } from '../media/media-lock';
+import { NotificationService } from '../notifications/notification.service';
+import {
+  buildNotificationContent,
+  NOTIFICATION_REF_TYPES,
+  NOTIFICATION_TYPES,
+} from '../notifications/notification.types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AlbumMediaItemDto,
@@ -46,10 +53,14 @@ import {
   ListAlbumQueryDto,
   ListCommentRepliesQueryDto,
   ListCommentsQueryDto,
+  ListHomeFeedQueryDto,
   ListPostsQueryDto,
   MAX_COMMENT_DEPTH,
+  MAX_MENTIONS_PER_CONTENT,
   MAX_POST_MEDIA_ITEMS,
   MAX_POST_VIDEOS,
+  MentionCandidateDto,
+  MentionCandidatesQueryDto,
   normalizePostCategoryInput,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
@@ -64,6 +75,7 @@ import {
   ReactionKindDto,
   ReactionResultDto,
   resolveCategoryLabel,
+  ResolvedMentionDto,
   SHARE_TARGET_TYPES,
   ShareTargetDto,
   ShareTargetTypeDto,
@@ -74,12 +86,14 @@ export {
   CommentReactionResultDto,
   CommentViewDto,
   DeleteCommentResultDto,
+  MentionCandidateDto,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
   PostAuthorDto,
   PostMediaItemDto,
   PostViewDto,
   ReactionResultDto,
+  ResolvedMentionDto,
 } from './dto';
 
 const ANONYMOUS_AUTHOR_NAME = 'Khuyết danh';
@@ -90,6 +104,8 @@ const MASKED_COMMENT_AUTHOR_NAME = 'Đã ẩn';
 const MAX_EMBED_PAYLOAD_BYTES = 8192;
 const MAX_SHARE_QUOTE_LENGTH = 500;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MENTION_TOKEN_REGEX =
+  /@\[[^\]]{1,120}\]\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
 
 const POST_ATTACHMENT_MEDIA_SELECT = {
   id: true,
@@ -191,6 +207,7 @@ export class FeedService {
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
     @Optional() private readonly media?: MediaService,
+    @Optional() private readonly notifications?: NotificationService,
   ) {}
 
   private async resolveViewerContext(user: AuthUser) {
@@ -661,6 +678,7 @@ export class FeedService {
     mediaUrlCache?: Map<string, Promise<MediaAssetUrls | null>>,
     hydratedEmbedPayload: Record<string, unknown> | null = null,
     shareCount = 0,
+    mentions?: ResolvedMentionDto[],
   ): Promise<PostViewDto> {
     const author = this.mapSafeAuthor(post.authorId, post.author, authorAvatarUrl);
     const media = await this.mapPostMediaList(post.attachments, mediaUrlCache);
@@ -694,6 +712,7 @@ export class FeedService {
       myReaction: reactionSummary.myReaction,
       commentCount: post._count?.comments ?? 0,
       shareCount,
+      ...(mentions !== undefined ? { mentions } : {}),
     };
   }
 
@@ -716,6 +735,7 @@ export class FeedService {
       myReaction: ReactionKindDto | null;
     } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
     authorAvatarUrl: string | null = null,
+    mentions?: ResolvedMentionDto[],
   ): CommentViewDto {
     const status = row.status ?? ContentStatus.PUBLISHED;
     const isDeleted = status !== ContentStatus.PUBLISHED;
@@ -771,6 +791,7 @@ export class FeedService {
       reactionCount: reactionSummary.reactionCount,
       reactionCounts: reactionSummary.reactionCounts,
       myReaction: reactionSummary.myReaction,
+      ...(mentions !== undefined ? { mentions } : {}),
     };
   }
 
@@ -1729,6 +1750,254 @@ export class FeedService {
     return prepared;
   }
 
+  private encodeHomeFeedCursor(row: { pinned: boolean; createdAt: Date; id: string }): string {
+    const payload = JSON.stringify({
+      p: row.pinned ? 1 : 0,
+      t: row.createdAt.toISOString(),
+      id: row.id,
+    });
+    return Buffer.from(payload, 'utf8').toString('base64url');
+  }
+
+  private decodeHomeFeedCursor(rawCursor: string): {
+    pinned: boolean;
+    createdAt: Date;
+    id: string;
+  } {
+    const trimmed = rawCursor.trim();
+    if (!trimmed) {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ');
+    }
+    try {
+      const json = Buffer.from(trimmed, 'base64url').toString('utf8');
+      const parsed = JSON.parse(json) as { p?: unknown; t?: unknown; id?: unknown };
+      if (
+        (parsed.p !== 0 && parsed.p !== 1) ||
+        typeof parsed.t !== 'string' ||
+        typeof parsed.id !== 'string' ||
+        !UUID_REGEX.test(parsed.id)
+      ) {
+        throw new Error('Invalid cursor shape');
+      }
+      const createdAt = new Date(parsed.t);
+      if (Number.isNaN(createdAt.getTime())) {
+        throw new Error('Invalid cursor date');
+      }
+      return {
+        pinned: parsed.p === 1,
+        createdAt,
+        id: parsed.id,
+      };
+    } catch {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ');
+    }
+  }
+
+  private extractMentionProfileIds(
+    content: string,
+    explicitProfileIds?: readonly string[],
+  ): string[] {
+    const collected: string[] = [];
+    const seen = new Set<string>();
+
+    const addId = (raw: string) => {
+      const trimmed = raw.trim();
+      if (!UUID_REGEX.test(trimmed)) {
+        throw new BadRequestException('Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ');
+      }
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        collected.push(trimmed);
+      }
+    };
+
+    if (Array.isArray(explicitProfileIds)) {
+      if (explicitProfileIds.length > MAX_MENTIONS_PER_CONTENT) {
+        throw new BadRequestException(
+          `Tối đa ${MAX_MENTIONS_PER_CONTENT} lượt nhắc tên mỗi nội dung`,
+        );
+      }
+      for (const id of explicitProfileIds) {
+        if (typeof id !== 'string') {
+          throw new BadRequestException(
+            'Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ',
+          );
+        }
+        addId(id);
+      }
+    }
+
+    const tokenRegex = new RegExp(MENTION_TOKEN_REGEX.source, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = tokenRegex.exec(content)) !== null) {
+      const tokenId = match[1];
+      if (tokenId && !seen.has(tokenId) && collected.length < MAX_MENTIONS_PER_CONTENT) {
+        seen.add(tokenId);
+        collected.push(tokenId);
+      }
+    }
+
+    return collected;
+  }
+
+  private canProfileAccountViewPostScope(
+    profileBranchId: string | null,
+    clanId: string,
+    postBranchId: string | null,
+    activeRoles: ReadonlyArray<{ type: RoleType; clanId: string; branchId: string | null }>,
+  ): boolean {
+    if (!postBranchId) {
+      return true;
+    }
+    if (profileBranchId === postBranchId) {
+      return true;
+    }
+    return activeRoles.some(
+      (role) =>
+        (role.type === RoleType.CLAN_HEAD && role.clanId === clanId) ||
+        (role.type === RoleType.BRANCH_HEAD && role.branchId === postBranchId),
+    );
+  }
+
+  private async resolveAllowedMentions(
+    clanId: string,
+    postBranchId: string | null,
+    candidateProfileIds: readonly string[],
+  ): Promise<ResolvedMentionDto[]> {
+    if (candidateProfileIds.length === 0) {
+      return [];
+    }
+
+    const now = new Date();
+    const profiles = await this.prisma.memberProfile.findMany({
+      where: {
+        id: { in: [...candidateProfileIds] },
+        clanId,
+        status: { not: MemberStatus.REMOVED },
+      },
+      select: {
+        id: true,
+        fullName: true,
+        status: true,
+        branchId: true,
+        generation: true,
+        accountId: true,
+        account: {
+          select: {
+            id: true,
+            status: true,
+            roles: {
+              where: {
+                clanId,
+                OR: [{ validTo: null }, { validTo: { gt: now } }],
+              },
+              select: { type: true, clanId: true, branchId: true },
+            },
+          },
+        },
+        accountProfileLink: {
+          select: {
+            accountId: true,
+            account: {
+              select: {
+                id: true,
+                status: true,
+                roles: {
+                  where: {
+                    clanId,
+                    OR: [{ validTo: null }, { validTo: { gt: now } }],
+                  },
+                  select: { type: true, clanId: true, branchId: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const byId = new Map(profiles.map((p) => [p.id, p]));
+    const resolved: ResolvedMentionDto[] = [];
+    const seenAccountIds = new Set<string>();
+
+    for (const profileId of candidateProfileIds) {
+      const profile = byId.get(profileId);
+      if (!profile || profile.status === MemberStatus.REMOVED) {
+        continue;
+      }
+
+      const linkedAccount = profile.account ?? profile.accountProfileLink?.account ?? null;
+      if (!linkedAccount || linkedAccount.status !== AccountStatus.ACTIVE) {
+        continue;
+      }
+
+      const activeRoles = linkedAccount.roles ?? [];
+      if (
+        !this.canProfileAccountViewPostScope(
+          profile.branchId ?? null,
+          clanId,
+          postBranchId,
+          activeRoles,
+        )
+      ) {
+        continue;
+      }
+
+      if (seenAccountIds.has(linkedAccount.id)) {
+        continue;
+      }
+      seenAccountIds.add(linkedAccount.id);
+
+      resolved.push({
+        profileId: profile.id,
+        accountId: linkedAccount.id,
+        fullName: profile.fullName,
+        branchId: profile.branchId ?? null,
+        generation: profile.generation ?? null,
+      });
+    }
+
+    return resolved;
+  }
+
+  private async dispatchMentionNotifications(
+    actorAccountId: string,
+    mentions: readonly ResolvedMentionDto[],
+    type: typeof NOTIFICATION_TYPES.POST_MENTIONED | typeof NOTIFICATION_TYPES.COMMENT_MENTIONED,
+    refType: typeof NOTIFICATION_REF_TYPES.POST | typeof NOTIFICATION_REF_TYPES.COMMENT,
+    refId: string,
+  ): Promise<void> {
+    if (!this.notifications || mentions.length === 0) {
+      return;
+    }
+
+    const recipientIds = Array.from(
+      new Set(
+        mentions
+          .map((m) => m.accountId)
+          .filter((accountId) => accountId && accountId !== actorAccountId),
+      ),
+    );
+    if (recipientIds.length === 0) {
+      return;
+    }
+
+    try {
+      await this.notifications.notifyInTx(this.prisma, {
+        type,
+        recipientIds,
+        content: buildNotificationContent(type, refId),
+        refType,
+        refId,
+        dedupeScope: refId,
+        email: false,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Không thể tạo thông báo nhắc tên (${type}, refId=${refId}): ${message}`);
+    }
+  }
+
   private resolveValidatedCategory(rawCategory?: string): PostCategoryDto {
     if (rawCategory === undefined || rawCategory.trim() === '') {
       return DEFAULT_POST_CATEGORY;
@@ -1798,6 +2067,12 @@ export class FeedService {
     }
 
     const embedType = dto.embedType ?? PostEmbedType.NORMAL;
+    const mentionCandidateIds = this.extractMentionProfileIds(content, dto.mentionedProfileIds);
+    const resolvedMentions = await this.resolveAllowedMentions(
+      viewer.clanId,
+      targetBranchId,
+      mentionCandidateIds,
+    );
 
     const created = await this.prisma.$transaction(async (tx) => {
       const normalizedEmbedPayload = await this.validateAndNormalizeEmbed(
@@ -1882,6 +2157,14 @@ export class FeedService {
       return post;
     });
 
+    await this.dispatchMentionNotifications(
+      user.id,
+      resolvedMentions,
+      NOTIFICATION_TYPES.POST_MENTIONED,
+      NOTIFICATION_REF_TYPES.POST,
+      created.id,
+    );
+
     const avatarCache = new Map<string, Promise<string | null>>();
     const avatarViewer = {
       user,
@@ -1899,6 +2182,8 @@ export class FeedService {
       avatarUrl,
       undefined,
       hydratedEmbeds.get(created.id) ?? null,
+      0,
+      resolvedMentions,
     );
   }
 
@@ -2258,6 +2543,299 @@ export class FeedService {
   }
 
   /**
+   * UC-20 mở rộng (B3-16): Bảng tin trang chủ tổng hợp gộp bài `TOAN_HO` và `TRONG_CHI` thuộc phạm vi người xem,
+   * sắp xếp ưu tiên bài ghim + thời gian giảm dần (`pinned DESC, createdAt DESC, id DESC`),
+   * dùng keyset cursor mã hóa `(pinned, createdAt, id)` để không lặp/mất bài giữa các trang ngay cả khi bài tại cursor bị ẩn/xóa/bỏ ghim.
+   */
+  async listHomeFeed(
+    user: AuthUser,
+    query: ListHomeFeedQueryDto = {},
+  ): Promise<PaginatedResult<PostViewDto>> {
+    const viewer = await this.resolveViewerContext(user);
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
+    const normalizedCategory = query.category?.trim()
+      ? this.resolveValidatedCategory(query.category)
+      : undefined;
+
+    const andClauses: Prisma.PostWhereInput[] = [
+      {
+        clanId: viewer.clanId,
+        status: ContentStatus.PUBLISHED,
+        ...(normalizedCategory ? { category: normalizedCategory } : {}),
+      },
+    ];
+
+    if (!viewer.isClanHead) {
+      andClauses.push({
+        OR: [
+          { branchId: null },
+          ...(viewer.allowedBranchIds.length > 0
+            ? [{ branchId: { in: viewer.allowedBranchIds } }]
+            : []),
+        ],
+      });
+    }
+
+    if (query.cursor?.trim()) {
+      const decoded = this.decodeHomeFeedCursor(query.cursor);
+      if (decoded.pinned) {
+        andClauses.push({
+          OR: [
+            {
+              pinned: true,
+              OR: [
+                { createdAt: { lt: decoded.createdAt } },
+                { createdAt: decoded.createdAt, id: { lt: decoded.id } },
+              ],
+            },
+            { pinned: false },
+          ],
+        });
+      } else {
+        andClauses.push({
+          pinned: false,
+          OR: [
+            { createdAt: { lt: decoded.createdAt } },
+            { createdAt: decoded.createdAt, id: { lt: decoded.id } },
+          ],
+        });
+      }
+    }
+
+    const rows = await this.prisma.post.findMany({
+      where: { AND: andClauses },
+      take: limit + 1,
+      orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      include: {
+        branch: { select: { name: true } },
+        author: { select: SAFE_AUTHOR_SELECT },
+        attachments: {
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+          include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+        },
+        _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
+      },
+    });
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const lastRow = sliced[sliced.length - 1];
+    const nextCursor = hasMore && lastRow ? this.encodeHomeFeedCursor(lastRow) : null;
+
+    const [reactionSummaries, shareCounts] = await Promise.all([
+      this.aggregateReactionsForPosts(
+        sliced.map((row) => row.id),
+        user.id,
+      ),
+      this.aggregateShareCountsForPosts(
+        sliced.map((row) => row.id),
+        viewer,
+      ),
+    ]);
+
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
+    const hydratedEmbeds = await this.hydrateEmbedPayloads(
+      sliced,
+      viewer,
+      avatarCache,
+      avatarViewer,
+    );
+
+    const items = await Promise.all(
+      sliced.map(async (row) => {
+        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache);
+        return this.mapPostView(
+          row,
+          reactionSummaries.get(row.id),
+          avatarUrl,
+          mediaUrlCache,
+          hydratedEmbeds.get(row.id) ?? null,
+          shareCounts.get(row.id) ?? 0,
+        );
+      }),
+    );
+
+    return {
+      items,
+      nextCursor,
+    };
+  }
+
+  /**
+   * B3-16: Gợi ý ứng viên nhắc tên `@thành viên` theo đúng phạm vi xem bài (`TOAN_HO` / `TRONG_CHI` hoặc theo `postId`),
+   * trả đầy đủ `profileId`, thế hệ, chi phái để phân biệt và chọn đúng hồ sơ khi nhiều thành viên trùng tên.
+   */
+  async listMentionCandidates(
+    user: AuthUser,
+    query: MentionCandidatesQueryDto = {},
+  ): Promise<MentionCandidateDto[]> {
+    const viewer = await this.resolveViewerContext(user);
+    const limit = Math.min(Math.max(query.limit ?? 10, 1), 20);
+    let targetBranchId: string | null = null;
+
+    if (query.postId) {
+      const post = await this.assertPostInteractable(query.postId, viewer);
+      targetBranchId = post.branchId;
+    } else {
+      if (query.scope === 'TOAN_HO' && query.branchId !== undefined) {
+        throw new BadRequestException(
+          'Không được truyền branchId khi tìm ứng viên nhắc tên phạm vi Toàn họ (TOAN_HO)',
+        );
+      }
+      if (query.branchId) {
+        const branch = await this.prisma.branch.findUnique({
+          where: { id: query.branchId },
+          select: { id: true, clanId: true },
+        });
+        if (!branch || branch.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
+        }
+        if (!viewer.isClanHead && !viewer.allowedBranchIds.includes(query.branchId)) {
+          throw new ForbiddenException('Bạn không có quyền truy vấn thành viên thuộc chi khác');
+        }
+        targetBranchId = query.branchId;
+      } else if (query.scope === 'TRONG_CHI') {
+        targetBranchId = viewer.profile?.branchId ?? viewer.allowedBranchIds[0] ?? null;
+        if (!targetBranchId) {
+          return [];
+        }
+      }
+    }
+
+    const search = query.q?.trim();
+    const now = new Date();
+    const profiles = await this.prisma.memberProfile.findMany({
+      where: {
+        clanId: viewer.clanId,
+        status: MemberStatus.ALIVE,
+        ...(search ? { fullName: { contains: search, mode: 'insensitive' } } : {}),
+        OR: [
+          { account: { status: AccountStatus.ACTIVE } },
+          { accountProfileLink: { account: { status: AccountStatus.ACTIVE } } },
+        ],
+      },
+      orderBy: [{ fullName: 'asc' }, { generation: 'asc' }, { id: 'asc' }],
+      take: 100,
+      select: {
+        id: true,
+        fullName: true,
+        status: true,
+        generation: true,
+        branchId: true,
+        branch: { select: { name: true } },
+        portraitMedia: { select: SAFE_MEDIA_SELECT },
+        privacy: { select: { avatarScope: true } },
+        accountId: true,
+        account: {
+          select: {
+            id: true,
+            status: true,
+            displayName: true,
+            avatarMedia: { select: SAFE_MEDIA_SELECT },
+            roles: {
+              where: {
+                clanId: viewer.clanId,
+                OR: [{ validTo: null }, { validTo: { gt: now } }],
+              },
+              select: { type: true, clanId: true, branchId: true },
+            },
+          },
+        },
+        accountProfileLink: {
+          select: {
+            accountId: true,
+            account: {
+              select: {
+                id: true,
+                status: true,
+                displayName: true,
+                avatarMedia: { select: SAFE_MEDIA_SELECT },
+                roles: {
+                  where: {
+                    clanId: viewer.clanId,
+                    OR: [{ validTo: null }, { validTo: { gt: now } }],
+                  },
+                  select: { type: true, clanId: true, branchId: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
+
+    const candidates: MentionCandidateDto[] = [];
+    const seenAccounts = new Set<string>();
+
+    for (const profile of profiles) {
+      if (candidates.length >= limit) break;
+      const linkedAccount = profile.account ?? profile.accountProfileLink?.account ?? null;
+      if (!linkedAccount || linkedAccount.status !== AccountStatus.ACTIVE) continue;
+      if (linkedAccount.id === user.id || seenAccounts.has(linkedAccount.id)) continue;
+
+      const activeRoles = linkedAccount.roles ?? [];
+      if (
+        !this.canProfileAccountViewPostScope(
+          profile.branchId ?? null,
+          viewer.clanId,
+          targetBranchId,
+          activeRoles,
+        )
+      ) {
+        continue;
+      }
+
+      seenAccounts.add(linkedAccount.id);
+      const avatarUrl = await this.resolveAuthorAvatarUrl(
+        {
+          id: linkedAccount.id,
+          displayName: linkedAccount.displayName,
+          avatarMedia: linkedAccount.avatarMedia,
+          profile: {
+            id: profile.id,
+            accountId: linkedAccount.id,
+            fullName: profile.fullName,
+            status: profile.status,
+            branchId: profile.branchId,
+            generation: profile.generation,
+            portraitMedia: profile.portraitMedia,
+            privacy: profile.privacy,
+          },
+        },
+        avatarViewer,
+        avatarCache,
+      );
+
+      candidates.push({
+        profileId: profile.id,
+        accountId: linkedAccount.id,
+        fullName: profile.fullName,
+        generation: profile.generation ?? null,
+        branchId: profile.branchId ?? null,
+        branchName: profile.branch?.name ?? null,
+        avatarUrl,
+      });
+    }
+
+    return candidates;
+  }
+
+  /**
    * UC-19 mở rộng (B3-13): Lấy danh sách ảnh đính kèm theo bài viết đã sắp xếp theo `sortOrder`.
    * Chỉ trả tệp ảnh `READY` (`MediaKind.IMAGE`) để đồng bộ với `listAlbum`; chặn bài chi khác (403) và bài ẩn/xóa (400).
    */
@@ -2522,8 +3100,9 @@ export class FeedService {
     }
 
     const parentCommentId = dto.parentCommentId ?? null;
+    const mentionCandidateIds = this.extractMentionProfileIds(content, dto.mentionedProfileIds);
 
-    const created = await this.prisma.$transaction(async (tx) => {
+    const { comment: created, postBranchId } = await this.prisma.$transaction(async (tx) => {
       const post = await this.assertPostInteractable(postId, viewer, tx);
       let depth = 0;
 
@@ -2579,8 +3158,21 @@ export class FeedService {
         tx,
       });
 
-      return comment;
+      return { comment, postBranchId: post.branchId };
     });
+
+    const resolvedMentions = await this.resolveAllowedMentions(
+      viewer.clanId,
+      postBranchId,
+      mentionCandidateIds,
+    );
+    await this.dispatchMentionNotifications(
+      user.id,
+      resolvedMentions,
+      NOTIFICATION_TYPES.COMMENT_MENTIONED,
+      NOTIFICATION_REF_TYPES.COMMENT,
+      created.id,
+    );
 
     const avatarUrl = await this.resolveAuthorAvatarUrl(created.author, {
       user,
@@ -2588,7 +3180,7 @@ export class FeedService {
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     });
-    return this.mapCommentView(created, undefined, avatarUrl);
+    return this.mapCommentView(created, undefined, avatarUrl, resolvedMentions);
   }
 
   /**
