@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ContentStatus, PostEmbedType } from '@prisma/client';
+import { ContentStatus, MediaKind, PostEmbedType } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -113,12 +113,13 @@ export const POST_EMBED_TYPES = [
 ] as const;
 
 export const MAX_POST_MEDIA_ITEMS = 10;
+export const MAX_POST_VIDEOS = 1;
 export const MAX_COMMENT_DEPTH = 2;
 
 export class CreatePostMediaItemDto {
   @ApiProperty({
     format: 'uuid',
-    description: 'UUID của MediaAsset đã hoàn tất tải lên (status = READY, kind = IMAGE)',
+    description: 'UUID của MediaAsset đã hoàn tất tải lên (status = READY, kind = IMAGE | VIDEO)',
   })
   @IsUUID('all', { message: 'mediaId phải là UUID hợp lệ' })
   mediaId!: string;
@@ -198,12 +199,12 @@ export class CreatePostDto {
   @ApiPropertyOptional({
     type: () => [CreatePostMediaItemDto],
     maxItems: MAX_POST_MEDIA_ITEMS,
-    description: `Danh sách ảnh đính kèm theo bài (tối đa ${MAX_POST_MEDIA_ITEMS} ảnh, mỗi ảnh là MediaAsset đã READY từ B1-13)`,
+    description: `Danh sách tệp đính kèm theo bài (tối đa ${MAX_POST_MEDIA_ITEMS} tệp, gồm ảnh và tối đa ${MAX_POST_VIDEOS} video ở trạng thái READY)`,
   })
   @IsOptional()
-  @IsArray({ message: 'mediaItems phải là một mảng ảnh đính kèm' })
+  @IsArray({ message: 'mediaItems phải là một mảng tệp đính kèm' })
   @ArrayMaxSize(MAX_POST_MEDIA_ITEMS, {
-    message: `Mỗi bài viết tối đa ${MAX_POST_MEDIA_ITEMS} ảnh đính kèm`,
+    message: `Mỗi bài viết tối đa ${MAX_POST_MEDIA_ITEMS} tệp đính kèm`,
   })
   @ValidateNested({ each: true })
   @Type(() => CreatePostMediaItemDto)
@@ -427,6 +428,9 @@ export class PostMediaItemDto {
   @ApiProperty({ example: 'gio-to-2026.jpg' })
   fileName!: string;
 
+  @ApiProperty({ enum: MediaKind, example: MediaKind.IMAGE })
+  kind!: MediaKind;
+
   @ApiProperty({ example: 'image/jpeg' })
   mimeType!: string;
 
@@ -438,6 +442,9 @@ export class PostMediaItemDto {
 
   @ApiPropertyOptional({ type: Number, nullable: true })
   height!: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Thời lượng video (giây)' })
+  durationSec!: number | null;
 
   @ApiProperty({ example: 0, description: 'Thứ tự hiển thị ảnh trong bài viết' })
   sortOrder!: number;

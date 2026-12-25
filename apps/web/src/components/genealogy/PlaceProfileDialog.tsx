@@ -82,6 +82,8 @@ export function PlaceProfileDialog({
   );
 
   const candidateRelatives = useMemo(() => {
+    // Chưa biết ai đang chờ thì chưa gợi ý, tránh hiện thoáng qua người chưa có vị trí
+    if (unplacedQuery.isPending) return [];
     const all = profilesQuery.data ?? [];
     const unplacedIds = new Set((unplacedQuery.data ?? []).map((p) => p.id));
     return all.filter((p) => {
@@ -94,7 +96,15 @@ export function PlaceProfileDialog({
       }
       return true;
     });
-  }, [profilesQuery.data, unplacedQuery.data, target, user?.clanId, clanHead, managedBranchIds]);
+  }, [
+    profilesQuery.data,
+    unplacedQuery.data,
+    unplacedQuery.isPending,
+    target,
+    user?.clanId,
+    clanHead,
+    managedBranchIds,
+  ]);
 
   const selectedRelative = useMemo(
     () => candidateRelatives.find((p) => p.id === relativeProfileId) ?? null,
@@ -223,7 +233,7 @@ export function PlaceProfileDialog({
           }}
         />
 
-        {profilesQuery.isLoading && (
+        {(profilesQuery.isLoading || unplacedQuery.isLoading) && (
           <small className="muted-text" role="status">
             Đang tải danh sách hồ sơ trong dòng họ…
           </small>

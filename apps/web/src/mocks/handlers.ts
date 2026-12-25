@@ -17,7 +17,8 @@ import {
   type RequestStatus,
   type UpdateProfilePayload,
 } from '../lib/genealogy-api';
-import { clearMockMediaRegistry, getMockMediaUrl } from '../lib/media-api';
+import { clearMockMediaRegistry, getMockMediaMeta, getMockMediaUrl } from '../lib/media-api';
+import type { FeedPostMediaItem } from '../lib/feed-api';
 import { buildProfileDetailView } from '../lib/profile-detail-api';
 import {
   buildClanTreeIndex,
@@ -2315,6 +2316,7 @@ async function executeMockApi<T>(
     createdAt: string;
     reactions: Record<string, 'LOVE' | 'LIKE' | 'CARE' | 'JOY'>;
     comments: MockFeedComment[];
+    media?: FeedPostMediaItem[];
     images?: string[];
   };
 
@@ -2423,6 +2425,8 @@ async function executeMockApi<T>(
       reactionCounts,
       myReaction: p.reactions[user.id] ?? null,
       commentCount: p.comments.length,
+      media: p.media ?? [],
+      mediaCount: (p.media ?? []).length,
       images: p.images ?? [],
     };
   };
@@ -2478,9 +2482,54 @@ async function executeMockApi<T>(
       scope?: 'TOAN_HO' | 'TRONG_CHI';
       branchId?: string;
       category?: string;
+      mediaItems?: Array<{ mediaId: string; caption?: string | null; sortOrder?: number }>;
     }>(init);
     const content = body.content?.trim() ?? '';
     if (!content) throw new ApiError('Nội dung bài viết không được để trống', 400);
+
+    const rawMedia = body.mediaItems ?? [];
+    if (rawMedia.length > 10) {
+      throw new ApiError('Mỗi bài viết tối đa 10 tệp đính kèm', 400);
+    }
+    const postId = nextUuid();
+    let videoCount = 0;
+    const seenIds = new Set<string>();
+    const media: FeedPostMediaItem[] = rawMedia.map((item, idx) => {
+      if (!item.mediaId || seenIds.has(item.mediaId)) {
+        throw new ApiError('Danh sách tệp đính kèm không được chứa mediaId trùng lặp', 400);
+      }
+      seenIds.add(item.mediaId);
+      const meta = getMockMediaMeta(item.mediaId);
+      const fallbackUrl = meta?.url ?? getMockMediaUrl(item.mediaId);
+      if (!fallbackUrl) {
+        throw new ApiError('Không tìm thấy tệp media đính kèm', 404);
+      }
+      const kind = meta?.kind ?? 'IMAGE';
+      if (kind === 'VIDEO') {
+        videoCount++;
+        if (videoCount > 1) {
+          throw new ApiError('Mỗi bài viết chỉ hỗ trợ tối đa 1 video', 400);
+        }
+      }
+      return {
+        id: nextUuid(),
+        postId,
+        mediaAssetId: item.mediaId,
+        kind,
+        fileName: meta?.fileName ?? 'media',
+        mimeType: meta?.mimeType ?? (kind === 'VIDEO' ? 'video/mp4' : 'image/jpeg'),
+        sizeBytes: meta?.sizeBytes ?? 0,
+        width: null,
+        height: null,
+        durationSec: meta?.durationSec ?? null,
+        sortOrder: item.sortOrder ?? idx,
+        caption: item.caption?.trim() ? item.caption.trim() : null,
+        url: fallbackUrl,
+        thumbnailUrl: kind === 'VIDEO' ? null : fallbackUrl,
+        expiresInSeconds: 1800,
+        createdAt: new Date().toISOString(),
+      };
+    });
 
     const scope = body.scope ?? 'TOAN_HO';
     const myProfile = db.profiles.find((p) => p.id === user.profileId);
@@ -2501,7 +2550,7 @@ async function executeMockApi<T>(
     }
 
     const created: MockFeedPost = {
-      id: nextUuid(),
+      id: postId,
       clanId: user.clanId,
       branchId: targetBranchId,
       branchName: targetBranchName,
@@ -2516,6 +2565,7 @@ async function executeMockApi<T>(
       createdAt: new Date().toISOString(),
       reactions: {},
       comments: [],
+      media,
       images: [],
     };
     feedPosts.unshift(created);

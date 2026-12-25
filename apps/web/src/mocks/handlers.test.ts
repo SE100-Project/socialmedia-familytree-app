@@ -7,7 +7,7 @@ import type {
   Relationship,
 } from '../lib/genealogy-api';
 import type { Me } from '../lib/me';
-import { mediaApi } from '../lib/media-api';
+import { MAX_VIDEO_SIZE_BYTES, mediaApi, validatePostMediaFile } from '../lib/media-api';
 import { mockApi, resetMockDb } from './handlers';
 
 describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-10)', () => {
@@ -627,6 +627,92 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
         items: Array<{ id: string; author: { id: string; avatarUrl: string | null } }>;
       }>('/posts', {}, token);
       expect(postsAfterRemove.items.find((p) => p.id === 'mock-post-1')?.author.avatarUrl).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('validatePostMediaFile và mock POST /posts hỗ trợ kết hợp ảnh + tối đa 1 video', async () => {
+    vi.stubEnv('VITE_USE_MOCK', 'true');
+    class MockFileReader {
+      result: string | ArrayBuffer | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL() {
+        this.result = 'data:image/jpeg;base64,MOCKIMG';
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal('FileReader', MockFileReader);
+    try {
+      const okImg = new File(['img'], 'photo.jpg', { type: 'image/jpeg' });
+      const okVideo = new File(['vid'], 'clip.mp4', { type: 'video/mp4' });
+      const badType = new File(['doc'], 'notes.pdf', { type: 'application/pdf' });
+      const hugeVideo = {
+        name: 'big.mp4',
+        type: 'video/mp4',
+        size: MAX_VIDEO_SIZE_BYTES + 1,
+      } as File;
+
+      expect(validatePostMediaFile(okImg)).toBeNull();
+      expect(validatePostMediaFile(okVideo)).toBeNull();
+      expect(validatePostMediaFile(badType)).toBeTruthy();
+      expect(validatePostMediaFile(hugeVideo)).toBeTruthy();
+
+      const loginHead = await mockApi<{ accessToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: '0901000001', password: 'Dev@123456' }),
+      });
+      const token = loginHead.accessToken;
+
+      const uploadedImg = await mediaApi.uploadPostMedia(okImg);
+      const uploadedVid1 = await mediaApi.uploadPostMedia(okVideo);
+      const uploadedVid2 = await mediaApi.uploadPostMedia(
+        new File(['vid2'], 'clip2.webm', { type: 'video/webm' }),
+      );
+
+      // Kết hợp ảnh + 1 video thành công
+      const created = await mockApi<{
+        id: string;
+        mediaCount: number;
+        media: Array<{ kind: string; caption: string | null; sortOrder: number }>;
+      }>(
+        '/posts',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            content: 'Bài đăng có cả ảnh và video',
+            mediaItems: [
+              { mediaId: uploadedImg.id, caption: 'Ảnh gia đình', sortOrder: 0 },
+              { mediaId: uploadedVid1.id, caption: 'Video chúc Tết', sortOrder: 1 },
+            ],
+          }),
+        },
+        token,
+      );
+      expect(created.mediaCount).toBe(2);
+      expect(created.media.map((m) => m.kind)).toEqual(['IMAGE', 'VIDEO']);
+      expect(created.media[0].caption).toBe('Ảnh gia đình');
+      expect(created.media[1].caption).toBe('Video chúc Tết');
+
+      // Quá 1 video -> 400
+      await expect(
+        mockApi(
+          '/posts',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              content: 'Bài đăng 2 video',
+              mediaItems: [
+                { mediaId: uploadedVid1.id },
+                { mediaId: uploadedVid2.id },
+              ],
+            }),
+          },
+          token,
+        ),
+      ).rejects.toMatchObject({ status: 400 });
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
