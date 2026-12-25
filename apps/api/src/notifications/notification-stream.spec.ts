@@ -742,10 +742,12 @@ describe('NotificationStreamService & SSE Endpoint Integration Test (B1-20: R1�
       .spyOn(prisma, '$queryRaw')
       .mockRejectedValueOnce(new Error('SIMULATED_DB_BLIP'));
     try {
-      await streamService.pollOnce();
+      // Chờ vòng quét nền gặp lỗi: gọi thẳng pollOnce() sẽ thoát ngay nếu một lượt khác đang chạy
+      await waitUntil(() =>
+        warnSpy.mock.calls.some(([message]) => String(message).includes('SIMULATED_DB_BLIP')),
+      );
       expect(a1.closed).toBe(false);
       expect(streamService.getActiveConnectionCount()).toBe(4);
-      expect(warnSpy).toHaveBeenCalled();
 
       // Khôi phục DB -> phát thông báo mới -> a1 vẫn nhận được tín hiệu
       failOnceSpy.mockRestore();
