@@ -8,6 +8,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  AccountStatus,
   ContentStatus,
   MediaKind,
   MediaStatus,
@@ -45,6 +46,7 @@ import {
 import {
   buildFeedNotificationContent,
   FeedGroupedNotificationType,
+  NOTIFICATION_REF_TYPES,
   NOTIFICATION_TYPES,
   REACTION_RERAISE_COOLDOWN_MS,
 } from '../notifications/notification.types';
@@ -69,11 +71,15 @@ import {
   ListAlbumQueryDto,
   ListCommentRepliesQueryDto,
   ListCommentsQueryDto,
+  ListHomeFeedQueryDto,
   ListPostsQueryDto,
   MAX_COMMENT_DEPTH,
+  MAX_MENTIONS_PER_CONTENT,
   MAX_MODERATION_REASON_LENGTH,
   MAX_POST_MEDIA_ITEMS,
   MAX_POST_VIDEOS,
+  MentionCandidateDto,
+  MentionCandidatesQueryDto,
   ModerateContentDto,
   normalizePostCategoryInput,
   PaginatedAlbumResponseDto,
@@ -90,6 +96,10 @@ import {
   ReactionKindDto,
   ReactionResultDto,
   resolveCategoryLabel,
+  ResolvedMentionDto,
+  SHARE_TARGET_TYPES,
+  ShareTargetDto,
+  ShareTargetTypeDto,
   UpdateCommentDto,
   UpdatePostDto,
 } from './dto';
@@ -100,12 +110,14 @@ export {
   CommentViewDto,
   DeleteCommentResultDto,
   DeletePostResultDto,
+  MentionCandidateDto,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
   PostAuthorDto,
   PostMediaItemDto,
   PostViewDto,
   ReactionResultDto,
+  ResolvedMentionDto,
 } from './dto';
 
 const ANONYMOUS_AUTHOR_NAME = 'Khuyết danh';
@@ -116,6 +128,8 @@ const MASKED_COMMENT_AUTHOR_NAME = 'Đã ẩn';
 const MAX_EMBED_PAYLOAD_BYTES = 8192;
 const MAX_SHARE_QUOTE_LENGTH = 500;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MENTION_TOKEN_REGEX =
+  /@\[[^\]]{1,120}\]\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
 
 const POST_ATTACHMENT_MEDIA_SELECT = {
   id: true,
@@ -606,6 +620,53 @@ export class FeedService {
     return resolved.filter((item): item is PostMediaItemDto => item !== null);
   }
 
+  /**
+   * B3-15: Gom đếm số lượt chia sẻ đang hiển thị (`PUBLISHED`, `embedType = SHARE`) trực tiếp ở PostgreSQL
+   * bằng `GROUP BY ("embedPayload"->>'targetPostId')` theo đúng phạm vi xem của người gọi.
+   */
+  private async aggregateShareCountsForPosts(
+    postIds: readonly string[],
+    viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (postIds.length === 0) {
+      return counts;
+    }
+    const ids = [...postIds];
+    for (const id of ids) {
+      counts.set(id, 0);
+    }
+
+    const branchScopeSql = viewer.isClanHead
+      ? Prisma.sql`TRUE`
+      : viewer.allowedBranchIds.length > 0
+        ? Prisma.sql`("branchId" IS NULL OR "branchId" = ANY(${viewer.allowedBranchIds}::text[]))`
+        : Prisma.sql`"branchId" IS NULL`;
+
+    const grouped = await this.prisma.$queryRaw<Array<{ targetPostId: string; count: number }>>(
+      Prisma.sql`
+        SELECT
+          ("embedPayload"->>'targetPostId') AS "targetPostId",
+          COUNT(*)::int AS "count"
+        FROM "Post"
+        WHERE "clanId" = ${viewer.clanId}
+          AND "status" = ${ContentStatus.PUBLISHED}::"ContentStatus"
+          AND "embedType" = ${PostEmbedType.SHARE}::"PostEmbedType"
+          AND ("embedPayload"->>'targetPostId') = ANY(${ids}::text[])
+          AND ${branchScopeSql}
+        GROUP BY ("embedPayload"->>'targetPostId')
+      `,
+    );
+
+    for (const row of grouped) {
+      if (row.targetPostId && counts.has(row.targetPostId)) {
+        counts.set(row.targetPostId, Number(row.count) || 0);
+      }
+    }
+
+    return counts;
+  }
+
   private async mapPostView(
     post: {
       id: string;
@@ -633,6 +694,8 @@ export class FeedService {
     authorAvatarUrl: string | null = null,
     mediaUrlCache?: Map<string, Promise<MediaAssetUrls | null>>,
     hydratedEmbedPayload: Record<string, unknown> | null = null,
+    shareCount = 0,
+    mentions?: ResolvedMentionDto[],
   ): Promise<PostViewDto> {
     const author = this.mapSafeAuthor(post.authorId, post.author, authorAvatarUrl);
     const media = await this.mapPostMediaList(post.attachments, mediaUrlCache);
@@ -665,6 +728,8 @@ export class FeedService {
       reactionCounts: reactionSummary.reactionCounts,
       myReaction: reactionSummary.myReaction,
       commentCount: post._count?.comments ?? 0,
+      shareCount,
+      ...(mentions !== undefined ? { mentions } : {}),
     };
   }
 
@@ -687,6 +752,7 @@ export class FeedService {
       myReaction: ReactionKindDto | null;
     } = { reactionCount: 0, reactionCounts: {}, myReaction: null },
     authorAvatarUrl: string | null = null,
+    mentions?: ResolvedMentionDto[],
   ): CommentViewDto {
     const status = row.status ?? ContentStatus.PUBLISHED;
     const isDeleted = status !== ContentStatus.PUBLISHED;
@@ -742,6 +808,7 @@ export class FeedService {
       reactionCount: reactionSummary.reactionCount,
       reactionCounts: reactionSummary.reactionCounts,
       myReaction: reactionSummary.myReaction,
+      ...(mentions !== undefined ? { mentions } : {}),
     };
   }
 
@@ -791,6 +858,7 @@ export class FeedService {
   private async hydrateEmbedPayloads(
     posts: ReadonlyArray<{
       id: string;
+      branchId?: string | null;
       embedType?: PostEmbedType;
       embedPayload?: Prisma.JsonValue | null;
     }>,
@@ -829,8 +897,20 @@ export class FeedService {
         const campaignId = this.readStoredUuid(raw, 'campaignId');
         if (campaignId) campaignIds.add(campaignId);
       } else if (embedType === PostEmbedType.SHARE) {
-        const targetPostId = this.readStoredUuid(raw, 'targetPostId');
-        if (targetPostId) sharedPostIds.add(targetPostId);
+        const shareKind = this.resolveStoredShareTargetType(raw);
+        if (shareKind === 'POST') {
+          const targetPostId = this.readStoredUuid(raw, 'targetPostId');
+          if (targetPostId) sharedPostIds.add(targetPostId);
+        } else if (shareKind === 'PROFILE') {
+          const targetProfileId = this.readStoredUuid(raw, 'targetProfileId');
+          if (targetProfileId) memorialProfileIds.add(targetProfileId);
+        } else if (shareKind === 'EVENT') {
+          const targetEventId = this.readStoredUuid(raw, 'targetEventId');
+          if (targetEventId) eventIds.add(targetEventId);
+        } else if (shareKind === 'FUNDRAISING') {
+          const targetCampaignId = this.readStoredUuid(raw, 'targetCampaignId');
+          if (targetCampaignId) campaignIds.add(targetCampaignId);
+        }
       }
     }
 
@@ -889,8 +969,10 @@ export class FeedService {
               id: true,
               name: true,
               purpose: true,
+              targetAmount: true,
               startAt: true,
               endAt: true,
+              closedAt: true,
               fund: {
                 select: {
                   id: true,
@@ -927,6 +1009,28 @@ export class FeedService {
     const eventMap = new Map(events.map((e) => [e.id, e]));
     const campaignMap = new Map(campaigns.map((c) => [c.id, c]));
     const sharedPostMap = new Map(sharedPosts.map((p) => [p.id, p]));
+
+    // BR-13: Lọc & che token nhắc tên `@[Họ Tên](profileId)` trong cả nội dung bài gốc được chia sẻ
+    // lẫn `embedPayload.quote` để không rò rỉ tên thật / UUID của hồ sơ đã chuyển sang `REMOVED`.
+    const publishedSharedPosts = sharedPosts.filter((p) => p.status === ContentStatus.PUBLISHED);
+    const shareQuoteItems: Array<{ id: string; content: string; branchId: string | null }> = [];
+    for (const post of posts) {
+      const parsed = parsedByPostId.get(post.id);
+      if (parsed?.embedType === PostEmbedType.SHARE && parsed.raw) {
+        const rawQuote = parsed.raw.quote;
+        if (typeof rawQuote === 'string' && rawQuote.trim().length > 0) {
+          shareQuoteItems.push({
+            id: post.id,
+            content: rawQuote.trim().slice(0, MAX_SHARE_QUOTE_LENGTH),
+            branchId: post.branchId ?? null,
+          });
+        }
+      }
+    }
+    const [sharedPostMentions, shareQuoteMentions] = await Promise.all([
+      this.hydrateMentionsAndMaskContent(publishedSharedPosts, viewer.clanId),
+      this.hydrateMentionsAndMaskContent(shareQuoteItems, viewer.clanId),
+    ]);
 
     // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết để che tên thật nếu đã REMOVED.
     const missingEventSourceProfileIds = Array.from(
@@ -1083,7 +1187,7 @@ export class FeedService {
             break;
           }
           const rawTargetAmount = parsed.raw.targetAmount;
-          const targetAmount =
+          const storedTargetAmount =
             typeof rawTargetAmount === 'number' &&
             Number.isFinite(rawTargetAmount) &&
             rawTargetAmount > 0
@@ -1091,6 +1195,11 @@ export class FeedService {
               : null;
           const campaign = campaignMap.get(campaignId);
           const fundBranchId = campaign?.fund?.branchId ?? null;
+          const liveTargetAmount =
+            campaign?.targetAmount !== null && campaign?.targetAmount !== undefined
+              ? Number(campaign.targetAmount)
+              : null;
+          const targetAmount = storedTargetAmount ?? liveTargetAmount;
           if (!campaign || !campaign.fund || !canViewBranch(fundBranchId)) {
             result.set(post.id, {
               campaignId,
@@ -1099,6 +1208,8 @@ export class FeedService {
               purpose: null,
               startAt: null,
               endAt: null,
+              closedAt: null,
+              isClosed: false,
               fundId: null,
               fundName: null,
               fundScope: null,
@@ -1115,6 +1226,8 @@ export class FeedService {
             purpose: campaign.purpose ?? null,
             startAt: campaign.startAt ? campaign.startAt.toISOString() : null,
             endAt: campaign.endAt ? campaign.endAt.toISOString() : null,
+            closedAt: campaign.closedAt ? campaign.closedAt.toISOString() : null,
+            isClosed: Boolean(campaign.closedAt),
             fundId: campaign.fund.id,
             fundName: campaign.fund.name,
             fundScope: campaign.fund.scope,
@@ -1126,23 +1239,222 @@ export class FeedService {
         }
 
         case PostEmbedType.SHARE: {
+          const shareKind = this.resolveStoredShareTargetType(parsed.raw);
+          const rawQuote = parsed.raw.quote;
+          const trimmedQuote =
+            typeof rawQuote === 'string' && rawQuote.trim().length > 0
+              ? rawQuote.trim().slice(0, MAX_SHARE_QUOTE_LENGTH)
+              : null;
+          const quote = trimmedQuote
+            ? (shareQuoteMentions.get(post.id)?.content ?? trimmedQuote)
+            : null;
+
+          if (shareKind === 'PROFILE') {
+            const targetProfileId = this.readStoredUuid(parsed.raw, 'targetProfileId');
+            if (!targetProfileId) {
+              result.set(post.id, null);
+              break;
+            }
+            const profile = profileMap.get(targetProfileId);
+            if (!profile) {
+              result.set(post.id, {
+                targetType: 'PROFILE',
+                targetProfileId,
+                available: false,
+                unavailableReason: 'NOT_FOUND',
+                isAnonymous: false,
+                fullName: null,
+                status: null,
+                generation: null,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            if (!canViewBranch(profile.branchId)) {
+              result.set(post.id, {
+                targetType: 'PROFILE',
+                targetProfileId,
+                available: false,
+                unavailableReason: 'FORBIDDEN',
+                isAnonymous: false,
+                fullName: null,
+                status: null,
+                generation: null,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            if (profile.status === MemberStatus.REMOVED) {
+              result.set(post.id, {
+                targetType: 'PROFILE',
+                targetProfileId: null,
+                available: false,
+                unavailableReason: 'PROFILE_REMOVED',
+                isAnonymous: true,
+                fullName: ANONYMOUS_AUTHOR_NAME,
+                status: MemberStatus.REMOVED,
+                generation: null,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            result.set(post.id, {
+              targetType: 'PROFILE',
+              targetProfileId: profile.id,
+              available: true,
+              isAnonymous: false,
+              fullName: profile.fullName,
+              status: profile.status,
+              generation: profile.generation ?? null,
+              branchId: profile.branchId ?? null,
+              branchName: profile.branch?.name ?? null,
+            });
+            break;
+          }
+
+          if (shareKind === 'EVENT') {
+            const targetEventId = this.readStoredUuid(parsed.raw, 'targetEventId');
+            if (!targetEventId) {
+              result.set(post.id, null);
+              break;
+            }
+            const event = eventMap.get(targetEventId);
+            if (!event || !canViewBranch(event.branchId) || event.cancelled) {
+              result.set(post.id, {
+                targetType: 'EVENT',
+                targetEventId,
+                available: false,
+                unavailableReason: !event
+                  ? 'NOT_FOUND'
+                  : !canViewBranch(event.branchId)
+                    ? 'FORBIDDEN'
+                    : 'CANCELLED',
+                cancelled: Boolean(event?.cancelled && canViewBranch(event.branchId)),
+                title: null,
+                description: null,
+                location: null,
+                calendar: null,
+                originalDate: null,
+                solarDate: null,
+                recurringYearly: false,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            const sourceProfile = event.sourceProfileId
+              ? eventSourceStatusMap.get(event.sourceProfileId)
+              : undefined;
+            const display = resolveEventDisplayFields(
+              {
+                title: event.title,
+                description: event.description ?? null,
+                sourceProfileId: event.sourceProfileId ?? null,
+              },
+              sourceProfile
+                ? {
+                    displayName: sourceProfile.fullName,
+                    isRemoved: sourceProfile.status === MemberStatus.REMOVED,
+                  }
+                : null,
+            );
+            const effectiveOccurrence = resolveEffectiveEventOccurrence(event, todayDateKey);
+            result.set(post.id, {
+              targetType: 'EVENT',
+              targetEventId: event.id,
+              available: true,
+              cancelled: false,
+              title: display.title,
+              description: display.description,
+              location: event.location ?? null,
+              calendar: event.calendar,
+              originalDate: event.originalDate,
+              solarDate:
+                effectiveOccurrence?.solarDate ??
+                (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
+              recurringYearly: event.recurringYearly,
+              branchId: event.branchId ?? null,
+              branchName: event.branch?.name ?? null,
+            });
+            break;
+          }
+
+          if (shareKind === 'FUNDRAISING') {
+            const targetCampaignId = this.readStoredUuid(parsed.raw, 'targetCampaignId');
+            if (!targetCampaignId) {
+              result.set(post.id, null);
+              break;
+            }
+            const campaign = campaignMap.get(targetCampaignId);
+            const fundBranchId = campaign?.fund?.branchId ?? null;
+            if (!campaign || !campaign.fund || !canViewBranch(fundBranchId)) {
+              result.set(post.id, {
+                targetType: 'FUNDRAISING',
+                targetCampaignId,
+                available: false,
+                unavailableReason: !campaign || !campaign.fund ? 'NOT_FOUND' : 'FORBIDDEN',
+                name: null,
+                purpose: null,
+                targetAmount: null,
+                startAt: null,
+                endAt: null,
+                closedAt: null,
+                isClosed: false,
+                fundId: null,
+                fundName: null,
+                fundScope: null,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
+            result.set(post.id, {
+              targetType: 'FUNDRAISING',
+              targetCampaignId: campaign.id,
+              available: true,
+              name: campaign.name,
+              purpose: campaign.purpose ?? null,
+              targetAmount:
+                campaign.targetAmount !== null && campaign.targetAmount !== undefined
+                  ? Number(campaign.targetAmount)
+                  : null,
+              startAt: campaign.startAt ? campaign.startAt.toISOString() : null,
+              endAt: campaign.endAt ? campaign.endAt.toISOString() : null,
+              closedAt: campaign.closedAt ? campaign.closedAt.toISOString() : null,
+              isClosed: Boolean(campaign.closedAt),
+              fundId: campaign.fund.id,
+              fundName: campaign.fund.name,
+              fundScope: campaign.fund.scope,
+              branchId: fundBranchId,
+              branchName: campaign.fund.branch?.name ?? null,
+            });
+            break;
+          }
+
           const targetPostId = this.readStoredUuid(parsed.raw, 'targetPostId');
           if (!targetPostId) {
             result.set(post.id, null);
             break;
           }
-          const rawQuote = parsed.raw.quote;
-          const quote =
-            typeof rawQuote === 'string' && rawQuote.trim().length > 0
-              ? rawQuote.trim().slice(0, MAX_SHARE_QUOTE_LENGTH)
-              : null;
+          const isExplicitPostShare = parsed.raw.targetType === 'POST';
           const shared = sharedPostMap.get(targetPostId);
           if (
             !shared ||
             !canViewBranch(shared.branchId) ||
             shared.status !== ContentStatus.PUBLISHED
           ) {
+            const unavailableReason = !shared
+              ? 'NOT_FOUND'
+              : !canViewBranch(shared.branchId)
+                ? 'FORBIDDEN'
+                : shared.status === ContentStatus.HIDDEN
+                  ? 'HIDDEN'
+                  : 'DELETED';
             result.set(post.id, {
+              ...(isExplicitPostShare ? { targetType: 'POST', unavailableReason } : {}),
               targetPostId,
               available: false,
               ...(quote ? { quote } : {}),
@@ -1165,11 +1477,13 @@ export class FeedService {
             avatarCache,
           );
           const safeAuthor = this.mapSafeAuthor(shared.authorId, shared.author, sharedAvatarUrl);
+          const sharedMentionData = sharedPostMentions.get(shared.id);
           result.set(post.id, {
+            ...(isExplicitPostShare ? { targetType: 'POST' } : {}),
             targetPostId: shared.id,
             available: true,
             ...(quote ? { quote } : {}),
-            content: shared.content,
+            content: sharedMentionData ? sharedMentionData.content : shared.content,
             category: shared.category,
             categoryLabel: resolveCategoryLabel(shared.category),
             scope: shared.branchId ? 'TRONG_CHI' : 'TOAN_HO',
@@ -1197,12 +1511,15 @@ export class FeedService {
     viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
     targetBranchId: string | null,
     db: DbClient = this.prisma,
-  ): Promise<Record<string, unknown> | null> {
+  ): Promise<{
+    payload: Record<string, unknown> | null;
+    sharedPostMeta?: PostVisibilityTarget & { id: string; authorId: string };
+  }> {
     if (embedType === PostEmbedType.NORMAL) {
       if (rawPayload !== undefined && rawPayload !== null) {
         throw new BadRequestException('Bài viết thường (NORMAL) không đi kèm embedPayload');
       }
-      return null;
+      return { payload: null };
     }
 
     if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
@@ -1232,7 +1549,7 @@ export class FeedService {
         if (targetProfile.status === MemberStatus.REMOVED) {
           throw new BadRequestException('Không thể nhúng hồ sơ đã xóa mềm (Khuyết danh)');
         }
-        return { profileId };
+        return { payload: { profileId } };
       }
 
       case PostEmbedType.EVENT: {
@@ -1260,7 +1577,7 @@ export class FeedService {
             'Không thể nhúng sự kiện nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
           );
         }
-        return { eventId };
+        return { payload: { eventId } };
       }
 
       case PostEmbedType.FUNDRAISING: {
@@ -1285,6 +1602,7 @@ export class FeedService {
           where: { id: campaignId },
           select: {
             id: true,
+            closedAt: true,
             fund: { select: { id: true, clanId: true, branchId: true, scope: true } },
           },
         });
@@ -1299,12 +1617,17 @@ export class FeedService {
         if (fundBranchId && !viewer.isClanHead && !viewer.allowedBranchIds.includes(fundBranchId)) {
           throw new ForbiddenException('Bạn không có quyền nhúng đợt vận động quỹ của chi khác');
         }
+        if (targetCampaign.closedAt) {
+          throw new BadRequestException('Không thể nhúng đợt vận động quỹ đã đóng');
+        }
         if (fundBranchId && fundBranchId !== targetBranchId) {
           throw new ForbiddenException(
             'Không thể nhúng đợt vận động quỹ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
           );
         }
-        return targetAmount !== undefined ? { campaignId, targetAmount } : { campaignId };
+        return {
+          payload: targetAmount !== undefined ? { campaignId, targetAmount } : { campaignId },
+        };
       }
 
       case PostEmbedType.SHARE: {
@@ -1331,7 +1654,7 @@ export class FeedService {
         }
         const sharedPost = await db.post.findUnique({
           where: { id: targetPostId },
-          select: { id: true, clanId: true, branchId: true, status: true },
+          select: { id: true, clanId: true, branchId: true, status: true, authorId: true },
         });
         if (!sharedPost || sharedPost.clanId !== viewer.clanId) {
           throw new NotFoundException('Không tìm thấy bài viết gốc để chia sẻ');
@@ -1345,7 +1668,10 @@ export class FeedService {
             'Không thể chia sẻ bài viết nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
           );
         }
-        return quote !== undefined ? { targetPostId, quote } : { targetPostId };
+        return {
+          payload: quote !== undefined ? { targetPostId, quote } : { targetPostId },
+          sharedPostMeta: sharedPost,
+        };
       }
 
       default:
@@ -1516,6 +1842,473 @@ export class FeedService {
     return prepared;
   }
 
+  private encodeHomeFeedCursor(row: { pinned: boolean; createdAt: Date; id: string }): string {
+    const payload = JSON.stringify({
+      p: row.pinned ? 1 : 0,
+      t: row.createdAt.toISOString(),
+      id: row.id,
+    });
+    return Buffer.from(payload, 'utf8').toString('base64url');
+  }
+
+  private decodeHomeFeedCursor(rawCursor: string): {
+    pinned: boolean;
+    createdAt: Date;
+    id: string;
+  } {
+    const trimmed = rawCursor.trim();
+    if (!trimmed) {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ');
+    }
+    try {
+      const json = Buffer.from(trimmed, 'base64url').toString('utf8');
+      const parsed = JSON.parse(json) as { p?: unknown; t?: unknown; id?: unknown };
+      if (
+        (parsed.p !== 0 && parsed.p !== 1) ||
+        typeof parsed.t !== 'string' ||
+        typeof parsed.id !== 'string' ||
+        !UUID_REGEX.test(parsed.id)
+      ) {
+        throw new Error('Invalid cursor shape');
+      }
+      const createdAt = new Date(parsed.t);
+      if (Number.isNaN(createdAt.getTime())) {
+        throw new Error('Invalid cursor date');
+      }
+      return {
+        pinned: parsed.p === 1,
+        createdAt,
+        id: parsed.id,
+      };
+    } catch {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ');
+    }
+  }
+
+  private extractMentionProfileIds(
+    content: string,
+    explicitProfileIds?: readonly string[],
+  ): string[] {
+    const collected: string[] = [];
+    const seen = new Set<string>();
+
+    const addId = (raw: string) => {
+      const trimmed = raw.trim().toLowerCase();
+      if (!UUID_REGEX.test(trimmed)) {
+        throw new BadRequestException('Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ');
+      }
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        collected.push(trimmed);
+      }
+    };
+
+    if (Array.isArray(explicitProfileIds)) {
+      if (explicitProfileIds.length > MAX_MENTIONS_PER_CONTENT) {
+        throw new BadRequestException(
+          `Tối đa ${MAX_MENTIONS_PER_CONTENT} lượt nhắc tên mỗi nội dung`,
+        );
+      }
+      for (const id of explicitProfileIds) {
+        if (typeof id !== 'string') {
+          throw new BadRequestException(
+            'Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ',
+          );
+        }
+        addId(id);
+      }
+    }
+
+    const tokenRegex = new RegExp(MENTION_TOKEN_REGEX.source, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = tokenRegex.exec(content)) !== null) {
+      const tokenId = match[1]?.toLowerCase();
+      if (tokenId && !seen.has(tokenId) && collected.length < MAX_MENTIONS_PER_CONTENT) {
+        seen.add(tokenId);
+        collected.push(tokenId);
+      }
+    }
+
+    return collected;
+  }
+
+  private canProfileAccountViewPostScope(
+    profileBranchId: string | null,
+    clanId: string,
+    postBranchId: string | null,
+    activeRoles: ReadonlyArray<{ type: RoleType; clanId: string; branchId: string | null }>,
+  ): boolean {
+    if (!postBranchId) {
+      return true;
+    }
+    if (profileBranchId === postBranchId) {
+      return true;
+    }
+    return activeRoles.some(
+      (role) =>
+        (role.type === RoleType.CLAN_HEAD && role.clanId === clanId) ||
+        (role.type === RoleType.BRANCH_HEAD && role.branchId === postBranchId),
+    );
+  }
+
+  private async resolveAllowedMentions(
+    clanId: string,
+    postBranchId: string | null,
+    candidateProfileIds: readonly string[],
+    db: DbClient = this.prisma,
+  ): Promise<ResolvedMentionDto[]> {
+    if (candidateProfileIds.length === 0) {
+      return [];
+    }
+
+    const now = new Date();
+    const profiles = await db.memberProfile.findMany({
+      where: {
+        id: { in: [...candidateProfileIds] },
+        clanId,
+        status: { not: MemberStatus.REMOVED },
+      },
+      select: {
+        id: true,
+        fullName: true,
+        status: true,
+        branchId: true,
+        generation: true,
+        accountId: true,
+        account: {
+          select: {
+            id: true,
+            status: true,
+            roles: {
+              where: {
+                clanId,
+                OR: [{ validTo: null }, { validTo: { gt: now } }],
+              },
+              select: { type: true, clanId: true, branchId: true },
+            },
+          },
+        },
+        accountProfileLink: {
+          select: {
+            accountId: true,
+            account: {
+              select: {
+                id: true,
+                status: true,
+                roles: {
+                  where: {
+                    clanId,
+                    OR: [{ validTo: null }, { validTo: { gt: now } }],
+                  },
+                  select: { type: true, clanId: true, branchId: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const byId = new Map(profiles.map((p) => [p.id.toLowerCase(), p]));
+    const resolved: ResolvedMentionDto[] = [];
+    const seenAccountIds = new Set<string>();
+
+    for (const profileId of candidateProfileIds) {
+      const profile = byId.get(profileId.toLowerCase());
+      if (!profile || profile.status === MemberStatus.REMOVED) {
+        continue;
+      }
+
+      const linkedAccount = profile.account ?? profile.accountProfileLink?.account ?? null;
+      if (!linkedAccount || linkedAccount.status !== AccountStatus.ACTIVE) {
+        continue;
+      }
+
+      const activeRoles = linkedAccount.roles ?? [];
+      if (
+        !this.canProfileAccountViewPostScope(
+          profile.branchId ?? null,
+          clanId,
+          postBranchId,
+          activeRoles,
+        )
+      ) {
+        continue;
+      }
+
+      if (seenAccountIds.has(linkedAccount.id)) {
+        continue;
+      }
+      seenAccountIds.add(linkedAccount.id);
+
+      resolved.push({
+        profileId: profile.id,
+        accountId: linkedAccount.id,
+        fullName: profile.fullName,
+        branchId: profile.branchId ?? null,
+        generation: profile.generation ?? null,
+      });
+    }
+
+    return resolved;
+  }
+
+  /**
+   * B3-16: Khi đọc danh sách bài viết hoặc bình luận (`listPosts`, `listHomeFeed`, `listComments`),
+   * tự động giải quyết token `@[Họ Tên](profileId)` trong `content` theo lô:
+   * - Nếu hồ sơ đã chuyển sang `REMOVED` (BR-13): che token thành `@Khuyết danh` (xóa tên thật và UUID) và không trả trong `mentions`.
+   * - Nếu hồ sơ còn hiệu lực: đồng bộ tên hiển thị mới nhất và trả danh sách `mentions` tương ứng.
+   * - Không phát sinh truy vấn DB nào nếu không có item nào chứa token nhắc tên.
+   */
+  private async hydrateMentionsAndMaskContent<
+    T extends { id: string; content: string; branchId?: string | null },
+  >(
+    items: readonly T[],
+    clanId: string,
+    fallbackBranchId: string | null = null,
+  ): Promise<Map<string, { content: string; mentions: ResolvedMentionDto[] }>> {
+    const result = new Map<string, { content: string; mentions: ResolvedMentionDto[] }>();
+    const allProfileIds = new Set<string>();
+    const itemProfileIds = new Map<string, string[]>();
+
+    for (const item of items) {
+      const tokenRegex = new RegExp(MENTION_TOKEN_REGEX.source, 'gi');
+      const ids: string[] = [];
+      const seen = new Set<string>();
+      let match: RegExpExecArray | null;
+      while ((match = tokenRegex.exec(item.content)) !== null) {
+        const pid = match[1]?.toLowerCase();
+        if (pid && !seen.has(pid)) {
+          seen.add(pid);
+          ids.push(pid);
+          allProfileIds.add(pid);
+        }
+      }
+      if (ids.length > 0) {
+        itemProfileIds.set(item.id, ids);
+      }
+    }
+
+    if (allProfileIds.size === 0) {
+      return result;
+    }
+
+    const now = new Date();
+    const profiles = await this.prisma.memberProfile.findMany({
+      where: {
+        id: { in: Array.from(allProfileIds) },
+        clanId,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        status: true,
+        branchId: true,
+        generation: true,
+        accountId: true,
+        account: {
+          select: {
+            id: true,
+            status: true,
+            roles: {
+              where: {
+                clanId,
+                OR: [{ validTo: null }, { validTo: { gt: now } }],
+              },
+              select: { type: true, clanId: true, branchId: true },
+            },
+          },
+        },
+        accountProfileLink: {
+          select: {
+            accountId: true,
+            account: {
+              select: {
+                id: true,
+                status: true,
+                roles: {
+                  where: {
+                    clanId,
+                    OR: [{ validTo: null }, { validTo: { gt: now } }],
+                  },
+                  select: { type: true, clanId: true, branchId: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const profileMap = new Map(profiles.map((p) => [p.id.toLowerCase(), p]));
+
+    for (const item of items) {
+      const ids = itemProfileIds.get(item.id);
+      if (!ids) continue;
+
+      const postBranchId = item.branchId !== undefined ? item.branchId : fallbackBranchId;
+      const mentions: ResolvedMentionDto[] = [];
+      const seenAccounts = new Set<string>();
+
+      const sanitizedContent = item.content.replace(
+        new RegExp(MENTION_TOKEN_REGEX.source, 'gi'),
+        (_fullMatch, profileId: string) => {
+          const profile = profileMap.get(profileId.toLowerCase());
+          if (!profile || profile.status === MemberStatus.REMOVED) {
+            return `@${ANONYMOUS_AUTHOR_NAME}`;
+          }
+          const linkedAccount = profile.account ?? profile.accountProfileLink?.account ?? null;
+          const activeRoles = linkedAccount?.roles ?? [];
+          // BR-13: chỉ che `@Khuyết danh` nếu hồ sơ bị `REMOVED` hoặc nằm ngoài phạm vi chi của bài viết.
+          // Thành viên đã qua đời (`DECEASED`) hoặc tài khoản đang bị khóa (`LOCKED`) vẫn giữ nguyên tên hiển thị
+          // trong phạm vi hợp lệ; chỉ yêu cầu `AccountStatus.ACTIVE` cho mảng `mentions` / gửi thông báo.
+          const isInPostScope = this.canProfileAccountViewPostScope(
+            profile.branchId ?? null,
+            clanId,
+            postBranchId,
+            activeRoles,
+          );
+          if (!isInPostScope) {
+            return `@${ANONYMOUS_AUTHOR_NAME}`;
+          }
+          if (
+            linkedAccount &&
+            linkedAccount.status === AccountStatus.ACTIVE &&
+            !seenAccounts.has(linkedAccount.id)
+          ) {
+            seenAccounts.add(linkedAccount.id);
+            mentions.push({
+              profileId: profile.id,
+              accountId: linkedAccount.id,
+              fullName: profile.fullName,
+              branchId: profile.branchId ?? null,
+              generation: profile.generation ?? null,
+            });
+          }
+          return `@[${profile.fullName}](${profile.id})`;
+        },
+      );
+
+      result.set(item.id, { content: sanitizedContent, mentions });
+    }
+
+    return result;
+  }
+
+  /**
+   * B3-16 + PR #59: Đẩy thông báo nhắc tên (`POST_MENTIONED`, `refType = POST`, `refId = postId`)
+   * qua `NotificationService.notifyGroupedInTx` SAU KHI transaction nghiệp vụ chính đã commit.
+   * - Tự động hưởng luồng realtime SSE và che nội dung khi bài bị ẩn/xóa (`MASKED_POST_NOTIFICATION_CONTENT`).
+   * - Lỗi từ `NotificationService` chỉ ghi cảnh báo và tuyệt đối không làm hỏng giao dịch gốc.
+   */
+  private async dispatchMentionNotifications(
+    actorAccountId: string,
+    mentions: readonly ResolvedMentionDto[],
+    params: { postId: string; groupKey: string },
+  ): Promise<void> {
+    if (!this.notifications || mentions.length === 0) {
+      return;
+    }
+
+    const recipientIds = Array.from(
+      new Set(
+        mentions
+          .map((m) => m.accountId)
+          .filter((accountId) => accountId && accountId !== actorAccountId),
+      ),
+    );
+    if (recipientIds.length === 0) {
+      return;
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const dedupeKeys = recipientIds.map((recipientId) =>
+          buildGroupedNotificationDedupeKey(
+            NOTIFICATION_TYPES.POST_MENTIONED,
+            params.groupKey,
+            recipientId,
+          ),
+        );
+        if (typeof tx.$queryRaw === 'function') {
+          await acquireNotificationGroupLocksInTx(tx, dedupeKeys);
+        }
+        for (const recipientId of recipientIds) {
+          await this.notifications!.notifyGroupedInTx(tx, {
+            type: NOTIFICATION_TYPES.POST_MENTIONED,
+            recipientId,
+            groupKey: params.groupKey,
+            refType: NOTIFICATION_REF_TYPES.POST,
+            refId: params.postId,
+            content: buildFeedNotificationContent(NOTIFICATION_TYPES.POST_MENTIONED, 1),
+          });
+        }
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Không thể tạo thông báo nhắc tên (${NOTIFICATION_TYPES.POST_MENTIONED}, postId=${params.postId}): ${message}`,
+      );
+    }
+  }
+
+  /**
+   * B3-15 + PR #59: Gửi thông báo gộp `POST_SHARED` cho tác giả bài viết gốc sau khi chia sẻ thành công.
+   * Cô lập lỗi để không làm hỏng transaction tạo bài chia sẻ.
+   */
+  private async dispatchPostSharedNotification(params: {
+    actorId: string;
+    sharedPost: PostVisibilityTarget & { id: string; authorId: string };
+  }): Promise<void> {
+    if (
+      !this.notifications ||
+      !params.sharedPost.authorId ||
+      params.sharedPost.authorId === params.actorId
+    ) {
+      return;
+    }
+
+    const recipientId = params.sharedPost.authorId;
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const eligibleIds = await filterActivePostViewersInTx(tx, params.sharedPost, [recipientId]);
+        if (!eligibleIds.has(recipientId)) {
+          return;
+        }
+        const dedupeKey = buildGroupedNotificationDedupeKey(
+          NOTIFICATION_TYPES.POST_SHARED,
+          params.sharedPost.id,
+          recipientId,
+        );
+        if (typeof tx.$queryRaw === 'function') {
+          await acquireNotificationGroupLocksInTx(tx, [dedupeKey]);
+        }
+        const distinctRows = await tx.$queryRaw<Array<{ count: number }>>(Prisma.sql`
+          SELECT COUNT(DISTINCT "authorId")::int AS "count"
+          FROM "Post"
+          WHERE "clanId" = ${params.sharedPost.clanId}
+            AND "status" = ${ContentStatus.PUBLISHED}::"ContentStatus"
+            AND "embedType" = ${PostEmbedType.SHARE}::"PostEmbedType"
+            AND ("embedPayload"->>'targetPostId') = ${params.sharedPost.id}
+            AND "authorId" <> ${recipientId}
+        `);
+        const actorCount = Math.max(1, Number(distinctRows?.[0]?.count ?? 1));
+        await this.notifications!.notifyGroupedInTx(tx, {
+          type: NOTIFICATION_TYPES.POST_SHARED,
+          recipientId,
+          groupKey: params.sharedPost.id,
+          refType: NOTIFICATION_REF_TYPES.POST,
+          refId: params.sharedPost.id,
+          content: buildFeedNotificationContent(NOTIFICATION_TYPES.POST_SHARED, actorCount),
+        });
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Không thể tạo thông báo chia sẻ (${NOTIFICATION_TYPES.POST_SHARED}, postId=${params.sharedPost.id}): ${message}`,
+      );
+    }
+  }
+
   private resolveValidatedCategory(rawCategory?: string): PostCategoryDto {
     if (rawCategory === undefined || rawCategory.trim() === '') {
       return DEFAULT_POST_CATEGORY;
@@ -1649,7 +2442,7 @@ export class FeedService {
               { createdAt: cursor.createdAt, id: { lt: cursor.id } },
             ],
           },
-          { pinned: false },
+          { pinned: false, id: { not: cursor.id } },
         ],
       };
     }
@@ -1687,8 +2480,23 @@ export class FeedService {
       allowedBranchIds: string[];
     },
     post: Parameters<FeedService['mapPostView']>[0],
-    includeReactions = true,
+    options:
+      | boolean
+      | {
+          includeReactions?: boolean;
+          includeShareCount?: boolean;
+          resolvedMentions?: ResolvedMentionDto[];
+        } = true,
   ): Promise<PostViewDto> {
+    const normalized =
+      typeof options === 'boolean'
+        ? { includeReactions: options, includeShareCount: options }
+        : {
+            includeReactions: options.includeReactions ?? true,
+            includeShareCount: options.includeShareCount ?? true,
+            resolvedMentions: options.resolvedMentions,
+          };
+
     const avatarCache = new Map<string, Promise<string | null>>();
     const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
     const avatarViewer = {
@@ -1697,19 +2505,33 @@ export class FeedService {
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     };
-    const [avatarUrl, hydratedEmbeds, reactionSummaries] = await Promise.all([
-      this.resolveAuthorAvatarUrl(post.author, avatarViewer, avatarCache),
-      this.hydrateEmbedPayloads([post], viewer, avatarCache, avatarViewer),
-      includeReactions
-        ? this.aggregateReactionsForPosts([post.id], user.id)
-        : Promise.resolve(new Map()),
-    ]);
+    const [avatarUrl, hydratedEmbeds, reactionSummaries, shareCounts, mentionHydration] =
+      await Promise.all([
+        this.resolveAuthorAvatarUrl(post.author, avatarViewer, avatarCache),
+        this.hydrateEmbedPayloads([post], viewer, avatarCache, avatarViewer),
+        normalized.includeReactions
+          ? this.aggregateReactionsForPosts([post.id], user.id)
+          : Promise.resolve(new Map()),
+        normalized.includeShareCount
+          ? this.aggregateShareCountsForPosts([post.id], viewer)
+          : Promise.resolve(new Map<string, number>()),
+        this.hydrateMentionsAndMaskContent([post], viewer.clanId),
+      ]);
+
+    const mentionData = mentionHydration.get(post.id);
+    const mentions =
+      normalized.resolvedMentions !== undefined
+        ? normalized.resolvedMentions
+        : mentionData?.mentions;
+
     return this.mapPostView(
-      post,
+      mentionData ? { ...post, content: mentionData.content } : post,
       reactionSummaries.get(post.id),
       avatarUrl,
       mediaUrlCache,
       hydratedEmbeds.get(post.id) ?? null,
+      shareCounts.get(post.id) ?? 0,
+      mentions,
     );
   }
 
@@ -1767,15 +2589,22 @@ export class FeedService {
     }
 
     const embedType = dto.embedType ?? PostEmbedType.NORMAL;
+    const mentionCandidateIds = this.extractMentionProfileIds(content, dto.mentionedProfileIds);
+    const resolvedMentions = await this.resolveAllowedMentions(
+      viewer.clanId,
+      targetBranchId,
+      mentionCandidateIds,
+    );
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const normalizedEmbedPayload = await this.validateAndNormalizeEmbed(
-        embedType,
-        dto.embedPayload,
-        viewer,
-        targetBranchId,
-        tx,
-      );
+    const { post: created, sharedPostMeta } = await this.prisma.$transaction(async (tx) => {
+      const { payload: normalizedEmbedPayload, sharedPostMeta: embeddedShareMeta } =
+        await this.validateAndNormalizeEmbed(
+          embedType,
+          dto.embedPayload,
+          viewer,
+          targetBranchId,
+          tx,
+        );
       const preparedMedia = await this.validateAndPrepareMediaItems(
         user,
         viewer,
@@ -1844,10 +2673,306 @@ export class FeedService {
         tx,
       });
 
-      return post;
+      return { post, sharedPostMeta: embeddedShareMeta };
     });
 
-    return this.hydrateSinglePostView(user, viewer, created, false);
+    await Promise.all([
+      this.dispatchMentionNotifications(user.id, resolvedMentions, {
+        postId: created.id,
+        groupKey: created.id,
+      }),
+      sharedPostMeta
+        ? this.dispatchPostSharedNotification({
+            actorId: user.id,
+            sharedPost: sharedPostMeta,
+          })
+        : Promise.resolve(),
+    ]);
+
+    return this.hydrateSinglePostView(user, viewer, created, {
+      includeReactions: false,
+      includeShareCount: false,
+      resolvedMentions,
+    });
+  }
+
+  private resolveStoredShareTargetType(raw: Record<string, unknown> | null): ShareTargetTypeDto {
+    const declared = raw?.targetType;
+    if (
+      typeof declared === 'string' &&
+      (SHARE_TARGET_TYPES as readonly string[]).includes(declared)
+    ) {
+      return declared as ShareTargetTypeDto;
+    }
+    if (this.readStoredUuid(raw, 'targetProfileId')) return 'PROFILE';
+    if (this.readStoredUuid(raw, 'targetEventId')) return 'EVENT';
+    if (this.readStoredUuid(raw, 'targetCampaignId')) return 'FUNDRAISING';
+    return 'POST';
+  }
+
+  private async validateShareTargetInTx(
+    targetType: ShareTargetTypeDto,
+    targetId: string,
+    viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
+    targetBranchId: string | null,
+    tx: Prisma.TransactionClient,
+  ): Promise<{
+    payload: Record<string, unknown>;
+    sharedPostMeta?: PostVisibilityTarget & { id: string; authorId: string };
+  }> {
+    switch (targetType) {
+      case 'POST': {
+        const sharedPost = await tx.post.findUnique({
+          where: { id: targetId },
+          select: { id: true, clanId: true, branchId: true, status: true, authorId: true },
+        });
+        if (!sharedPost || sharedPost.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy bài viết gốc để chia sẻ');
+        }
+        this.assertCanViewPostScope(sharedPost, viewer);
+        if (sharedPost.status !== ContentStatus.PUBLISHED) {
+          throw new BadRequestException('Không thể chia sẻ bài viết đã bị ẩn hoặc đã xóa');
+        }
+        if (sharedPost.branchId && sharedPost.branchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ bài viết nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return {
+          payload: { targetType: 'POST', targetPostId: targetId },
+          sharedPostMeta: sharedPost,
+        };
+      }
+
+      case 'PROFILE': {
+        const profile = await tx.memberProfile.findUnique({
+          where: { id: targetId },
+          select: { id: true, clanId: true, branchId: true, status: true },
+        });
+        if (!profile || profile.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy hồ sơ thành viên trong dòng họ để chia sẻ');
+        }
+        if (
+          profile.branchId &&
+          !viewer.isClanHead &&
+          !viewer.allowedBranchIds.includes(profile.branchId)
+        ) {
+          throw new ForbiddenException('Bạn không có quyền chia sẻ hồ sơ của chi khác');
+        }
+        if (profile.status === MemberStatus.REMOVED) {
+          throw new BadRequestException('Không thể chia sẻ hồ sơ đã xóa mềm (Khuyết danh)');
+        }
+        if (profile.branchId && profile.branchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ hồ sơ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return { payload: { targetType: 'PROFILE', targetProfileId: targetId } };
+      }
+
+      case 'EVENT': {
+        const event = await tx.event.findUnique({
+          where: { id: targetId },
+          select: { id: true, clanId: true, branchId: true, cancelled: true },
+        });
+        if (!event || event.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy sự kiện trong dòng họ để chia sẻ');
+        }
+        if (
+          event.branchId &&
+          !viewer.isClanHead &&
+          !viewer.allowedBranchIds.includes(event.branchId)
+        ) {
+          throw new ForbiddenException('Bạn không có quyền chia sẻ sự kiện của chi khác');
+        }
+        if (event.cancelled) {
+          throw new BadRequestException('Không thể chia sẻ sự kiện đã bị hủy');
+        }
+        if (event.branchId && event.branchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ sự kiện nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return { payload: { targetType: 'EVENT', targetEventId: targetId } };
+      }
+
+      case 'FUNDRAISING': {
+        const campaign = await tx.campaign.findUnique({
+          where: { id: targetId },
+          select: {
+            id: true,
+            closedAt: true,
+            fund: { select: { id: true, clanId: true, branchId: true, scope: true } },
+          },
+        });
+        if (!campaign || !campaign.fund || campaign.fund.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy đợt vận động quỹ trong dòng họ để chia sẻ');
+        }
+        const fundBranchId = campaign.fund.branchId ?? null;
+        if (fundBranchId && !viewer.isClanHead && !viewer.allowedBranchIds.includes(fundBranchId)) {
+          throw new ForbiddenException('Bạn không có quyền chia sẻ đợt vận động quỹ của chi khác');
+        }
+        if (campaign.closedAt) {
+          throw new BadRequestException('Không thể chia sẻ đợt vận động quỹ đã đóng');
+        }
+        if (fundBranchId && fundBranchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ đợt vận động quỹ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
+        }
+        return { payload: { targetType: 'FUNDRAISING', targetCampaignId: targetId } };
+      }
+
+      default:
+        throw new BadRequestException(
+          'targetType chỉ chấp nhận POST, PROFILE, EVENT hoặc FUNDRAISING',
+        );
+    }
+  }
+
+  /**
+   * B3-15: Chia sẻ bài viết hoặc đối tượng (`POST`, `PROFILE`, `EVENT`, `FUNDRAISING`) vào bảng tin kèm lời nhắn.
+   * - Kiểm tra quyền người chia sẻ (`assertMember` + quyền xem đối tượng gốc).
+   * - Tuyệt đối không cho nới rộng phạm vi xem của nội dung nội bộ chi ra Toàn họ hoặc sang chi khác (`403`).
+   * - Ghi `AuditLog` trong cùng transaction và nạp lại dữ liệu hiển thị trực tiếp từ bản ghi gốc.
+   */
+  async shareContent(user: AuthUser, dto: ShareTargetDto): Promise<PostViewDto> {
+    if (!(SHARE_TARGET_TYPES as readonly string[]).includes(dto.targetType)) {
+      throw new BadRequestException(
+        'targetType chỉ chấp nhận POST, PROFILE, EVENT hoặc FUNDRAISING',
+      );
+    }
+    const targetId = dto.targetId?.trim() ?? '';
+    if (!UUID_REGEX.test(targetId)) {
+      throw new BadRequestException('targetId phải là UUID hợp lệ');
+    }
+
+    const viewer = await this.resolveViewerContext(user);
+    const scope: PostScopeDto = dto.scope ?? 'TOAN_HO';
+    if (scope === 'TOAN_HO' && dto.branchId !== undefined) {
+      throw new BadRequestException(
+        'Không được truyền branchId khi chia sẻ bài ở phạm vi Toàn họ (TOAN_HO)',
+      );
+    }
+
+    let targetBranchId: string | null = null;
+    if (scope === 'TRONG_CHI') {
+      targetBranchId =
+        dto.branchId ?? viewer.profile?.branchId ?? viewer.allowedBranchIds[0] ?? null;
+      if (!targetBranchId) {
+        throw new BadRequestException('Bạn chưa thuộc chi phái nào để chia sẻ phạm vi Trong chi');
+      }
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: targetBranchId },
+        select: { id: true, clanId: true },
+      });
+      if (!branch || branch.clanId !== viewer.clanId) {
+        throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
+      }
+      const canPostToBranch =
+        viewer.allowedBranchIds.includes(targetBranchId) ||
+        this.policy.canManageBranch(user, viewer.clanId, targetBranchId);
+      if (!canPostToBranch) {
+        throw new ForbiddenException('Bạn không có quyền chia sẻ vào chi phái khác');
+      }
+    }
+
+    const defaultMessageByTarget: Record<ShareTargetTypeDto, string> = {
+      POST: 'Đã chia sẻ một bài viết',
+      PROFILE: 'Đã chia sẻ hồ sơ thành viên',
+      EVENT: 'Đã chia sẻ một sự kiện dòng họ',
+      FUNDRAISING: 'Đã chia sẻ một đợt vận động quỹ',
+    };
+    const trimmedMessage = typeof dto.message === 'string' ? dto.message.trim() : '';
+    if (trimmedMessage.length > 5000) {
+      throw new BadRequestException('Lời nhắn chia sẻ tối đa 5000 ký tự');
+    }
+    const content =
+      trimmedMessage.length > 0 ? trimmedMessage : defaultMessageByTarget[dto.targetType];
+
+    const category = dto.category
+      ? this.resolveValidatedCategory(dto.category)
+      : dto.targetType === 'FUNDRAISING'
+        ? 'KHUYEN_HOC_THANH_TICH'
+        : DEFAULT_POST_CATEGORY;
+
+    const mentionCandidateIds = this.extractMentionProfileIds(content, dto.mentionedProfileIds);
+    const resolvedMentions = await this.resolveAllowedMentions(
+      viewer.clanId,
+      targetBranchId,
+      mentionCandidateIds,
+    );
+
+    const { post: created, sharedPostMeta } = await this.prisma.$transaction(async (tx) => {
+      const validated = await this.validateShareTargetInTx(
+        dto.targetType,
+        targetId,
+        viewer,
+        targetBranchId,
+        tx,
+      );
+
+      const post = await tx.post.create({
+        data: {
+          clanId: viewer.clanId,
+          branchId: targetBranchId,
+          authorId: user.id,
+          category,
+          content,
+          embedType: PostEmbedType.SHARE,
+          embedPayload: validated.payload as Prisma.InputJsonValue,
+          status: ContentStatus.PUBLISHED,
+        },
+        include: {
+          branch: { select: { name: true } },
+          author: { select: SAFE_AUTHOR_SELECT },
+          attachments: {
+            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+            include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+          },
+          _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
+        },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'POST_SHARED',
+        entityType: 'POST',
+        entityId: post.id,
+        after: {
+          clanId: viewer.clanId,
+          branchId: targetBranchId,
+          scope,
+          category,
+          embedType: PostEmbedType.SHARE,
+          targetType: dto.targetType,
+          targetId,
+          status: ContentStatus.PUBLISHED,
+        },
+        tx,
+      });
+
+      return { post, sharedPostMeta: validated.sharedPostMeta };
+    });
+
+    await Promise.all([
+      this.dispatchMentionNotifications(user.id, resolvedMentions, {
+        postId: created.id,
+        groupKey: created.id,
+      }),
+      sharedPostMeta
+        ? this.dispatchPostSharedNotification({
+            actorId: user.id,
+            sharedPost: sharedPostMeta,
+          })
+        : Promise.resolve(),
+    ]);
+
+    return this.hydrateSinglePostView(user, viewer, created, {
+      includeReactions: false,
+      includeShareCount: false,
+      resolvedMentions,
+    });
   }
 
   /**
@@ -1931,10 +3056,16 @@ export class FeedService {
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const lastRow = sliced[sliced.length - 1];
     const nextCursor = hasMore && lastRow ? this.encodePostCursor(lastRow) : null;
-    const reactionSummaries = await this.aggregateReactionsForPosts(
-      sliced.map((row) => row.id),
-      user.id,
-    );
+    const [reactionSummaries, shareCounts] = await Promise.all([
+      this.aggregateReactionsForPosts(
+        sliced.map((row) => row.id),
+        user.id,
+      ),
+      this.aggregateShareCountsForPosts(
+        sliced.map((row) => row.id),
+        viewer,
+      ),
+    ]);
 
     const avatarCache = new Map<string, Promise<string | null>>();
     const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
@@ -1944,22 +3075,23 @@ export class FeedService {
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     };
-    const hydratedEmbeds = await this.hydrateEmbedPayloads(
-      sliced,
-      viewer,
-      avatarCache,
-      avatarViewer,
-    );
+    const [hydratedEmbeds, mentionHydration] = await Promise.all([
+      this.hydrateEmbedPayloads(sliced, viewer, avatarCache, avatarViewer),
+      this.hydrateMentionsAndMaskContent(sliced, viewer.clanId),
+    ]);
 
     const items = await Promise.all(
       sliced.map(async (row) => {
         const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache);
+        const mentionData = mentionHydration.get(row.id);
         return this.mapPostView(
-          row,
+          mentionData ? { ...row, content: mentionData.content } : row,
           reactionSummaries.get(row.id),
           avatarUrl,
           mediaUrlCache,
           hydratedEmbeds.get(row.id) ?? null,
+          shareCounts.get(row.id) ?? 0,
+          mentionData?.mentions,
         );
       }),
     );
@@ -1968,6 +3100,325 @@ export class FeedService {
       items,
       nextCursor,
     };
+  }
+
+  /**
+   * UC-20 mở rộng (B3-16): Bảng tin trang chủ tổng hợp gộp bài `TOAN_HO` và `TRONG_CHI` thuộc phạm vi người xem,
+   * sắp xếp ưu tiên bài ghim + thời gian giảm dần (`pinned DESC, createdAt DESC, id DESC`),
+   * dùng keyset cursor mã hóa `(pinned, createdAt, id)` để tránh lỗi 400 khi bài tại cursor bị ẩn/xóa
+   * và loại trừ chính bài tại cursor nếu bài đó bị bỏ ghim. Lưu ý: vì `pinned` có thể thay đổi giữa các lần cuộn,
+   * FE nên dedupe theo `id` khi nối trang.
+   */
+  async listHomeFeed(
+    user: AuthUser,
+    query: ListHomeFeedQueryDto = {},
+  ): Promise<PaginatedResult<PostViewDto>> {
+    const viewer = await this.resolveViewerContext(user);
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
+    const normalizedCategory = query.category?.trim()
+      ? this.resolveValidatedCategory(query.category)
+      : undefined;
+
+    const andClauses: Prisma.PostWhereInput[] = [
+      {
+        clanId: viewer.clanId,
+        status: ContentStatus.PUBLISHED,
+        ...(normalizedCategory ? { category: normalizedCategory } : {}),
+      },
+    ];
+
+    if (!viewer.isClanHead) {
+      andClauses.push({
+        OR: [
+          { branchId: null },
+          ...(viewer.allowedBranchIds.length > 0
+            ? [{ branchId: { in: viewer.allowedBranchIds } }]
+            : []),
+        ],
+      });
+    }
+
+    if (query.cursor?.trim()) {
+      const decoded = this.decodeHomeFeedCursor(query.cursor);
+      if (decoded.pinned) {
+        andClauses.push({
+          OR: [
+            {
+              pinned: true,
+              OR: [
+                { createdAt: { lt: decoded.createdAt } },
+                { createdAt: decoded.createdAt, id: { lt: decoded.id } },
+              ],
+            },
+            { pinned: false, id: { not: decoded.id } },
+          ],
+        });
+      } else {
+        andClauses.push({
+          pinned: false,
+          OR: [
+            { createdAt: { lt: decoded.createdAt } },
+            { createdAt: decoded.createdAt, id: { lt: decoded.id } },
+          ],
+        });
+      }
+    }
+
+    const rows = await this.prisma.post.findMany({
+      where: { AND: andClauses },
+      take: limit + 1,
+      orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      include: {
+        branch: { select: { name: true } },
+        author: { select: SAFE_AUTHOR_SELECT },
+        attachments: {
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+          include: { mediaAsset: { select: POST_ATTACHMENT_MEDIA_SELECT } },
+        },
+        _count: { select: { comments: { where: { status: ContentStatus.PUBLISHED } } } },
+      },
+    });
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const lastRow = sliced[sliced.length - 1];
+    const nextCursor = hasMore && lastRow ? this.encodeHomeFeedCursor(lastRow) : null;
+
+    const [reactionSummaries, shareCounts] = await Promise.all([
+      this.aggregateReactionsForPosts(
+        sliced.map((row) => row.id),
+        user.id,
+      ),
+      this.aggregateShareCountsForPosts(
+        sliced.map((row) => row.id),
+        viewer,
+      ),
+    ]);
+
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
+    const [hydratedEmbeds, mentionHydration] = await Promise.all([
+      this.hydrateEmbedPayloads(sliced, viewer, avatarCache, avatarViewer),
+      this.hydrateMentionsAndMaskContent(sliced, viewer.clanId),
+    ]);
+
+    const items = await Promise.all(
+      sliced.map(async (row) => {
+        const avatarUrl = await this.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache);
+        const mentionData = mentionHydration.get(row.id);
+        return this.mapPostView(
+          mentionData ? { ...row, content: mentionData.content } : row,
+          reactionSummaries.get(row.id),
+          avatarUrl,
+          mediaUrlCache,
+          hydratedEmbeds.get(row.id) ?? null,
+          shareCounts.get(row.id) ?? 0,
+          mentionData?.mentions,
+        );
+      }),
+    );
+
+    return {
+      items,
+      nextCursor,
+    };
+  }
+
+  /**
+   * B3-16: Gợi ý ứng viên nhắc tên `@thành viên` theo đúng phạm vi xem bài (`TOAN_HO` / `TRONG_CHI` hoặc theo `postId`),
+   * trả đầy đủ `profileId`, thế hệ, chi phái để phân biệt và chọn đúng hồ sơ khi nhiều thành viên trùng tên.
+   */
+  async listMentionCandidates(
+    user: AuthUser,
+    query: MentionCandidatesQueryDto = {},
+  ): Promise<MentionCandidateDto[]> {
+    const viewer = await this.resolveViewerContext(user);
+    const limit = Math.min(Math.max(query.limit ?? 10, 1), 20);
+    let targetBranchId: string | null = null;
+
+    if (query.postId) {
+      const post = await this.assertPostInteractable(query.postId, viewer);
+      targetBranchId = post.branchId;
+    } else {
+      if (query.scope === 'TOAN_HO' && query.branchId !== undefined) {
+        throw new BadRequestException(
+          'Không được truyền branchId khi tìm ứng viên nhắc tên phạm vi Toàn họ (TOAN_HO)',
+        );
+      }
+      if (query.branchId) {
+        const branch = await this.prisma.branch.findUnique({
+          where: { id: query.branchId },
+          select: { id: true, clanId: true },
+        });
+        if (!branch || branch.clanId !== viewer.clanId) {
+          throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
+        }
+        if (!viewer.isClanHead && !viewer.allowedBranchIds.includes(query.branchId)) {
+          throw new ForbiddenException('Bạn không có quyền truy vấn thành viên thuộc chi khác');
+        }
+        targetBranchId = query.branchId;
+      } else if (query.scope === 'TRONG_CHI') {
+        targetBranchId = viewer.profile?.branchId ?? viewer.allowedBranchIds[0] ?? null;
+        if (!targetBranchId) {
+          return [];
+        }
+      }
+    }
+
+    const search = query.q?.trim();
+    const now = new Date();
+    const activeRoleFilterForBranch = (
+      branchId: string,
+    ): Prisma.RoleAssignmentListRelationFilter => ({
+      some: {
+        clanId: viewer.clanId,
+        OR: [{ type: RoleType.CLAN_HEAD }, { type: RoleType.BRANCH_HEAD, branchId }],
+        AND: [{ OR: [{ validTo: null }, { validTo: { gt: now } }] }],
+      },
+    });
+    const whereClauses: Prisma.MemberProfileWhereInput[] = [
+      {
+        clanId: viewer.clanId,
+        status: MemberStatus.ALIVE,
+        ...(search ? { fullName: { contains: search, mode: 'insensitive' } } : {}),
+      },
+      {
+        OR: [
+          { account: { status: AccountStatus.ACTIVE } },
+          { accountProfileLink: { account: { status: AccountStatus.ACTIVE } } },
+        ],
+      },
+    ];
+    if (targetBranchId) {
+      whereClauses.push({
+        OR: [
+          { branchId: targetBranchId },
+          { account: { roles: activeRoleFilterForBranch(targetBranchId) } },
+          { accountProfileLink: { account: { roles: activeRoleFilterForBranch(targetBranchId) } } },
+        ],
+      });
+    }
+
+    const profiles = await this.prisma.memberProfile.findMany({
+      where: { AND: whereClauses },
+      orderBy: [{ fullName: 'asc' }, { generation: 'asc' }, { id: 'asc' }],
+      take: Math.min(limit * 3, 60),
+      select: {
+        id: true,
+        fullName: true,
+        status: true,
+        generation: true,
+        branchId: true,
+        branch: { select: { name: true } },
+        portraitMedia: { select: SAFE_MEDIA_SELECT },
+        privacy: { select: { avatarScope: true } },
+        accountId: true,
+        account: {
+          select: {
+            id: true,
+            status: true,
+            displayName: true,
+            avatarMedia: { select: SAFE_MEDIA_SELECT },
+            roles: {
+              where: {
+                clanId: viewer.clanId,
+                OR: [{ validTo: null }, { validTo: { gt: now } }],
+              },
+              select: { type: true, clanId: true, branchId: true },
+            },
+          },
+        },
+        accountProfileLink: {
+          select: {
+            accountId: true,
+            account: {
+              select: {
+                id: true,
+                status: true,
+                displayName: true,
+                avatarMedia: { select: SAFE_MEDIA_SELECT },
+                roles: {
+                  where: {
+                    clanId: viewer.clanId,
+                    OR: [{ validTo: null }, { validTo: { gt: now } }],
+                  },
+                  select: { type: true, clanId: true, branchId: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
+
+    const candidates: MentionCandidateDto[] = [];
+    const seenAccounts = new Set<string>();
+
+    for (const profile of profiles) {
+      if (candidates.length >= limit) break;
+      const linkedAccount = profile.account ?? profile.accountProfileLink?.account ?? null;
+      if (!linkedAccount || linkedAccount.status !== AccountStatus.ACTIVE) continue;
+      if (linkedAccount.id === user.id || seenAccounts.has(linkedAccount.id)) continue;
+
+      const activeRoles = linkedAccount.roles ?? [];
+      if (
+        !this.canProfileAccountViewPostScope(
+          profile.branchId ?? null,
+          viewer.clanId,
+          targetBranchId,
+          activeRoles,
+        )
+      ) {
+        continue;
+      }
+
+      seenAccounts.add(linkedAccount.id);
+      const avatarUrl = await this.resolveAuthorAvatarUrl(
+        {
+          id: linkedAccount.id,
+          displayName: linkedAccount.displayName,
+          avatarMedia: linkedAccount.avatarMedia,
+          profile: {
+            id: profile.id,
+            accountId: linkedAccount.id,
+            fullName: profile.fullName,
+            status: profile.status,
+            branchId: profile.branchId,
+            generation: profile.generation,
+            portraitMedia: profile.portraitMedia,
+            privacy: profile.privacy,
+          },
+        },
+        avatarViewer,
+        avatarCache,
+      );
+
+      candidates.push({
+        profileId: profile.id,
+        accountId: linkedAccount.id,
+        fullName: profile.fullName,
+        generation: profile.generation ?? null,
+        branchId: profile.branchId ?? null,
+        branchName: profile.branch?.name ?? null,
+        avatarUrl,
+      });
+    }
+
+    return candidates;
   }
 
   /**
@@ -2501,7 +3952,7 @@ export class FeedService {
     query: ListCommentsQueryDto = {},
   ): Promise<PaginatedCommentsResponseDto> {
     const viewer = await this.resolveViewerContext(user);
-    await this.assertPostInteractable(postId, viewer);
+    const post = await this.assertPostInteractable(postId, viewer);
 
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
     const parentCommentId = query.parentCommentId ?? null;
@@ -2541,10 +3992,14 @@ export class FeedService {
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
 
-    const publishedIds = sliced
-      .filter((row) => (row.status ?? ContentStatus.PUBLISHED) === ContentStatus.PUBLISHED)
-      .map((row) => row.id);
-    const reactionSummaries = await this.aggregateReactionsForComments(publishedIds, user.id);
+    const publishedRows = sliced.filter(
+      (row) => (row.status ?? ContentStatus.PUBLISHED) === ContentStatus.PUBLISHED,
+    );
+    const publishedIds = publishedRows.map((row) => row.id);
+    const [reactionSummaries, mentionHydration] = await Promise.all([
+      this.aggregateReactionsForComments(publishedIds, user.id),
+      this.hydrateMentionsAndMaskContent(publishedRows, viewer.clanId, post.branchId),
+    ]);
 
     const avatarCache = new Map<string, Promise<string | null>>();
     const avatarViewer = {
@@ -2559,7 +4014,13 @@ export class FeedService {
         const avatarUrl = isPublished
           ? await this.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache)
           : null;
-        return this.mapCommentView(row, reactionSummaries.get(row.id), avatarUrl);
+        const mentionData = isPublished ? mentionHydration.get(row.id) : undefined;
+        return this.mapCommentView(
+          mentionData ? { ...row, content: mentionData.content } : row,
+          reactionSummaries.get(row.id),
+          avatarUrl,
+          mentionData?.mentions,
+        );
       }),
     );
 
@@ -2601,8 +4062,13 @@ export class FeedService {
     }
 
     const parentCommentId = dto.parentCommentId ?? null;
+    const mentionCandidateIds = this.extractMentionProfileIds(content, dto.mentionedProfileIds);
 
-    const created = await this.prisma.$transaction(async (tx) => {
+    const {
+      comment: created,
+      resolvedMentions,
+      postBranchId,
+    } = await this.prisma.$transaction(async (tx) => {
       const post = await this.assertPostInteractable(postId, viewer, tx);
       let depth = 0;
       let parentComment: { id: string; authorId: string } | null = null;
@@ -2628,6 +4094,15 @@ export class FeedService {
         depth = parent.depth + 1;
         parentComment = { id: parent.id, authorId: parent.authorId };
       }
+
+      // Giải quyết danh sách nhắc tên ngay TRONG transaction (trước khi tạo bình luận) để nếu DB lỗi
+      // thì toàn bộ transaction rollback, không bao giờ để sót bình luận đã lưu nhưng API báo lỗi.
+      const resolvedInTx = await this.resolveAllowedMentions(
+        viewer.clanId,
+        post.branchId,
+        mentionCandidateIds,
+        tx,
+      );
 
       const comment = await tx.comment.create({
         data: {
@@ -2666,16 +4141,51 @@ export class FeedService {
         parentComment,
       });
 
-      return comment;
+      return { comment, resolvedMentions: resolvedInTx, postBranchId: post.branchId };
     });
 
-    const avatarUrl = await this.resolveAuthorAvatarUrl(created.author, {
-      user,
-      clanId: viewer.clanId,
-      isClanHead: viewer.isClanHead,
-      viewerBranchId: viewer.profile?.branchId ?? null,
+    await this.dispatchMentionNotifications(user.id, resolvedMentions, {
+      postId,
+      groupKey: created.id,
     });
-    return this.mapCommentView(created, undefined, avatarUrl);
+
+    const [avatarUrl, mentionHydration] = await Promise.all([
+      this.resolveAuthorAvatarUrl(created.author, {
+        user,
+        clanId: viewer.clanId,
+        isClanHead: viewer.isClanHead,
+        viewerBranchId: viewer.profile?.branchId ?? null,
+      }),
+      this.hydrateMentionsAndMaskContent([created], viewer.clanId, postBranchId).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `Không thể hydrate token nhắc tên sau khi tạo bình luận (${created.id}): ${message}`,
+        );
+        return new Map<string, { content: string; mentions: ResolvedMentionDto[] }>();
+      }),
+    ]);
+
+    const hydrated = mentionHydration.get(created.id);
+    const resolvedByProfileId = new Map(
+      resolvedMentions.map((m) => [m.profileId.toLowerCase(), m]),
+    );
+    const finalContent = hydrated
+      ? hydrated.content
+      : created.content.replace(
+          new RegExp(MENTION_TOKEN_REGEX.source, 'gi'),
+          (_fullMatch, profileId: string) => {
+            const resolved = resolvedByProfileId.get(profileId.toLowerCase());
+            return resolved
+              ? `@[${resolved.fullName}](${resolved.profileId})`
+              : `@${ANONYMOUS_AUTHOR_NAME}`;
+          },
+        );
+    return this.mapCommentView(
+      finalContent !== created.content ? { ...created, content: finalContent } : created,
+      undefined,
+      avatarUrl,
+      resolvedMentions,
+    );
   }
 
   /**
@@ -2727,7 +4237,7 @@ export class FeedService {
     const reason = this.normalizeModerationReason(dto.reason);
     const visibleFilter = this.buildVisibleCommentFilter();
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { comment: updated, postBranchId } = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.comment.findUnique({
         where: { id: commentId },
         include: {
@@ -2825,7 +4335,7 @@ export class FeedService {
 
       const contentChanged = nextContent !== undefined && nextContent !== existing.content;
       if (!contentChanged && !statusChanged) {
-        return existing;
+        return { comment: existing, postBranchId: existing.post.branchId };
       }
 
       const updateData: Prisma.CommentUpdateInput = {};
@@ -2877,11 +4387,11 @@ export class FeedService {
         tx,
       });
 
-      return saved;
+      return { comment: saved, postBranchId: existing.post.branchId };
     });
 
     const isPublished = (updated.status ?? ContentStatus.PUBLISHED) === ContentStatus.PUBLISHED;
-    const [reactionSummaries, avatarUrl] = await Promise.all([
+    const [reactionSummaries, avatarUrl, mentionHydration] = await Promise.all([
       isPublished
         ? this.aggregateReactionsForComments([updated.id], user.id)
         : Promise.resolve(new Map()),
@@ -2893,8 +4403,17 @@ export class FeedService {
             viewerBranchId: viewer.profile?.branchId ?? null,
           })
         : Promise.resolve(null),
+      isPublished
+        ? this.hydrateMentionsAndMaskContent([updated], viewer.clanId, postBranchId)
+        : Promise.resolve(new Map()),
     ]);
-    return this.mapCommentView(updated, reactionSummaries.get(updated.id), avatarUrl);
+    const mentionData = isPublished ? mentionHydration.get(updated.id) : undefined;
+    return this.mapCommentView(
+      mentionData ? { ...updated, content: mentionData.content } : updated,
+      reactionSummaries.get(updated.id),
+      avatarUrl,
+      mentionData?.mentions,
+    );
   }
 
   private async executeSoftDeleteCommentInTx(

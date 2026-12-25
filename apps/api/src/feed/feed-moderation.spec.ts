@@ -6,6 +6,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import {
+  AccountStatus,
   ContentStatus,
   MediaKind,
   MediaStatus,
@@ -230,8 +231,9 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
       }
 
       if (where.id !== undefined && typeof where.id === 'object' && where.id !== null) {
-        const idCmp = where.id as { lt?: string; in?: string[] };
+        const idCmp = where.id as { lt?: string; not?: string; in?: string[] };
         if (idCmp.lt && !(post.id < idCmp.lt)) return false;
+        if (idCmp.not && post.id === idCmp.not) return false;
         if (Array.isArray(idCmp.in) && !idCmp.in.includes(post.id)) return false;
       }
 
@@ -278,10 +280,48 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
     });
 
     const prisma: any = {
+      $queryRaw: jest.fn(
+        async (sql: { strings?: readonly string[]; values?: readonly unknown[] }) => {
+          const text = (sql?.strings ?? []).join('?');
+          const values = sql?.values ?? [];
+          if (text.includes('GROUP BY ("embedPayload"->>\'targetPostId\')')) {
+            const [qClanId, qStatus, qEmbedType, targetPostIds, allowedBranches] = values as [
+              string,
+              ContentStatus,
+              PostEmbedType,
+              string[],
+              string[] | undefined,
+            ];
+            const countMap = new Map<string, number>();
+            for (const p of posts) {
+              if (p.clanId !== qClanId || p.status !== qStatus || p.embedType !== qEmbedType) {
+                continue;
+              }
+              const targetId = p.embedPayload?.targetPostId;
+              if (typeof targetId !== 'string' || !targetPostIds.includes(targetId)) continue;
+              if (allowedBranches !== undefined) {
+                if (p.branchId !== null && !allowedBranches.includes(p.branchId)) continue;
+              }
+              countMap.set(targetId, (countMap.get(targetId) ?? 0) + 1);
+            }
+            return Array.from(countMap.entries()).map(([targetPostId, count]) => ({
+              targetPostId,
+              count,
+            }));
+          }
+          return [];
+        },
+      ),
       memberProfile: {
         findUnique: jest.fn(
           async ({ where }: { where: { id: string } }) => profiles[where.id] ?? null,
         ),
+        findMany: jest.fn(async ({ where }: any) => {
+          const ids: string[] = where?.id?.in ?? Object.keys(profiles);
+          return ids
+            .map((id) => profiles[id])
+            .filter((p) => p && (!where?.clanId || p.clanId === where.clanId));
+        }),
       },
       branch: {
         findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
@@ -1153,6 +1193,104 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
       await expect(
         commentsController.deleteComment(memberB, legacyBranchAComment.id),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('ghim bài (pinPost), sửa bài (updatePost) và sửa bình luận (updateComment) trả đầy đủ shareCount, mentions và che BR-13 cho hồ sơ REMOVED', async () => {
+      const aliveMentionProfileId = '66666666-6666-4666-8666-666666666601';
+      const removedMentionProfileId = '66666666-6666-4666-8666-666666666602';
+
+      const targetPost = makeSamplePost({
+        id: '30000000-0000-4000-8000-000000000088',
+        branchId: null,
+        authorId: memberA.id,
+        content: `Chúc mừng @[Nguyễn Văn An](${aliveMentionProfileId}) và @[Người Đã Xóa](${removedMentionProfileId})`,
+      });
+      const shareOfTarget = makeSamplePost({
+        id: '30000000-0000-4000-8000-000000000089',
+        branchId: null,
+        authorId: memberA2.id,
+        embedType: PostEmbedType.SHARE,
+        embedPayload: { targetType: 'POST', targetPostId: targetPost.id },
+        content: 'Chia sẻ lại bài này',
+      });
+      const targetComment: StatefulComment = {
+        id: '40000000-0000-4000-8000-000000000088',
+        postId: targetPost.id,
+        parentCommentId: null,
+        depth: 0,
+        authorId: memberA.id,
+        content: 'Bình luận ban đầu',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-20T09:00:00.000Z'),
+        author: makeAuthor(memberA.id, 'Nguyễn Văn A', branchA),
+      };
+
+      const { feedController, commentsController, prisma } = makeHarness({
+        posts: [targetPost, shareOfTarget],
+        comments: [targetComment],
+      });
+
+      const extraMentionProfiles: Record<string, any> = {
+        [aliveMentionProfileId]: {
+          id: aliveMentionProfileId,
+          clanId,
+          branchId: branchA,
+          fullName: 'Nguyễn Văn An',
+          status: MemberStatus.ALIVE,
+          generation: 3,
+          accountId: 'acc-mention-alive',
+          account: { id: 'acc-mention-alive', status: AccountStatus.ACTIVE, roles: [] },
+          accountProfileLink: null,
+        },
+        [removedMentionProfileId]: {
+          id: removedMentionProfileId,
+          clanId,
+          branchId: branchA,
+          fullName: 'Người Đã Xóa',
+          status: MemberStatus.REMOVED,
+          generation: 3,
+          accountId: 'acc-mention-removed',
+          account: { id: 'acc-mention-removed', status: AccountStatus.ACTIVE, roles: [] },
+          accountProfileLink: null,
+        },
+      };
+      (prisma.memberProfile.findMany as jest.Mock).mockImplementation(async ({ where }: any) => {
+        const ids: string[] = where?.id?.in ?? [];
+        return ids.map((id) => extraMentionProfiles[id]).filter(Boolean);
+      });
+
+      // 1) Ghim bài (hydrateSinglePostView) -> trả đúng shareCount = 1, mentions chỉ có người ALIVE và che BR-13
+      const pinnedView = await feedController.pinPost(clanHead, targetPost.id, { pinned: true });
+      expect(pinnedView.shareCount).toBe(1);
+      expect(pinnedView.content).toBe(
+        `Chúc mừng @[Nguyễn Văn An](${aliveMentionProfileId}) và @Khuyết danh`,
+      );
+      expect(pinnedView.mentions?.map((m) => m.profileId)).toEqual([aliveMentionProfileId]);
+      expect(JSON.stringify(pinnedView)).not.toContain('Người Đã Xóa');
+      expect(JSON.stringify(pinnedView)).not.toContain(removedMentionProfileId);
+
+      // 2) Sửa bài (hydrateSinglePostView) -> trả đúng shareCount = 1, mentions và che BR-13
+      const editedPostView = await feedController.updatePost(memberA, targetPost.id, {
+        content: `Cập nhật cho @[Nguyễn Văn An](${aliveMentionProfileId}) và @[Người Đã Xóa](${removedMentionProfileId})`,
+      });
+      expect(editedPostView.shareCount).toBe(1);
+      expect(editedPostView.content).toBe(
+        `Cập nhật cho @[Nguyễn Văn An](${aliveMentionProfileId}) và @Khuyết danh`,
+      );
+      expect(editedPostView.mentions?.map((m) => m.profileId)).toEqual([aliveMentionProfileId]);
+      expect(JSON.stringify(editedPostView)).not.toContain('Người Đã Xóa');
+      expect(JSON.stringify(editedPostView)).not.toContain(removedMentionProfileId);
+
+      // 3) Sửa bình luận (updateComment) -> trả đúng mentions và che BR-13
+      const editedCommentView = await commentsController.updateComment(memberA, targetComment.id, {
+        content: `Nhắc @[Nguyễn Văn An](${aliveMentionProfileId}) và @[Người Đã Xóa](${removedMentionProfileId})`,
+      });
+      expect(editedCommentView.content).toBe(
+        `Nhắc @[Nguyễn Văn An](${aliveMentionProfileId}) và @Khuyết danh`,
+      );
+      expect(editedCommentView.mentions?.map((m) => m.profileId)).toEqual([aliveMentionProfileId]);
+      expect(JSON.stringify(editedCommentView)).not.toContain('Người Đã Xóa');
+      expect(JSON.stringify(editedCommentView)).not.toContain(removedMentionProfileId);
     });
 
     it('ValidationPipe xác thực DTO cho ListPostsQueryDto, PinPostDto, UpdatePostDto, UpdateCommentDto và ModerateContentDto', async () => {

@@ -35,7 +35,10 @@ import {
   ListAlbumQueryDto,
   ListCommentRepliesQueryDto,
   ListCommentsQueryDto,
+  ListHomeFeedQueryDto,
   ListPostsQueryDto,
+  MentionCandidateDto,
+  MentionCandidatesQueryDto,
   ModerateContentDto,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
@@ -45,6 +48,8 @@ import {
   PostViewDto,
   PutReactionDto,
   ReactionResultDto,
+  SharePostBodyDto,
+  ShareTargetDto,
   UpdatePostDto,
 } from './dto';
 import { FeedService } from './feed.service';
@@ -79,6 +84,54 @@ export class FeedController {
     return this.feedService.createPost(user, dto);
   }
 
+  @Post('share')
+  @ApiOperation({
+    summary:
+      'Chia sẻ bài viết hoặc đối tượng (POST, PROFILE, EVENT, FUNDRAISING) vào bảng tin kèm lời nhắn (B3-15)',
+    description:
+      'Kiểm tra quyền người chia sẻ và tuyệt đối không nới rộng phạm vi xem của nội dung gốc. Hỗ trợ chia sẻ bài viết, hồ sơ thành viên, sự kiện và đợt vận động quỹ; tự động cập nhật bộ đếm lượt chia sẻ.',
+  })
+  @ApiCreatedResponse({
+    type: PostViewDto,
+    description: 'Bài chia sẻ đã xuất bản kèm dữ liệu nhúng được nạp trực tiếp từ bản ghi gốc',
+  })
+  @ApiBadRequestResponse({
+    description: 'Loại đối tượng/ID không hợp lệ hoặc đối tượng gốc đã ẩn/xóa/hủy',
+  })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({
+    description:
+      'Không có quyền xem đối tượng gốc hoặc cố nới rộng nội dung nội bộ chi ra Toàn họ / sang chi khác',
+  })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy đối tượng gốc hoặc chi phái trong dòng họ' })
+  shareContent(@CurrentUser() user: AuthUser, @Body() dto: ShareTargetDto): Promise<PostViewDto> {
+    return this.feedService.shareContent(user, dto);
+  }
+
+  @Post(':id/share')
+  @ApiOperation({
+    summary: 'Chia sẻ một bài viết cụ thể vào bảng tin kèm lời nhắn (B3-15)',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết cần chia sẻ' })
+  @ApiCreatedResponse({ type: PostViewDto, description: 'Bài chia sẻ đã xuất bản' })
+  @ApiBadRequestResponse({ description: 'Bài viết gốc đã bị ẩn/xóa hoặc dữ liệu không hợp lệ' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({
+    description: 'Không có quyền xem bài viết gốc hoặc cố nới rộng phạm vi bài nội bộ chi',
+  })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết gốc trong dòng họ' })
+  sharePost(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SharePostBodyDto,
+  ): Promise<PostViewDto> {
+    return this.feedService.shareContent(user, {
+      ...dto,
+      targetType: 'POST',
+      targetId: id,
+    });
+  }
+
   @Get()
   @ApiOperation({
     summary: 'Xem bảng tin dòng họ / chi phân trang con trỏ (UC-20 / UI-13)',
@@ -97,6 +150,49 @@ export class FeedController {
     @Query() query: ListPostsQueryDto,
   ): Promise<PaginatedPostsResponseDto> {
     return this.feedService.listPosts(user, query);
+  }
+
+  @Get('home')
+  @ApiOperation({
+    summary:
+      'Bảng tin trang chủ tổng hợp (gộp Toàn họ + Chi của người xem, keyset cursor ổn định — UC-20 mở rộng / B3-16)',
+    description:
+      'Tự động gộp bài TOAN_HO và TRONG_CHI trong phạm vi quyền của người xem, sắp xếp ưu tiên bài ghim + thời gian giảm dần (pinned DESC, createdAt DESC, id DESC) với keyset cursor ổn định không lặp/mất bài giữa trang.',
+  })
+  @ApiOkResponse({
+    type: PaginatedPostsResponseDto,
+    description: 'Danh sách bài viết trang chủ tổng hợp { items, nextCursor }',
+  })
+  @ApiBadRequestResponse({ description: 'Con trỏ keyset cursor hoặc chuyên mục lọc không hợp lệ' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({ description: 'Tài khoản chưa liên kết hồ sơ thành viên trong dòng họ' })
+  listHomeFeed(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListHomeFeedQueryDto,
+  ): Promise<PaginatedPostsResponseDto> {
+    return this.feedService.listHomeFeed(user, query);
+  }
+
+  @Get('mention-candidates')
+  @ApiOperation({
+    summary:
+      'Gợi ý danh sách thành viên có thể nhắc tên (@thành viên) theo phạm vi xem bài (B3-16)',
+    description:
+      'Chỉ trả các thành viên còn sống, có tài khoản ACTIVE và có quyền xem bài/phạm vi tương ứng, kèm đầy đủ profileId, thế hệ, chi phái để chọn đúng hồ sơ khi trùng tên.',
+  })
+  @ApiOkResponse({
+    type: [MentionCandidateDto],
+    description: 'Danh sách ứng viên nhắc tên hợp lệ theo phạm vi xem',
+  })
+  @ApiBadRequestResponse({ description: 'Tham số phạm vi hoặc bài viết không hợp lệ' })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({ description: 'Không có quyền xem phạm vi chi hoặc bài viết được chọn' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy chi phái hoặc bài viết' })
+  listMentionCandidates(
+    @CurrentUser() user: AuthUser,
+    @Query() query: MentionCandidatesQueryDto,
+  ): Promise<MentionCandidateDto[]> {
+    return this.feedService.listMentionCandidates(user, query);
   }
 
   @Get('album')

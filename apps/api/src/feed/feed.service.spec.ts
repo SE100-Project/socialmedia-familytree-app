@@ -168,12 +168,14 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
     const storedPosts = mocks?.storedPosts ?? [];
 
     const prisma: any = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       memberProfile: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
           id: where.id,
           branchId: mocks?.profileBranchId === undefined ? branchA : mocks.profileBranchId,
           fullName: 'Nguyễn Văn A',
         })),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       branch: {
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {

@@ -113,9 +113,13 @@ export const POST_EMBED_TYPES = [
   PostEmbedType.SHARE,
 ] as const;
 
+export const SHARE_TARGET_TYPES = ['POST', 'PROFILE', 'EVENT', 'FUNDRAISING'] as const;
+export type ShareTargetTypeDto = (typeof SHARE_TARGET_TYPES)[number];
+
 export const MAX_POST_MEDIA_ITEMS = 10;
 export const MAX_POST_VIDEOS = 1;
 export const MAX_COMMENT_DEPTH = 2;
+export const MAX_MENTIONS_PER_CONTENT = 20;
 export const MAX_MODERATION_REASON_LENGTH = 500;
 
 function parseOptionalQueryBoolean(value: unknown): unknown {
@@ -271,6 +275,108 @@ export class CreatePostDto {
   @IsOptional()
   @IsBoolean({ message: 'pinned phải là kiểu boolean (true/false)' })
   pinned?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: MAX_MENTIONS_PER_CONTENT,
+    description:
+      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong bài viết. Chỉ nhắc được người có quyền xem bài (B3-16). Quy ước FE: chèn token `@[Họ Tên](profileId)` vào `content` để nhắc tên được giữ lại khi tải bảng tin và tự động che `@Khuyết danh` (BR-13) nếu hồ sơ bị xóa mềm; các ID chỉ gửi lẻ qua `mentionedProfileIds` mà không có token trong `content` chỉ dùng để gửi thông báo lúc tạo.',
+  })
+  @IsOptional()
+  @IsArray({ message: 'mentionedProfileIds phải là một mảng UUID' })
+  @ArrayMaxSize(MAX_MENTIONS_PER_CONTENT, {
+    message: `Tối đa ${MAX_MENTIONS_PER_CONTENT} lượt nhắc tên mỗi bài viết`,
+  })
+  @IsUUID('all', {
+    each: true,
+    message: 'Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ',
+  })
+  mentionedProfileIds?: string[];
+}
+
+export class SharePostBodyDto {
+  @ApiPropertyOptional({
+    description: 'Lời nhắn đi kèm khi chia sẻ (tối đa 5000 ký tự)',
+    maxLength: 5000,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) return value;
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  })
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Lời nhắn chia sẻ phải là chuỗi ký tự' })
+  @MaxLength(5000, { message: 'Lời nhắn chia sẻ tối đa 5000 ký tự' })
+  message?: string | null;
+
+  @ApiPropertyOptional({
+    enum: POST_SCOPES,
+    default: 'TOAN_HO',
+    description:
+      'Phạm vi hiển thị của bài chia sẻ (TOAN_HO hoặc TRONG_CHI). Tuyệt đối không nới rộng phạm vi xem của nội dung gốc.',
+  })
+  @IsOptional()
+  @IsIn(POST_SCOPES, { message: 'Phạm vi bài viết chỉ chấp nhận TOAN_HO hoặc TRONG_CHI' })
+  scope?: PostScopeDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'UUID chi phái khi scope = TRONG_CHI (bắt buộc trùng chi của đối tượng gốc nếu đối tượng gốc là nội bộ chi)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
+  branchId?: string;
+
+  @ApiPropertyOptional({
+    enum: POST_CATEGORIES,
+    description: 'Chuyên mục bài chia sẻ (tùy chọn)',
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizePostCategoryInput(value))
+  @IsIn(POST_CATEGORIES, {
+    message:
+      'Chuyên mục không hợp lệ (chỉ chấp nhận: Báo hỷ, Tin buồn, Kỷ niệm gia đình, Khuyến học–Thành tích, Góc hoài niệm)',
+  })
+  category?: PostCategoryDto;
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: MAX_MENTIONS_PER_CONTENT,
+    description:
+      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong lời nhắn chia sẻ (chỉ nhắc người có quyền xem bài chia sẻ). Quy ước FE: chèn token `@[Họ Tên](profileId)` trong `message` để giữ nhắc tên khi tải lại và tự động che BR-13.',
+  })
+  @IsOptional()
+  @IsArray({ message: 'mentionedProfileIds phải là một mảng UUID' })
+  @ArrayMaxSize(MAX_MENTIONS_PER_CONTENT, {
+    message: `Tối đa ${MAX_MENTIONS_PER_CONTENT} lượt nhắc tên mỗi bài viết`,
+  })
+  @IsUUID('all', {
+    each: true,
+    message: 'Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ',
+  })
+  mentionedProfileIds?: string[];
+}
+
+export class ShareTargetDto extends SharePostBodyDto {
+  @ApiProperty({
+    enum: SHARE_TARGET_TYPES,
+    description: 'Loại đối tượng chia sẻ vào bảng tin: POST | PROFILE | EVENT | FUNDRAISING',
+  })
+  @IsIn(SHARE_TARGET_TYPES, {
+    message: 'targetType chỉ chấp nhận POST, PROFILE, EVENT hoặc FUNDRAISING',
+  })
+  targetType!: ShareTargetTypeDto;
+
+  @ApiProperty({
+    format: 'uuid',
+    description: 'UUID của bài viết, hồ sơ, sự kiện hoặc đợt vận động quỹ cần chia sẻ',
+  })
+  @IsUUID('all', { message: 'targetId phải là UUID hợp lệ' })
+  targetId!: string;
 }
 
 export class ListAlbumQueryDto {
@@ -375,7 +481,7 @@ export class ListPostsQueryDto {
 
   @ApiPropertyOptional({
     description:
-      'Con trỏ keyset ổn định (base64url của (pinned, createdAt, id)) trả về từ trang trước — không lặp/mất bài kể cả khi bài tại cursor bị ẩn/xóa hoặc bỏ ghim (tương thích ngược UUID)',
+      'Con trỏ keyset mã hóa (base64url của (pinned, createdAt, id)) trả về từ trang trước — tránh lỗi 400 khi bài tại cursor bị ẩn/xóa và loại trừ chính bài tại cursor nếu bài đó bị bỏ ghim (tương thích ngược UUID). Lưu ý: vì trạng thái pinned có thể thay đổi giữa các lần cuộn, FE nên dedupe theo id.',
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -390,6 +496,126 @@ export class ListPostsQueryDto {
   @Min(1, { message: 'limit tối thiểu là 1' })
   @Max(50, { message: 'limit tối đa là 50' })
   limit?: number;
+}
+
+export class ListHomeFeedQueryDto {
+  @ApiPropertyOptional({
+    enum: POST_CATEGORIES,
+    description: 'Lọc theo một trong 5 chuyên mục bài viết',
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizePostCategoryInput(value))
+  @IsIn(POST_CATEGORIES, {
+    message:
+      'Chuyên mục lọc không hợp lệ (chỉ chấp nhận: Báo hỷ, Tin buồn, Kỷ niệm gia đình, Khuyến học–Thành tích, Góc hoài niệm)',
+  })
+  category?: PostCategoryDto;
+
+  @ApiPropertyOptional({
+    description:
+      'Con trỏ keyset mã hóa (base64url của (pinned, createdAt, id)) trả về từ trang trước — tránh lỗi 400 khi bài tại cursor bị ẩn/xóa và loại trừ chính bài tại cursor nếu bài đó bị bỏ ghim. Lưu ý: vì trạng thái pinned có thể thay đổi giữa các lần cuộn, FE nên dedupe theo id.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString({ message: 'cursor phải là chuỗi hợp lệ' })
+  @MaxLength(512, { message: 'cursor không hợp lệ' })
+  cursor?: string;
+
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'limit phải là số nguyên' })
+  @Min(1, { message: 'limit tối thiểu là 1' })
+  @Max(50, { message: 'limit tối đa là 50' })
+  limit?: number;
+}
+
+export class MentionCandidatesQueryDto {
+  @ApiPropertyOptional({
+    description: 'Từ khóa tìm theo họ tên thành viên để gợi ý @nhắc tên',
+    maxLength: 100,
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString({ message: 'q phải là chuỗi ký tự' })
+  @MaxLength(100, { message: 'Từ khóa tìm kiếm tối đa 100 ký tự' })
+  q?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'UUID bài viết đang bình luận (nếu có sẽ tự động lấy phạm vi xem của bài viết đó)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'postId phải là UUID hợp lệ' })
+  postId?: string;
+
+  @ApiPropertyOptional({
+    enum: POST_SCOPES,
+    default: 'TOAN_HO',
+    description: 'Phạm vi bài viết đang soạn (TOAN_HO hoặc TRONG_CHI) khi chưa có postId',
+  })
+  @IsOptional()
+  @IsIn(POST_SCOPES, { message: 'Phạm vi chỉ chấp nhận TOAN_HO hoặc TRONG_CHI' })
+  scope?: PostScopeDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'UUID chi phái khi scope = TRONG_CHI',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
+  branchId?: string;
+
+  @ApiPropertyOptional({ default: 10, minimum: 1, maximum: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'limit phải là số nguyên' })
+  @Min(1, { message: 'limit tối thiểu là 1' })
+  @Max(20, { message: 'limit tối đa là 20' })
+  limit?: number;
+}
+
+export class MentionCandidateDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'UUID hồ sơ thành viên (định danh duy nhất kể cả khi trùng tên)',
+  })
+  profileId!: string;
+
+  @ApiProperty({ format: 'uuid', description: 'UUID tài khoản ACTIVE liên kết với hồ sơ' })
+  accountId!: string;
+
+  @ApiProperty({ example: 'Nguyễn Văn An' })
+  fullName!: string;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 3 })
+  generation!: number | null;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  branchId!: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'Chi Trưởng' })
+  branchName!: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  avatarUrl!: string | null;
+}
+
+export class ResolvedMentionDto {
+  @ApiProperty({ format: 'uuid' })
+  profileId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  accountId!: string;
+
+  @ApiProperty({ example: 'Nguyễn Văn An' })
+  fullName!: string;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  branchId!: string | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  generation!: number | null;
 }
 
 export class CreateCommentDto {
@@ -407,6 +633,23 @@ export class CreateCommentDto {
   @IsOptional()
   @IsUUID('all', { message: 'parentCommentId phải là UUID hợp lệ' })
   parentCommentId?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    maxItems: MAX_MENTIONS_PER_CONTENT,
+    description:
+      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong bình luận. Chỉ nhắc được người có quyền xem bài (B3-16). Quy ước FE: chèn token `@[Họ Tên](profileId)` trong `content` để giữ nhắc tên khi tải lại và tự động che BR-13.',
+  })
+  @IsOptional()
+  @IsArray({ message: 'mentionedProfileIds phải là một mảng UUID' })
+  @ArrayMaxSize(MAX_MENTIONS_PER_CONTENT, {
+    message: `Tối đa ${MAX_MENTIONS_PER_CONTENT} lượt nhắc tên mỗi bình luận`,
+  })
+  @IsUUID('all', {
+    each: true,
+    message: 'Mỗi phần tử trong mentionedProfileIds phải là UUID hợp lệ',
+  })
+  mentionedProfileIds?: string[];
 }
 
 export class ListCommentRepliesQueryDto {
@@ -802,6 +1045,18 @@ export class PostViewDto {
 
   @ApiProperty({ description: 'Số lượng bình luận đang hiển thị (PUBLISHED)' })
   commentCount!: number;
+
+  @ApiPropertyOptional({
+    description: 'Số lượt chia sẻ bài viết này đang hiển thị trong phạm vi xem (B3-15)',
+    default: 0,
+  })
+  shareCount?: number;
+
+  @ApiPropertyOptional({
+    type: () => [ResolvedMentionDto],
+    description: 'Danh sách thành viên được nhắc tên hợp lệ trong bài viết (B3-16)',
+  })
+  mentions?: ResolvedMentionDto[];
 }
 
 export class PaginatedPostsResponseDto {
@@ -885,6 +1140,12 @@ export class CommentViewDto {
 
   @ApiPropertyOptional({ enum: REACTION_KINDS, nullable: true })
   myReaction!: ReactionKindDto | null;
+
+  @ApiPropertyOptional({
+    type: () => [ResolvedMentionDto],
+    description: 'Danh sách thành viên được nhắc tên hợp lệ trong bình luận (B3-16)',
+  })
+  mentions?: ResolvedMentionDto[];
 }
 
 export class PaginatedCommentsResponseDto {
