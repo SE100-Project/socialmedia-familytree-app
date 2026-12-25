@@ -4,7 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { Bell, Check, CheckCheck, RefreshCw } from 'lucide-react';
+import { Bell, Check, CheckCheck, ChevronRight, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { NotificationCategoryIcon } from '../components/notifications/NotificationBell';
@@ -14,6 +14,7 @@ import {
   formatNotificationDateTime,
   formatNotificationRelativeTime,
   getNotificationCategory,
+  groupNotificationsByTime,
   NOTIFICATION_QUERY_KEYS,
   notificationsApi,
   resolveNotificationTarget,
@@ -83,6 +84,7 @@ export function NotificationsPage() {
     () => listQuery.data?.pages.flatMap((page) => page.items) ?? [],
     [listQuery.data],
   );
+  const groupedItems = useMemo(() => groupNotificationsByTime(items), [items]);
 
   const unreadCount = unreadQuery.data?.count ?? 0;
 
@@ -166,9 +168,20 @@ export function NotificationsPage() {
 
       <div {...tabPanelProps('notifications', filter)} className="notif-page-panel">
         {listQuery.isLoading ? (
-          <div className="card notif-page-state">
-            <Spinner />
-            <span>Đang tải danh sách thông báo…</span>
+          <div
+            className="notif-skeleton-list notif-skeleton-list--page"
+            aria-busy="true"
+            aria-label="Đang tải danh sách thông báo"
+          >
+            {[0, 1, 2, 3, 4].map((idx) => (
+              <div key={idx} className="notif-skeleton-card">
+                <span className="notif-skeleton-circle" aria-hidden="true" />
+                <div className="notif-skeleton-lines" aria-hidden="true">
+                  <span className="notif-skeleton-line notif-skeleton-line--long" />
+                  <span className="notif-skeleton-line notif-skeleton-line--short" />
+                </div>
+              </div>
+            ))}
           </div>
         ) : listQuery.isError && items.length === 0 ? (
           <div className="card notif-page-state">
@@ -191,67 +204,100 @@ export function NotificationsPage() {
                 ? 'Các thông báo mới sẽ xuất hiện tại đây khi có hoạt động liên quan đến bạn.'
                 : 'Khi có yêu cầu gia nhập, lời mời, đề nghị phả hệ hoặc nhắc sự kiện, bạn sẽ thấy ngay tại đây.'}
             </p>
+            {filter === 'unread' ? (
+              <Button variant="secondary" size="sm" onClick={() => setFilter('all')}>
+                Xem tất cả thông báo
+              </Button>
+            ) : (
+              Boolean(user?.profileId) && (
+                <Button variant="secondary" size="sm" onClick={() => navigate('/')}>
+                  Về bảng tin
+                </Button>
+              )
+            )}
           </div>
         ) : (
           <div className="stack-md">
-            <ul className="notif-page-list">
-              {items.map((item) => {
-                const meta = getNotificationCategory(item.type);
-                const target = resolveNotificationTarget(item, user);
-                return (
-                  <li
-                    key={item.id}
-                    className={`notif-item${item.read ? '' : ' notif-item--unread'}`}
-                  >
-                    <button
-                      type="button"
-                      className="notif-item-main"
-                      onClick={() => void handleOpenNotification(item)}
-                    >
-                      <span
-                        className={`notif-item-icon notif-item-icon--${meta.category}`}
+            {groupedItems.map((group) => (
+              <section
+                key={group.key}
+                className="notif-group"
+                aria-labelledby={`notif-group-${group.key}`}
+              >
+                <h2 id={`notif-group-${group.key}`} className="notif-group-heading">
+                  {group.label}
+                </h2>
+                <ul className="notif-page-list">
+                  {group.items.map((item) => {
+                    const meta = getNotificationCategory(item.type);
+                    const target = resolveNotificationTarget(item, user);
+                    return (
+                      <li
+                        key={item.id}
+                        className={`notif-item${item.read ? '' : ' notif-item--unread'}`}
                       >
-                        <NotificationCategoryIcon category={meta.category} size={18} />
-                      </span>
-                      <span className="notif-item-body">
-                        <span className="notif-item-content">{item.content}</span>
-                        <span className="notif-item-meta">
-                          <span className="badge badge-muted">{meta.label}</span>
-                          <span title={formatNotificationDateTime(item.createdAt)}>
-                            {formatNotificationRelativeTime(item.createdAt)}
-                          </span>
-                          {target && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="notif-item-target">{target.label}</span>
-                            </>
-                          )}
-                        </span>
-                      </span>
-                      {!item.read && (
-                        <span className="notif-item-dot" aria-label="Chưa đọc" />
-                      )}
-                    </button>
-
-                    {!item.read && (
-                      <div className="notif-item-actions">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleMarkReadOnly(item.id);
-                          }}
+                        <button
+                          type="button"
+                          className="notif-item-main"
+                          onClick={() => void handleOpenNotification(item)}
                         >
-                          <Check size={14} aria-hidden="true" />
-                          <span>Đánh dấu đã đọc</span>
-                        </Button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                          <span
+                            className={`notif-item-icon notif-item-icon--${meta.category}`}
+                          >
+                            <NotificationCategoryIcon
+                              category={meta.category}
+                              type={item.type}
+                              size={18}
+                            />
+                          </span>
+                          <span className="notif-item-body">
+                            <span className="notif-item-content">{item.content}</span>
+                            <span className="notif-item-meta">
+                              <span className="badge badge-muted">{meta.label}</span>
+                              <span title={formatNotificationDateTime(item.createdAt)}>
+                                {formatNotificationRelativeTime(item.createdAt)}
+                              </span>
+                              {target && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="notif-item-target-wrap">
+                                    <span className="notif-item-target">{target.label}</span>
+                                    <ChevronRight
+                                      size={14}
+                                      aria-hidden="true"
+                                      className="notif-item-chevron"
+                                    />
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          </span>
+                          {!item.read && (
+                            <span className="notif-item-dot" aria-label="Chưa đọc" />
+                          )}
+                        </button>
+
+                        {!item.read && (
+                          <div className="notif-item-actions">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleMarkReadOnly(item.id);
+                              }}
+                            >
+                              <Check size={14} aria-hidden="true" />
+                              <span>Đánh dấu đã đọc</span>
+                            </Button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
 
             {listQuery.hasNextPage && (
               <div className="notif-load-more">

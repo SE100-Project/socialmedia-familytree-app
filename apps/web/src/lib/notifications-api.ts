@@ -90,7 +90,51 @@ export const notificationsApi = {
   },
 };
 
+export type NotificationVisualKind =
+  | 'join'
+  | 'invitation'
+  | 'genealogy'
+  | 'event'
+  | 'reaction'
+  | 'mention'
+  | 'share'
+  | 'comment'
+  | 'general';
+
+export type NotificationTimeGroupKey = 'today' | 'this_week' | 'earlier';
+
+export interface NotificationTimeGroup {
+  key: NotificationTimeGroupKey;
+  label: string;
+  items: NotificationItem[];
+}
+
+export function getNotificationVisualKind(type: string): NotificationVisualKind {
+  if (type === 'POST_REACTED' || type === 'COMMENT_REACTED') return 'reaction';
+  if (type === 'POST_MENTIONED') return 'mention';
+  if (type === 'POST_SHARED') return 'share';
+  if (type === 'POST_COMMENTED' || type === 'COMMENT_REPLIED') return 'comment';
+  if (type.startsWith('JOIN_REQUEST_')) return 'join';
+  if (type.startsWith('INVITATION_')) return 'invitation';
+  if (type.startsWith('PROFILE_REQUEST_')) return 'genealogy';
+  if (type.startsWith('EVENT_')) return 'event';
+  if (type.startsWith('POST_') || type.startsWith('COMMENT_')) return 'comment';
+  return 'general';
+}
+
 export function getNotificationCategory(type: string): NotificationCategoryMeta {
+  if (type === 'POST_REACTED' || type === 'COMMENT_REACTED') {
+    return { category: 'feed', label: 'Cảm xúc' };
+  }
+  if (type === 'POST_MENTIONED') {
+    return { category: 'feed', label: 'Nhắc tên' };
+  }
+  if (type === 'POST_SHARED') {
+    return { category: 'feed', label: 'Chia sẻ' };
+  }
+  if (type === 'POST_COMMENTED' || type === 'COMMENT_REPLIED') {
+    return { category: 'feed', label: 'Bình luận' };
+  }
   if (type.startsWith('JOIN_REQUEST_')) {
     return { category: 'join', label: 'Gia nhập' };
   }
@@ -107,6 +151,41 @@ export function getNotificationCategory(type: string): NotificationCategoryMeta 
     return { category: 'feed', label: 'Bảng tin' };
   }
   return { category: 'general', label: 'Hệ thống' };
+}
+
+export function groupNotificationsByTime(
+  items: NotificationItem[],
+  now: Date = new Date(),
+): NotificationTimeGroup[] {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const msPerDay = 24 * 60 * 60 * 1000;
+
+  const today: NotificationItem[] = [];
+  const thisWeek: NotificationItem[] = [];
+  const earlier: NotificationItem[] = [];
+
+  for (const item of items) {
+    const date = new Date(item.createdAt);
+    if (Number.isNaN(date.getTime())) {
+      earlier.push(item);
+      continue;
+    }
+    const startOfItemDay = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const diffDays = Math.floor((startOfToday - startOfItemDay) / msPerDay);
+    if (diffDays <= 0) {
+      today.push(item);
+    } else if (diffDays < 7) {
+      thisWeek.push(item);
+    } else {
+      earlier.push(item);
+    }
+  }
+
+  const groups: NotificationTimeGroup[] = [];
+  if (today.length > 0) groups.push({ key: 'today', label: 'Hôm nay', items: today });
+  if (thisWeek.length > 0) groups.push({ key: 'this_week', label: 'Tuần này', items: thisWeek });
+  if (earlier.length > 0) groups.push({ key: 'earlier', label: 'Trước đó', items: earlier });
+  return groups;
 }
 
 export function resolveNotificationTarget(

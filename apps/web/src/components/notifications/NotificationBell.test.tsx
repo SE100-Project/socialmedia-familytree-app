@@ -161,6 +161,7 @@ describe('NotificationBell', () => {
 
     renderBell();
     const trigger = await screen.findByRole('button', { name: 'Thông báo (2 chưa đọc)' });
+    expect(screen.getByRole('status').textContent).toBe('Bạn có 2 thông báo chưa đọc');
     fireEvent.click(trigger);
 
     expect(await screen.findByRole('dialog', { name: 'Thông báo gần đây' })).toBeTruthy();
@@ -187,6 +188,7 @@ describe('NotificationBell', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Thông báo' })).toBeTruthy();
+      expect(screen.getByText('Không có thông báo chưa đọc').getAttribute('role')).toBe('status');
     });
   });
 });

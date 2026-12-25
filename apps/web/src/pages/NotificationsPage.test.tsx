@@ -82,7 +82,7 @@ describe('NotificationsPage', () => {
         refType: 'PROFILE_UPDATE_REQUEST',
         refId: '11111111',
         read: false,
-        createdAt: '2026-12-25T10:00:00.000Z',
+        createdAt: new Date().toISOString(),
       },
       {
         id: 'n-2',
@@ -91,7 +91,7 @@ describe('NotificationsPage', () => {
         refType: 'EVENT',
         refId: '22222222',
         read: false,
-        createdAt: '2026-12-25T09:00:00.000Z',
+        createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
       },
       {
         id: 'n-3',
@@ -100,7 +100,7 @@ describe('NotificationsPage', () => {
         refType: 'POST',
         refId: '33333333',
         read: true,
-        createdAt: '2026-12-25T08:00:00.000Z',
+        createdAt: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString(),
       },
     ];
 
@@ -164,11 +164,13 @@ describe('NotificationsPage', () => {
     renderPage();
 
     expect(await screen.findByText(/11111111/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Hôm nay' })).toBeTruthy();
     expect(screen.queryByText(/bình luận mới/)).toBeNull();
 
     // Tải trang kế tiếp
     fireEvent.click(screen.getByRole('button', { name: 'Xem thêm thông báo' }));
     expect(await screen.findByText(/bình luận mới/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Trước đó' })).toBeTruthy();
 
     // Đánh dấu đã đọc 1 mục
     const markReadButtons = screen.getAllByRole('button', { name: 'Đánh dấu đã đọc' });
@@ -182,9 +184,11 @@ describe('NotificationsPage', () => {
     expect(await screen.findByText(/Sự kiện Giỗ tổ/)).toBeTruthy();
     expect(screen.queryByText(/bình luận mới/)).toBeNull();
 
-    // Đánh dấu tất cả đã đọc
+    // Đánh dấu tất cả đã đọc -> hiện nút hành động "Xem tất cả thông báo"
     fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu tất cả đã đọc' }));
     expect(await screen.findByText('Bạn đã đọc hết mọi thông báo')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem tất cả thông báo' }));
+    expect(await screen.findByText(/bình luận mới/)).toBeTruthy();
   });
 
   it('hiển thị trạng thái lỗi và nút Thử lại khi API lỗi', async () => {

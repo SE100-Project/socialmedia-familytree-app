@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Me } from './me';
 import {
   formatNotificationRelativeTime,
+  getNotificationCategory,
+  getNotificationVisualKind,
+  groupNotificationsByTime,
   notificationsApi,
   resolveNotificationTarget,
 } from './notifications-api';
@@ -113,5 +116,57 @@ describe('notifications-api helpers', () => {
     );
 
     await expect(notificationsApi.unreadCount()).resolves.toEqual({ count: 0 });
+  });
+
+  it('phân biệt nhãn và icon cho từng loại thông báo bảng tin', () => {
+    expect(getNotificationCategory('POST_REACTED').label).toBe('Cảm xúc');
+    expect(getNotificationVisualKind('POST_REACTED')).toBe('reaction');
+    expect(getNotificationCategory('COMMENT_REACTED').label).toBe('Cảm xúc');
+    expect(getNotificationCategory('POST_MENTIONED').label).toBe('Nhắc tên');
+    expect(getNotificationVisualKind('POST_MENTIONED')).toBe('mention');
+    expect(getNotificationCategory('POST_SHARED').label).toBe('Chia sẻ');
+    expect(getNotificationVisualKind('POST_SHARED')).toBe('share');
+    expect(getNotificationCategory('POST_COMMENTED').label).toBe('Bình luận');
+    expect(getNotificationVisualKind('COMMENT_REPLIED')).toBe('comment');
+  });
+
+  it('groupNotificationsByTime gom đúng Hôm nay / Tuần này / Trước đó', () => {
+    const now = new Date(2026, 11, 25, 14, 0, 0);
+    const items = [
+      {
+        id: '1',
+        type: 'POST_COMMENTED',
+        content: 'Hôm nay',
+        refType: 'POST',
+        refId: 'p1',
+        read: false,
+        createdAt: new Date(2026, 11, 25, 9, 0, 0).toISOString(),
+      },
+      {
+        id: '2',
+        type: 'EVENT_REMINDER',
+        content: 'Tuần này',
+        refType: 'EVENT',
+        refId: 'e1',
+        read: false,
+        createdAt: new Date(2026, 11, 22, 10, 0, 0).toISOString(),
+      },
+      {
+        id: '3',
+        type: 'JOIN_REQUEST_APPROVED',
+        content: 'Trước đó',
+        refType: 'JOIN_REQUEST',
+        refId: 'j1',
+        read: true,
+        createdAt: new Date(2026, 11, 10, 10, 0, 0).toISOString(),
+      },
+    ];
+
+    const groups = groupNotificationsByTime(items, now);
+    expect(groups.map((g) => [g.key, g.label, g.items.map((i) => i.id)])).toEqual([
+      ['today', 'Hôm nay', ['1']],
+      ['this_week', 'Tuần này', ['2']],
+      ['earlier', 'Trước đó', ['3']],
+    ]);
   });
 });

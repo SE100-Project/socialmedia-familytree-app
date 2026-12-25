@@ -3920,6 +3920,47 @@ tr:has(.row-select.is-selected) {
 
 .notif-bell-btn {
   position: relative;
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.notif-bell-btn:focus-visible,
+.notif-popover-item:focus-visible,
+.notif-item-main:focus-visible,
+.notif-popover-all-link:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--brand-primary-ring);
+}
+
+.notif-popover-item:focus-visible,
+.notif-item-main:focus-visible {
+  outline-offset: -2px;
+}
+
+.notif-popover-backdrop {
+  display: none;
+}
+
+@keyframes notifPopoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes notifSkeletonPulse {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .notif-badge {
@@ -3954,6 +3995,7 @@ tr:has(.row-select.is-selected) {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+  animation: notifPopoverIn 140ms ease-out;
 }
 
 .notif-popover-head {
@@ -4207,9 +4249,105 @@ tr:has(.row-select.is-selected) {
   color: var(--text-secondary);
 }
 
+.notif-item-target-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .notif-item-target {
   color: var(--brand-primary);
   font-weight: 500;
+}
+
+.notif-item-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+
+.notif-item-chevron {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.notif-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notif-group-heading {
+  margin: 4px 0 0;
+  padding: 0 4px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.notif-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.notif-skeleton-list--page {
+  padding: 0;
+  gap: 8px;
+}
+
+.notif-skeleton-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+}
+
+.notif-skeleton-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.notif-skeleton-circle {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  flex-shrink: 0;
+  animation: notifSkeletonPulse 1.4s ease-in-out infinite;
+}
+
+.notif-skeleton-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notif-skeleton-line {
+  display: block;
+  height: 11px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  animation: notifSkeletonPulse 1.4s ease-in-out infinite;
+}
+
+.notif-skeleton-line--long {
+  width: 82%;
+}
+
+.notif-skeleton-line--short {
+  width: 44%;
 }
 
 .notif-item-dot {
@@ -4219,6 +4357,10 @@ tr:has(.row-select.is-selected) {
   border-radius: var(--radius-pill);
   background: var(--brand-primary);
   flex-shrink: 0;
+}
+
+.notif-item-trailing .notif-item-dot {
+  margin-top: 0;
 }
 
 .notif-item-actions {
@@ -4240,6 +4382,14 @@ tr:has(.row-select.is-selected) {
 }
 
 @media (max-width: 640px) {
+  .notif-popover-backdrop {
+    display: block;
+    position: fixed;
+    inset: var(--topbar-height) 0 0 0;
+    background: rgba(15, 23, 42, 0.28);
+    z-index: 55;
+  }
+
   .notif-popover {
     position: fixed;
     left: 12px;
@@ -4258,5 +4408,20 @@ tr:has(.row-select.is-selected) {
   .notif-item-actions {
     display: flex;
     justify-content: flex-end;
+  }
+
+  .notif-item-actions button {
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notif-popover,
+  .notif-popover-item,
+  .notif-item,
+  .notif-skeleton-circle,
+  .notif-skeleton-line {
+    animation: none;
+    transition: none;
   }
 }
