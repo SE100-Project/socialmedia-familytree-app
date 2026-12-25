@@ -1002,6 +1002,14 @@ export class FeedService {
     const campaignMap = new Map(campaigns.map((c) => [c.id, c]));
     const sharedPostMap = new Map(sharedPosts.map((p) => [p.id, p]));
 
+    // BR-13: Lọc & che token nhắc tên `@[Họ Tên](profileId)` trong nội dung bài gốc được chia sẻ
+    // để không rò rỉ tên thật / UUID của hồ sơ đã chuyển sang `REMOVED` qua thẻ chia sẻ.
+    const publishedSharedPosts = sharedPosts.filter((p) => p.status === ContentStatus.PUBLISHED);
+    const sharedPostMentions = await this.hydrateMentionsAndMaskContent(
+      publishedSharedPosts,
+      viewer.clanId,
+    );
+
     // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết để che tên thật nếu đã REMOVED.
     const missingEventSourceProfileIds = Array.from(
       new Set(
@@ -1429,12 +1437,13 @@ export class FeedService {
             avatarCache,
           );
           const safeAuthor = this.mapSafeAuthor(shared.authorId, shared.author, sharedAvatarUrl);
+          const sharedMentionData = sharedPostMentions.get(shared.id);
           result.set(post.id, {
             ...(isExplicitPostShare ? { targetType: 'POST' } : {}),
             targetPostId: shared.id,
             available: true,
             ...(quote ? { quote } : {}),
-            content: shared.content,
+            content: sharedMentionData ? sharedMentionData.content : shared.content,
             category: shared.category,
             categoryLabel: resolveCategoryLabel(shared.category),
             scope: shared.branchId ? 'TRONG_CHI' : 'TOAN_HO',
@@ -1462,12 +1471,15 @@ export class FeedService {
     viewer: { clanId: string; isClanHead: boolean; allowedBranchIds: string[] },
     targetBranchId: string | null,
     db: DbClient = this.prisma,
-  ): Promise<Record<string, unknown> | null> {
+  ): Promise<{
+    payload: Record<string, unknown> | null;
+    sharedPostMeta?: PostVisibilityTarget & { id: string; authorId: string };
+  }> {
     if (embedType === PostEmbedType.NORMAL) {
       if (rawPayload !== undefined && rawPayload !== null) {
         throw new BadRequestException('Bài viết thường (NORMAL) không đi kèm embedPayload');
       }
-      return null;
+      return { payload: null };
     }
 
     if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
@@ -1497,7 +1509,7 @@ export class FeedService {
         if (targetProfile.status === MemberStatus.REMOVED) {
           throw new BadRequestException('Không thể nhúng hồ sơ đã xóa mềm (Khuyết danh)');
         }
-        return { profileId };
+        return { payload: { profileId } };
       }
 
       case PostEmbedType.EVENT: {
@@ -1525,7 +1537,7 @@ export class FeedService {
             'Không thể nhúng sự kiện nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
           );
         }
-        return { eventId };
+        return { payload: { eventId } };
       }
 
       case PostEmbedType.FUNDRAISING: {
@@ -1573,7 +1585,9 @@ export class FeedService {
             'Không thể nhúng đợt vận động quỹ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
           );
         }
-        return targetAmount !== undefined ? { campaignId, targetAmount } : { campaignId };
+        return {
+          payload: targetAmount !== undefined ? { campaignId, targetAmount } : { campaignId },
+        };
       }
 
       case PostEmbedType.SHARE: {
@@ -1600,7 +1614,7 @@ export class FeedService {
         }
         const sharedPost = await db.post.findUnique({
           where: { id: targetPostId },
-          select: { id: true, clanId: true, branchId: true, status: true },
+          select: { id: true, clanId: true, branchId: true, status: true, authorId: true },
         });
         if (!sharedPost || sharedPost.clanId !== viewer.clanId) {
           throw new NotFoundException('Không tìm thấy bài viết gốc để chia sẻ');
@@ -1614,7 +1628,10 @@ export class FeedService {
             'Không thể chia sẻ bài viết nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
           );
         }
-        return quote !== undefined ? { targetPostId, quote } : { targetPostId };
+        return {
+          payload: quote !== undefined ? { targetPostId, quote } : { targetPostId },
+          sharedPostMeta: sharedPost,
+        };
       }
 
       default:
@@ -1898,13 +1915,14 @@ export class FeedService {
     clanId: string,
     postBranchId: string | null,
     candidateProfileIds: readonly string[],
+    db: DbClient = this.prisma,
   ): Promise<ResolvedMentionDto[]> {
     if (candidateProfileIds.length === 0) {
       return [];
     }
 
     const now = new Date();
-    const profiles = await this.prisma.memberProfile.findMany({
+    const profiles = await db.memberProfile.findMany({
       where: {
         id: { in: [...candidateProfileIds] },
         clanId,
@@ -2321,14 +2339,15 @@ export class FeedService {
       mentionCandidateIds,
     );
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const normalizedEmbedPayload = await this.validateAndNormalizeEmbed(
-        embedType,
-        dto.embedPayload,
-        viewer,
-        targetBranchId,
-        tx,
-      );
+    const { post: created, sharedPostMeta } = await this.prisma.$transaction(async (tx) => {
+      const { payload: normalizedEmbedPayload, sharedPostMeta: embeddedShareMeta } =
+        await this.validateAndNormalizeEmbed(
+          embedType,
+          dto.embedPayload,
+          viewer,
+          targetBranchId,
+          tx,
+        );
       const preparedMedia = await this.validateAndPrepareMediaItems(
         user,
         viewer,
@@ -2401,13 +2420,21 @@ export class FeedService {
         tx,
       });
 
-      return post;
+      return { post, sharedPostMeta: embeddedShareMeta };
     });
 
-    await this.dispatchMentionNotifications(user.id, resolvedMentions, {
-      postId: created.id,
-      groupKey: created.id,
-    });
+    await Promise.all([
+      this.dispatchMentionNotifications(user.id, resolvedMentions, {
+        postId: created.id,
+        groupKey: created.id,
+      }),
+      sharedPostMeta
+        ? this.dispatchPostSharedNotification({
+            actorId: user.id,
+            sharedPost: sharedPostMeta,
+          })
+        : Promise.resolve(),
+    ]);
 
     const avatarCache = new Map<string, Promise<string | null>>();
     const avatarViewer = {
@@ -3401,7 +3428,7 @@ export class FeedService {
     const parentCommentId = dto.parentCommentId ?? null;
     const mentionCandidateIds = this.extractMentionProfileIds(content, dto.mentionedProfileIds);
 
-    const { comment: created, postBranchId } = await this.prisma.$transaction(async (tx) => {
+    const { comment: created, resolvedMentions } = await this.prisma.$transaction(async (tx) => {
       const post = await this.assertPostInteractable(postId, viewer, tx);
       let depth = 0;
       let parentComment: { id: string; authorId: string } | null = null;
@@ -3427,6 +3454,15 @@ export class FeedService {
         depth = parent.depth + 1;
         parentComment = { id: parent.id, authorId: parent.authorId };
       }
+
+      // Giải quyết danh sách nhắc tên ngay TRONG transaction (trước khi tạo bình luận) để nếu DB lỗi
+      // thì toàn bộ transaction rollback, không bao giờ để sót bình luận đã lưu nhưng API báo lỗi.
+      const resolvedInTx = await this.resolveAllowedMentions(
+        viewer.clanId,
+        post.branchId,
+        mentionCandidateIds,
+        tx,
+      );
 
       const comment = await tx.comment.create({
         data: {
@@ -3465,14 +3501,9 @@ export class FeedService {
         parentComment,
       });
 
-      return { comment, postBranchId: post.branchId };
+      return { comment, resolvedMentions: resolvedInTx };
     });
 
-    const resolvedMentions = await this.resolveAllowedMentions(
-      viewer.clanId,
-      postBranchId,
-      mentionCandidateIds,
-    );
     await this.dispatchMentionNotifications(user.id, resolvedMentions, {
       postId,
       groupKey: created.id,

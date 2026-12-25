@@ -824,6 +824,26 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
       expect(failingNotify).toHaveBeenCalledTimes(2);
     });
 
+    it('nếu bước resolveAllowedMentions gặp lỗi DB khi tạo bình luận thì transaction rollback trước khi tạo bản ghi (không tạo bình luận mồ côi)', async () => {
+      const { controller, prisma } = makeHarness();
+      const post = await controller.createPost(memberA, {
+        content: 'Bài viết bình thường',
+        scope: 'TOAN_HO',
+      });
+
+      (prisma.memberProfile.findMany as jest.Mock).mockRejectedValueOnce(
+        new Error('Temporary DB connection lost'),
+      );
+
+      await expect(
+        controller.createComment(memberA, post.id, {
+          content: `Nhắc @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
+        }),
+      ).rejects.toThrow('Temporary DB connection lost');
+
+      expect(prisma.comment.create).not.toHaveBeenCalled();
+    });
+
     it('ValidationPipe xác thực ListHomeFeedQueryDto, MentionCandidatesQueryDto và mentionedProfileIds trên CreatePostDto / CreateCommentDto', async () => {
       const pipe = new ValidationPipe({
         whitelist: true,

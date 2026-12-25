@@ -978,6 +978,46 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
     });
   });
 
+  it('che BR-13 (@Khuyết danh, không lộ tên thật/UUID) cho token nhắc tên nằm trong nội dung bài gốc của thẻ chia sẻ, và đồng nhất gửi POST_SHARED qua POST /posts (embedType = SHARE)', async () => {
+    const { controller, notifications, profiles } = makeHarness();
+
+    // 1) Tạo bài gốc có token nhắc tên @[Nguyễn Văn Dũng](profileAliveId), sau đó chia sẻ bài gốc
+    const originPost = await controller.createPost(clanHead, {
+      content: `Tuyên dương @[Nguyễn Văn Dũng](${profileAliveId}) đạt giải thưởng`,
+      scope: 'TOAN_HO',
+    });
+    const sharedViaPostEndpoint = await controller.createPost(memberA, {
+      content: 'Chia sẻ tin vui qua POST /posts',
+      scope: 'TOAN_HO',
+      embedType: PostEmbedType.SHARE,
+      embedPayload: { targetPostId: originPost.id },
+    });
+
+    // POST /posts với embedType = SHARE cũng phải gửi thông báo POST_SHARED cho tác giả bài gốc
+    expect(notifications.notifyGroupedInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: NOTIFICATION_TYPES.POST_SHARED,
+        recipientId: clanHead.id,
+        refType: NOTIFICATION_REF_TYPES.POST,
+        refId: originPost.id,
+      }),
+    );
+
+    // 2) Chuyển hồ sơ được nhắc sang REMOVED (BR-13) -> khi đọc lại bảng tin, nội dung bài gốc trong thẻ chia sẻ phải được che thành @Khuyết danh
+    profiles[profileAliveId].status = MemberStatus.REMOVED;
+
+    const feed = await controller.listPosts(memberA, {});
+    const shareCard = feed.items.find((p) => p.id === sharedViaPostEndpoint.id)!;
+    expect(shareCard.embedPayload).toMatchObject({
+      targetPostId: originPost.id,
+      available: true,
+      content: 'Tuyên dương @Khuyết danh đạt giải thưởng',
+    });
+    expect(JSON.stringify(shareCard.embedPayload)).not.toContain('Nguyễn Văn Dũng');
+    expect(JSON.stringify(shareCard.embedPayload)).not.toContain(profileAliveId);
+  });
+
   it('ValidationPipe xác thực ShareTargetDto chuẩn xác', async () => {
     const pipe = new ValidationPipe({
       whitelist: true,

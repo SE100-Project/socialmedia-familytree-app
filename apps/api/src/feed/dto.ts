@@ -242,7 +242,7 @@ export class CreatePostDto {
     type: [String],
     maxItems: MAX_MENTIONS_PER_CONTENT,
     description:
-      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong bài viết. Chỉ nhắc được người có quyền xem bài (B3-16).',
+      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong bài viết. Chỉ nhắc được người có quyền xem bài (B3-16). Quy ước FE: chèn token `@[Họ Tên](profileId)` vào `content` để nhắc tên được giữ lại khi tải bảng tin và tự động che `@Khuyết danh` (BR-13) nếu hồ sơ bị xóa mềm; các ID chỉ gửi lẻ qua `mentionedProfileIds` mà không có token trong `content` chỉ dùng để gửi thông báo lúc tạo.',
   })
   @IsOptional()
   @IsArray({ message: 'mentionedProfileIds phải là một mảng UUID' })
@@ -309,7 +309,7 @@ export class SharePostBodyDto {
     type: [String],
     maxItems: MAX_MENTIONS_PER_CONTENT,
     description:
-      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong lời nhắn chia sẻ (chỉ nhắc người có quyền xem bài chia sẻ)',
+      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong lời nhắn chia sẻ (chỉ nhắc người có quyền xem bài chia sẻ). Quy ước FE: chèn token `@[Họ Tên](profileId)` trong `message` để giữ nhắc tên khi tải lại và tự động che BR-13.',
   })
   @IsOptional()
   @IsArray({ message: 'mentionedProfileIds phải là một mảng UUID' })
@@ -572,7 +572,7 @@ export class CreateCommentDto {
     type: [String],
     maxItems: MAX_MENTIONS_PER_CONTENT,
     description:
-      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong bình luận. Chỉ nhắc được người có quyền xem bài (B3-16).',
+      'Danh sách UUID hồ sơ thành viên được nhắc tên (@thành viên) trong bình luận. Chỉ nhắc được người có quyền xem bài (B3-16). Quy ước FE: chèn token `@[Họ Tên](profileId)` trong `content` để giữ nhắc tên khi tải lại và tự động che BR-13.',
   })
   @IsOptional()
   @IsArray({ message: 'mentionedProfileIds phải là một mảng UUID' })
