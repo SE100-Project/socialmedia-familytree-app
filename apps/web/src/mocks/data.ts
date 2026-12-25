@@ -1,5 +1,6 @@
 import type { Me } from '../lib/me';
 import type { Clan, JoinRequestRecord, MemberProfile, Relationship } from '../lib/genealogy-api';
+import type { CampaignView, FundView } from '../lib/funds-api';
 import type { NotificationItem } from '../lib/notifications-api';
 import type { VisibilityScope } from '../lib/profile-detail-api';
 
@@ -32,6 +33,14 @@ export interface MockNotificationRecord extends NotificationItem {
   accountId: string;
 }
 
+export interface MockFundRecord extends Omit<FundView, 'canManage'> {
+  clanId: string;
+}
+
+export interface MockCampaignRecord extends Omit<CampaignView, 'canManage'> {
+  clanId: string;
+}
+
 export const DEMO_CLAN_ID = '11111111-1111-4111-8111-111111111111';
 export const DEMO_BRANCH_TRUONG_ID = '22222222-2222-4222-8222-222222222201';
 export const DEMO_BRANCH_THU_ID = '22222222-2222-4222-8222-222222222202';
@@ -45,6 +54,8 @@ export function createInitialMockState(): {
   joinRequests: JoinRequestRecord[];
   profileContacts: Record<string, MockProfileContact>;
   notifications: MockNotificationRecord[];
+  funds: MockFundRecord[];
+  campaigns: MockCampaignRecord[];
 } {
   const now = '2026-10-25T08:00:00.000Z';
 
@@ -596,6 +607,117 @@ export function createInitialMockState(): {
     },
   ];
 
+  const funds: MockFundRecord[] = [
+    {
+      id: '88888888-8888-4888-8888-888888888801',
+      clanId: DEMO_CLAN_ID,
+      code: 'KHUYEN-HOC',
+      name: 'Quỹ Khuyến học dòng họ',
+      purpose: 'Khen thưởng con cháu đạt thành tích học tập tốt hằng năm.',
+      scope: 'CLAN',
+      branchId: null,
+      branchName: null,
+      currency: 'VND',
+      openingBalance: 0,
+      totalIncome: 15000000,
+      totalExpense: 3000000,
+      balance: 12000000,
+      version: 1,
+    },
+    {
+      id: '88888888-8888-4888-8888-888888888802',
+      clanId: DEMO_CLAN_ID,
+      code: 'CHI-TRUONG',
+      name: 'Quỹ sinh hoạt Chi Trưởng',
+      purpose: 'Phục vụ lễ giỗ và hoạt động gắn kết trong Chi Trưởng.',
+      scope: 'BRANCH',
+      branchId: DEMO_BRANCH_TRUONG_ID,
+      branchName: 'Chi Trưởng',
+      currency: 'VND',
+      openingBalance: 0,
+      totalIncome: 5000000,
+      totalExpense: 1500000,
+      balance: 3500000,
+      version: 1,
+    },
+    {
+      id: '88888888-8888-4888-8888-888888888803',
+      clanId: DEMO_CLAN_ID,
+      code: 'CHI-THU',
+      name: 'Quỹ sinh hoạt Chi Thứ',
+      purpose: 'Quỹ hương khói và thăm hỏi trong Chi Thứ.',
+      scope: 'BRANCH',
+      branchId: DEMO_BRANCH_THU_ID,
+      branchName: 'Chi Thứ',
+      currency: 'VND',
+      openingBalance: 0,
+      totalIncome: 2000000,
+      totalExpense: 0,
+      balance: 2000000,
+      version: 1,
+    },
+  ];
+
+  const campaigns: MockCampaignRecord[] = [
+    {
+      id: '88888888-8888-4888-8888-888888889901',
+      clanId: DEMO_CLAN_ID,
+      fundId: funds[0].id,
+      fundName: funds[0].name,
+      branchId: null,
+      name: 'Vận động khuyến học năm 2027',
+      purpose: 'Chuẩn bị học bổng cho các cháu năm học mới.',
+      audience: 'Con cháu trong dòng họ đang công tác',
+      currency: 'VND',
+      targetAmount: 50000000,
+      raisedAmount: 15000000,
+      contributionCount: 6,
+      startDate: '2026-12-01',
+      endDate: '2027-06-30',
+      status: 'OPEN',
+      closedAt: null,
+      version: 1,
+    },
+    {
+      id: '88888888-8888-4888-8888-888888889902',
+      clanId: DEMO_CLAN_ID,
+      fundId: funds[1].id,
+      fundName: funds[1].name,
+      branchId: DEMO_BRANCH_TRUONG_ID,
+      name: 'Chuẩn bị lễ giỗ đầu năm Chi Trưởng',
+      purpose: 'Chi phí lễ vật và họp mặt con cháu Chi Trưởng.',
+      audience: 'Thành viên Chi Trưởng',
+      currency: 'VND',
+      targetAmount: 10000000,
+      raisedAmount: 5000000,
+      contributionCount: 4,
+      startDate: '2027-01-10',
+      endDate: '2027-02-20',
+      status: 'UPCOMING',
+      closedAt: null,
+      version: 1,
+    },
+    {
+      id: '88888888-8888-4888-8888-888888889903',
+      clanId: DEMO_CLAN_ID,
+      fundId: funds[0].id,
+      fundName: funds[0].name,
+      branchId: null,
+      name: 'Học bổng hè 2026',
+      purpose: 'Đã hoàn tất phát thưởng cho các cháu xuất sắc.',
+      audience: 'Toàn dòng họ',
+      currency: 'VND',
+      targetAmount: 20000000,
+      raisedAmount: 20000000,
+      contributionCount: 12,
+      startDate: '2026-05-01',
+      endDate: '2026-07-31',
+      status: 'CLOSED',
+      closedAt: '2026-08-01T08:00:00.000Z',
+      version: 2,
+    },
+  ];
+
   return {
     clan,
     branches,
@@ -605,5 +727,7 @@ export function createInitialMockState(): {
     joinRequests: [],
     profileContacts,
     notifications,
+    funds,
+    campaigns,
   };
 }

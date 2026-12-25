@@ -16,6 +16,7 @@ import {
   UserPlus,
   UserRound,
   Users,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { FormEvent, useState } from 'react';
@@ -52,6 +53,7 @@ import { FamilyTreePage } from './pages/genealogy/FamilyTreePage';
 import { ProfilesPage } from './pages/genealogy/ProfilesPage';
 import { RelationshipsPage } from './pages/genealogy/RelationshipsPage';
 import { UpdateRequestsPage } from './pages/genealogy/UpdateRequestsPage';
+import { FundsPage } from './pages/FundsPage';
 import { HomePage } from './pages/HomePage';
 import { JoinRequestsPage } from './pages/JoinRequestsPage';
 import { LoginPage } from './pages/LoginPage';
@@ -172,6 +174,9 @@ function AccountMenuContent({
               </DropdownMenuItem>
               <DropdownMenuItem to="/relationships" icon={<Link2 size={16} />}>
                 Quan hệ phả hệ
+              </DropdownMenuItem>
+              <DropdownMenuItem to="/funds" icon={<Wallet size={16} />}>
+                Quỹ dòng họ
               </DropdownMenuItem>
             </>
           )}
@@ -483,6 +488,7 @@ export function App() {
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/profiles" element={<ProfilesPage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
+            <Route path="/funds" element={<FundsPage />} />
             <Route path="/update-requests" element={<UpdateRequestsPage />} />
             <Route path="/join-requests" element={<JoinRequestsPage />} />
           </Route>

@@ -18,6 +18,16 @@ import {
   type UpdateProfilePayload,
 } from '../lib/genealogy-api';
 import { clearMockMediaRegistry, getMockMediaMeta, getMockMediaUrl } from '../lib/media-api';
+import {
+  getTodayVietnamDateKey,
+  MAX_MONEY_AMOUNT,
+  validateCampaignForm,
+  validateFundForm,
+  type CampaignStatus,
+  type CampaignView,
+  type FundScope,
+  type FundView,
+} from '../lib/funds-api';
 import type { FeedPostMediaItem } from '../lib/feed-api';
 import type { NotificationItem } from '../lib/notifications-api';
 import { buildProfileDetailView } from '../lib/profile-detail-api';
@@ -102,6 +112,8 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
     db.joinRequests = [];
     db.profileContacts = {};
     db.notifications = [];
+    db.funds = [];
+    db.campaigns = [];
     db.accounts = db.accounts.map((acc) => ({
       ...acc,
       clanId: null,
@@ -786,6 +798,349 @@ async function executeMockApi<T>(
       }
     }
     return { updated } as T;
+  }
+
+  // Funds & Campaigns (F1-14 / UC-28, UC-29)
+  const isFundRoute =
+    pathname === '/funds' ||
+    pathname.startsWith('/funds/') ||
+    pathname === '/campaigns' ||
+    pathname.startsWith('/campaigns/');
+
+  if (isFundRoute) {
+    if (!user.clanId || !user.profileId) {
+      throw new ApiError('Bạn cần thuộc một dòng họ để xem hoặc quản lý quỹ', 403);
+    }
+    const isHead = user.roles.some((r) => r.type === 'CLAN_HEAD' && r.clanId === user.clanId);
+    const managedBranchIds = new Set(
+      user.roles
+        .filter((r) => r.type === 'BRANCH_HEAD' && r.clanId === user.clanId && r.branchId)
+        .map((r) => r.branchId as string),
+    );
+    const viewerProfile = db.profiles.find((p) => p.id === user.profileId);
+    const canViewBranch = (branchId: string | null) =>
+      branchId === null ||
+      isHead ||
+      managedBranchIds.has(branchId) ||
+      viewerProfile?.branchId === branchId;
+    const canManageBranch = (branchId: string | null) =>
+      isHead || (branchId !== null && managedBranchIds.has(branchId));
+
+    const toFundView = (fund: (typeof db.funds)[number]): FundView => {
+      const { clanId: _clanId, ...rest } = fund;
+      return { ...rest, canManage: canManageBranch(fund.branchId) };
+    };
+
+    const computeCampaignStatus = (c: (typeof db.campaigns)[number]): CampaignStatus => {
+      if (c.closedAt) return 'CLOSED';
+      const today = getTodayVietnamDateKey();
+      if (c.startDate && today < c.startDate) return 'UPCOMING';
+      if (c.endDate && today > c.endDate) return 'ENDED';
+      return 'OPEN';
+    };
+
+    const toCampaignView = (c: (typeof db.campaigns)[number]): CampaignView => {
+      const { clanId: _clanId, ...rest } = c;
+      return {
+        ...rest,
+        status: computeCampaignStatus(c),
+        canManage: canManageBranch(c.branchId),
+      };
+    };
+
+    if (pathname === '/funds' && method === 'GET') {
+      const scopeParam = url.searchParams.get('scope') as FundScope | null;
+      const branchParam = url.searchParams.get('branchId');
+      const filtered = db.funds
+        .filter((f) => f.clanId === user.clanId && canViewBranch(f.branchId))
+        .filter((f) => !scopeParam || f.scope === scopeParam)
+        .filter((f) => !branchParam || f.branchId === branchParam);
+      const page = paginate(filtered, url);
+      return { items: page.items.map(toFundView), nextCursor: page.nextCursor } as T;
+    }
+
+    if (pathname === '/funds' && method === 'POST') {
+      const body = parseBody<{
+        code?: string;
+        name?: string;
+        purpose?: string;
+        scope?: FundScope;
+        branchId?: string | null;
+        balance?: unknown;
+        openingBalance?: unknown;
+      }>(init);
+      if (body.balance !== undefined || body.openingBalance !== undefined) {
+        throw new ApiError('Không được nhập số dư thủ công', 400);
+      }
+      const scope: FundScope = body.scope === 'BRANCH' ? 'BRANCH' : 'CLAN';
+      const branchId = scope === 'BRANCH' ? (body.branchId ?? '') : '';
+      const check = validateFundForm(
+        {
+          code: body.code ?? '',
+          name: body.name ?? '',
+          purpose: body.purpose ?? '',
+          scope,
+          branchId,
+        },
+        { isEdit: false },
+      );
+      if (!check.valid) {
+        throw new ApiError(Object.values(check.errors)[0] ?? 'Dữ liệu quỹ không hợp lệ', 400);
+      }
+      if (!canManageBranch(scope === 'BRANCH' ? branchId : null)) {
+        throw new ApiError('Bạn không có quyền tạo quỹ ở phạm vi này', 403);
+      }
+      if (db.funds.some((f) => f.clanId === user.clanId && f.code === check.normalizedCode)) {
+        throw new ApiError('Mã quỹ đã được sử dụng trong dòng họ', 409);
+      }
+      const branch =
+        scope === 'BRANCH' ? db.branches.find((b) => b.id === branchId && b.clanId === user.clanId) : null;
+      if (scope === 'BRANCH' && !branch) {
+        throw new ApiError('Không tìm thấy chi phái', 404);
+      }
+      const created: (typeof db.funds)[number] = {
+        id: nextUuid(),
+        clanId: user.clanId,
+        code: check.normalizedCode,
+        name: (body.name ?? '').trim(),
+        purpose: (body.purpose ?? '').trim(),
+        scope,
+        branchId: scope === 'BRANCH' ? branchId : null,
+        branchName: scope === 'BRANCH' ? (branch?.name ?? null) : null,
+        currency: 'VND',
+        openingBalance: 0,
+        totalIncome: 0,
+        totalExpense: 0,
+        balance: 0,
+        version: 1,
+      };
+      db.funds.unshift(created);
+      return toFundView(created) as T;
+    }
+
+    const fundByIdMatch = pathname.match(/^\/funds\/([^/]+)$/);
+    if (fundByIdMatch && method === 'GET') {
+      const id = decodeURIComponent(fundByIdMatch[1]);
+      const found = db.funds.find((f) => f.id === id && f.clanId === user.clanId && canViewBranch(f.branchId));
+      if (!found) throw new ApiError('Không tìm thấy quỹ', 404);
+      return toFundView(found) as T;
+    }
+
+    if (fundByIdMatch && method === 'PATCH') {
+      const id = decodeURIComponent(fundByIdMatch[1]);
+      const found = db.funds.find((f) => f.id === id && f.clanId === user.clanId && canViewBranch(f.branchId));
+      if (!found) throw new ApiError('Không tìm thấy quỹ', 404);
+      if (!canManageBranch(found.branchId)) {
+        throw new ApiError('Bạn không có quyền chỉnh sửa quỹ này', 403);
+      }
+      const body = parseBody<{
+        code?: string;
+        name?: string;
+        purpose?: string;
+        expectedVersion?: number;
+        balance?: unknown;
+        openingBalance?: unknown;
+      }>(init);
+      if (body.balance !== undefined || body.openingBalance !== undefined) {
+        throw new ApiError('Không được nhập số dư thủ công', 400);
+      }
+      if (body.expectedVersion !== found.version) {
+        throw new ApiError('Quỹ đã được cập nhật bởi người khác', 409);
+      }
+      const nextCode = body.code !== undefined ? body.code.trim().toUpperCase() : found.code;
+      const nextName = body.name !== undefined ? body.name : found.name;
+      const nextPurpose = body.purpose !== undefined ? body.purpose : (found.purpose ?? '');
+      const check = validateFundForm(
+        {
+          code: nextCode,
+          name: nextName,
+          purpose: nextPurpose,
+          scope: found.scope,
+          branchId: found.branchId ?? '',
+        },
+        { isEdit: true },
+      );
+      if (!check.valid) {
+        throw new ApiError(Object.values(check.errors)[0] ?? 'Dữ liệu quỹ không hợp lệ', 400);
+      }
+      if (
+        check.normalizedCode !== found.code &&
+        db.funds.some(
+          (f) => f.clanId === user.clanId && f.id !== found.id && f.code === check.normalizedCode,
+        )
+      ) {
+        throw new ApiError('Mã quỹ đã được sử dụng trong dòng họ', 409);
+      }
+      found.code = check.normalizedCode;
+      found.name = nextName.trim();
+      found.purpose = nextPurpose.trim();
+      found.version += 1;
+      for (const c of db.campaigns) {
+        if (c.fundId === found.id) c.fundName = found.name;
+      }
+      return toFundView(found) as T;
+    }
+
+    if (pathname === '/campaigns' && method === 'GET') {
+      const fundParam = url.searchParams.get('fundId');
+      const statusParam = url.searchParams.get('status') as CampaignStatus | null;
+      const filtered = db.campaigns
+        .filter((c) => c.clanId === user.clanId && canViewBranch(c.branchId))
+        .filter((c) => !fundParam || c.fundId === fundParam)
+        .filter((c) => !statusParam || computeCampaignStatus(c) === statusParam);
+      const page = paginate(filtered, url);
+      return { items: page.items.map(toCampaignView), nextCursor: page.nextCursor } as T;
+    }
+
+    if (pathname === '/campaigns' && method === 'POST') {
+      const body = parseBody<{
+        fundId?: string;
+        name?: string;
+        purpose?: string | null;
+        audience?: string | null;
+        targetAmount?: number;
+        startDate?: string;
+        endDate?: string;
+      }>(init);
+      const fund = db.funds.find((f) => f.id === body.fundId && f.clanId === user.clanId);
+      if (!fund) throw new ApiError('Không tìm thấy quỹ', 404);
+      if (!canManageBranch(fund.branchId)) {
+        throw new ApiError('Bạn không có quyền tạo đợt huy động cho quỹ này', 403);
+      }
+      const check = validateCampaignForm(
+        {
+          fundId: body.fundId ?? '',
+          name: body.name ?? '',
+          purpose: body.purpose ?? '',
+          audience: body.audience ?? '',
+          targetAmount: body.targetAmount != null ? String(body.targetAmount) : '',
+          startDate: body.startDate ?? '',
+          endDate: body.endDate ?? '',
+        },
+        { isEdit: false },
+      );
+      if (!check.valid || check.parsedTargetAmount > MAX_MONEY_AMOUNT) {
+        throw new ApiError(Object.values(check.errors)[0] ?? 'Dữ liệu đợt huy động không hợp lệ', 400);
+      }
+      const created: (typeof db.campaigns)[number] = {
+        id: nextUuid(),
+        clanId: user.clanId,
+        fundId: fund.id,
+        fundName: fund.name,
+        branchId: fund.branchId,
+        name: (body.name ?? '').trim(),
+        purpose: body.purpose?.trim() || null,
+        audience: body.audience?.trim() || null,
+        currency: 'VND',
+        targetAmount: check.parsedTargetAmount,
+        raisedAmount: 0,
+        contributionCount: 0,
+        startDate: body.startDate ?? null,
+        endDate: body.endDate ?? null,
+        status: 'OPEN',
+        closedAt: null,
+        version: 1,
+      };
+      db.campaigns.unshift(created);
+      return toCampaignView(created) as T;
+    }
+
+    const campaignByIdMatch = pathname.match(/^\/campaigns\/([^/]+)$/);
+    if (campaignByIdMatch && method === 'GET') {
+      const id = decodeURIComponent(campaignByIdMatch[1]);
+      const found = db.campaigns.find(
+        (c) => c.id === id && c.clanId === user.clanId && canViewBranch(c.branchId),
+      );
+      if (!found) throw new ApiError('Không tìm thấy đợt huy động', 404);
+      return toCampaignView(found) as T;
+    }
+
+    if (campaignByIdMatch && method === 'PATCH') {
+      const id = decodeURIComponent(campaignByIdMatch[1]);
+      const found = db.campaigns.find(
+        (c) => c.id === id && c.clanId === user.clanId && canViewBranch(c.branchId),
+      );
+      if (!found) throw new ApiError('Không tìm thấy đợt huy động', 404);
+      if (!canManageBranch(found.branchId)) {
+        throw new ApiError('Bạn không có quyền chỉnh sửa đợt huy động này', 403);
+      }
+      if (found.closedAt) {
+        throw new ApiError('Đợt huy động đã đóng, không thể chỉnh sửa', 409);
+      }
+      const body = parseBody<{
+        name?: string;
+        purpose?: string | null;
+        audience?: string | null;
+        targetAmount?: number;
+        startDate?: string;
+        endDate?: string;
+        expectedVersion?: number;
+      }>(init);
+      if (body.expectedVersion !== found.version) {
+        throw new ApiError('Đợt huy động đã được cập nhật bởi người khác', 409);
+      }
+      const nextName = body.name !== undefined ? body.name : found.name;
+      const nextPurpose = body.purpose !== undefined ? (body.purpose ?? '') : (found.purpose ?? '');
+      const nextAudience =
+        body.audience !== undefined ? (body.audience ?? '') : (found.audience ?? '');
+      const nextTargetAmount =
+        body.targetAmount !== undefined
+          ? String(body.targetAmount)
+          : found.targetAmount != null
+            ? String(found.targetAmount)
+            : '';
+      const nextStartDate = body.startDate !== undefined ? body.startDate : (found.startDate ?? '');
+      const nextEndDate = body.endDate !== undefined ? body.endDate : (found.endDate ?? '');
+      const check = validateCampaignForm(
+        {
+          fundId: found.fundId,
+          name: nextName,
+          purpose: nextPurpose,
+          audience: nextAudience,
+          targetAmount: nextTargetAmount,
+          startDate: nextStartDate,
+          endDate: nextEndDate,
+        },
+        { isEdit: true, originalEndDate: found.endDate },
+      );
+      if (!check.valid || check.parsedTargetAmount > MAX_MONEY_AMOUNT) {
+        throw new ApiError(
+          Object.values(check.errors)[0] ?? 'Dữ liệu đợt huy động không hợp lệ',
+          400,
+        );
+      }
+      found.name = nextName.trim();
+      found.purpose = nextPurpose.trim() || null;
+      found.audience = nextAudience.trim() || null;
+      found.targetAmount = check.parsedTargetAmount;
+      found.startDate = nextStartDate.trim();
+      found.endDate = nextEndDate.trim();
+      found.version += 1;
+      return toCampaignView(found) as T;
+    }
+
+    const closeCampaignMatch = pathname.match(/^\/campaigns\/([^/]+)\/close$/);
+    if (closeCampaignMatch && method === 'POST') {
+      const id = decodeURIComponent(closeCampaignMatch[1]);
+      const found = db.campaigns.find(
+        (c) => c.id === id && c.clanId === user.clanId && canViewBranch(c.branchId),
+      );
+      if (!found) throw new ApiError('Không tìm thấy đợt huy động', 404);
+      if (!canManageBranch(found.branchId)) {
+        throw new ApiError('Bạn không có quyền đóng đợt huy động này', 403);
+      }
+      if (found.closedAt) {
+        throw new ApiError('Đợt huy động đã được đóng trước đó', 409);
+      }
+      const body = parseBody<{ reason?: string }>(init);
+      if (!body.reason?.trim() && computeCampaignStatus(found) !== 'ENDED') {
+        throw new ApiError('Vui lòng nhập lý do khi đóng đợt trước ngày kết thúc', 400);
+      }
+      found.closedAt = new Date().toISOString();
+      found.status = 'CLOSED';
+      found.version += 1;
+      return toCampaignView(found) as T;
+    }
   }
 
   if (pathname === '/auth/change-password' && method === 'POST') {

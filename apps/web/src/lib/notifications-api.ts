@@ -277,7 +277,9 @@ export function resolveNotificationTarget(
     case 'CONTRIBUTION_CREATED':
     case 'CONTRIBUTION_APPROVED':
     case 'CONTRIBUTION_REJECTED':
-      return null;
+      return hasProfile
+        ? { to: '/funds?tab=campaigns', label: 'Xem quỹ và huy động' }
+        : null;
     case 'EVENT_REMINDER':
     case 'EVENT_CANCELLED':
     case 'EVENT_RESCHEDULED':
@@ -292,6 +294,9 @@ export function resolveNotificationTarget(
     default:
       if (item.refType === 'SUPPORT_TICKET' && techSupport) {
         return { to: '/tech', label: 'Mở trung tâm vận hành' };
+      }
+      if (item.refType === 'CONTRIBUTION_REQUEST' && hasProfile) {
+        return { to: '/funds?tab=campaigns', label: 'Xem quỹ và huy động' };
       }
       if ((item.refType === 'EVENT' || item.refType === 'POST') && hasProfile) {
         return { to: '/', label: 'Xem bảng tin' };
