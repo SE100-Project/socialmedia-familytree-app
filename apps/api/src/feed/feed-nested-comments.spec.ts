@@ -565,8 +565,15 @@ describe('FeedService Nested Comments, Soft-Delete & Comment Reactions (B3-14 / 
         ForbiddenException,
       );
 
-      // Trưởng chi A xóa mềm bình luận cha (có 1 con) -> thành công & preservedChildren = true
-      const delParent = await controller.softDeleteComment(branchHeadA, postBranchAId, parent.id);
+      // Trưởng chi A xóa bình luận của người khác nhưng bỏ trống reason -> 400 (ADR-0004 UC-23)
+      await expect(
+        controller.softDeleteComment(branchHeadA, postBranchAId, parent.id),
+      ).rejects.toThrow(BadRequestException);
+
+      // Trưởng chi A xóa mềm bình luận cha (có 1 con) kèm lý do -> thành công & preservedChildren = true
+      const delParent = await controller.softDeleteComment(branchHeadA, postBranchAId, parent.id, {
+        reason: 'Nội dung không phù hợp quy ước chi',
+      });
       expect(delParent).toEqual({
         id: parent.id,
         postId: postBranchAId,

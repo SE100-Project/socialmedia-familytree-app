@@ -4,6 +4,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -115,6 +116,25 @@ export const POST_EMBED_TYPES = [
 export const MAX_POST_MEDIA_ITEMS = 10;
 export const MAX_POST_VIDEOS = 1;
 export const MAX_COMMENT_DEPTH = 2;
+export const MAX_MODERATION_REASON_LENGTH = 500;
+
+function parseOptionalQueryBoolean(value: unknown): unknown {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (lower === 'true' || lower === '1') return true;
+    if (lower === 'false' || lower === '0') return false;
+  }
+  return value;
+}
+
+function normalizeOptionalReason(value: unknown): unknown {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}
 
 export class CreatePostMediaItemDto {
   @ApiProperty({
@@ -233,6 +253,24 @@ export class CreatePostDto {
   @ValidateIf((_, value) => value !== null)
   @IsObject({ message: 'embedPayload phải là một đối tượng JSON hợp lệ' })
   embedPayload?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Đánh dấu thông báo chính thức (UC-22). Chỉ Trưởng họ (toàn họ) hoặc Trưởng chi (đúng chi quản lý) được phép bật.',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'official phải là kiểu boolean (true/false)' })
+  official?: boolean;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Ghim bài viết lên đầu bảng tin ngay khi đăng (UC-22). Chỉ Trưởng họ (toàn họ) hoặc Trưởng chi (đúng chi quản lý) được phép bật.',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'pinned phải là kiểu boolean (true/false)' })
+  pinned?: boolean;
 }
 
 export class ListAlbumQueryDto {
@@ -297,6 +335,15 @@ export class ListPostsQueryDto {
   scope?: 'ALL' | PostScopeDto;
 
   @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Lọc bảng tin theo chi cụ thể (không hợp lệ khi scope = TOAN_HO; thành viên chỉ lọc được chi thuộc phạm vi xem)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
+  branchId?: string;
+
+  @ApiPropertyOptional({
     enum: POST_CATEGORIES,
     description: 'Lọc theo một trong 5 chuyên mục bài viết',
   })
@@ -309,12 +356,31 @@ export class ListPostsQueryDto {
   category?: PostCategoryDto;
 
   @ApiPropertyOptional({
-    format: 'uuid',
-    description:
-      'Con trỏ phân trang (UUID bài viết cuối trang trước). Lưu ý: nếu bài viết tại cursor vừa bị ẩn/xóa hoặc đổi trạng thái ghim (pinned) trong lúc người dùng đang cuộn, trang kế tiếp có thể kết thúc sớm hoặc lệch vị trí.',
+    type: Boolean,
+    description: 'Lọc các bài thông báo chính thức (true/false)',
   })
   @IsOptional()
-  @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
+  @Transform(({ value }) => parseOptionalQueryBoolean(value))
+  @IsBoolean({ message: 'official phải là kiểu boolean (true/false)' })
+  official?: boolean;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    description: 'Lọc các bài đang ghim (true/false)',
+  })
+  @IsOptional()
+  @Transform(({ value }) => parseOptionalQueryBoolean(value))
+  @IsBoolean({ message: 'pinned phải là kiểu boolean (true/false)' })
+  pinned?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Con trỏ keyset ổn định (base64url của (pinned, createdAt, id)) trả về từ trang trước — không lặp/mất bài kể cả khi bài tại cursor bị ẩn/xóa hoặc bỏ ghim (tương thích ngược UUID)',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString({ message: 'cursor phải là chuỗi hợp lệ' })
+  @MaxLength(512, { message: 'cursor không hợp lệ' })
   cursor?: string;
 
   @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
@@ -382,6 +448,153 @@ export class PutReactionDto {
   @IsOptional()
   @IsIn(REACTION_KINDS, { message: 'Loại cảm xúc không hợp lệ (LOVE, LIKE, CARE, JOY)' })
   kind?: ReactionKindDto | null;
+}
+
+export class PinPostDto {
+  @ApiPropertyOptional({
+    description: 'Ghim (true) hoặc bỏ ghim (false) bài viết (UC-22)',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'pinned phải là kiểu boolean (true/false)' })
+  pinned?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Đánh dấu (true) hoặc bỏ đánh dấu (false) thông báo chính thức (UC-22)',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'official phải là kiểu boolean (true/false)' })
+  official?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Ghi chú / lý do thao tác ghim hoặc đánh dấu thông báo chính thức (tối đa 500 ký tự)',
+    maxLength: MAX_MODERATION_REASON_LENGTH,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizeOptionalReason(value))
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Lý do phải là chuỗi ký tự' })
+  @MaxLength(MAX_MODERATION_REASON_LENGTH, {
+    message: `Lý do tối đa ${MAX_MODERATION_REASON_LENGTH} ký tự`,
+  })
+  reason?: string | null;
+}
+
+export class UpdatePostDto {
+  @ApiPropertyOptional({
+    description: 'Nội dung bài viết mới (chỉ tác giả bài viết được sửa, tối đa 5000 ký tự — UC-24)',
+    maxLength: 5000,
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString({ message: 'Nội dung bài viết phải là chuỗi ký tự' })
+  @IsNotEmpty({ message: 'Nội dung bài viết không được để trống' })
+  @MaxLength(5000, { message: 'Nội dung bài viết tối đa 5000 ký tự' })
+  content?: string;
+
+  @ApiPropertyOptional({
+    enum: POST_CATEGORIES,
+    description: 'Chuyên mục mới (chỉ tác giả bài viết được sửa — UC-24)',
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizePostCategoryInput(value))
+  @IsIn(POST_CATEGORIES, {
+    message:
+      'Chuyên mục không hợp lệ (chỉ chấp nhận: Báo hỷ, Tin buồn, Kỷ niệm gia đình, Khuyến học–Thành tích, Góc hoài niệm)',
+  })
+  category?: PostCategoryDto;
+
+  @ApiPropertyOptional({
+    enum: ContentStatus,
+    description:
+      'Trạng thái kiểm duyệt bài viết (HIDDEN để ẩn, PUBLISHED để khôi phục, DELETED để xóa mềm — UC-23/UC-24). Thao tác kiểm duyệt bởi Trưởng họ/Trưởng chi bắt buộc đi kèm reason.',
+  })
+  @IsOptional()
+  @IsEnum(ContentStatus, {
+    message: 'Trạng thái bài viết chỉ chấp nhận PUBLISHED, HIDDEN hoặc DELETED',
+  })
+  status?: ContentStatus;
+
+  @ApiPropertyOptional({
+    description:
+      'Lý do kiểm duyệt (bắt buộc khi Trưởng họ/Trưởng chi ẩn, khôi phục hoặc xóa bài người khác — ADR-0004)',
+    maxLength: MAX_MODERATION_REASON_LENGTH,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizeOptionalReason(value))
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Lý do kiểm duyệt phải là chuỗi ký tự' })
+  @MaxLength(MAX_MODERATION_REASON_LENGTH, {
+    message: `Lý do kiểm duyệt tối đa ${MAX_MODERATION_REASON_LENGTH} ký tự`,
+  })
+  reason?: string | null;
+}
+
+export class UpdateCommentDto {
+  @ApiPropertyOptional({
+    description:
+      'Nội dung bình luận mới (chỉ tác giả bình luận được sửa, tối đa 2000 ký tự — UC-24)',
+    maxLength: 2000,
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString({ message: 'Nội dung bình luận phải là chuỗi ký tự' })
+  @MinLength(1, { message: 'Vui lòng nhập nội dung bình luận' })
+  @MaxLength(2000, { message: 'Nội dung bình luận tối đa 2000 ký tự' })
+  content?: string;
+
+  @ApiPropertyOptional({
+    enum: ContentStatus,
+    description:
+      'Trạng thái kiểm duyệt bình luận (HIDDEN để ẩn, PUBLISHED để khôi phục, DELETED để xóa mềm — UC-23/UC-24). Thao tác kiểm duyệt bởi Trưởng họ/Trưởng chi bắt buộc đi kèm reason.',
+  })
+  @IsOptional()
+  @IsEnum(ContentStatus, {
+    message: 'Trạng thái bình luận chỉ chấp nhận PUBLISHED, HIDDEN hoặc DELETED',
+  })
+  status?: ContentStatus;
+
+  @ApiPropertyOptional({
+    description:
+      'Lý do kiểm duyệt (bắt buộc khi Trưởng họ/Trưởng chi ẩn, khôi phục hoặc xóa bình luận người khác — ADR-0004)',
+    maxLength: MAX_MODERATION_REASON_LENGTH,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizeOptionalReason(value))
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Lý do kiểm duyệt phải là chuỗi ký tự' })
+  @MaxLength(MAX_MODERATION_REASON_LENGTH, {
+    message: `Lý do kiểm duyệt tối đa ${MAX_MODERATION_REASON_LENGTH} ký tự`,
+  })
+  reason?: string | null;
+}
+
+export class ModerateContentDto {
+  @ApiPropertyOptional({
+    description:
+      'Lý do kiểm duyệt xóa mềm (bắt buộc khi Trưởng họ/Trưởng chi xóa nội dung của người khác theo ADR-0004; tùy chọn khi tác giả tự xóa)',
+    maxLength: MAX_MODERATION_REASON_LENGTH,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizeOptionalReason(value))
+  @ValidateIf((_, value) => value !== null)
+  @IsString({ message: 'Lý do kiểm duyệt phải là chuỗi ký tự' })
+  @MaxLength(MAX_MODERATION_REASON_LENGTH, {
+    message: `Lý do kiểm duyệt tối đa ${MAX_MODERATION_REASON_LENGTH} ký tự`,
+  })
+  reason?: string | null;
+}
+
+export class DeletePostResultDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ enum: ContentStatus, example: ContentStatus.DELETED })
+  status!: ContentStatus;
 }
 
 export class PostAuthorDto {
@@ -595,7 +808,11 @@ export class PaginatedPostsResponseDto {
   @ApiProperty({ type: () => [PostViewDto] })
   items!: PostViewDto[];
 
-  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Con trỏ keyset mã hóa (pinned, createdAt, id) cho trang kế tiếp (null nếu hết)',
+  })
   nextCursor!: string | null;
 }
 
