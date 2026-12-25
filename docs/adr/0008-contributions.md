@@ -20,6 +20,7 @@ BE-2 đồng ý phương án A khi review PR #61; các thành viên còn lại x
 
 - **Khi nào áp dụng:** người gửi đang là Trưởng họ, quỹ là quỹ toàn họ, và không có Trưởng họ nào khác đang hoạt động. Đổi Trưởng họ thì Trưởng họ mới xử lý, ngoại lệ tự hết. Quỹ chi và yêu cầu của thành viên khác giữ quy tắc cũ.
 - **Ai xử lý:** bất kỳ Trưởng chi đang hoạt động nào của dòng họ, trừ người gửi. Người xử lý trước thắng, người sau nhận `409`.
+- **Đổi Trưởng họ đúng lúc đang duyệt:** quyền xử lý thay được kiểm tra lại trong transaction ghi quyết định, có khóa vai trò. Trưởng họ đã đổi thì trả `403`, không ghi gì vào sổ.
 - **Quyền xem:** các Trưởng chi xem được yêu cầu và biên lai khi còn `PENDING`. Xử lý xong thì chỉ người đã xử lý còn xem được.
 - **Nhật ký:** quyết định có `br10Exception: true`.
 - **Chưa có Trưởng chi (đề xuất):** yêu cầu vẫn gửi được và chờ ở `PENDING`; bổ nhiệm Trưởng chi xong thì người đó thấy trong danh sách cần xử lý, nhưng không nhận thông báo cho yêu cầu cũ. Không cho Trưởng họ tự duyệt trong lúc chờ, để giữ BR-12.

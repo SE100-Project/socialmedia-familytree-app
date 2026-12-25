@@ -10,6 +10,7 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 - Yêu cầu đóng góp của Trưởng họ vào quỹ toàn họ không còn bị kẹt: một Trưởng chi bất kỳ đang hoạt động xác nhận hoặc từ chối thay, có `br10Exception: true` trong nhật ký. Trưởng họ vẫn không tự duyệt được (BR-12).
 - Trưởng chi nhận thông báo và xem được yêu cầu cùng biên lai khi đang chờ; xử lý xong thì chỉ người đã xử lý còn xem được.
+- Quyền xử lý thay được kiểm tra lại trong transaction, nên đổi Trưởng họ đúng lúc đang duyệt không để lọt quyết định sai thẩm quyền. Không còn cảnh báo "không tìm thấy người duyệt" khi đã có Trưởng chi nhận thay.
 
 ### Tài liệu
 

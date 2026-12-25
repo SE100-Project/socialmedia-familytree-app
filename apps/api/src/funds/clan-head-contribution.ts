@@ -50,6 +50,27 @@ export class ClanHeadContributionProxy {
     return new ClanHeadContributionProxy(user.id, clanId, true, requesterIds);
   }
 
+  /**
+   * Nạp lại trong transaction ghi quyết định. Khóa đọc các vai trò liên quan nên việc đổi Trưởng họ
+   * hoặc miễn nhiệm Trưởng chi phải đợi quyết định này xong, hoặc đã xong thì được thấy ngay ở đây.
+   */
+  static async loadForDecision(
+    tx: Prisma.TransactionClient,
+    user: AuthUser,
+    clanId: string,
+  ): Promise<ClanHeadContributionProxy> {
+    await tx.$queryRaw`
+      SELECT "id" FROM "RoleAssignment"
+      WHERE "clanId" = ${clanId}
+        AND ("type" = 'CLAN_HEAD'::"RoleType" OR "accountId" = ${user.id})
+      ORDER BY "id" FOR SHARE`;
+    // Vai trò trong `user` được nạp từ đầu request, có thể đã cũ
+    const roles = await tx.roleAssignment.findMany({
+      where: { clanId, accountId: user.id, ...inEffect() },
+    });
+    return ClanHeadContributionProxy.load(tx, { ...user, roles }, clanId);
+  }
+
   /** Yêu cầu thuộc diện xử lý thay, không xét đã xử lý hay chưa. */
   covers(request: ContributionScopeRef): boolean {
     return this.inClanFund(request) && this.requesterIds.includes(request.requesterId);

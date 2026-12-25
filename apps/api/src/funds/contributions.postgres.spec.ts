@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
-import { ConflictException, INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConflictException, INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -398,7 +398,11 @@ describePg('Đóng góp trên PostgreSQL (B1-15 / UC-30, UC-31)', () => {
 
   it('Trưởng họ góp quỹ toàn họ: báo mọi Trưởng chi, một Trưởng chi xác nhận thay và có ghi vết', async () => {
     const before = await balance(clanFund);
+    const warn = jest.spyOn(Logger.prototype, 'warn');
     const { id, receipts } = (await submit('clanHead', clanCampaign)).body;
+    const warnings = warn.mock.calls.map(([message]) => String(message));
+    warn.mockRestore();
+    expect(warnings.filter((message) => message.includes(id))).toEqual([]);
     const receipt = `/media/${receipts[0].mediaId}/url`;
     const notified = await prisma.notification.findMany({
       where: { refId: id, type: 'CONTRIBUTION_CREATED' },
@@ -473,6 +477,57 @@ describePg('Đóng góp trên PostgreSQL (B1-15 / UC-30, UC-31)', () => {
       await prisma.roleAssignment.update({ where: { id: role.id }, data: { validTo: null } });
     }
   });
+
+  it.each(['approve', 'reject'])(
+    'đổi Trưởng họ xong trong lúc Trưởng chi đang xử lý (%s): bị từ chối và không ghi gì',
+    async (action) => {
+      const { id } = (await submit('clanHead', clanCampaign)).body;
+      const before = await balance(clanFund);
+      const denied = { actorId: ids.headA, action: 'FUND_ACCESS_DENIED', entityId: clanFund };
+      const deniedBefore = await prisma.auditLog.count({ where: denied });
+      const role = await prisma.roleAssignment.findFirstOrThrow({
+        where: { accountId: ids.clanHead, type: RoleType.CLAN_HEAD },
+      });
+      let successorId: string | undefined;
+      try {
+        let pending!: ReturnType<typeof call>;
+        await prisma.$transaction(
+          async (tx) => {
+            await tx.roleAssignment.update({
+              where: { id: role.id },
+              data: { validTo: new Date() },
+            });
+            const successor = await tx.roleAssignment.create({
+              data: { accountId: ids.memberB, clanId: role.clanId, type: RoleType.CLAN_HEAD },
+            });
+            successorId = successor.id;
+            pending = call('headA', 'POST', `/contributions/${id}/${action}`, { reason: 'Sai' });
+            // Chỉ commit khi thao tác duyệt đã qua bước kiểm quyền đầu và đang đợi khóa vai trò
+            for (let i = 0, waiting = 0; waiting === 0; i += 1) {
+              if (i > 100) throw new Error('Thao tác duyệt không đợi khóa vai trò');
+              await new Promise((resolve) => setTimeout(resolve, 30));
+              const [row] = await tx.$queryRaw<Array<{ count: number }>>`
+                SELECT COUNT(*)::int AS "count" FROM pg_stat_activity
+                WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+              waiting = row.count;
+            }
+          },
+          { timeout: 10_000 },
+        );
+        expect((await pending).status).toBe(403);
+        const row = await prisma.contributionRequest.findUniqueOrThrow({
+          where: { id },
+          include: { decision: true, transaction: true },
+        });
+        expect(row).toMatchObject({ status: 'PENDING', decision: null, transaction: null });
+        expect(await balance(clanFund)).toBe(before);
+        expect(await prisma.auditLog.count({ where: denied })).toBe(deniedBefore + 1);
+      } finally {
+        if (successorId) await prisma.roleAssignment.deleteMany({ where: { id: successorId } });
+        await prisma.roleAssignment.update({ where: { id: role.id }, data: { validTo: null } });
+      }
+    },
+  );
 
   it('dòng họ chưa có Trưởng chi: yêu cầu chờ, bổ nhiệm xong thì xử lý được', async () => {
     const roles = { type: RoleType.BRANCH_HEAD, accountId: { in: [ids.headA, ids.headB] } };

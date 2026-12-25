@@ -134,16 +134,18 @@ export class ContributionService {
           },
           tx,
         });
-        let recipientIds = await this.notifications.resolveApproverIds(tx, {
+        const recipientIds = await this.notifications.resolveApproverIds(tx, {
           clanId: fund.clanId,
           branchId: fund.branchId,
           excludeAccountId: user.id,
           requestType: NOTIFICATION_TYPES.CONTRIBUTION_CREATED,
           requestId: created.id,
+          // Trưởng họ góp quỹ toàn họ: báo các Trưởng chi xử lý thay (ADR-0008)
+          fallback:
+            !fund.branchId && viewer.isClanHead
+              ? () => findProxyReviewerIds(tx, fund.clanId, user.id)
+              : undefined,
         });
-        if (recipientIds.length === 0 && !fund.branchId && viewer.isClanHead) {
-          recipientIds = await findProxyReviewerIds(tx, fund.clanId, user.id);
-        }
         await this.notify(tx, 'CONTRIBUTION_CREATED', created.id, recipientIds);
         return created.id;
       });
@@ -464,6 +466,18 @@ export class ContributionService {
     approved: boolean,
     reason: string | null,
   ): Promise<void> {
+    const { fund } = request.campaign;
+    if (!this.access.canManage(user, fund)) {
+      // Đang xử lý thay (ADR-0008): Trưởng họ có thể vừa đổi sau bước kiểm quyền ở ngoài transaction
+      const proxy = await ClanHeadContributionProxy.loadForDecision(tx, user, fund.clanId);
+      if (!proxy.covers(request)) {
+        await this.access.assertCanManage(
+          user,
+          fund,
+          approved ? 'APPROVE_CONTRIBUTION' : 'REJECT_CONTRIBUTION',
+        );
+      }
+    }
     const claimed = await tx.contributionRequest.updateMany({
       where: { id: request.id, status: RequestStatus.PENDING },
       data: { status: approved ? RequestStatus.APPROVED : RequestStatus.REJECTED },
