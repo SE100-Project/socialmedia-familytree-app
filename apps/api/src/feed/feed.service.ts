@@ -1586,9 +1586,20 @@ export class FeedService {
     if (UUID_REGEX.test(trimmed)) {
       const cursorRow = await this.prisma.post.findUnique({
         where: { id: trimmed },
-        select: { id: true, clanId: true, branchId: true, pinned: true, createdAt: true },
+        select: {
+          id: true,
+          clanId: true,
+          branchId: true,
+          status: true,
+          pinned: true,
+          createdAt: true,
+        },
       });
-      if (!cursorRow || !canScopeViewPost(cursorRow, viewer)) {
+      if (
+        !cursorRow ||
+        cursorRow.status !== ContentStatus.PUBLISHED ||
+        !canScopeViewPost(cursorRow, viewer)
+      ) {
         throw new BadRequestException('Con trỏ phân trang không hợp lệ hoặc nằm ngoài phạm vi xem');
       }
       return {
@@ -1983,6 +1994,7 @@ export class FeedService {
       if (!existing || existing.clanId !== viewer.clanId) {
         throw new NotFoundException('Không tìm thấy bài viết');
       }
+      this.assertCanViewPostScope(existing, viewer);
 
       if (!this.policy.canManageBranch(user, existing.clanId, existing.branchId)) {
         throw new ForbiddenException(
@@ -2107,6 +2119,7 @@ export class FeedService {
       if (!existing || existing.clanId !== viewer.clanId) {
         throw new NotFoundException('Không tìm thấy bài viết');
       }
+      this.assertCanViewPostScope(existing, viewer);
 
       const isAuthor = existing.authorId === user.id;
       const isScopeManager = this.policy.canManageBranch(user, existing.clanId, existing.branchId);
@@ -2265,6 +2278,7 @@ export class FeedService {
       if (!existing || existing.clanId !== viewer.clanId) {
         throw new NotFoundException('Không tìm thấy bài viết');
       }
+      this.assertCanViewPostScope(existing, viewer);
 
       const isAuthor = existing.authorId === user.id;
       const isScopeManager = this.policy.canManageBranch(user, existing.clanId, existing.branchId);
@@ -2729,6 +2743,7 @@ export class FeedService {
       if (!existing || !existing.post || existing.post.clanId !== viewer.clanId) {
         throw new NotFoundException('Không tìm thấy bình luận trong dòng họ');
       }
+      this.assertCanViewPostScope(existing.post, viewer);
 
       const isAuthor = existing.authorId === user.id;
       const isScopeManager = this.policy.canManageBranch(
@@ -2765,6 +2780,10 @@ export class FeedService {
 
       if (existing.post.status === ContentStatus.DELETED) {
         throw new BadRequestException('Bài viết đã bị xóa, không thể thao tác bình luận');
+      }
+
+      if (existing.post.status === ContentStatus.HIDDEN && !isScopeManager) {
+        throw new BadRequestException('Bài viết đã bị ẩn, không thể thao tác bình luận');
       }
 
       if (wantsEditContent && existing.post.status !== ContentStatus.PUBLISHED) {
@@ -2947,6 +2966,7 @@ export class FeedService {
       if (!existing || !existing.post || existing.post.clanId !== viewer.clanId) {
         throw new NotFoundException('Không tìm thấy bình luận trong dòng họ');
       }
+      this.assertCanViewPostScope(existing.post, viewer);
       post = existing.post;
     }
 

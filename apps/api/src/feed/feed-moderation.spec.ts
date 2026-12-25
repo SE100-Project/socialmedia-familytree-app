@@ -1052,13 +1052,23 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
         BadRequestException,
       );
 
-      // Đồng nhất hành vi xóa bình luận trên bài HIDDEN giữa DELETE /comments/:id và DELETE /posts/:id/comments/:commentId:
-      // tác giả bị chặn (400), còn quản lý đúng phạm vi vẫn kiểm duyệt xóa mềm được kèm reason ở cả 2 endpoint
+      // Đồng nhất hành vi xóa bình luận trên bài HIDDEN giữa DELETE /comments/:id, PATCH /comments/:id { status: DELETED }
+      // và DELETE /posts/:id/comments/:commentId: tác giả bị chặn (400), còn quản lý đúng phạm vi vẫn kiểm duyệt được kèm reason
       posts.find((p) => p.id === branchAPost.id)!.status = ContentStatus.HIDDEN;
       await expect(
         feedController.softDeleteComment(memberA2, branchAPost.id, childReply.id),
       ).rejects.toThrow(BadRequestException);
       await expect(commentsController.deleteComment(memberA2, childReply.id)).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(
+        commentsController.updateComment(memberA2, childReply.id, {
+          status: ContentStatus.DELETED,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Con trỏ UUID cũ trỏ tới bài HIDDEN -> 400
+      await expect(feedController.listPosts(memberA, { cursor: branchAPost.id })).rejects.toThrow(
         BadRequestException,
       );
 
@@ -1098,6 +1108,51 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
         preservedChildren: false,
         replyCount: 0,
       });
+    });
+
+    it('chặn tác giả đã chuyển sang chi khác (mất quyền xem chi cũ) sửa/xóa bài viết và bình luận cũ theo ID -> 403', async () => {
+      // Giả lập memberB (hồ sơ hiện thuộc Chi B) từng là tác giả của bài viết và bình luận cũ thuộc Chi A
+      const legacyBranchAPost = makeSamplePost({
+        id: '30000000-0000-4000-8000-000000000099',
+        branchId: branchA,
+        branch: { name: 'Chi Trưởng' },
+        authorId: memberB.id,
+        author: makeAuthor(memberB.id, 'Nguyễn Văn B', branchB),
+      });
+      const legacyBranchAComment: StatefulComment = {
+        id: '40000000-0000-4000-8000-000000000099',
+        postId: legacyBranchAPost.id,
+        parentCommentId: null,
+        depth: 0,
+        authorId: memberB.id,
+        content: 'Bình luận cũ ở Chi A trước khi chuyển chi',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-20T09:00:00.000Z'),
+        author: makeAuthor(memberB.id, 'Nguyễn Văn B', branchB),
+      };
+
+      const { feedController, commentsController } = makeHarness({
+        posts: [legacyBranchAPost],
+        comments: [legacyBranchAComment],
+      });
+
+      // Cả 4 endpoint sửa/xóa theo ID đều phải chặn bằng 403 Forbidden (assertCanViewPostScope trước isAuthor)
+      await expect(
+        feedController.updatePost(memberB, legacyBranchAPost.id, {
+          content: 'Cố sửa bài chi cũ',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(feedController.deletePost(memberB, legacyBranchAPost.id)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(
+        commentsController.updateComment(memberB, legacyBranchAComment.id, {
+          content: 'Cố sửa bình luận chi cũ',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        commentsController.deleteComment(memberB, legacyBranchAComment.id),
+      ).rejects.toThrow(ForbiddenException);
     });
 
     it('ValidationPipe xác thực DTO cho ListPostsQueryDto, PinPostDto, UpdatePostDto, UpdateCommentDto và ModerateContentDto', async () => {
