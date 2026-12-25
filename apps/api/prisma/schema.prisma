@@ -21,6 +21,8 @@ enum AccountStatus {
 enum MediaKind {
   IMAGE
   VIDEO
+  /// Tệp PDF, chỉ dùng cho chứng từ tài chính.
+  DOCUMENT
 }
 
 enum MediaStatus {
@@ -526,6 +528,7 @@ model MediaAsset {
   accountAvatar   Account?       @relation("AccountAvatar")
   profilePortrait MemberProfile? @relation("ProfilePortrait")
   attachments     Attachment[]
+  financialVouchers FinancialVoucher[]
 
   @@index([clanId, createdAt])
   @@index([uploaderId, status])
@@ -745,7 +748,12 @@ model ContributionRequest {
   campaignId    String
   requesterId   String
   amount        Decimal       @db.Decimal(18, 0)
+  /// Ngày chuyển tiền, lưu ở mốc 00:00 giờ Việt Nam.
   transferredAt DateTime
+  /// Nội dung chuyển khoản để người quản lý đối chiếu.
+  transferContent String?
+  /// Người đóng góp đồng ý hiện tên trong danh sách ghi nhận (FR-36); mặc định không hiện.
+  honorConsent  Boolean       @default(false)
   status        RequestStatus @default(PENDING)
   createdAt     DateTime      @default(now())
 
@@ -794,14 +802,20 @@ model FinancialVoucher {
   fileName              String
   fileType              String
   fileSize              Int?
+  /// Khóa object trong private bucket, không phải URL công khai.
   storageUrl            String
+  /// Một biên lai không gửi được cho hai yêu cầu đóng góp (partial unique index trong migration);
+  /// chứng từ khoản chi được dùng cho nhiều giao dịch.
+  mediaAssetId          String?
   createdAt             DateTime @default(now())
 
   fundTransaction     FundTransaction?     @relation(fields: [fundTransactionId], references: [id], onDelete: Restrict)
   contributionRequest ContributionRequest? @relation(fields: [contributionRequestId], references: [id], onDelete: Restrict)
+  mediaAsset          MediaAsset?          @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
 
   @@index([fundTransactionId])
   @@index([contributionRequestId])
+  @@index([mediaAssetId])
 }
 
 // ───────── BẢO MẬT PHIÊN & CHỐNG BRUTE-FORCE CHIA SẺ (FR-02 / NFR-02) ─────────

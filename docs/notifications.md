@@ -24,6 +24,9 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `EVENT_REMINDER` | Nhắc sự kiện / lịch giỗ trước 7 ngày (`T7`) và 1 ngày (`T1`) (UC-25, UC-26, UC-27) | Thành viên hợp lệ đúng phạm vi sự kiện (xem mục 4) | `EVENT` | Có |
 | `EVENT_CANCELLED` | Sự kiện đã được nhắc bị hủy (UC-25, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
 | `EVENT_RESCHEDULED` | Sự kiện đã được nhắc thay đổi ngày diễn ra (UC-25, UC-15, UC-27) | Giao của người đã được báo và người nhận hợp lệ hiện tại | `EVENT` | Có |
+| `CONTRIBUTION_CREATED` | Gửi yêu cầu ghi nhận đóng góp (UC-30) | Người quản lý quỹ (loại trừ người gửi) | `CONTRIBUTION_REQUEST` | Không |
+| `CONTRIBUTION_APPROVED` | Xác nhận đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
+| `CONTRIBUTION_REJECTED` | Từ chối đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
 | `POST_COMMENTED` | Có bình luận mới trong bài viết (UC-21) | Tác giả bài viết | `POST` | Không |
 | `COMMENT_REPLIED` | Có trả lời cho một bình luận (UC-21) | Tác giả bình luận cha; nếu cũng là tác giả bài thì chỉ nhận loại này | `POST` | Không |
 | `POST_REACTED` | Có người bày tỏ cảm xúc lần đầu về bài viết (UC-21) | Tác giả bài viết | `POST` | Không |

@@ -19,6 +19,9 @@ export const NOTIFICATION_TYPES = {
   EVENT_REMINDER: 'EVENT_REMINDER',
   EVENT_CANCELLED: 'EVENT_CANCELLED',
   EVENT_RESCHEDULED: 'EVENT_RESCHEDULED',
+  CONTRIBUTION_CREATED: 'CONTRIBUTION_CREATED',
+  CONTRIBUTION_APPROVED: 'CONTRIBUTION_APPROVED',
+  CONTRIBUTION_REJECTED: 'CONTRIBUTION_REJECTED',
   POST_COMMENTED: 'POST_COMMENTED',
   COMMENT_REPLIED: 'COMMENT_REPLIED',
   POST_REACTED: 'POST_REACTED',
@@ -37,6 +40,7 @@ export const NOTIFICATION_REF_TYPES = {
   INVITATION: 'INVITATION',
   PROFILE_UPDATE_REQUEST: 'PROFILE_UPDATE_REQUEST',
   EVENT: 'EVENT',
+  CONTRIBUTION_REQUEST: 'CONTRIBUTION_REQUEST',
   POST: 'POST',
 } as const;
 
@@ -146,6 +150,12 @@ export function buildNotificationContent(
       return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã được phê duyệt.`;
     case NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED:
       return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã bị từ chối.`;
+    case NOTIFICATION_TYPES.CONTRIBUTION_CREATED:
+      return `Có yêu cầu ghi nhận đóng góp mới (#${shortCode}) đang chờ đối chiếu.`;
+    case NOTIFICATION_TYPES.CONTRIBUTION_APPROVED:
+      return `Yêu cầu ghi nhận đóng góp (#${shortCode}) của bạn đã được xác nhận.`;
+    case NOTIFICATION_TYPES.CONTRIBUTION_REJECTED:
+      return `Yêu cầu ghi nhận đóng góp (#${shortCode}) của bạn đã bị từ chối.`;
     default:
       return `Bạn có thông báo mới (#${shortCode}).`;
   }
@@ -168,6 +178,10 @@ export function getEmailSubject(type: string): string {
       return '[Gia phả] Thông báo hủy sự kiện';
     case NOTIFICATION_TYPES.EVENT_RESCHEDULED:
       return '[Gia phả] Thông báo thay đổi ngày sự kiện';
+    case NOTIFICATION_TYPES.CONTRIBUTION_APPROVED:
+      return '[Gia phả] Đóng góp của bạn đã được xác nhận';
+    case NOTIFICATION_TYPES.CONTRIBUTION_REJECTED:
+      return '[Gia phả] Yêu cầu ghi nhận đóng góp đã bị từ chối';
     default:
       return '[Gia phả] Thông báo từ hệ thống gia phả';
   }

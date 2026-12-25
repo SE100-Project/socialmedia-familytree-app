@@ -32,7 +32,11 @@ import {
 } from '../events/event-display.helper';
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
-import { lockMediaForAttach, pendingProfileRequestMediaWhere } from '../media/media-lock';
+import {
+  assertNotVoucher,
+  lockMediaForAttach,
+  pendingProfileRequestMediaWhere,
+} from '../media/media-lock';
 import {
   acquireNotificationGroupLocksInTx,
   buildGroupedNotificationDedupeKey,
@@ -1468,6 +1472,7 @@ export class FeedService {
           'Tệp này đang được dùng làm ảnh chân dung hồ sơ, vui lòng tải tệp riêng cho bài viết',
         );
       }
+      assertNotVoucher(locked);
       if (asset.attachments && asset.attachments.length > 0) {
         throw new ConflictException('Tệp media này đã được đính kèm vào một bài viết khác');
       }

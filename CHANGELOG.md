@@ -4,6 +4,24 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-25] - Gửi và đối chiếu đóng góp (B1-15 / UC-30, UC-31)
+
+### CSDL
+
+- Migration `20261225110000_contribution_and_voucher_media`: thêm `MediaKind.DOCUMENT`, nội dung chuyển tiền và sự đồng ý hiện tên trên `ContributionRequest`, nối `FinancialVoucher` với `MediaAsset`.
+
+### API & Nghiệp vụ
+
+- Thêm `/api/contributions`: gửi yêu cầu kèm biên lai, xác nhận, từ chối có lý do, danh sách ghi nhận đóng góp. Mỗi yêu cầu chỉ sinh một khoản thu, kể cả khi duyệt đồng thời (BR-08, BR-12).
+- Media nhận PDF cho chứng từ (`purpose: VOUCHER`). Biên lai đóng góp chỉ người gửi và người quản lý quỹ xem được; chứng từ khoản chi mở cho người xem được quỹ. Chứng từ đang dùng không bị xóa hoặc dọn.
+- Thêm thông báo gửi, xác nhận, từ chối đóng góp và sự kiện `funds.contribution.approved`, `funds.contribution.honor-changed` cho bảng tin (B3-17).
+
+### Kiểm thử & Tài liệu
+
+- Bổ sung kiểm thử tích hợp cho đóng góp và chứng từ. Thêm [ADR-0008](docs/adr/0008-contributions.md) (*Đề xuất — chờ nhóm xác nhận*); cập nhật `docs/funds.md`, `docs/media-storage.md`, `docs/database.md`, `docs/architecture.md`.
+
+---
+
 ## [2026-12-25] - Thông báo thời gian thực & Thông báo từ bảng tin (B1-20 / UC-27)
 
 ### API & Nghiệp vụ
