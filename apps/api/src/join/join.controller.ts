@@ -16,6 +16,7 @@ import { JoinService } from './join.service';
 import {
   ApproveJoinRequestDto,
   CreateJoinRequestDto,
+  EscalateJoinRequestDto,
   ListJoinRequestsQueryDto,
   RejectJoinRequestDto,
 } from './dto';
@@ -87,6 +88,23 @@ export class JoinController {
     @Body() dto: RejectJoinRequestDto,
   ) {
     return this.joinService.rejectJoinRequest(user, id, dto);
+  }
+
+  @Post(':id/escalate')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'UC-05: Trưởng chi chuyển cấp yêu cầu gia nhập lên Trưởng họ (bắt buộc nhập lý do)',
+  })
+  @ApiResponse({ status: 200, description: 'Đã chuyển cấp yêu cầu gia nhập lên Trưởng họ' })
+  @ApiResponse({ status: 400, description: 'Thiếu lý do hoặc yêu cầu đã ở cấp Trưởng họ' })
+  @ApiResponse({ status: 403, description: 'Không có quyền chuyển cấp yêu cầu này' })
+  @ApiResponse({ status: 409, description: 'Yêu cầu không còn ở trạng thái chờ duyệt' })
+  escalate(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: EscalateJoinRequestDto,
+  ) {
+    return this.joinService.escalateJoinRequest(user, id, dto);
   }
 
   @Post(':id/cancel')

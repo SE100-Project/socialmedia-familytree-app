@@ -79,7 +79,7 @@ export class CompleteUploadDto {
   @IsOptional()
   @IsInt()
   @Min(0)
-  @Max(3600)
+  @Max(86400)
   durationSec?: number;
 
   @ApiPropertyOptional({

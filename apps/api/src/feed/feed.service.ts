@@ -32,7 +32,7 @@ import {
 } from '../events/event-display.helper';
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
-import { lockMediaForAttach } from '../media/media-lock';
+import { lockMediaForAttach, pendingProfileRequestMediaWhere } from '../media/media-lock';
 import {
   acquireNotificationGroupLocksInTx,
   buildGroupedNotificationDedupeKey,
@@ -67,6 +67,7 @@ import {
   ListPostsQueryDto,
   MAX_COMMENT_DEPTH,
   MAX_POST_MEDIA_ITEMS,
+  MAX_POST_VIDEOS,
   normalizePostCategoryInput,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
@@ -113,6 +114,7 @@ const POST_ATTACHMENT_MEDIA_SELECT = {
   thumbnailKey: true,
   width: true,
   height: true,
+  durationSec: true,
 } as const;
 
 const SAFE_MEDIA_SELECT = {
@@ -142,6 +144,7 @@ interface PostAttachmentSource {
     thumbnailKey: string | null;
     width: number | null;
     height: number | null;
+    durationSec?: number | null;
   } | null;
 }
 
@@ -569,11 +572,15 @@ export class FeedService {
       id: att.id,
       postId: att.postId ?? '',
       mediaAssetId: att.mediaAssetId ?? att.mediaAsset?.id ?? null,
+      kind:
+        att.mediaAsset?.kind ??
+        (att.mimeType.startsWith('video/') ? MediaKind.VIDEO : MediaKind.IMAGE),
       fileName: att.fileName,
       mimeType: att.mimeType,
       sizeBytes: att.sizeBytes,
       width: att.mediaAsset?.width ?? null,
       height: att.mediaAsset?.height ?? null,
+      durationSec: att.mediaAsset?.durationSec ?? null,
       sortOrder: att.sortOrder ?? 0,
       caption: att.caption ?? null,
       url: signed?.url ?? null,
@@ -1403,6 +1410,8 @@ export class FeedService {
     const assets = await tx.mediaAsset.findMany({
       where: { id: { in: sortedUniqueIds } },
       include: {
+        accountAvatar: { select: { id: true } },
+        profilePortrait: { select: { id: true } },
         attachments: {
           where: { postId: { not: null } },
           select: { id: true, postId: true },
@@ -1415,7 +1424,10 @@ export class FeedService {
       (a, b) => a.sortOrder - b.sortOrder || a.originalIndex - b.originalIndex,
     );
 
-    return sorted.map((item) => {
+    let videoCount = 0;
+    const unboundClanAssetIds: string[] = [];
+
+    const prepared = sorted.map((item) => {
       const locked = lockedMap.get(item.mediaId);
       const asset = assetMap.get(item.mediaId);
       if (
@@ -1424,24 +1436,44 @@ export class FeedService {
         !asset ||
         asset.status === MediaStatus.DELETED
       ) {
-        throw new NotFoundException(`Không tìm thấy tệp ảnh đính kèm (${item.mediaId})`);
+        throw new NotFoundException(`Không tìm thấy tệp media đính kèm (${item.mediaId})`);
       }
       if (locked.uploaderId !== user.id) {
-        throw new ForbiddenException('Bạn chỉ có thể đính kèm ảnh do chính mình tải lên');
+        throw new ForbiddenException('Bạn chỉ có thể đính kèm tệp media do chính mình tải lên');
       }
       if (locked.clanId && locked.clanId !== viewer.clanId) {
-        throw new ForbiddenException('Không thể đính kèm ảnh thuộc dòng họ khác');
+        throw new ForbiddenException('Không thể đính kèm tệp media thuộc dòng họ khác');
       }
       if (locked.status !== MediaStatus.READY) {
         throw new BadRequestException(
-          'Ảnh đính kèm chưa hoàn tất xác nhận tải lên (chưa ở trạng thái READY)',
+          'Tệp đính kèm chưa hoàn tất xác nhận tải lên (chưa ở trạng thái READY)',
         );
       }
-      if (locked.kind !== MediaKind.IMAGE) {
-        throw new BadRequestException('Bài viết chỉ hỗ trợ đính kèm tệp ảnh (IMAGE)');
+      if (locked.kind !== MediaKind.IMAGE && locked.kind !== MediaKind.VIDEO) {
+        throw new BadRequestException('Bài viết chỉ hỗ trợ đính kèm tệp ảnh hoặc video');
+      }
+      if (locked.kind === MediaKind.VIDEO) {
+        videoCount++;
+        if (videoCount > MAX_POST_VIDEOS) {
+          throw new BadRequestException(`Mỗi bài viết chỉ hỗ trợ tối đa ${MAX_POST_VIDEOS} video`);
+        }
+      }
+      if (asset.accountAvatar) {
+        throw new ConflictException(
+          'Tệp này đang được dùng làm ảnh đại diện tài khoản, vui lòng tải tệp riêng cho bài viết',
+        );
+      }
+      if (asset.profilePortrait) {
+        throw new ConflictException(
+          'Tệp này đang được dùng làm ảnh chân dung hồ sơ, vui lòng tải tệp riêng cho bài viết',
+        );
       }
       if (asset.attachments && asset.attachments.length > 0) {
-        throw new ConflictException('Tệp ảnh này đã được đính kèm vào một bài viết khác');
+        throw new ConflictException('Tệp media này đã được đính kèm vào một bài viết khác');
+      }
+
+      if (locked.clanId === null) {
+        unboundClanAssetIds.push(asset.id);
       }
 
       return {
@@ -1454,6 +1486,30 @@ export class FeedService {
         caption: item.caption,
       };
     });
+
+    if (typeof tx.profileUpdateRequest?.count === 'function') {
+      const pendingCounts = await Promise.all(
+        sortedUniqueIds.map((mediaId) =>
+          tx.profileUpdateRequest.count({
+            where: pendingProfileRequestMediaWhere(mediaId),
+          }),
+        ),
+      );
+      if (pendingCounts.some((count) => count > 0)) {
+        throw new ConflictException(
+          'Tệp này đang nằm trong một đề nghị cập nhật hồ sơ chờ duyệt, vui lòng tải tệp riêng cho bài viết',
+        );
+      }
+    }
+
+    if (unboundClanAssetIds.length > 0 && typeof tx.mediaAsset.updateMany === 'function') {
+      await tx.mediaAsset.updateMany({
+        where: { id: { in: unboundClanAssetIds }, clanId: null },
+        data: { clanId: viewer.clanId },
+      });
+    }
+
+    return prepared;
   }
 
   private resolveValidatedCategory(rawCategory?: string): PostCategoryDto {
@@ -1729,7 +1785,7 @@ export class FeedService {
         postId,
         mediaAsset: {
           status: MediaStatus.READY,
-          kind: MediaKind.IMAGE,
+          kind: { in: [MediaKind.IMAGE, MediaKind.VIDEO] },
         },
       },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],

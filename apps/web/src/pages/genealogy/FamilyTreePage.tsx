@@ -19,6 +19,7 @@ import {
   Crosshair,
   GitBranchPlus,
   Info,
+  Link2,
   RefreshCw,
   RotateCcw,
   Search,
@@ -26,9 +27,13 @@ import {
   UserRound,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  PlaceProfileDialog,
+  type PlaceProfileTarget,
+} from '../../components/genealogy/PlaceProfileDialog';
 import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
 import { Avatar, Button, Spinner } from '../../components/ui';
-import { useMe } from '../../lib/me';
+import { getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
 import {
   clearTreeFallbackCache,
   treeApi,
@@ -255,6 +260,9 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const [showPortraits, setShowPortraits] = useState(true);
   const [legendOpen, setLegendOpen] = useState(false);
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
+  const [placeTarget, setPlaceTarget] = useState<PlaceProfileTarget | null>(null);
+
+  const canManagePlacement = isClanHead(user) || getManagedBranchIds(user).length > 0;
 
   const isControlled = selectedProfileId !== undefined;
   const activeSelectedId = isControlled ? selectedProfileId : internalSelectedId;
@@ -267,6 +275,12 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     queryFn: () => treeApi.getTreeRoot({ depth: 2 }),
     staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
     refetchInterval: TREE_SIGNED_URL_STALE_TIME_MS,
+  });
+
+  const unplacedQuery = useQuery({
+    queryKey: ['tree-unplaced', viewerKey],
+    queryFn: () => treeApi.listAllUnplacedProfiles(),
+    enabled: canManagePlacement,
   });
 
   const rootUnit = rootQuery.data?.root ?? null;
@@ -483,12 +497,23 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
   async function handleRefresh() {
     clearTreeFallbackCache();
-    await queryClient.invalidateQueries({ queryKey: ['family-tree', viewerKey] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['family-tree', viewerKey] }),
+      ...(canManagePlacement
+        ? [queryClient.invalidateQueries({ queryKey: ['tree-unplaced', viewerKey] })]
+        : []),
+    ]);
   }
 
   const totalProfiles = rootQuery.data?.totalProfiles ?? 0;
   const unconnectedCount = rootQuery.data?.unconnectedCount ?? 0;
+  const viewerPlacement = rootQuery.data?.viewerPlacement ?? null;
   const branches = rootQuery.data?.branches ?? [];
+  const unplacedItems = unplacedQuery.data ?? [];
+  // Trưởng chi chỉ thấy hồ sơ chờ thuộc chi mình; phần còn lại do Trưởng họ xếp
+  const outOfScopeUnplacedCount = unplacedQuery.isSuccess
+    ? Math.max(0, unconnectedCount - unplacedItems.length)
+    : 0;
 
   return (
     <div className="family-tree-page">
@@ -607,11 +632,83 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         </div>
       </div>
 
-      {unconnectedCount > 0 && (
+      {viewerPlacement === 'WAITING' && (
+        <div className="alert alert-info" role="status">
+          Bạn đã gia nhập, đang chờ xếp vị trí trên cây.
+        </div>
+      )}
+
+      {unconnectedCount > 0 && !canManagePlacement && (
         <div className="family-tree-budget-banner" role="status">
           Có {unconnectedCount.toLocaleString('vi-VN')} hồ sơ chưa nối quan hệ về gốc cây nên chưa
           hiển thị trên sơ đồ này.
         </div>
+      )}
+
+      {canManagePlacement && !isClanHead(user) && outOfScopeUnplacedCount > 0 && (
+        <div className="family-tree-budget-banner" role="status">
+          Còn {outOfScopeUnplacedCount.toLocaleString('vi-VN')} hồ sơ chờ xếp vị trí ngoài chi bạn
+          quản lý, do Trưởng họ xử lý.
+        </div>
+      )}
+
+      {canManagePlacement && (unplacedItems.length > 0 || unplacedQuery.isError) && (
+        <section className="card stack-sm" aria-labelledby="unplaced-profiles-title">
+          <div className="subsection-head">
+            <h2 id="unplaced-profiles-title" className="card-title">
+              Chờ xếp vị trí
+              {unplacedItems.length > 0 ? ` (${unplacedItems.length})` : ''}
+            </h2>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              isLoading={unplacedQuery.isFetching}
+              onClick={() => void unplacedQuery.refetch()}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              Làm mới
+            </Button>
+          </div>
+          {unplacedQuery.isError ? (
+            <div role="alert" className="alert alert-error">
+              Không tải được danh sách chờ xếp vị trí: {(unplacedQuery.error as Error).message}
+            </div>
+          ) : (
+            <ul className="list-rows">
+              {unplacedItems.map((item) => (
+                <li key={item.id} className="list-row">
+                  <div className="list-row-main">
+                    <strong>{item.fullName}</strong>
+                    <span className="list-row-meta">
+                      {item.generation != null ? `Đời ${item.generation}` : 'Chưa rõ đời'}
+                      {' · '}
+                      {item.branchName ?? 'Toàn họ'}
+                      {' · '}
+                      {item.hasAccount ? 'Đã có tài khoản' : 'Chưa có tài khoản'}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      setPlaceTarget({
+                        id: item.id,
+                        fullName: item.fullName,
+                        branchId: item.branchId,
+                        generation: item.generation,
+                      })
+                    }
+                  >
+                    <Link2 size={14} aria-hidden="true" />
+                    Nối vào cây
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {nodes.length > NODE_BUDGET_LIMIT && (
@@ -676,6 +773,20 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         profileId={activeSelectedId}
         onClose={handleCloseDrawer}
         onNavigateProfile={selectProfile}
+      />
+
+      <PlaceProfileDialog
+        isOpen={placeTarget !== null}
+        target={placeTarget}
+        onClose={() => setPlaceTarget(null)}
+        onPlaced={async () => {
+          clearTreeFallbackCache();
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['family-tree', viewerKey] }),
+            queryClient.invalidateQueries({ queryKey: ['tree-unplaced', viewerKey] }),
+            queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+          ]);
+        }}
       />
     </div>
   );

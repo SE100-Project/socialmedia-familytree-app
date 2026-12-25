@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -22,10 +24,12 @@ import {
   ListBranchesQueryDto,
   ListProfilesQueryDto,
   ListRelationshipsQueryDto,
+  PlaceProfileDto,
   UpdateBranchDto,
   UpdateMyPersonalInfoDto,
   UpdateMyPrivacySettingsDto,
 } from './dto';
+import { ProfileUpdateRequestService } from './profile-update-request.service';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
 
@@ -214,11 +218,31 @@ export class ProfilesController {
 @UseGuards(JwtAuthGuard)
 @Controller('relationships')
 export class RelationshipsController {
-  constructor(private readonly relationshipService: RelationshipService) {}
+  constructor(
+    private readonly relationshipService: RelationshipService,
+    private readonly updateRequests: ProfileUpdateRequestService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'List active genealogy relationships in the current clan' })
   listRelationships(@CurrentUser() user: AuthUser, @Query() query: ListRelationshipsQueryDto) {
     return this.relationshipService.listRelationships(user, query);
+  }
+
+  @Post('place')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Nối hồ sơ đang chờ xếp vị trí vào cây gia phả (DIRECT nếu không còn ai duyệt, ngược lại tạo REQUEST)',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Trả { mode: DIRECT, relationship, placed } hoặc { mode: REQUEST, requestId }',
+  })
+  @ApiResponse({ status: 400, description: 'Thiếu lý do hoặc dữ liệu không hợp lệ' })
+  @ApiResponse({ status: 403, description: 'Không có quyền quản lý cả hai hồ sơ' })
+  @ApiResponse({ status: 409, description: 'Hồ sơ đã có vị trí trên cây gia phả' })
+  placeProfile(@CurrentUser() user: AuthUser, @Body() dto: PlaceProfileDto) {
+    return this.updateRequests.placeProfile(user, dto);
   }
 }
