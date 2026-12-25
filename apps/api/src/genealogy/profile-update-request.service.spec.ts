@@ -136,6 +136,9 @@ function createInMemoryHarness() {
         async ({ where }: any) => store.branches.find((b) => b.id === where.id) ?? null,
       ),
     },
+    clan: {
+      findUnique: jest.fn(async () => null),
+    },
     memberProfile: {
       create: jest.fn(async ({ data }: any) => {
         const now = nextDate();
@@ -178,6 +181,7 @@ function createInMemoryHarness() {
           .filter((p) => {
             if (where?.id?.in && !where.id.in.includes(p.id)) return false;
             if (where?.clanId && p.clanId !== where.clanId) return false;
+            if (where?.generation?.not === null && p.generation === null) return false;
             return true;
           })
           .map((p) => ({ ...p })),
@@ -349,6 +353,19 @@ function createInMemoryHarness() {
         store.relationships.push(row);
         return { ...row };
       }),
+      findMany: jest.fn(async ({ where }: any) =>
+        store.relationships.filter((rel) => {
+          if (where.active !== undefined && rel.active !== where.active) return false;
+          const generationOf = (id: string) =>
+            store.profiles.find((p) => p.id === id)?.generation ?? null;
+          return where.OR.some((cond: any) => {
+            if (cond.type && rel.type !== cond.type) return false;
+            return cond.fromId
+              ? cond.fromId.in.includes(rel.fromId) && generationOf(rel.toId) === null
+              : cond.toId.in.includes(rel.toId) && generationOf(rel.fromId) === null;
+          });
+        }),
+      ),
       update: jest.fn(async ({ where, data }: any) => {
         const idx = store.relationships.findIndex((r) => r.id === where.id);
         if (idx === -1) throw new Error('Relationship not found');

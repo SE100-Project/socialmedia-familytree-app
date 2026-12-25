@@ -8,6 +8,7 @@ export const NOTIFICATION_TYPES = {
   JOIN_REQUEST_CREATED: 'JOIN_REQUEST_CREATED',
   JOIN_REQUEST_APPROVED: 'JOIN_REQUEST_APPROVED',
   JOIN_REQUEST_REJECTED: 'JOIN_REQUEST_REJECTED',
+  JOIN_REQUEST_ESCALATED: 'JOIN_REQUEST_ESCALATED',
   INVITATION_RECEIVED: 'INVITATION_RECEIVED',
   INVITATION_ACCEPTED: 'INVITATION_ACCEPTED',
   INVITATION_DECLINED: 'INVITATION_DECLINED',
@@ -78,6 +79,8 @@ export function buildNotificationContent(
       return `Yêu cầu gia nhập (#${shortCode}) của bạn đã được phê duyệt.`;
     case NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED:
       return `Yêu cầu gia nhập (#${shortCode}) của bạn đã bị từ chối.`;
+    case NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED:
+      return `Yêu cầu gia nhập (#${shortCode}) đã được chuyển cấp lên Trưởng họ chờ duyệt.`;
     case NOTIFICATION_TYPES.INVITATION_RECEIVED:
       return `Bạn có lời mời gia nhập dòng họ (#${shortCode}) đang chờ xác nhận.`;
     case NOTIFICATION_TYPES.INVITATION_ACCEPTED:

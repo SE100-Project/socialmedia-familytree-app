@@ -1,22 +1,30 @@
 import type { Invitation, InviteTarget } from '../lib/invitations';
 import { ApiError } from '../lib/api';
-import type {
-  BranchView,
-  ApproveJoinRequestPayload,
-  CreateClanPayload,
-  CreateJoinRequestPayload,
-  CreateProfilePayload,
-  CreateRelationshipPayload,
-  JoinRequestInboxItem,
-  JoinRequestRecord,
-  MemberProfile,
-  RequestStatus,
-  UpdateProfilePayload,
+import {
+  computeExpectedGeneration,
+  type ApproveJoinRequestPayload,
+  type BranchView,
+  type CreateClanPayload,
+  type CreateJoinRequestPayload,
+  type CreateProfilePayload,
+  type CreateRelationshipPayload,
+  type JoinRelationKind,
+  type JoinRequestInboxItem,
+  type JoinRequestRecord,
+  type MemberProfile,
+  type PlaceProfilePayload,
+  type PlacementRelation,
+  type RequestStatus,
+  type UpdateProfilePayload,
 } from '../lib/genealogy-api';
 import { clearMockMediaRegistry, getMockMediaMeta, getMockMediaUrl } from '../lib/media-api';
 import type { FeedPostMediaItem } from '../lib/feed-api';
 import { buildProfileDetailView } from '../lib/profile-detail-api';
-import { buildClanTreeIndex, sliceTreeRootFromIndex } from '../lib/tree-api';
+import {
+  buildClanTreeIndex,
+  sliceTreeRootFromIndex,
+  type UnplacedProfileItem,
+} from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
 
 function paginate<R extends { id: string }>(rows: R[], url: URL) {
@@ -36,6 +44,16 @@ const joinDecisions = new Map<
   string,
   { approved: boolean; reason: string | null; decidedAt: string }
 >();
+const joinRequestMeta = new Map<
+  string,
+  {
+    targetClanId: string;
+    targetBranchId: string | null;
+    relativeProfileId: string | null;
+  }
+>();
+const VALID_JOIN_RELATIONS = new Set<string>(['CHILD_OF', 'PARENT_OF', 'SPOUSE_OF', 'OTHER']);
+const VALID_PLACEMENT_RELATIONS = new Set<string>(['CHILD_OF', 'PARENT_OF', 'SPOUSE_OF']);
 const mockTotpSecrets = new Map<string, { secret: string; verified: boolean }>();
 const mockResetTokens = new Map<string, { accountId: string; expiresAt: number }>();
 const mockRegisterChallenges = new Map<
@@ -66,6 +84,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
   idCounter = 100;
   revokedTokens = new Set<string>();
   joinDecisions.clear();
+  joinRequestMeta.clear();
   invites.length = 0;
   mockTotpSecrets.clear();
   clearMockMediaRegistry();
@@ -163,6 +182,11 @@ function canManageBranchAccount(acc: MockAccount, branchId: string | null): bool
 function getJoinRequestScope(
   request: JoinRequestRecord,
 ): { clanId: string; branchId: string | null } | null {
+  const stored = joinRequestMeta.get(request.id);
+  if (stored) {
+    return { clanId: stored.targetClanId, branchId: stored.targetBranchId };
+  }
+
   const targetProfile = request.targetProfileId
     ? db.profiles.find((profile) => profile.id === request.targetProfileId)
     : null;
@@ -185,6 +209,177 @@ function getJoinRequestScope(
   return relative?.clanId
     ? { clanId: relative.clanId, branchId: relativeProfile?.branchId ?? null }
     : null;
+}
+
+function buildAutoDeclaredRelationMock(
+  relationKind: JoinRelationKind,
+  kind: 'BY_CLAN_CODE' | 'BY_ACCOUNT_CODE',
+  relativeName: string | null,
+  refCode: string,
+): string {
+  const targetLabel =
+    kind === 'BY_CLAN_CODE' && relativeName ? relativeName : `người thân (${refCode})`;
+  switch (relationKind) {
+    case 'CHILD_OF':
+      return `Là con của ${targetLabel}`;
+    case 'PARENT_OF':
+      return `Là cha/mẹ của ${targetLabel}`;
+    case 'SPOUSE_OF':
+      return `Là vợ/chồng của ${targetLabel}`;
+    default:
+      return targetLabel;
+  }
+}
+
+function mapPlacementRelationToEdgeMock(
+  profileId: string,
+  relation: PlacementRelation,
+  relativeProfileId: string,
+): { type: 'PARENT_CHILD' | 'SPOUSE'; fromId: string; toId: string } {
+  switch (relation) {
+    case 'CHILD_OF':
+      return { type: 'PARENT_CHILD', fromId: relativeProfileId, toId: profileId };
+    case 'PARENT_OF':
+      return { type: 'PARENT_CHILD', fromId: profileId, toId: relativeProfileId };
+    case 'SPOUSE_OF':
+      return { type: 'SPOUSE', fromId: relativeProfileId, toId: profileId };
+  }
+}
+
+function resolveClanRootIdMock(clanId: string): string | null {
+  const clanProfiles = db.profiles.filter((p) => p.clanId === clanId);
+  if (clanProfiles.length === 0) return null;
+  if (db.clan?.id === clanId && db.clan.rootProfileId) {
+    if (clanProfiles.some((p) => p.id === db.clan!.rootProfileId)) {
+      return db.clan.rootProfileId;
+    }
+  }
+  const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+  const clanRels = db.relationships.filter(
+    (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+  );
+  const clanBranches = db.branches.filter((b) => b.clanId === clanId);
+  return buildClanTreeIndex(clanProfiles, clanRels, clanBranches, clanId).rootId;
+}
+
+/** Tập ID hồ sơ đi tới được gốc cây qua quan hệ active (không xét chiều). */
+function getConnectedProfileIdsMock(clanId: string, rootId: string | null): Set<string> {
+  if (!rootId) return new Set();
+  const clanProfileIds = new Set(db.profiles.filter((p) => p.clanId === clanId).map((p) => p.id));
+  if (!clanProfileIds.has(rootId)) return new Set();
+  const adj = new Map<string, Set<string>>();
+  for (const rel of db.relationships) {
+    if (!rel.active) continue;
+    if (!clanProfileIds.has(rel.fromId) || !clanProfileIds.has(rel.toId)) continue;
+    if (!adj.has(rel.fromId)) adj.set(rel.fromId, new Set());
+    if (!adj.has(rel.toId)) adj.set(rel.toId, new Set());
+    adj.get(rel.fromId)!.add(rel.toId);
+    adj.get(rel.toId)!.add(rel.fromId);
+  }
+  const visited = new Set<string>([rootId]);
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const next of adj.get(cur) ?? []) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return visited;
+}
+
+function assertValidRelationshipEdgeMock(
+  type: 'PARENT_CHILD' | 'SPOUSE',
+  fromId: string,
+  toId: string,
+) {
+  if (fromId === toId) {
+    throw new ApiError('Không thể tạo quan hệ với chính mình', 400);
+  }
+  if (type === 'PARENT_CHILD') {
+    if (
+      db.relationships.some(
+        (r) => r.type === 'PARENT_CHILD' && r.fromId === fromId && r.toId === toId,
+      )
+    ) {
+      throw new ApiError('Quan hệ cha/mẹ - con này đã tồn tại', 409);
+    }
+    if (
+      db.relationships.some(
+        (r) =>
+          r.active &&
+          r.type === 'SPOUSE' &&
+          ((r.fromId === fromId && r.toId === toId) || (r.fromId === toId && r.toId === fromId)),
+      )
+    ) {
+      throw new ApiError(
+        'Hai hồ sơ đang có quan hệ vợ/chồng, không thể tạo quan hệ cha/mẹ - con',
+        400,
+      );
+    }
+    if (
+      db.relationships.some(
+        (r) => r.active && r.type === 'PARENT_CHILD' && r.fromId === toId && r.toId === fromId,
+      ) ||
+      isAncestor(toId, fromId)
+    ) {
+      throw new ApiError('Quan hệ tạo vòng lặp tổ tiên', 400);
+    }
+  } else {
+    if (
+      db.relationships.some(
+        (r) =>
+          r.type === 'SPOUSE' &&
+          ((r.fromId === fromId && r.toId === toId) || (r.fromId === toId && r.toId === fromId)),
+      )
+    ) {
+      throw new ApiError('Quan hệ vợ/chồng này đã tồn tại', 409);
+    }
+    if (
+      db.relationships.some(
+        (r) =>
+          r.active &&
+          r.type === 'PARENT_CHILD' &&
+          ((r.fromId === fromId && r.toId === toId) || (r.fromId === toId && r.toId === fromId)),
+      ) ||
+      isAncestor(fromId, toId) ||
+      isAncestor(toId, fromId)
+    ) {
+      throw new ApiError(
+        'Không thể tạo quan hệ vợ/chồng giữa hai người có quan hệ huyết thống trực hệ',
+        400,
+      );
+    }
+  }
+}
+
+function applyCreateRelationshipMock(
+  clanId: string,
+  edge: { type: 'PARENT_CHILD' | 'SPOUSE'; fromId: string; toId: string; startDate?: string },
+) {
+  assertValidRelationshipEdgeMock(edge.type, edge.fromId, edge.toId);
+  const created = {
+    id: nextUuid(),
+    type: edge.type,
+    fromId: edge.fromId,
+    toId: edge.toId,
+    startDate: edge.startDate ?? null,
+    active: true,
+  };
+  db.relationships.push(created);
+  // Khi thêm cha/mẹ cho hồ sơ đang là gốc cây -> chuyển gốc sang người cha/mẹ
+  if (edge.type === 'PARENT_CHILD' && db.clan?.id === clanId && db.clan.rootProfileId === edge.toId) {
+    db.clan.rootProfileId = edge.fromId;
+    if (db.profiles.find((p) => p.id === edge.toId)?.generation === 1) {
+      for (const profile of db.profiles) {
+        if (profile.id === edge.fromId) profile.generation = 1;
+        else if (profile.clanId === clanId && profile.generation != null) profile.generation += 1;
+      }
+    }
+  }
+  return created;
 }
 
 function toBranchView(branch: (typeof db.branches)[number]): BranchView {
@@ -699,16 +894,45 @@ async function executeMockApi<T>(
     if (user.profileId || user.clanId) {
       throw new ApiError('Tài khoản của bạn đã liên kết với một hồ sơ dòng họ', 409);
     }
+
+    const relationToAncestor = body.creator.relationToAncestor ?? 'UNKNOWN';
+    const intermediates = body.creator.intermediates;
+    if (
+      relationToAncestor !== 'CHILD' &&
+      relationToAncestor !== 'DESCENDANT' &&
+      relationToAncestor !== 'UNKNOWN'
+    ) {
+      throw new ApiError('relationToAncestor phải là CHILD, DESCENDANT hoặc UNKNOWN', 400);
+    }
+    if (relationToAncestor === 'DESCENDANT') {
+      if (!Array.isArray(intermediates) || intermediates.length === 0) {
+        throw new ApiError(
+          'Khi chọn hậu duệ nhiều đời (DESCENDANT), vui lòng cung cấp danh sách các đời trung gian hoặc chọn UNKNOWN',
+          400,
+        );
+      }
+      if (intermediates.length > 20) {
+        throw new ApiError('Tối đa 20 đời trung gian khi khởi tạo dòng họ', 400);
+      }
+    } else if (intermediates !== undefined) {
+      throw new ApiError(
+        'Chỉ được gửi danh sách đời trung gian (intermediates) khi chọn DESCENDANT',
+        400,
+      );
+    }
+
     const now = new Date().toISOString();
     const clanId = nextUuid();
+    const ancestorId = nextUuid();
     db.clan = {
       id: clanId,
       clanCode: (body.clanCode?.trim() || `CLAN-${idCounter}`).toUpperCase(),
       name: body.name.trim(),
+      rootProfileId: ancestorId,
       createdAt: now,
     };
     const ancestorProfile: MemberProfile = {
-      id: nextUuid(),
+      id: ancestorId,
       clanId,
       branchId: null,
       accountId: null,
@@ -723,6 +947,40 @@ async function executeMockApi<T>(
       createdAt: now,
       updatedAt: now,
     };
+
+    const intermediateProfiles: MemberProfile[] = [];
+    if (relationToAncestor === 'DESCENDANT' && intermediates) {
+      for (let i = 0; i < intermediates.length; i++) {
+        const mid = intermediates[i];
+        if (!mid.fullName?.trim()) {
+          throw new ApiError('Họ tên thành viên đời trung gian không được để trống', 400);
+        }
+        intermediateProfiles.push({
+          id: nextUuid(),
+          clanId,
+          branchId: null,
+          accountId: null,
+          fullName: mid.fullName.trim(),
+          gender: mid.gender,
+          bio: null,
+          birthDate: mid.birthDate ?? null,
+          deathDate: null,
+          deathCalendar: null,
+          status: mid.status,
+          generation: i + 2,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
+    const creatorGeneration =
+      relationToAncestor === 'CHILD'
+        ? 2
+        : relationToAncestor === 'DESCENDANT'
+          ? intermediateProfiles.length + 2
+          : (body.creator.generation ?? 2);
+
     const creatorProfile: MemberProfile = {
       id: nextUuid(),
       clanId,
@@ -735,11 +993,29 @@ async function executeMockApi<T>(
       deathDate: null,
       deathCalendar: null,
       status: 'ALIVE',
-      generation: body.creator.generation ?? 2,
+      generation: creatorGeneration,
       createdAt: now,
       updatedAt: now,
     };
-    db.profiles.push(ancestorProfile, creatorProfile);
+    db.profiles.push(ancestorProfile, ...intermediateProfiles, creatorProfile);
+
+    if (relationToAncestor === 'CHILD') {
+      applyCreateRelationshipMock(clanId, {
+        type: 'PARENT_CHILD',
+        fromId: ancestorProfile.id,
+        toId: creatorProfile.id,
+      });
+    } else if (relationToAncestor === 'DESCENDANT') {
+      const chain = [ancestorProfile, ...intermediateProfiles, creatorProfile];
+      for (let i = 0; i < chain.length - 1; i++) {
+        applyCreateRelationshipMock(clanId, {
+          type: 'PARENT_CHILD',
+          fromId: chain[i].id,
+          toId: chain[i + 1].id,
+        });
+      }
+    }
+
     user.clanId = clanId;
     user.profileId = creatorProfile.id;
     user.profileLinks = [{ clanId, profileId: creatorProfile.id }];
@@ -748,6 +1024,7 @@ async function executeMockApi<T>(
       clan: db.clan,
       ancestorProfile,
       creatorProfile,
+      ...(intermediateProfiles.length > 0 ? { intermediateProfiles } : {}),
       role: 'CLAN_HEAD',
     } as T;
   }
@@ -758,8 +1035,23 @@ async function executeMockApi<T>(
     if (!refCode) {
       throw new ApiError('Vui lòng cung cấp mã tham chiếu (mã gia phả hoặc mã tài khoản)', 400);
     }
-    const declaredRelation = body.declaredRelation?.trim() ?? '';
-    if (!declaredRelation) {
+
+    const relationKind: JoinRelationKind = body.relationKind ?? 'OTHER';
+    if (!VALID_JOIN_RELATIONS.has(relationKind)) {
+      throw new ApiError('Loại quan hệ không hợp lệ', 400);
+    }
+    const isStructured = relationKind !== 'OTHER';
+    const rawRelativeName = body.relativeName?.trim() ?? '';
+    if (rawRelativeName.length > 120) {
+      throw new ApiError('Tên người thân không vượt quá 120 ký tự', 400);
+    }
+
+    const rawDeclaredRelation = body.declaredRelation?.trim() ?? '';
+    if (isStructured) {
+      if (body.kind === 'BY_CLAN_CODE' && !rawRelativeName) {
+        throw new ApiError('Vui lòng nhập tên người thân khi chọn quan hệ cụ thể', 400);
+      }
+    } else if (!rawDeclaredRelation) {
       throw new ApiError(
         body.kind === 'BY_ACCOUNT_CODE'
           ? 'Vui lòng khai báo mối quan hệ với người thân.'
@@ -768,9 +1060,16 @@ async function executeMockApi<T>(
       );
     }
 
+    const storedRelativeName =
+      body.kind === 'BY_CLAN_CODE' && rawRelativeName ? rawRelativeName : null;
+    const declaredRelation =
+      rawDeclaredRelation ||
+      buildAutoDeclaredRelationMock(relationKind, body.kind, storedRelativeName, refCode);
+
     let targetClanId = '';
     let targetBranchId: string | null = null;
     let targetProfileId: string | null = body.targetProfileId ?? null;
+    let relativeProfileId: string | null = null;
 
     if (body.kind === 'BY_CLAN_CODE') {
       if (!db.clan || db.clan.clanCode.toUpperCase() !== refCode) {
@@ -794,6 +1093,7 @@ async function executeMockApi<T>(
       targetClanId = relAcc.clanId;
       const relProfile = db.profiles.find((p) => p.id === relAcc.profileId);
       targetBranchId = relProfile?.branchId ?? null;
+      relativeProfileId = relAcc.profileId;
       targetProfileId = targetProfileId ?? relAcc.profileId;
     } else {
       throw new ApiError('Hình thức xin gia nhập không hợp lệ', 400);
@@ -823,12 +1123,19 @@ async function executeMockApi<T>(
       requesterId: user.id,
       kind: body.kind,
       referenceCode: refCode,
+      relationKind,
+      relativeName: storedRelativeName,
       declaredRelation,
       targetProfileId,
       status: 'PENDING',
       createdAt: new Date().toISOString(),
     };
     db.joinRequests.push(joinRequest);
+    joinRequestMeta.set(joinRequest.id, {
+      targetClanId,
+      targetBranchId,
+      relativeProfileId,
+    });
 
     return {
       message: 'Gửi yêu cầu xin gia nhập thành công. Yêu cầu đang chờ duyệt.',
@@ -914,11 +1221,27 @@ async function executeMockApi<T>(
             ? 'BRANCH_HEAD'
             : 'CLAN_HEAD';
 
+        const meta = joinRequestMeta.get(request.id);
+        const relProfile = meta?.relativeProfileId
+          ? (db.profiles.find((p) => p.id === meta.relativeProfileId) ?? null)
+          : null;
+
         return [
           {
             ...request,
             targetClanId: scope.clanId,
             targetBranchId: scope.branchId,
+            relativeProfileId: meta?.relativeProfileId ?? null,
+            relativeProfile: relProfile
+              ? {
+                  id: relProfile.id,
+                  fullName: relProfile.status === 'REMOVED' ? 'Khuyết danh' : relProfile.fullName,
+                  gender: relProfile.gender,
+                  generation: relProfile.generation,
+                  branchId: relProfile.branchId,
+                  status: relProfile.status,
+                }
+              : null,
             requester: {
               id: requester.id,
               accountCode: requester.accountCode ?? null,
@@ -1017,6 +1340,74 @@ async function executeMockApi<T>(
       }
     }
 
+    // Kiểm tra hồ sơ có sẵn đã có vị trí trên cây chưa
+    const clanRootBefore = resolveClanRootIdMock(scope.clanId);
+    const connectedBefore = getConnectedProfileIdsMock(scope.clanId, clanRootBefore);
+    const skipPlacement = Boolean(profile && connectedBefore.has(profile.id));
+
+    const rawPlacement = body.placement;
+    let connectSpec: { relation: PlacementRelation; relativeProfileId: string } | null = null;
+    if (!skipPlacement) {
+      if (!rawPlacement) {
+        throw new ApiError(
+          'Vui lòng chọn phương án xếp vị trí trên cây (CONNECT hoặc UNDETERMINED)',
+          400,
+        );
+      }
+      if (rawPlacement.mode !== 'CONNECT' && rawPlacement.mode !== 'UNDETERMINED') {
+        throw new ApiError('Chế độ xếp vị trí phải là CONNECT hoặc UNDETERMINED', 400);
+      }
+      if (rawPlacement.mode === 'CONNECT') {
+        const rel = rawPlacement.relation;
+        const relId = rawPlacement.relativeProfileId?.trim() || '';
+        if (!rel || !VALID_PLACEMENT_RELATIONS.has(rel) || !relId) {
+          throw new ApiError(
+            'Khi chọn nối vào cây (CONNECT), vui lòng chọn loại quan hệ và hồ sơ người thân',
+            400,
+          );
+        }
+        connectSpec = { relation: rel, relativeProfileId: relId };
+      }
+    }
+
+    let verifiedRelative: MemberProfile | null = null;
+    let computedGeneration: number | null = null;
+    if (!skipPlacement && connectSpec) {
+      if (profile && connectSpec.relativeProfileId === profile.id) {
+        throw new ApiError('Hồ sơ người thân phải khác hồ sơ được duyệt', 400);
+      }
+      verifiedRelative =
+        db.profiles.find((p) => p.id === connectSpec!.relativeProfileId) ?? null;
+      if (!verifiedRelative) {
+        throw new ApiError('Không tìm thấy hồ sơ người thân được chọn', 404);
+      }
+      if (verifiedRelative.clanId !== scope.clanId) {
+        throw new ApiError('Hồ sơ người thân không thuộc dòng họ này', 400);
+      }
+      if (verifiedRelative.status === 'REMOVED') {
+        throw new ApiError('Không thể nối quan hệ với hồ sơ đã xóa mềm', 400);
+      }
+      if (!canManageBranchAccount(user, verifiedRelative.branchId)) {
+        throw new ApiError(
+          'Người thân thuộc chi khác hoặc chưa thuộc chi. Vui lòng chuyển yêu cầu lên Trưởng họ để duyệt.',
+          403,
+        );
+      }
+      computedGeneration = computeExpectedGeneration(
+        connectSpec.relation,
+        verifiedRelative.generation,
+      );
+      if (profile) {
+        const edge = mapPlacementRelationToEdgeMock(
+          profile.id,
+          connectSpec.relation,
+          verifiedRelative.id,
+        );
+        assertValidRelationshipEdgeMock(edge.type, edge.fromId, edge.toId);
+      }
+    }
+
+    const createdNewProfile = !profile && Boolean(profileData);
     if (!profile && profileData) {
       const now = new Date().toISOString();
       profile = {
@@ -1031,7 +1422,7 @@ async function executeMockApi<T>(
         deathDate: null,
         deathCalendar: null,
         status: 'ALIVE',
-        generation: profileData.generation ?? null,
+        generation: !skipPlacement && connectSpec ? computedGeneration : (profileData.generation ?? null),
         createdAt: now,
         updatedAt: now,
       };
@@ -1041,6 +1432,43 @@ async function executeMockApi<T>(
     }
     if (!profile) {
       throw new ApiError('Không thể xác định hồ sơ phả hệ để liên kết', 400);
+    }
+
+    let placementResult:
+      | {
+          mode: 'CONNECT';
+          relation: PlacementRelation;
+          relativeProfileId: string;
+          relationshipId: string;
+        }
+      | { mode: 'UNDETERMINED' }
+      | null = null;
+
+    if (!skipPlacement && connectSpec && verifiedRelative) {
+      if (!createdNewProfile) {
+        const activeRelCount = db.relationships.filter(
+          (r) => r.active && (r.fromId === profile!.id || r.toId === profile!.id),
+        ).length;
+        if (activeRelCount === 0) {
+          profile.generation = computedGeneration;
+        } else if (profile.generation === null && computedGeneration !== null) {
+          profile.generation = computedGeneration;
+        }
+      }
+      const edge = mapPlacementRelationToEdgeMock(
+        profile.id,
+        connectSpec.relation,
+        verifiedRelative.id,
+      );
+      const createdRel = applyCreateRelationshipMock(scope.clanId, edge);
+      placementResult = {
+        mode: 'CONNECT',
+        relation: connectSpec.relation,
+        relativeProfileId: verifiedRelative.id,
+        relationshipId: createdRel.id,
+      };
+    } else if (!skipPlacement && rawPlacement?.mode === 'UNDETERMINED') {
+      placementResult = { mode: 'UNDETERMINED' };
     }
 
     request.status = 'APPROVED';
@@ -1054,11 +1482,62 @@ async function executeMockApi<T>(
       decidedAt: new Date().toISOString(),
     });
 
+    const finalClanRootId = resolveClanRootIdMock(scope.clanId);
+    const connectedAfter = getConnectedProfileIdsMock(scope.clanId, finalClanRootId);
+    const placed = connectedAfter.has(profile.id);
+
     return {
       success: true,
-      message: 'Đã duyệt yêu cầu gia nhập và hoàn tất liên kết hồ sơ phả hệ',
+      message: placed
+        ? 'Đã duyệt yêu cầu gia nhập và hoàn tất liên kết hồ sơ phả hệ'
+        : 'Đã duyệt yêu cầu gia nhập và liên kết hồ sơ; hồ sơ đang chờ xếp vị trí trên cây gia phả',
       profileId: profile.id,
       clanId: scope.clanId,
+      placement: placementResult,
+      placed,
+    } as T;
+  }
+
+  const escalateJoinMatch = pathname.match(/^\/join-requests\/([^/]+)\/escalate$/);
+  if (escalateJoinMatch && method === 'POST') {
+    if (user.roles.some((r) => r.type === 'TECH_SUPPORT')) {
+      throw new ApiError('Kỹ thuật viên không có quyền chuyển cấp yêu cầu gia nhập', 403);
+    }
+    const reason = parseBody<{ reason?: string }>(init).reason?.trim() ?? '';
+    if (!reason) {
+      throw new ApiError('Vui lòng nhập lý do chuyển cấp lên Trưởng họ', 400);
+    }
+    const request = db.joinRequests.find((item) => item.id === escalateJoinMatch[1]);
+    if (!request) throw new ApiError('Yêu cầu gia nhập không tồn tại', 404);
+    if (request.requesterId === user.id) {
+      throw new ApiError('Người tạo yêu cầu không được tự chuyển cấp xử lý (BR-12)', 400);
+    }
+    const scope = getJoinRequestScope(request);
+    if (!scope) throw new ApiError('Không tìm thấy phạm vi dòng họ tương ứng', 400);
+    if (!scope.branchId) {
+      throw new ApiError('Yêu cầu này đã thuộc thẩm quyền phê duyệt của Trưởng họ', 400);
+    }
+    if (!canManageBranchAccount(user, scope.branchId) || user.clanId !== scope.clanId) {
+      throw new ApiError('Bạn không có quyền chuyển cấp yêu cầu gia nhập này', 403);
+    }
+    if (request.status !== 'PENDING') {
+      throw new ApiError('Yêu cầu không còn ở trạng thái chờ duyệt', 409);
+    }
+    const prevMeta = joinRequestMeta.get(request.id);
+    joinRequestMeta.set(request.id, {
+      targetClanId: scope.clanId,
+      targetBranchId: null,
+      relativeProfileId: prevMeta?.relativeProfileId ?? null,
+    });
+    return {
+      success: true,
+      message: 'Đã chuyển cấp yêu cầu gia nhập lên Trưởng họ',
+      data: request,
+      routing: {
+        clanId: scope.clanId,
+        branchId: null,
+        routedToRole: 'CLAN_HEAD',
+      },
     } as T;
   }
 
@@ -1294,7 +1773,10 @@ async function executeMockApi<T>(
       if (search && !p.fullName.toLowerCase().includes(search)) return false;
       return true;
     });
-    return { items, nextCursor: null } as T;
+    if (!url.searchParams.has('limit') && !url.searchParams.has('cursor')) {
+      return { items, nextCursor: null } as T;
+    }
+    return paginate(items, url) as T;
   }
 
   if (pathname === '/profiles' && method === 'POST') {
@@ -1585,16 +2067,163 @@ async function executeMockApi<T>(
         fromP.generation = toP.generation;
       }
     }
-    const created = {
-      id: nextUuid(),
+    const created = applyCreateRelationshipMock(user.clanId, {
       type: body.type,
       fromId: body.fromId,
       toId: body.toId,
-      startDate: body.startDate ?? null,
-      active: true,
-    };
-    db.relationships.push(created);
+      startDate: body.startDate,
+    });
     return created as T;
+  }
+
+  if (pathname === '/relationships/place' && method === 'POST') {
+    const body = parseBody<PlaceProfilePayload>(init);
+    const reason = body.reason?.trim() ?? '';
+    if (!reason) {
+      throw new ApiError('Vui lòng nhập lý do nối hồ sơ vào cây gia phả', 400);
+    }
+    if (!body.relation || !VALID_PLACEMENT_RELATIONS.has(body.relation)) {
+      throw new ApiError('Quan hệ phải là CHILD_OF, PARENT_OF hoặc SPOUSE_OF', 400);
+    }
+    if (!body.profileId || !body.relativeProfileId) {
+      throw new ApiError('Vui lòng chọn đầy đủ hồ sơ cần nối và hồ sơ người thân', 400);
+    }
+    if (body.profileId === body.relativeProfileId) {
+      throw new ApiError('Không thể nối quan hệ với chính hồ sơ này', 400);
+    }
+    const targetProfile = db.profiles.find((p) => p.id === body.profileId);
+    const relativeProfile = db.profiles.find((p) => p.id === body.relativeProfileId);
+    if (!targetProfile || !relativeProfile) {
+      throw new ApiError('Không tìm thấy hồ sơ thành viên được chọn', 404);
+    }
+    if (targetProfile.clanId !== user.clanId || relativeProfile.clanId !== user.clanId) {
+      throw new ApiError('Hai hồ sơ phải thuộc cùng một dòng họ', 400);
+    }
+    if (targetProfile.status === 'REMOVED' || relativeProfile.status === 'REMOVED') {
+      throw new ApiError('Không thể nối quan hệ cho hồ sơ đã xóa mềm', 400);
+    }
+    if (
+      !canManageBranchAccount(user, targetProfile.branchId) ||
+      !canManageBranchAccount(user, relativeProfile.branchId)
+    ) {
+      throw new ApiError('Bạn không có quyền quản lý cả hai hồ sơ được chọn', 403);
+    }
+
+    const clanRootId = resolveClanRootIdMock(user.clanId);
+    const connectedIds = getConnectedProfileIdsMock(user.clanId, clanRootId);
+    if (connectedIds.has(targetProfile.id)) {
+      throw new ApiError('Hồ sơ này đã có vị trí trên cây gia phả', 409);
+    }
+    if (!connectedIds.has(relativeProfile.id)) {
+      throw new ApiError(
+        'Người thân được chọn chưa có vị trí trên cây. Vui lòng chọn người đã có trên cây gia phả.',
+        400,
+      );
+    }
+
+    const edge = mapPlacementRelationToEdgeMock(
+      targetProfile.id,
+      body.relation,
+      relativeProfile.id,
+    );
+    assertValidRelationshipEdgeMock(edge.type, edge.fromId, edge.toId);
+
+    const hasOtherApprover =
+      !(body.relation === 'PARENT_OF' && relativeProfile.id === clanRootId) &&
+      targetProfile.branchId !== null &&
+      targetProfile.branchId === relativeProfile.branchId &&
+      db.accounts.some(
+        (acc) =>
+          acc.id !== user.id &&
+          acc.status === 'ACTIVE' &&
+          acc.roles.some(
+            (r) =>
+              r.type === 'BRANCH_HEAD' &&
+              r.clanId === user.clanId &&
+              r.branchId === targetProfile.branchId,
+          ),
+      );
+
+    if (isClanHeadAccount(user) && !hasOtherApprover) {
+      const computedGen = computeExpectedGeneration(body.relation, relativeProfile.generation);
+      const activeCount = db.relationships.filter(
+        (r) => r.active && (r.fromId === targetProfile.id || r.toId === targetProfile.id),
+      ).length;
+      if (computedGen !== null && (activeCount === 0 || targetProfile.generation === null)) {
+        targetProfile.generation = computedGen;
+      }
+      const relationship = applyCreateRelationshipMock(user.clanId, edge);
+      const finalClanRootId = resolveClanRootIdMock(user.clanId);
+      const connectedAfter = getConnectedProfileIdsMock(user.clanId, finalClanRootId);
+      const placed = connectedAfter.has(targetProfile.id);
+      return { mode: 'DIRECT', relationship, placed } as T;
+    }
+
+    const reqHolder = db as unknown as Record<string, Array<Record<string, unknown>>>;
+    const updateReqStoreKey = '__mockProfileUpdateRequests__';
+    if (!reqHolder[updateReqStoreKey]) {
+      reqHolder[updateReqStoreKey] = [];
+    }
+    const requestId = nextUuid();
+    reqHolder[updateReqStoreKey].unshift({
+      id: requestId,
+      clanId: user.clanId,
+      branchId:
+        targetProfile.branchId !== null && targetProfile.branchId === relativeProfile.branchId
+          ? targetProfile.branchId
+          : null,
+      requesterId: user.id,
+      type: 'ADD_RELATIVE',
+      subjectId: targetProfile.id,
+      before: null,
+      proposed: {
+        operation: 'CREATE_RELATIONSHIP',
+        relationship: edge,
+      },
+      reason,
+      status: 'PENDING',
+      createdAt: new Date().toISOString(),
+      decision: null,
+      messages: [],
+    });
+    return { mode: 'REQUEST', requestId } as T;
+  }
+
+  if (pathname === '/tree/unplaced' && method === 'GET') {
+    const isTech = user.roles.some((r) => r.type === 'TECH_SUPPORT');
+    const isHead = isClanHeadAccount(user);
+    const managedBranchIds = user.roles
+      .filter((r) => r.type === 'BRANCH_HEAD' && r.branchId)
+      .map((r) => r.branchId as string);
+    if (isTech || (!isHead && managedBranchIds.length === 0)) {
+      throw new ApiError(
+        'Chỉ Trưởng họ hoặc Trưởng chi mới có quyền xem danh sách chờ xếp vị trí',
+        403,
+      );
+    }
+    const clanRootId = resolveClanRootIdMock(user.clanId);
+    const connectedIds = getConnectedProfileIdsMock(user.clanId, clanRootId);
+    const branchNameById = new Map(db.branches.map((b) => [b.id, b.name]));
+    const unplaced: UnplacedProfileItem[] = db.profiles
+      .filter((p) => {
+        if (p.clanId !== user.clanId) return false;
+        if (p.status === 'REMOVED') return false;
+        if (connectedIds.has(p.id)) return false;
+        if (!isHead) {
+          return Boolean(p.branchId && managedBranchIds.includes(p.branchId));
+        }
+        return true;
+      })
+      .map((p) => ({
+        id: p.id,
+        fullName: p.fullName,
+        gender: p.gender ?? 'OTHER',
+        generation: p.generation,
+        branchId: p.branchId,
+        branchName: p.branchId ? (branchNameById.get(p.branchId) ?? null) : null,
+        hasAccount: Boolean(p.accountId),
+      }));
+    return paginate(unplaced, url) as T;
   }
 
   if (pathname === '/tree' && method === 'GET') {
@@ -1610,8 +2239,27 @@ async function executeMockApi<T>(
       (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
     );
     const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
-    const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
-    return sliceTreeRootFromIndex(index, rootId, depth) as T;
+    const fixedRootId = resolveClanRootIdMock(user.clanId);
+    const index = buildClanTreeIndex(
+      clanProfiles,
+      clanRelationships,
+      clanBranches,
+      user.clanId,
+      fixedRootId,
+    );
+    const sliced = sliceTreeRootFromIndex(index, rootId, depth);
+    const connectedIds = getConnectedProfileIdsMock(user.clanId, fixedRootId);
+    const unconnectedCount = clanProfiles.filter(
+      (p) => p.status !== 'REMOVED' && !connectedIds.has(p.id),
+    ).length;
+    const viewerPlacement = connectedIds.has(user.profileId) ? 'PLACED' : 'WAITING';
+    return {
+      ...sliced,
+      rootId: sliced.root?.id ?? fixedRootId,
+      connectedProfiles: connectedIds.size,
+      unconnectedCount,
+      viewerPlacement,
+    } as T;
   }
 
   const treeChildrenMatch = pathname.match(/^\/tree\/([^/]+)\/children$/);
@@ -1626,7 +2274,14 @@ async function executeMockApi<T>(
       (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
     );
     const clanBranches = db.branches.filter((b) => b.clanId === user.clanId);
-    const index = buildClanTreeIndex(clanProfiles, clanRelationships, clanBranches, user.clanId);
+    const fixedRootId = resolveClanRootIdMock(user.clanId);
+    const index = buildClanTreeIndex(
+      clanProfiles,
+      clanRelationships,
+      clanBranches,
+      user.clanId,
+      fixedRootId,
+    );
     if (!index.unitsById[familyId]) {
       throw new ApiError('Không tìm thấy hộ gia đình', 404);
     }

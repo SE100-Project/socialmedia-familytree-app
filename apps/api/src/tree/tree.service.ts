@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -10,7 +11,9 @@ import {
   Gender,
   MediaStatus,
   MemberStatus,
+  Prisma,
   RelationType,
+  RoleType,
   VisibilityScope,
 } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
@@ -26,6 +29,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_INITIAL_TREE_DEPTH,
   GetTreeQueryDto,
+  GetUnplacedProfilesQueryDto,
   MAX_INITIAL_TREE_DEPTH,
   TreeBranchChildrenResponseDto,
   TreeFamilyUnitDto,
@@ -33,6 +37,9 @@ import {
   TreeGraphNodeDto,
   TreeMemberDto,
   TreeRootResponseDto,
+  UnplacedProfileItemDto,
+  UnplacedProfilesResponseDto,
+  ViewerPlacementStatus,
 } from './dto';
 import { ANONYMOUS_MEMBER_NAME, TreeRepository } from './tree.repository';
 
@@ -352,12 +359,8 @@ export class TreeService {
   }
 
   /**
-   * Xác định nút gốc mặc định (Thủy tổ) của dòng họ theo thứ tự ưu tiên chặt chẽ:
-   * 1. Hồ sơ không có cha/mẹ `active` trong họ, CÓ ít nhất 1 con `active` trong họ, và KHÔNG phải
-   *    dâu/rể kết hôn với thành viên đã có cha/mẹ trong họ (tránh hồ sơ rời rạc hoặc dâu/rể cướp root).
-   * 2. Fallback: hồ sơ không có cha/mẹ `active` và có ít nhất 1 con `active`.
-   * 3. Fallback khi dòng họ chưa có bất kỳ cạnh `PARENT_CHILD` nào: hồ sơ không có cha/mẹ `active`.
-   * 4. Fallback phòng thủ cuối cùng (dữ liệu bất thường có vòng khép kín): hồ sơ đời nhỏ nhất, tạo sớm nhất.
+   * Ưu tiên `rootId` trong query, rồi `Clan.rootProfileId`, cuối cùng mới tới cách đoán hiện có
+   * (ủy quyền dò ID gốc dòng họ cho `TreeRepository.resolveClanRootProfileId`).
    */
   private async resolveRootProfile(
     clanId: string,
@@ -374,94 +377,22 @@ export class TreeService {
       return requested;
     }
 
-    const orderBy = [
-      { generation: 'asc' as const },
-      { createdAt: 'asc' as const },
-      { id: 'asc' as const },
-    ];
-    const hasNoParentInClan = {
-      none: {
-        type: RelationType.PARENT_CHILD,
-        active: true,
-        from: { clanId },
-      },
-    };
-    const hasChildInClan = {
-      some: {
-        type: RelationType.PARENT_CHILD,
-        active: true,
-        to: { clanId },
-      },
-    };
-    const hasParentInClan = {
-      some: {
-        type: RelationType.PARENT_CHILD,
-        active: true,
-        from: { clanId },
-      },
-    };
+    const clanRootId = await this.treeRepo.resolveClanRootProfileId(clanId);
+    if (!clanRootId) {
+      return null;
+    }
 
-    // Ưu tiên 1: Thủy tổ huyết thống — không có cha/mẹ, có con, và không phải dâu/rể cưới vào nhánh đã có cha/mẹ.
-    const progenitor = await this.prisma.memberProfile.findFirst({
-      where: {
-        clanId,
-        relationsTo: hasNoParentInClan,
-        relationsFrom: hasChildInClan,
-        AND: [
-          {
-            relationsFrom: {
-              none: {
-                type: RelationType.SPOUSE,
-                active: true,
-                to: { clanId, relationsTo: hasParentInClan },
-              },
-            },
-          },
-          {
-            relationsTo: {
-              none: {
-                type: RelationType.SPOUSE,
-                active: true,
-                from: { clanId, relationsTo: hasParentInClan },
-              },
-            },
-          },
-        ],
-      },
-      select: PROFILE_SELECT,
-      orderBy,
-    });
-    if (progenitor) return progenitor;
-
-    // Ưu tiên 2: Bất kỳ hồ sơ không có cha/mẹ nào có ít nhất 1 con trong họ.
-    const rootWithChildren = await this.prisma.memberProfile.findFirst({
-      where: {
-        clanId,
-        relationsTo: hasNoParentInClan,
-        relationsFrom: hasChildInClan,
-      },
-      select: PROFILE_SELECT,
-      orderBy,
-    });
-    if (rootWithChildren) return rootWithChildren;
-
-    // Ưu tiên 3: Dòng họ chưa có cạnh PARENT_CHILD nào (chỉ có hồ sơ rời rạc / cặp vợ chồng).
-    const orphanRoot = await this.prisma.memberProfile.findFirst({
-      where: {
-        clanId,
-        relationsTo: hasNoParentInClan,
-      },
-      select: PROFILE_SELECT,
-      orderBy,
-    });
-    if (orphanRoot) return orphanRoot;
-
-    // Fallback phòng thủ nếu dữ liệu toàn bộ có vòng khép kín.
     return this.prisma.memberProfile.findFirst({
-      where: { clanId },
+      where: { id: clanRootId, clanId },
       select: PROFILE_SELECT,
-      orderBy,
     });
+  }
+
+  private resolveViewerProfileId(user: AuthUser, clanId: string): string | null {
+    const linkedInClan = user.profileLinks?.find((l) => l.clanId === clanId)?.profileId;
+    if (linkedInClan) return linkedInClan;
+    if (user.clanId === clanId && user.profileId) return user.profileId;
+    return null;
   }
 
   /**
@@ -476,7 +407,8 @@ export class TreeService {
     const depth = clampInitialDepth(query.depth);
 
     // Gộp count, danh sách chi và tìm nút gốc chạy song song trong cùng 1 round-trip.
-    const [totalProfiles, branches, rootProfile] = await Promise.all([
+    // Luôn xác định gốc của dòng họ (effectiveClanRootId) để tính connectedProfiles / unconnectedCount / viewerPlacement.
+    const [totalProfiles, branches, rootProfile, clanRootId] = await Promise.all([
       this.prisma.memberProfile.count({ where: { clanId } }),
       this.prisma.branch.findMany({
         where: { clanId },
@@ -484,16 +416,25 @@ export class TreeService {
         orderBy: [{ name: 'asc' }, { id: 'asc' }],
       }),
       this.resolveRootProfile(clanId, query.rootId),
+      query.rootId
+        ? this.treeRepo.resolveClanRootProfileId(clanId)
+        : Promise.resolve<string | null>(null),
     ]);
 
+    const effectiveClanRootId = query.rootId ? clanRootId : (rootProfile?.id ?? null);
+
     if (!rootProfile || (totalProfiles === 0 && !query.rootId)) {
+      const unconnectedCount = await this.prisma.memberProfile.count({
+        where: { clanId, status: { not: MemberStatus.REMOVED } },
+      });
       return {
         clanId,
         rootId: null,
         depth,
         totalProfiles,
         connectedProfiles: 0,
-        unconnectedCount: totalProfiles,
+        unconnectedCount,
+        viewerPlacement: null,
         root: null,
         childrenByFamilyId: {},
         branches,
@@ -567,8 +508,8 @@ export class TreeService {
     const scopedIds = Array.from(scopedIdSet);
 
     // 4. Nạp chi tiết hồ sơ, cạnh PARENT_CHILD nội bộ (không query trùng SPOUSE đã tải ở bước 1 & 3),
-    //    số con trực tiếp từ thành viên huyết thống/hộ gốc, và số hồ sơ rời rạc chưa có quan hệ nào.
-    const [scopedProfiles, scopedParentChildRels, outgoingChildRels, unconnectedCount] =
+    //    số con trực tiếp từ thành viên huyết thống/hộ gốc, và tập hồ sơ đã có vị trí so với gốc dòng họ.
+    const [scopedProfiles, scopedParentChildRels, outgoingChildRels, connectedIds] =
       await Promise.all([
         this.prisma.memberProfile.findMany({
           where: { clanId, id: { in: scopedIds } },
@@ -595,15 +536,19 @@ export class TreeService {
           },
           select: { fromId: true, toId: true },
         }),
-        this.prisma.memberProfile.count({
-          where: {
-            clanId,
-            id: { not: rootProfile.id },
-            relationsFrom: { none: { active: true } },
-            relationsTo: { none: { active: true } },
-          },
-        }),
+        effectiveClanRootId
+          ? this.treeRepo.getConnectedProfileIds(clanId, effectiveClanRootId)
+          : Promise.resolve(new Set<string>()),
       ]);
+
+    const connectedIdArray = Array.from(connectedIds);
+    const unconnectedCount = await this.prisma.memberProfile.count({
+      where: {
+        clanId,
+        status: { not: MemberStatus.REMOVED },
+        ...(connectedIdArray.length > 0 ? { id: { notIn: connectedIdArray } } : {}),
+      },
+    });
 
     const profileById = new Map<string, ProfileRow>(scopedProfiles.map((p) => [p.id, p]));
     if (!profileById.has(rootProfile.id)) {
@@ -764,8 +709,14 @@ export class TreeService {
 
     const edges = buildGraphEdges(allScopedRelationships, claimed);
 
-    // Tổng số hồ sơ trong dòng họ có ít nhất 1 quan hệ active (gồm cả cụm liên thông độc lập nếu có).
-    const connectedProfiles = Math.max(claimed.size, totalProfiles - unconnectedCount);
+    const connectedProfiles = connectedIds.size;
+    const viewerProfileId = this.resolveViewerProfileId(user, clanId);
+    const viewerPlacement: ViewerPlacementStatus | null =
+      viewerProfileId && effectiveClanRootId
+        ? connectedIds.has(viewerProfileId)
+          ? 'PLACED'
+          : 'WAITING'
+        : null;
 
     return {
       clanId,
@@ -774,12 +725,108 @@ export class TreeService {
       totalProfiles,
       connectedProfiles,
       unconnectedCount,
+      viewerPlacement,
       root,
       childrenByFamilyId,
       branches,
       nodes,
       edges,
     };
+  }
+
+  /**
+   * UC-16: `GET /api/tree/unplaced`
+   * Danh sách hồ sơ chờ xếp vị trí (không REMOVED và không đi tới được gốc dòng họ), phân trang cursor.
+   * - Trưởng họ thấy toàn họ.
+   * - Trưởng chi thấy chi mình phụ trách.
+   * - Thành viên thường, khách, Kỹ thuật viên: 403.
+   */
+  async getUnplacedProfiles(
+    user: AuthUser,
+    query: GetUnplacedProfilesQueryDto,
+  ): Promise<UnplacedProfilesResponseDto> {
+    if (this.policy.isTechSupport(user)) {
+      throw new ForbiddenException('Kỹ thuật viên không có quyền xem danh sách hồ sơ chờ xếp vị trí');
+    }
+
+    const clanId = this.resolveMemberClanId(user);
+    const isClanHead = this.policy.isClanHead(user, clanId);
+    const managedBranchIds = user.roles
+      .filter((r) => r.type === RoleType.BRANCH_HEAD && r.clanId === clanId && r.branchId)
+      .map((r) => r.branchId as string);
+
+    if (!isClanHead && managedBranchIds.length === 0) {
+      throw new ForbiddenException(
+        'Chỉ Trưởng họ hoặc Trưởng chi mới có quyền xem danh sách hồ sơ chờ xếp vị trí',
+      );
+    }
+
+    const clanRootId = await this.treeRepo.resolveClanRootProfileId(clanId);
+    if (!clanRootId) {
+      return { items: [], nextCursor: null };
+    }
+
+    // Hồ sơ làm con trỏ có thể vừa được nối vào cây giữa hai lần tải, nên chỉ kiểm tra theo dòng họ
+    const cursorRow = query.cursor
+      ? await this.prisma.memberProfile.findFirst({
+          where: { id: query.cursor, clanId },
+          select: { id: true, createdAt: true },
+        })
+      : null;
+    if (query.cursor && !cursorRow) {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ');
+    }
+
+    const connectedIds = await this.treeRepo.getConnectedProfileIds(clanId, clanRootId);
+    const connectedIdArray = Array.from(connectedIds);
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+
+    const where: Prisma.MemberProfileWhereInput = {
+      clanId,
+      status: { not: MemberStatus.REMOVED },
+      ...(connectedIdArray.length > 0 ? { id: { notIn: connectedIdArray } } : {}),
+      ...(!isClanHead ? { branchId: { in: managedBranchIds } } : {}),
+      ...(cursorRow
+        ? {
+            OR: [
+              { createdAt: { lt: cursorRow.createdAt } },
+              { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } },
+            ],
+          }
+        : {}),
+    };
+
+    const rows = await this.prisma.memberProfile.findMany({
+      where,
+      select: {
+        id: true,
+        fullName: true,
+        gender: true,
+        generation: true,
+        branchId: true,
+        accountId: true,
+        branch: { select: { name: true } },
+        accountProfileLink: { select: { id: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? (pageRows[pageRows.length - 1]?.id ?? null) : null;
+
+    const items: UnplacedProfileItemDto[] = pageRows.map((row) => ({
+      id: row.id,
+      fullName: row.fullName,
+      gender: row.gender,
+      generation: row.generation,
+      branchId: row.branchId,
+      branchName: row.branch?.name ?? null,
+      hasAccount: row.accountId !== null || row.accountProfileLink !== null,
+    }));
+
+    return { items, nextCursor };
   }
 
   /**

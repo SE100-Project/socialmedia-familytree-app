@@ -13,6 +13,7 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `JOIN_REQUEST_CREATED` | Gửi yêu cầu gia nhập (UC-04) | Người duyệt đúng phạm vi (Trưởng chi còn hiệu lực và tài khoản `ACTIVE`; nếu chi trống / không gắn chi / Trưởng chi hết hạn hoặc bị khóa thì Trưởng họ còn hiệu lực và `ACTIVE`) | `JOIN_REQUEST` | Không |
 | `JOIN_REQUEST_APPROVED` | Phê duyệt yêu cầu gia nhập (UC-05) | Người gửi yêu cầu | `JOIN_REQUEST` | Có |
 | `JOIN_REQUEST_REJECTED` | Từ chối yêu cầu gia nhập (UC-05) | Người gửi yêu cầu | `JOIN_REQUEST` | Có |
+| `JOIN_REQUEST_ESCALATED` | Chuyển cấp yêu cầu gia nhập lên Trưởng họ (UC-05) | Trưởng họ còn hiệu lực và tài khoản `ACTIVE` (loại trừ người gửi yêu cầu theo BR-12) | `JOIN_REQUEST` | Không |
 | `INVITATION_RECEIVED` | Tạo lời mời gia nhập (UC-06) | Người được mời | `INVITATION` | Có |
 | `INVITATION_ACCEPTED` | Người được mời chấp nhận lời mời (UC-06) | Người gửi lời mời | `INVITATION` | Không |
 | `INVITATION_DECLINED` | Người được mời từ chối lời mời (UC-06) | Người gửi lời mời | `INVITATION` | Không |
