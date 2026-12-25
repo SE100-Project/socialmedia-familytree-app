@@ -69,6 +69,8 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
 
   const profileAliveId = 'bbbb1111-1111-4111-8111-111111111111';
   const profileRemovedId = 'bbbb2222-2222-4222-8222-222222222222';
+  const profileBranchBId = 'bbbb3333-3333-4333-8333-333333333333';
+  const profileClanRootId = 'bbbb4444-4444-4444-8444-444444444444';
 
   const eventPublicId = 'cccc1111-1111-4111-8111-111111111111';
   const eventBranchAId = 'cccc2222-2222-4222-8222-222222222222';
@@ -259,6 +261,24 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
         fullName: 'Tên Đã Xóa Mềm',
         generation: 3,
         branch: { name: 'Chi Trưởng' },
+      },
+      [profileBranchBId]: {
+        id: profileBranchBId,
+        clanId,
+        branchId: branchB,
+        status: MemberStatus.ALIVE,
+        fullName: 'Nguyễn Văn Chi Thứ',
+        generation: 4,
+        branch: { name: 'Chi Thứ' },
+      },
+      [profileClanRootId]: {
+        id: profileClanRootId,
+        clanId,
+        branchId: null,
+        status: MemberStatus.ALIVE,
+        fullName: 'Cụ Thủy Tổ',
+        generation: 1,
+        branch: null,
       },
     };
 
@@ -694,10 +714,27 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
     const originForB = feedForB.items.find((p) => p.id === postPublicId)!;
     expect(originForB.shareCount).toBe(1);
 
-    // 2) Chia sẻ hồ sơ thành viên (PROFILE)
+    // 2) Chia sẻ hồ sơ thành viên (PROFILE): hồ sơ cấp Toàn họ chia sẻ được ra TOAN_HO, hồ sơ thuộc Chi A chỉ chia sẻ trong Chi A
+    const rootProfileShare = await controller.shareContent(memberA, {
+      targetType: 'PROFILE',
+      targetId: profileClanRootId,
+      scope: 'TOAN_HO',
+      message: 'Tưởng nhớ Cụ Thủy Tổ!',
+    });
+    expect(rootProfileShare.embedPayload).toMatchObject({
+      targetType: 'PROFILE',
+      targetProfileId: profileClanRootId,
+      available: true,
+      fullName: 'Cụ Thủy Tổ',
+      generation: 1,
+      branchId: null,
+    });
+
     const profileShare = await controller.shareContent(memberA, {
       targetType: 'PROFILE',
       targetId: profileAliveId,
+      scope: 'TRONG_CHI',
+      branchId: branchA,
       message: 'Chúc mừng cháu Dũng!',
     });
     expect(profileShare.embedPayload).toMatchObject({
@@ -706,6 +743,7 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
       available: true,
       fullName: 'Nguyễn Văn Dũng',
       generation: 4,
+      branchId: branchA,
     });
 
     // 3) Chia sẻ sự kiện (EVENT)
@@ -837,12 +875,49 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
       }),
     ).rejects.toThrow(BadRequestException);
 
+    // Nới rộng hồ sơ thuộc Chi A ra Toàn họ -> 403; chia sẻ hồ sơ Chi B -> 403; Trưởng họ chia sẻ hồ sơ Chi A sang Chi B -> 403
+    await expect(
+      controller.shareContent(memberA, {
+        targetType: 'PROFILE',
+        targetId: profileAliveId,
+        scope: 'TOAN_HO',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      controller.shareContent(memberA, {
+        targetType: 'PROFILE',
+        targetId: profileBranchBId,
+        scope: 'TOAN_HO',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      controller.shareContent(memberA, {
+        targetType: 'PROFILE',
+        targetId: profileBranchBId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+      }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      controller.shareContent(clanHead, {
+        targetType: 'PROFILE',
+        targetId: profileAliveId,
+        scope: 'TRONG_CHI',
+        branchId: branchB,
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
     // Chia sẻ bài ẩn (400), hồ sơ REMOVED (400), đối tượng không tồn tại (404)
     await expect(controller.sharePost(memberA, postHiddenId, {})).rejects.toThrow(
       BadRequestException,
     );
     await expect(
-      controller.shareContent(memberA, { targetType: 'PROFILE', targetId: profileRemovedId }),
+      controller.shareContent(memberA, {
+        targetType: 'PROFILE',
+        targetId: profileRemovedId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+      }),
     ).rejects.toThrow(BadRequestException);
     await expect(
       controller.shareContent(memberA, {
@@ -862,7 +937,15 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
     const sharedProfile = await controller.shareContent(memberA, {
       targetType: 'PROFILE',
       targetId: profileAliveId,
+      scope: 'TRONG_CHI',
+      branchId: branchA,
       message: 'Chia sẻ hồ sơ',
+    });
+    const sharedRootProfile = await controller.shareContent(memberA, {
+      targetType: 'PROFILE',
+      targetId: profileClanRootId,
+      scope: 'TOAN_HO',
+      message: 'Chia sẻ hồ sơ sẽ chuyển sang Chi B',
     });
     const sharedEvent = await controller.shareContent(memberA, {
       targetType: 'EVENT',
@@ -875,15 +958,17 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
       message: 'Chia sẻ quỹ',
     });
 
-    // Sau khi chia sẻ: bài gốc bị xóa mềm (DELETED), hồ sơ chuyển REMOVED, sự kiện bị hủy, quỹ chuyển về Chi B (người xem Chi A mất quyền)
+    // Sau khi chia sẻ: bài gốc bị xóa mềm (DELETED), hồ sơ chuyển REMOVED, hồ sơ khác chuyển sang Chi B (mất quyền), sự kiện bị hủy, quỹ chuyển về Chi B (người xem Chi A mất quyền)
     posts.find((p) => p.id === postPublicId)!.status = ContentStatus.DELETED;
     profiles[profileAliveId].status = MemberStatus.REMOVED;
+    profiles[profileClanRootId].branchId = branchB;
     events[eventPublicId].cancelled = true;
     campaigns[campaignPublicId].fund.branchId = branchB;
 
     const feed = await controller.listPosts(memberA, {});
     const postCard = feed.items.find((p) => p.id === sharedPost.id)!;
     const profileCard = feed.items.find((p) => p.id === sharedProfile.id)!;
+    const forbiddenProfileCard = feed.items.find((p) => p.id === sharedRootProfile.id)!;
     const eventCard = feed.items.find((p) => p.id === sharedEvent.id)!;
     const campaignCard = feed.items.find((p) => p.id === sharedCampaign.id)!;
 
@@ -906,6 +991,18 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
       fullName: 'Khuyết danh',
     });
     expect(JSON.stringify(profileCard.embedPayload)).not.toContain('Nguyễn Văn Dũng');
+
+    expect(forbiddenProfileCard.embedPayload).toMatchObject({
+      targetType: 'PROFILE',
+      targetProfileId: profileClanRootId,
+      available: false,
+      unavailableReason: 'FORBIDDEN',
+      fullName: null,
+      generation: null,
+      branchId: null,
+      branchName: null,
+    });
+    expect(JSON.stringify(forbiddenProfileCard.embedPayload)).not.toContain('Cụ Thủy Tổ');
 
     expect(eventCard.embedPayload).toMatchObject({
       targetType: 'EVENT',

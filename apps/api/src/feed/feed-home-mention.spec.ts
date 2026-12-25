@@ -802,6 +802,55 @@ describe('FeedService — Bảng tin trang chủ tổng hợp & Nhắc tên @th�
       expect(JSON.stringify(commentsAfter.items[0])).not.toContain('Nguyễn Văn An');
     });
 
+    it('che token nhắc tên thủ công trỏ tới hồ sơ ngoài phạm vi chi (không có quyền xem bài) để không lộ tên thật và UUID trên cả createPost, createComment, listPosts, listHomeFeed và listComments', async () => {
+      const { controller } = makeHarness();
+
+      // Tác giả Chi A tự gõ thủ công token nhắc tên của thành viên Chi B (dupAnBranchBProfileId) và tài khoản bị khóa (lockedProfileId)
+      const createdPost = await controller.createPost(memberA, {
+        content: `Nội bộ Chi A: @[Nguyễn Văn An](${dupAnBranchBProfileId}), @[Nguyễn Văn Bị Khóa](${lockedProfileId}) và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+      });
+
+      // Ngay lúc tạo bài viết: token ngoài phạm vi chi và tài khoản bị khóa phải bị che thành @Khuyết danh, không lộ UUID
+      expect(createdPost.content).toBe(
+        `Nội bộ Chi A: @Khuyết danh, @Khuyết danh và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+      );
+      expect(createdPost.mentions?.map((m) => m.profileId)).toEqual([dupAn2BranchAProfileId]);
+      expect(JSON.stringify(createdPost)).not.toContain(dupAnBranchBProfileId);
+      expect(JSON.stringify(createdPost)).not.toContain(lockedProfileId);
+      expect(JSON.stringify(createdPost)).not.toContain('Nguyễn Văn Bị Khóa');
+
+      // Khi tải lại bảng tin (listPosts & listHomeFeed): vẫn che triệt để
+      const feed = await controller.listPosts(memberA, {});
+      expect(feed.items[0].content).toBe(
+        `Nội bộ Chi A: @Khuyết danh, @Khuyết danh và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+      );
+      expect(JSON.stringify(feed.items[0])).not.toContain(dupAnBranchBProfileId);
+
+      const home = await controller.listHomeFeed(memberA, {});
+      expect(home.items[0].content).toBe(
+        `Nội bộ Chi A: @Khuyết danh, @Khuyết danh và @[Nguyễn Văn An](${dupAn2BranchAProfileId})`,
+      );
+      expect(JSON.stringify(home.items[0])).not.toContain(dupAnBranchBProfileId);
+
+      // Tương tự cho bình luận (cả lúc tạo lẫn khi tải danh sách listComments)
+      const createdComment = await controller.createComment(memberA, createdPost.id, {
+        content: `Bình luận nhắc ngoài chi @[Nguyễn Văn An](${dupAnBranchBProfileId}) và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
+      });
+      expect(createdComment.content).toBe(
+        `Bình luận nhắc ngoài chi @Khuyết danh và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
+      );
+      expect(createdComment.mentions?.map((m) => m.profileId)).toEqual([dupAnBranchAProfileId]);
+      expect(JSON.stringify(createdComment)).not.toContain(dupAnBranchBProfileId);
+
+      const listedComments = await controller.listComments(memberA, createdPost.id, {});
+      expect(listedComments.items[0].content).toBe(
+        `Bình luận nhắc ngoài chi @Khuyết danh và trong chi @[Nguyễn Văn An](${dupAnBranchAProfileId})`,
+      );
+      expect(JSON.stringify(listedComments.items[0])).not.toContain(dupAnBranchBProfileId);
+    });
+
     it('lỗi từ NotificationService KHÔNG làm hỏng transaction tạo bài viết hoặc bình luận', async () => {
       const failingNotify = jest.fn().mockRejectedValue(new Error('Notification DB timeout'));
       const { controller } = makeHarness({ notifyImpl: failingNotify });

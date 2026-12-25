@@ -1271,6 +1271,21 @@ export class FeedService {
               });
               break;
             }
+            if (!canViewBranch(profile.branchId)) {
+              result.set(post.id, {
+                targetType: 'PROFILE',
+                targetProfileId,
+                available: false,
+                unavailableReason: 'FORBIDDEN',
+                isAnonymous: false,
+                fullName: null,
+                status: null,
+                generation: null,
+                branchId: null,
+                branchName: null,
+              });
+              break;
+            }
             if (profile.status === MemberStatus.REMOVED) {
               result.set(post.id, {
                 targetType: 'PROFILE',
@@ -2136,24 +2151,26 @@ export class FeedService {
 
       const sanitizedContent = item.content.replace(
         new RegExp(MENTION_TOKEN_REGEX.source, 'gi'),
-        (fullMatch, profileId: string) => {
+        (_fullMatch, profileId: string) => {
           const profile = profileMap.get(profileId);
           if (!profile || profile.status === MemberStatus.REMOVED) {
             return `@${ANONYMOUS_AUTHOR_NAME}`;
           }
           const linkedAccount = profile.account ?? profile.accountProfileLink?.account ?? null;
           const activeRoles = linkedAccount?.roles ?? [];
-          if (
-            linkedAccount &&
+          const canViewPost =
+            linkedAccount !== null &&
             linkedAccount.status === AccountStatus.ACTIVE &&
             this.canProfileAccountViewPostScope(
               profile.branchId ?? null,
               clanId,
               postBranchId,
               activeRoles,
-            ) &&
-            !seenAccounts.has(linkedAccount.id)
-          ) {
+            );
+          if (!canViewPost) {
+            return `@${ANONYMOUS_AUTHOR_NAME}`;
+          }
+          if (!seenAccounts.has(linkedAccount.id)) {
             seenAccounts.add(linkedAccount.id);
             mentions.push({
               profileId: profile.id,
@@ -2726,13 +2743,25 @@ export class FeedService {
       case 'PROFILE': {
         const profile = await tx.memberProfile.findUnique({
           where: { id: targetId },
-          select: { id: true, clanId: true, status: true },
+          select: { id: true, clanId: true, branchId: true, status: true },
         });
         if (!profile || profile.clanId !== viewer.clanId) {
           throw new NotFoundException('Không tìm thấy hồ sơ thành viên trong dòng họ để chia sẻ');
         }
+        if (
+          profile.branchId &&
+          !viewer.isClanHead &&
+          !viewer.allowedBranchIds.includes(profile.branchId)
+        ) {
+          throw new ForbiddenException('Bạn không có quyền chia sẻ hồ sơ của chi khác');
+        }
         if (profile.status === MemberStatus.REMOVED) {
           throw new BadRequestException('Không thể chia sẻ hồ sơ đã xóa mềm (Khuyết danh)');
+        }
+        if (profile.branchId && profile.branchId !== targetBranchId) {
+          throw new ForbiddenException(
+            'Không thể chia sẻ hồ sơ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác',
+          );
         }
         return { payload: { targetType: 'PROFILE', targetProfileId: targetId } };
       }
@@ -4110,13 +4139,31 @@ export class FeedService {
       groupKey: created.id,
     });
 
+    const resolvedByProfileId = new Map(resolvedMentions.map((m) => [m.profileId, m]));
+    const sanitizedCommentContent = created.content.replace(
+      new RegExp(MENTION_TOKEN_REGEX.source, 'gi'),
+      (_fullMatch, profileId: string) => {
+        const resolved = resolvedByProfileId.get(profileId);
+        return resolved
+          ? `@[${resolved.fullName}](${resolved.profileId})`
+          : `@${ANONYMOUS_AUTHOR_NAME}`;
+      },
+    );
+
     const avatarUrl = await this.resolveAuthorAvatarUrl(created.author, {
       user,
       clanId: viewer.clanId,
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     });
-    return this.mapCommentView(created, undefined, avatarUrl, resolvedMentions);
+    return this.mapCommentView(
+      sanitizedCommentContent !== created.content
+        ? { ...created, content: sanitizedCommentContent }
+        : created,
+      undefined,
+      avatarUrl,
+      resolvedMentions,
+    );
   }
 
   /**
