@@ -19,6 +19,7 @@ import {
 } from '../lib/genealogy-api';
 import { clearMockMediaRegistry, getMockMediaMeta, getMockMediaUrl } from '../lib/media-api';
 import type { FeedPostMediaItem } from '../lib/feed-api';
+import type { NotificationItem } from '../lib/notifications-api';
 import { buildProfileDetailView } from '../lib/profile-detail-api';
 import {
   buildClanTreeIndex,
@@ -100,6 +101,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
     db.relationships = [];
     db.joinRequests = [];
     db.profileContacts = {};
+    db.notifications = [];
     db.accounts = db.accounts.map((acc) => ({
       ...acc,
       clanId: null,
@@ -733,6 +735,57 @@ async function executeMockApi<T>(
     ['/auth/change-password', '/auth/totp/setup', '/auth/totp/verify-setup'].includes(pathname)
   ) {
     throw new ApiError('Tài khoản không hợp lệ hoặc đã bị khóa', 401);
+  }
+
+  if (pathname === '/notifications' && method === 'GET') {
+    const rawUnread = url.searchParams.get('unread');
+    let unreadOnly = false;
+    if (rawUnread !== null && rawUnread !== '') {
+      const normalized = rawUnread.trim().toLowerCase();
+      if (normalized === 'true') unreadOnly = true;
+      else if (normalized === 'false') unreadOnly = false;
+      else throw new ApiError('Tham số unread phải là true hoặc false', 400);
+    }
+
+    const mine = db.notifications
+      .filter((row) => row.accountId === user.id && (!unreadOnly || !row.read))
+      .sort((a, b) => {
+        const tDiff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        if (tDiff !== 0) return tDiff;
+        return b.id.localeCompare(a.id);
+      });
+
+    const page = paginate(mine, url);
+    const items: NotificationItem[] = page.items.map(
+      ({ accountId: _accountId, ...rest }) => rest,
+    );
+    return { items, nextCursor: page.nextCursor } as T;
+  }
+
+  if (pathname === '/notifications/unread-count' && method === 'GET') {
+    const count = db.notifications.filter((row) => row.accountId === user.id && !row.read).length;
+    return { count } as T;
+  }
+
+  const readNotifMatch = pathname.match(/^\/notifications\/([^/]+)\/read$/);
+  if (readNotifMatch && method === 'PATCH') {
+    const id = decodeURIComponent(readNotifMatch[1]);
+    const found = db.notifications.find((row) => row.id === id && row.accountId === user.id);
+    if (!found) throw new ApiError('Không tìm thấy thông báo', 404);
+    found.read = true;
+    const { accountId: _accountId, ...item } = found;
+    return item as T;
+  }
+
+  if (pathname === '/notifications/read-all' && method === 'POST') {
+    let updated = 0;
+    for (const row of db.notifications) {
+      if (row.accountId === user.id && !row.read) {
+        row.read = true;
+        updated += 1;
+      }
+    }
+    return { updated } as T;
   }
 
   if (pathname === '/auth/change-password' && method === 'POST') {

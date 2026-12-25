@@ -1,0 +1,192 @@
+// @vitest-environment happy-dom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../ui';
+import type { Me } from '../../lib/me';
+import { NotificationBell } from './NotificationBell';
+
+const session = vi.hoisted(() => ({ user: null as Me | null }));
+const refreshMe = vi.hoisted(() => vi.fn(async () => {}));
+
+vi.mock('../../lib/me', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/me')>()),
+  useMe: () => ({
+    ...session,
+    loading: false,
+    loggingOut: false,
+    refreshMe,
+    logout: vi.fn(),
+  }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  refreshMe.mockReset();
+  session.user = null;
+});
+
+const clanHead: Me = {
+  id: 'acc-1',
+  accountCode: 'ACC00001',
+  profileId: 'prof-1',
+  clanId: 'clan-1',
+  displayName: 'Nguyễn Văn An',
+  roles: [{ type: 'CLAN_HEAD', clanId: 'clan-1', branchId: null }],
+};
+
+function renderBell(user: Me = clanHead) {
+  session.user = user;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<NotificationBell />} />
+            <Route
+              path="/join-requests"
+              element={
+                <div>
+                  <NotificationBell />
+                  <div>Trang duyệt gia nhập</div>
+                </div>
+              }
+            />
+            <Route path="/notifications" element={<div>Trang thông báo đầy đủ</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('NotificationBell', () => {
+  it('ẩn badge khi không có thông báo chưa đọc và dùng aria-haspopup="dialog"', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/notifications/unread-count')) {
+        return new Response(JSON.stringify({ count: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ items: [], nextCursor: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const { container } = renderBell();
+    const button = await screen.findByRole('button', { name: 'Thông báo' });
+    expect(button.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(container.querySelector('.notif-badge')).toBeNull();
+  });
+
+  it('hiển thị badge 99+ khi số chưa đọc lớn hơn 99', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ count: 125 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    renderBell();
+    await waitFor(() => {
+      expect(screen.getByText('99+')).toBeTruthy();
+    });
+  });
+
+  it('mở popover, đóng bằng Escape trả focus, đánh dấu đã đọc và điều hướng đúng', async () => {
+    let unread = 2;
+    const items = [
+      {
+        id: 'n-1',
+        type: 'JOIN_REQUEST_CREATED',
+        content: 'Có yêu cầu gia nhập mới (#A1B2C3D4) đang chờ duyệt.',
+        refType: 'JOIN_REQUEST',
+        refId: 'a1b2c3d4',
+        read: false,
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'n-2',
+        type: 'EVENT_REMINDER',
+        content: 'Sự kiện Giỗ tổ sắp diễn ra.',
+        refType: 'EVENT',
+        refId: 'evt-1',
+        read: false,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/notifications/unread-count')) {
+        return new Response(JSON.stringify({ count: unread }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/notifications/read-all') && method === 'POST') {
+        const updated = unread;
+        unread = 0;
+        items.forEach((it) => {
+          it.read = true;
+        });
+        return new Response(JSON.stringify({ updated }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/notifications/n-1/read') && method === 'PATCH') {
+        unread = Math.max(0, unread - 1);
+        items[0].read = true;
+        return new Response(JSON.stringify(items[0]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/notifications')) {
+        return new Response(JSON.stringify({ items, nextCursor: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderBell();
+    const trigger = await screen.findByRole('button', { name: 'Thông báo (2 chưa đọc)' });
+    fireEvent.click(trigger);
+
+    expect(await screen.findByRole('dialog', { name: 'Thông báo gần đây' })).toBeTruthy();
+    expect(await screen.findByText(/A1B2C3D4/)).toBeTruthy();
+
+    // Đóng bằng Escape và kiểm tra trả focus về nút chuông
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Thông báo gần đây' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Mở lại và bấm mục chưa đọc để đánh dấu + điều hướng
+    fireEvent.click(trigger);
+    const joinItem = await screen.findByText(/A1B2C3D4/);
+    fireEvent.click(joinItem);
+
+    await waitFor(() => {
+      expect(screen.getByText('Trang duyệt gia nhập')).toBeTruthy();
+    });
+    expect(screen.getByText('1')).toBeTruthy();
+
+    // Mở lại và bấm "Đọc tất cả"
+    fireEvent.click(screen.getByRole('button', { name: 'Thông báo (1 chưa đọc)' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Đọc tất cả' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Thông báo' })).toBeTruthy();
+    });
+  });
+});

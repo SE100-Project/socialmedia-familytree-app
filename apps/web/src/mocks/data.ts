@@ -1,5 +1,6 @@
 import type { Me } from '../lib/me';
 import type { Clan, JoinRequestRecord, MemberProfile, Relationship } from '../lib/genealogy-api';
+import type { NotificationItem } from '../lib/notifications-api';
 import type { VisibilityScope } from '../lib/profile-detail-api';
 
 export type MockTableRow = { id: number; name: string; status: string };
@@ -27,6 +28,10 @@ export interface MockProfileContact {
   addressScope: VisibilityScope;
 }
 
+export interface MockNotificationRecord extends NotificationItem {
+  accountId: string;
+}
+
 export const DEMO_CLAN_ID = '11111111-1111-4111-8111-111111111111';
 export const DEMO_BRANCH_TRUONG_ID = '22222222-2222-4222-8222-222222222201';
 export const DEMO_BRANCH_THU_ID = '22222222-2222-4222-8222-222222222202';
@@ -39,6 +44,7 @@ export function createInitialMockState(): {
   accounts: MockAccount[];
   joinRequests: JoinRequestRecord[];
   profileContacts: Record<string, MockProfileContact>;
+  notifications: MockNotificationRecord[];
 } {
   const now = '2026-10-25T08:00:00.000Z';
 
@@ -477,5 +483,97 @@ export function createInitialMockState(): {
     },
   };
 
-  return { clan, branches, profiles, relationships, accounts, joinRequests: [], profileContacts };
+  const notifications: MockNotificationRecord[] = [
+    {
+      id: '77777777-7777-4777-8777-777777777701',
+      accountId: 'acc-truong-ho',
+      type: 'JOIN_REQUEST_CREATED',
+      content: 'Có yêu cầu gia nhập mới (#A1B2C3D4) đang chờ duyệt.',
+      refType: 'JOIN_REQUEST',
+      refId: 'a1b2c3d4-1111-4111-8111-111111111101',
+      read: false,
+      createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777702',
+      accountId: 'acc-truong-ho',
+      type: 'PROFILE_REQUEST_ESCALATED',
+      content: 'Yêu cầu phả hệ (chỉnh sửa hồ sơ) (#B2C3D4E5) đã được chuyển cấp lên Trưởng họ chờ duyệt.',
+      refType: 'PROFILE_UPDATE_REQUEST',
+      refId: 'b2c3d4e5-1111-4111-8111-111111111102',
+      read: false,
+      createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777703',
+      accountId: 'acc-truong-ho',
+      type: 'EVENT_REMINDER',
+      content: 'Sự kiện Giỗ tổ dòng họ sắp diễn ra sau 7 ngày.',
+      refType: 'EVENT',
+      refId: 'c3d4e5f6-1111-4111-8111-111111111103',
+      read: true,
+      createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777704',
+      accountId: 'acc-truong-chi',
+      type: 'PROFILE_REQUEST_CREATED',
+      content: 'Có yêu cầu phả hệ (thêm con) (#D4E5F6A7) đang chờ duyệt.',
+      refType: 'PROFILE_UPDATE_REQUEST',
+      refId: 'd4e5f6a7-1111-4111-8111-111111111104',
+      read: false,
+      createdAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777705',
+      accountId: 'acc-truong-chi',
+      type: 'INVITATION_ACCEPTED',
+      content: 'Lời mời gia nhập (#E5F6A7B8) đã được chấp nhận.',
+      refType: 'INVITATION',
+      refId: 'e5f6a7b8-1111-4111-8111-111111111105',
+      read: true,
+      createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777706',
+      accountId: 'acc-thanh-vien',
+      type: 'PROFILE_REQUEST_APPROVED',
+      content: 'Yêu cầu phả hệ (chỉnh sửa hồ sơ) (#F6A7B8C9) của bạn đã được phê duyệt.',
+      refType: 'PROFILE_UPDATE_REQUEST',
+      refId: 'f6a7b8c9-1111-4111-8111-111111111106',
+      read: false,
+      createdAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777707',
+      accountId: 'acc-thanh-vien',
+      type: 'POST_COMMENTED',
+      content: 'Có bình luận mới trong bài viết của bạn trên bảng tin.',
+      refType: 'POST',
+      refId: 'a7b8c9d0-1111-4111-8111-111111111107',
+      read: false,
+      createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+    },
+    {
+      id: '77777777-7777-4777-8777-777777777708',
+      accountId: 'acc-moi',
+      type: 'INVITATION_RECEIVED',
+      content: 'Bạn có lời mời gia nhập dòng họ (#B8C9D0E1) đang chờ xác nhận.',
+      refType: 'INVITATION',
+      refId: 'b8c9d0e1-1111-4111-8111-111111111108',
+      read: false,
+      createdAt: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+    },
+  ];
+
+  return {
+    clan,
+    branches,
+    profiles,
+    relationships,
+    accounts,
+    joinRequests: [],
+    profileContacts,
+    notifications,
+  };
 }

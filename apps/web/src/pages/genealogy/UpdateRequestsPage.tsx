@@ -11,7 +11,8 @@ import {
   Send,
   XCircle,
 } from 'lucide-react';
-import { FormEvent, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
 import {
   Avatar,
@@ -223,12 +224,26 @@ function getDiffRows(
 
 export function UpdateRequestsPage() {
   const { user } = useMe();
+  const [searchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
   const clanHead = isClanHead(user);
   const canApprove = clanHead || getManagedBranchIds(user).length > 0;
+  const tabParam = searchParams.get('tab');
 
-  const [activeTab, setActiveTab] = useState<PageTab>(canApprove ? 'inbox' : 'mine');
+  const [activeTab, setActiveTab] = useState<PageTab>(() => {
+    if (tabParam === 'mine') return 'mine';
+    if (tabParam === 'inbox' && canApprove) return 'inbox';
+    return canApprove ? 'inbox' : 'mine';
+  });
+
+  useEffect(() => {
+    if (tabParam === 'mine') {
+      setActiveTab('mine');
+    } else if (tabParam === 'inbox' && canApprove) {
+      setActiveTab('inbox');
+    }
+  }, [tabParam, canApprove]);
   const [statusFilter, setStatusFilter] = useState<UpdateRequestStatus | ''>('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
