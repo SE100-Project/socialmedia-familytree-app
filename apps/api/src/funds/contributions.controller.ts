@@ -54,7 +54,7 @@ export class ContributionsController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Chi tiết yêu cầu (người gửi hoặc người quản lý quỹ)' })
+  @ApiOperation({ summary: 'Chi tiết yêu cầu (người gửi hoặc người được xử lý yêu cầu)' })
   @ApiResponse({ status: 200, type: ContributionViewDto })
   get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.contributions.getContribution(user, id);

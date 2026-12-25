@@ -30,7 +30,7 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `SUPPORT_TICKET_SUPPLEMENTED` | Người gửi bổ sung thông tin | KTV đang xử lý | `SUPPORT_TICKET` | Không |
 | `SUPPORT_TICKET_RESOLVED` | Phiếu xử lý xong | Người gửi | `SUPPORT_TICKET` | Không |
 | `SUPPORT_TICKET_REJECTED` | Phiếu bị từ chối | Người gửi | `SUPPORT_TICKET` | Không |
-| `CONTRIBUTION_CREATED` | Gửi yêu cầu ghi nhận đóng góp (UC-30) | Người quản lý quỹ (loại trừ người gửi) | `CONTRIBUTION_REQUEST` | Không |
+| `CONTRIBUTION_CREATED` | Gửi yêu cầu ghi nhận đóng góp (UC-30) | Người quản lý quỹ (loại trừ người gửi); Trưởng họ góp quỹ toàn họ thì báo mọi Trưởng chi | `CONTRIBUTION_REQUEST` | Không |
 | `CONTRIBUTION_APPROVED` | Xác nhận đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
 | `CONTRIBUTION_REJECTED` | Từ chối đóng góp (UC-31) | Người gửi yêu cầu | `CONTRIBUTION_REQUEST` | Có |
 | `POST_COMMENTED` | Có bình luận mới trong bài viết (UC-21) | Tác giả bài viết | `POST` | Không |
