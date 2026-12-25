@@ -11,6 +11,7 @@ import { NotificationCategoryIcon } from '../components/notifications/Notificati
 import { Button, Spinner, Tabs, tabPanelProps, useToast } from '../components/ui';
 import { useMe } from '../lib/me';
 import {
+  dedupeNotificationsById,
   formatNotificationDateTime,
   formatNotificationRelativeTime,
   getNotificationCategory,
@@ -86,7 +87,7 @@ export function NotificationsPage() {
   });
 
   const items = useMemo(
-    () => listQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    () => dedupeNotificationsById(listQuery.data?.pages.flatMap((page) => page.items) ?? []),
     [listQuery.data],
   );
   const groupedItems = useMemo(() => groupNotificationsByTime(items), [items]);

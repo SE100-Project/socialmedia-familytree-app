@@ -27,6 +27,28 @@ export interface ReadAllNotificationsResponse {
 
 export type NotificationFilter = 'all' | 'unread';
 
+export interface NotificationStreamSignal {
+  unreadCount: number;
+  latestAt: string | null;
+}
+
+export type NotificationStreamStatus =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'polling';
+
+export class NotificationStreamError extends Error {
+  status: number;
+
+  constructor(status: number, message?: string) {
+    super(message ?? `Stream error ${status}`);
+    this.name = 'NotificationStreamError';
+    this.status = status;
+  }
+}
+
 export type NotificationCategory =
   | 'join'
   | 'invitation'
@@ -223,10 +245,9 @@ export function resolveNotificationTarget(
         ? { to: '/onboarding', label: 'Xem trạng thái gia nhập' }
         : { to: '/', label: 'Mở bảng tin' };
     case 'INVITATION_RECEIVED':
-      if (!hasProfile) {
-        return { to: '/onboarding', label: 'Xem lời mời gia nhập' };
-      }
-      return canReview ? { to: '/join-requests?tab=invite', label: 'Xem lời mời' } : null;
+      return !hasProfile
+        ? { to: '/onboarding', label: 'Xem lời mời gia nhập' }
+        : null;
     case 'INVITATION_ACCEPTED':
     case 'INVITATION_DECLINED':
       return hasProfile && canReview
@@ -428,4 +449,154 @@ export function syncAllNotificationsReadInCache(
       };
     },
   );
+}
+
+/**
+ * Bỏ trùng thông báo theo `id` (giữ bản xuất hiện trước — mới nhất),
+ * tránh lặp dòng khi thông báo gộp được đưa lên đầu lúc người dùng đang cuộn.
+ */
+export function dedupeNotificationsById(items: NotificationItem[]): NotificationItem[] {
+  const seen = new Set<string>();
+  const result: NotificationItem[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
+  }
+  return result;
+}
+
+/**
+ * Tách các khung SSE hoàn chỉnh khỏi bộ đệm văn bản.
+ * Hỗ trợ cả dấu xuống dòng LF (`\n\n`) và CRLF (`\r\n\r\n`), bỏ qua dòng comment `: ping`.
+ */
+export function parseNotificationSseBuffer(buffer: string): {
+  signals: NotificationStreamSignal[];
+  rest: string;
+  retryMs?: number;
+} {
+  const normalized = buffer.replace(/\r\n/g, '\n');
+  const signals: NotificationStreamSignal[] = [];
+  let retryMs: number | undefined;
+
+  let cursor = 0;
+  let sepIndex = normalized.indexOf('\n\n', cursor);
+  while (sepIndex !== -1) {
+    const rawFrame = normalized.slice(cursor, sepIndex);
+    cursor = sepIndex + 2;
+
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    for (const rawLine of rawFrame.split('\n')) {
+      if (!rawLine || rawLine.startsWith(':')) continue;
+      const colonIdx = rawLine.indexOf(':');
+      const field = colonIdx === -1 ? rawLine : rawLine.slice(0, colonIdx);
+      const rawValue = colonIdx === -1 ? '' : rawLine.slice(colonIdx + 1);
+      const value = rawValue.startsWith(' ') ? rawValue.slice(1) : rawValue;
+
+      if (field === 'event') {
+        eventName = value.trim();
+      } else if (field === 'data') {
+        dataLines.push(value);
+      } else if (field === 'retry') {
+        const parsedRetry = Number(value.trim());
+        if (Number.isFinite(parsedRetry) && parsedRetry > 0) {
+          retryMs = Math.floor(parsedRetry);
+        }
+      }
+    }
+
+    if (eventName === 'notifications' && dataLines.length > 0) {
+      try {
+        const parsed = JSON.parse(dataLines.join('\n')) as Partial<NotificationStreamSignal>;
+        const unreadCount =
+          typeof parsed.unreadCount === 'number' &&
+          Number.isFinite(parsed.unreadCount) &&
+          parsed.unreadCount >= 0
+            ? Math.floor(parsed.unreadCount)
+            : null;
+        const latestAt =
+          parsed.latestAt === null || typeof parsed.latestAt === 'string'
+            ? parsed.latestAt
+            : null;
+        if (unreadCount !== null) {
+          signals.push({ unreadCount, latestAt });
+        }
+      } catch {
+        // Bỏ qua khung JSON lỗi để không làm gãy luồng SSE.
+      }
+    }
+
+    sepIndex = normalized.indexOf('\n\n', cursor);
+  }
+
+  return {
+    signals,
+    rest: normalized.slice(cursor),
+    retryMs,
+  };
+}
+
+/**
+ * Mở và đọc luồng SSE `GET /api/notifications/stream` bằng `fetch` kèm header `Authorization`.
+ */
+export async function readNotificationStream(
+  token: string,
+  signal: AbortSignal,
+  callbacks: {
+    onOpen?: () => void;
+    onSignal: (data: NotificationStreamSignal) => void;
+    onRetryHint?: (retryMs: number) => void;
+  },
+): Promise<void> {
+  const res = await fetch('/api/notifications/stream', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'text/event-stream',
+      'Cache-Control': 'no-cache',
+    },
+    signal,
+  });
+
+  if (!res.ok) {
+    throw new NotificationStreamError(res.status);
+  }
+  if (!res.body) {
+    throw new NotificationStreamError(502, 'Luồng thông báo không có dữ liệu');
+  }
+
+  callbacks.onOpen?.();
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        const tail = decoder.decode();
+        if (tail) {
+          const parsed = parseNotificationSseBuffer(`${buffer}${tail}\n\n`);
+          if (parsed.retryMs) callbacks.onRetryHint?.(parsed.retryMs);
+          for (const sig of parsed.signals) callbacks.onSignal(sig);
+        }
+        return;
+      }
+
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseNotificationSseBuffer(buffer);
+      buffer = parsed.rest;
+      if (parsed.retryMs) callbacks.onRetryHint?.(parsed.retryMs);
+      for (const sig of parsed.signals) callbacks.onSignal(sig);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* bỏ qua nếu reader đã đóng */
+    }
+  }
 }
