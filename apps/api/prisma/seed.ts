@@ -31,9 +31,10 @@ async function main() {
     await tx.$queryRaw`SELECT set_config('app.allow_append_only_purge', 'on', true)`;
     await tx.auditLog.deleteMany({});
     await tx.approvalDecision.deleteMany({});
+    // FundTransaction cũng là bảng chỉ-thêm (migration 20261225100000); chứng từ phải xóa trước
+    await tx.financialVoucher.deleteMany({});
+    await tx.fundTransaction.deleteMany({});
   });
-  await prisma.financialVoucher.deleteMany({});
-  await prisma.fundTransaction.deleteMany({});
   await prisma.contributionRequest.deleteMany({});
   await prisma.campaign.deleteMany({});
   await prisma.fund.deleteMany({});
@@ -585,7 +586,9 @@ async function main() {
   await prisma.fund.create({
     data: {
       clanId: clan.id,
+      code: 'KHUYEN-HOC',
       name: 'Quỹ Khuyến học Nguyễn Tộc',
+      purpose: 'Khen thưởng và hỗ trợ con cháu trong học tập',
       scope: FundScope.CLAN,
       openingBalance: 15000000,
     },
