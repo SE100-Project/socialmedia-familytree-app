@@ -25,6 +25,7 @@ import {
   ListProfilesQueryDto,
   ListRelationshipsQueryDto,
   PlaceProfileDto,
+  TransferClanHeadDto,
   UpdateBranchDto,
   UpdateMyPersonalInfoDto,
   UpdateMyPrivacySettingsDto,
@@ -32,13 +33,17 @@ import {
 import { ProfileUpdateRequestService } from './profile-update-request.service';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
+import { SuccessionService } from './succession.service';
 
-@ApiTags('Clans (UC-07)')
+@ApiTags('Clans (UC-07, UC-09)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('clans')
 export class ClansController {
-  constructor(private readonly clanService: ClanService) {}
+  constructor(
+    private readonly clanService: ClanService,
+    private readonly successionService: SuccessionService,
+  ) {}
 
   @Get('init-status')
   @ApiOperation({
@@ -64,6 +69,36 @@ export class ClansController {
   @ApiOperation({ summary: 'Get the current clan of the authenticated linked member' })
   getCurrentClan(@CurrentUser() user: AuthUser) {
     return this.clanService.getCurrentClan(user);
+  }
+
+  @Get(':clanId/succession-context')
+  @ApiOperation({
+    summary: 'Xem bối cảnh chuyển giao quyền Trưởng họ (UC-09, chỉ KTV của dòng họ)',
+  })
+  @ApiResponse({ status: 200, description: 'Thông tin Trưởng họ cũ và các Trưởng chi đương nhiệm' })
+  @ApiResponse({ status: 403, description: 'Không phải Kỹ thuật viên của dòng họ này' })
+  getSuccessionContext(
+    @CurrentUser() user: AuthUser,
+    @Param('clanId', ParseUUIDPipe) clanId: string,
+  ) {
+    return this.successionService.getSuccessionContext(user, clanId);
+  }
+
+  @Post(':clanId/transfer-clan-head')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Chuyển giao quyền Trưởng họ (UC-09, chỉ KTV của dòng họ thực hiện)',
+  })
+  @ApiResponse({ status: 200, description: 'Chuyển quyền thành công' })
+  @ApiResponse({ status: 400, description: 'Dữ liệu, chi đồng ý hoặc nhánh ngoại lệ không hợp lệ' })
+  @ApiResponse({ status: 403, description: 'Không phải Kỹ thuật viên của dòng họ này' })
+  @ApiResponse({ status: 409, description: 'Trưởng họ cũ chưa qua đời, chưa đủ >50% hoặc xung đột' })
+  transferClanHead(
+    @CurrentUser() user: AuthUser,
+    @Param('clanId', ParseUUIDPipe) clanId: string,
+    @Body() dto: TransferClanHeadDto,
+  ) {
+    return this.successionService.transferClanHead(user, clanId, dto);
   }
 }
 

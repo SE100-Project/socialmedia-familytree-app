@@ -31,6 +31,11 @@ Không ai xử lý được yêu cầu của chính mình (BR-12). Quỹ ngoài 
 | `POST` | `/api/contributions/:id/reject` | `reason` bắt buộc |
 | `PATCH` | `/api/contributions/:id/honor-consent` | Chỉ người gửi |
 | `GET` | `/api/contributions/honors?campaignId=&cursor=&limit=` | Danh sách ghi nhận đóng góp |
+| `POST` | `/api/fund-transactions/expenses` | Ghi khoản chi kèm chứng từ & người thụ hưởng; hỗ trợ header `Idempotency-Key` |
+| `GET` | `/api/fund-transactions/:id` | Chi tiết giao dịch quỹ và chứng từ (chỉ người xem được quỹ) |
+| `GET` | `/api/fund-transactions/:id/history` | Chuỗi lịch sử đảo / điều chỉnh của giao dịch |
+| `POST` | `/api/fund-transactions/:id/reverse` | Lập bút toán đảo giao dịch (`reason` bắt buộc; không đảo bút toán đảo) |
+| `POST` | `/api/fund-transactions/:id/adjust` | Điều chỉnh khoản chi một bước (bút toán đảo + khoản chi thay thế trong 1 transaction) |
 
 - Gửi `balance` hoặc `openingBalance` bị từ chối `400`: số dư chỉ hình thành từ giao dịch.
 - `409` khi trùng mã quỹ hoặc `expectedVersion` đã cũ; giao diện cần tải lại rồi cho người dùng nhập lại.
@@ -83,4 +88,13 @@ Bus chạy trong tiến trình và không lưu lại; nếu tiến trình dừng
 - Mỗi tệp chỉ làm biên lai cho một yêu cầu (`409` khi dùng lại); tệp đang làm ảnh đại diện, chân dung hoặc ảnh bài viết cũng bị từ chối (`409`), và ngược lại chứng từ không dùng lại làm các loại ảnh đó được. Gửi lại sau khi bị từ chối thì phải tải tệp lên lại.
 - Ngày chuyển phải nằm trong thời gian đợt và không ở tương lai. Đợt hết hạn nhưng chưa đóng vẫn nhận; đợt đã đóng trả `409`. Yêu cầu gửi trước khi đóng vẫn xác nhận được.
 - Danh sách ghi nhận chỉ gồm khoản đã xác nhận, chưa bị đảo và người đóng góp đồng ý; không có số tiền, không xếp hạng.
-- Khoản chi (B2-11) dùng lại `FinancialVoucher.mediaAssetId`: mọi thành viên xem được quỹ thì xem được chứng từ khoản chi, và một hóa đơn dùng được cho nhiều khoản chi. Chặn xóa và dọn tệp đã tính cả chứng từ gắn với `FundTransaction`.
+- Khoản chi (B2-11) dùng lại `FinancialVoucher.mediaAssetId`: mọi thành viên xem được quỹ thì xem được chứng từ khoản chi, và một hóa đơn dùng được cho nhiều khoản chi của cùng quỹ. Biên lai đóng góp không dùng lại được cho khoản chi (`409`). Chặn xóa và dọn tệp đã tính cả chứng từ gắn với `FundTransaction`.
+
+## 6. Khoản chi, bút toán đảo và điều chỉnh (UC-32 / B2-11)
+
+- Mọi thao tác ghi chi, đảo giao dịch và điều chỉnh đều gọi `lockFundInTx` (`FOR UPDATE`) trước khi tính số dư.
+- **Chi vượt số dư:** chặn `409 Conflict`; đảo khoản **thu** làm âm số dư cũng chặn `409`.
+- **Chống gửi lặp:** hỗ trợ header `Idempotency-Key` (hoặc trường `idempotencyKey` trong body) cho `POST /api/fund-transactions/expenses`; cùng khóa và cùng dữ liệu sẽ trả lại giao dịch đã tạo mà không trừ tiền hai lần, cùng khóa nhưng khác dữ liệu trả `409`.
+- **Người thụ hưởng (`beneficiaryName`) và chứng từ (`voucherMediaIds`):** bắt buộc cho khoản chi và khoản chi thay thế (tối đa 150 ký tự, tối thiểu 1 chứng từ).
+- **Điều chỉnh một bước:** chỉ áp dụng cho khoản chi; tạo bút toán đảo (`reversesId`) và khoản chi thay thế (`adjustmentOfId`) trong cùng transaction sau khi kiểm tra số dư cuối không âm. `GET /api/fund-transactions/:id/history` duyệt đủ cả chuỗi (`gốc → thay thế 1 → thay thế 2 → ...`).
+- **Không sửa/xóa cứng:** không cung cấp API `PATCH`/`DELETE` cho `FundTransaction`.

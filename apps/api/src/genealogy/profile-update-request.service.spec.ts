@@ -522,7 +522,14 @@ function createInMemoryHarness() {
 
   function matchesRequestWhere(r: ProfileUpdateRequest, where: any): boolean {
     if (!where) return true;
-    if (where.id && r.id !== where.id) return false;
+    if (where.id !== undefined) {
+      if (typeof where.id === 'object' && where.id !== null) {
+        if ('in' in where.id && !where.id.in.includes(r.id)) return false;
+        if ('notIn' in where.id && where.id.notIn.includes(r.id)) return false;
+      } else if (r.id !== where.id) {
+        return false;
+      }
+    }
     if (where.clanId && r.clanId !== where.clanId) return false;
     if (where.branchId !== undefined) {
       if (typeof where.branchId === 'object' && where.branchId !== null && 'in' in where.branchId) {
@@ -550,6 +557,18 @@ function createInMemoryHarness() {
       } else if (r.type !== where.type) {
         return false;
       }
+    }
+    if (where.proposed && typeof where.proposed === 'object' && Array.isArray(where.proposed.path)) {
+      let cur: any = r.proposed;
+      for (const seg of where.proposed.path) {
+        if (cur && typeof cur === 'object' && !Array.isArray(cur) && seg in cur) {
+          cur = cur[seg];
+        } else {
+          cur = undefined;
+          break;
+        }
+      }
+      if (cur !== where.proposed.equals) return false;
     }
     if (where.OR) {
       if (!where.OR.some((sub: any) => matchesRequestWhere(r, sub))) return false;

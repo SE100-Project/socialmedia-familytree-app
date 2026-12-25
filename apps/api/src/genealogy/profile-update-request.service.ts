@@ -203,6 +203,7 @@ interface PreparedRequestData {
   proposed: Record<string, unknown>;
   affectedBranchIds: Array<string | null>;
   targetAccountId?: string | null;
+  targetIsClanHead?: boolean;
   dedupKey: string | null;
   duplicateCheck: {
     subjectId?: string;
@@ -310,6 +311,7 @@ export class ProfileUpdateRequestService {
       requester.id,
       prepared.affectedBranchIds,
       prepared.targetAccountId ?? null,
+      prepared.targetIsClanHead === true,
     );
 
     const created = await tx.profileUpdateRequest.create({
@@ -349,13 +351,18 @@ export class ProfileUpdateRequestService {
       tx,
     });
 
-    const approverIds = await this.notifications.resolveApproverIds(tx, {
-      clanId,
-      branchId: routing.branchId,
-      excludeAccountId: requester.id,
-      requestType: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
-      requestId: created.id,
-    });
+    const approverIds = prepared.targetIsClanHead
+      ? await this.listActiveBranchHeadsExcludingInTx(tx, clanId, [
+          requester.id,
+          prepared.targetAccountId,
+        ])
+      : await this.notifications.resolveApproverIds(tx, {
+          clanId,
+          branchId: routing.branchId,
+          excludeAccountId: requester.id,
+          requestType: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
+          requestId: created.id,
+        });
 
     await this.notifications.notifyInTx(tx, {
       type: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
@@ -586,18 +593,51 @@ export class ProfileUpdateRequestService {
     if (effectiveScope === 'mine' || !isManager) {
       accessFilter = { requesterId: user.id };
     } else if (effectiveScope === 'inbox') {
-      accessFilter = isClanHead
-        ? { requesterId: { not: user.id } }
-        : {
-            branchId: { in: managedBranchIds },
-            requesterId: { not: user.id },
-          };
+      if (isClanHead) {
+        const clanHeadDeathIds = (
+          await this.prisma.profileUpdateRequest.findMany({
+            where: {
+              clanId,
+              type: ProfileRequestType.MARK_DECEASED,
+              branchId: null,
+              proposed: { path: ['targetIsClanHead'], equals: true },
+              ...(query.status ? { status: query.status } : {}),
+            },
+            select: { id: true },
+          })
+        ).map((row) => row.id);
+
+        accessFilter = {
+          requesterId: { not: user.id },
+          ...(clanHeadDeathIds.length > 0 ? { id: { notIn: clanHeadDeathIds } } : {}),
+        };
+      } else {
+        accessFilter = {
+          requesterId: { not: user.id },
+          OR: [
+            { branchId: { in: managedBranchIds } },
+            {
+              type: ProfileRequestType.MARK_DECEASED,
+              branchId: null,
+              proposed: { path: ['targetIsClanHead'], equals: true },
+            },
+          ],
+        };
+      }
     } else {
-      // scope === 'all' for managers: clan head sees whole clan; branch head sees own requests + managed branches
+      // scope === 'all' for managers: clan head sees whole clan; branch head sees own requests + managed branches + clan-head death requests
       accessFilter = isClanHead
         ? {}
         : {
-            OR: [{ requesterId: user.id }, { branchId: { in: managedBranchIds } }],
+            OR: [
+              { requesterId: user.id },
+              { branchId: { in: managedBranchIds } },
+              {
+                type: ProfileRequestType.MARK_DECEASED,
+                branchId: null,
+                proposed: { path: ['targetIsClanHead'], equals: true },
+              },
+            ],
           };
     }
 
@@ -822,6 +862,12 @@ export class ProfileUpdateRequestService {
         throw new BadRequestException('Người tạo yêu cầu không được tự chuyển cấp xử lý (BR-12)');
       }
 
+      if (this.isClanHeadDeathRequest(req)) {
+        throw new BadRequestException(
+          'Yêu cầu ghi nhận qua đời của Trưởng họ thuộc thẩm quyền phê duyệt của các Trưởng chi đương nhiệm, không thể chuyển cấp',
+        );
+      }
+
       this.assertCanReviewRequest(reviewer, req);
 
       if (!req.branchId) {
@@ -942,6 +988,18 @@ export class ProfileUpdateRequestService {
       }
 
       this.assertCanReviewRequest(approver, req);
+
+      if (this.isClanHeadDeathRequest(req) && req.subjectId) {
+        const subject = await tx.memberProfile.findUnique({ where: { id: req.subjectId } });
+        if (subject && subject.clanId === clanId) {
+          const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
+          if (targetAccountId && targetAccountId === approver.id) {
+            throw new BadRequestException(
+              'Người duyệt không được tự xử lý yêu cầu ghi nhận qua đời cho hồ sơ của chính mình (BR-12)',
+            );
+          }
+        }
+      }
 
       if (req.status !== RequestStatus.PENDING) {
         throw new ConflictException(
@@ -1093,6 +1151,18 @@ export class ProfileUpdateRequestService {
       }
 
       this.assertCanReviewRequest(approver, req);
+
+      if (this.isClanHeadDeathRequest(req) && req.subjectId) {
+        const subject = await tx.memberProfile.findUnique({ where: { id: req.subjectId } });
+        if (subject && subject.clanId === clanId) {
+          const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
+          if (targetAccountId && targetAccountId === approver.id) {
+            throw new BadRequestException(
+              'Người duyệt không được tự xử lý yêu cầu ghi nhận qua đời cho hồ sơ của chính mình (BR-12)',
+            );
+          }
+        }
+      }
 
       if (req.status !== RequestStatus.PENDING) {
         throw new ConflictException(
@@ -1421,12 +1491,36 @@ export class ProfileUpdateRequestService {
     }
 
     const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
-    await this.assertNotActiveClanHeadInTx(
-      tx,
-      clanId,
-      targetAccountId,
-      'Không thể ghi nhận qua đời cho Trưởng họ đang đương nhiệm trước khi chuyển giao vai trò',
-    );
+    let targetIsClanHead = false;
+    if (targetAccountId) {
+      const activeHeadRole = await tx.roleAssignment.findFirst({
+        where: {
+          clanId,
+          accountId: targetAccountId,
+          type: RoleType.CLAN_HEAD,
+          OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+        },
+        select: { id: true },
+      });
+      if (activeHeadRole) {
+        targetIsClanHead = true;
+        // UC-14 / ADR-0004: cho phép ghi nhận qua đời của Trưởng họ đương nhiệm khi có Trưởng chi khác người tạo duyệt
+        const eligibleBranchHeads = await this.listActiveBranchHeadsExcludingInTx(tx, clanId, [
+          targetAccountId,
+        ]);
+        if (eligibleBranchHeads.length === 0) {
+          throw new ConflictException(
+            'Dòng họ hiện không còn Trưởng chi nào đương nhiệm để duyệt ghi nhận qua đời của Trưởng họ. Vui lòng liên hệ Kỹ thuật viên thực hiện chuyển giao quyền Trưởng họ theo nhánh ngoại lệ',
+          );
+        }
+        const otherBranchHeads = eligibleBranchHeads.filter((id) => id !== requester.id);
+        if (otherBranchHeads.length === 0) {
+          throw new ConflictException(
+            'Bạn là Trưởng chi duy nhất đương nhiệm nên không thể tự tạo yêu cầu ghi nhận qua đời của Trưởng họ (BR-12). Vui lòng để một thành viên khác tạo yêu cầu để bạn phê duyệt',
+          );
+        }
+      }
+    }
 
     if (typeof raw.deathDate !== 'string' || raw.deathDate.trim().length === 0) {
       throw new BadRequestException('Vui lòng cung cấp ngày mất hợp lệ (ISO 8601)');
@@ -1474,10 +1568,12 @@ export class ProfileUpdateRequestService {
         deathDate: normalizedDeathDate,
         deathCalendar,
         ...(burialPlace !== undefined ? { burialPlace } : {}),
+        ...(targetIsClanHead ? { targetIsClanHead: true } : {}),
         expectedUpdatedAt,
       },
       affectedBranchIds: [subject.branchId],
       targetAccountId,
+      ...(targetIsClanHead ? { targetIsClanHead: true } : {}),
       dedupKey: `profile:${clanId}:${subject.id}`,
       duplicateCheck: {
         subjectId: subject.id,
@@ -1949,27 +2045,51 @@ export class ProfileUpdateRequestService {
 
       case ProfileRequestType.MARK_DECEASED: {
         const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
-        this.assertApproverCanManageBranches(approver, req.clanId, [subject.branchId]);
-
         const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, req.clanId, subject);
         if (targetAccountId && targetAccountId === approver.id) {
           throw new BadRequestException(
             'Người duyệt không được tự phê duyệt ghi nhận qua đời cho hồ sơ của chính mình (BR-12)',
           );
         }
-        if (targetAccountId && !this.policy.isClanHead(approver, req.clanId)) {
-          const targetBranchHeadRole = await tx.roleAssignment.findFirst({
-            where: {
-              clanId: req.clanId,
-              accountId: targetAccountId,
-              type: RoleType.BRANCH_HEAD,
-              OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
-            },
-          });
-          if (targetBranchHeadRole) {
+
+        const activeClanHeadRole = targetAccountId
+          ? await tx.roleAssignment.findFirst({
+              where: {
+                clanId: req.clanId,
+                accountId: targetAccountId,
+                type: RoleType.CLAN_HEAD,
+                OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+              },
+              select: { id: true },
+            })
+          : null;
+        const isClanHeadTarget = Boolean(activeClanHeadRole) || this.isClanHeadDeathRequest(req);
+
+        if (isClanHeadTarget) {
+          const isEligibleBranchHead =
+            this.getManagedBranchIds(approver, req.clanId).length > 0 &&
+            !this.policy.isClanHead(approver, req.clanId);
+          if (!isEligibleBranchHead) {
             throw new ForbiddenException(
-              'Yêu cầu ghi nhận qua đời của Trưởng chi thuộc thẩm quyền phê duyệt của Trưởng họ',
+              'Yêu cầu ghi nhận qua đời của Trưởng họ thuộc thẩm quyền phê duyệt của Trưởng chi đương nhiệm',
             );
+          }
+        } else {
+          this.assertApproverCanManageBranches(approver, req.clanId, [subject.branchId]);
+          if (targetAccountId && !this.policy.isClanHead(approver, req.clanId)) {
+            const targetBranchHeadRole = await tx.roleAssignment.findFirst({
+              where: {
+                clanId: req.clanId,
+                accountId: targetAccountId,
+                type: RoleType.BRANCH_HEAD,
+                OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+              },
+            });
+            if (targetBranchHeadRole) {
+              throw new ForbiddenException(
+                'Yêu cầu ghi nhận qua đời của Trưởng chi thuộc thẩm quyền phê duyệt của Trưởng họ',
+              );
+            }
           }
         }
 
@@ -2265,13 +2385,59 @@ export class ProfileUpdateRequestService {
 
   // ───────── ROUTING, PERMISSIONS & DEDUP HELPERS ─────────
 
+  private isClanHeadDeathRequest(req: Pick<ProfileUpdateRequest, 'type' | 'proposed'>): boolean {
+    return (
+      req.type === ProfileRequestType.MARK_DECEASED &&
+      Boolean(
+        req.proposed &&
+          typeof req.proposed === 'object' &&
+          !Array.isArray(req.proposed) &&
+          (req.proposed as Record<string, unknown>).targetIsClanHead === true,
+      )
+    );
+  }
+
+  private async listActiveBranchHeadsExcludingInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    excludeAccountIds: Array<string | null | undefined>,
+  ): Promise<string[]> {
+    const excluded = Array.from(
+      new Set(excludeAccountIds.filter((id): id is string => Boolean(id))),
+    );
+    const now = new Date();
+    const rows = await tx.roleAssignment.findMany({
+      where: {
+        clanId,
+        type: RoleType.BRANCH_HEAD,
+        branchId: { not: null },
+        account: { status: AccountStatus.ACTIVE },
+        ...(excluded.length > 0 ? { accountId: { notIn: excluded } } : {}),
+        OR: [{ validTo: null }, { validTo: { gt: now } }],
+      },
+      select: { accountId: true },
+    });
+    return Array.from(new Set(rows.map((r) => r.accountId)));
+  }
+
   private async resolveRoutingInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
     requesterId: string,
     affectedBranchIds: Array<string | null>,
     targetAccountId: string | null = null,
+    targetIsClanHead = false,
   ): Promise<ProfileUpdateRequestRouting> {
+    if (targetIsClanHead) {
+      return {
+        clanId,
+        branchId: null,
+        routedToRole: RoleType.BRANCH_HEAD,
+        escalated: false,
+        escalationReason: null,
+      };
+    }
+
     if (affectedBranchIds.length === 0 || affectedBranchIds.some((id) => id === null)) {
       return {
         clanId,
@@ -2359,6 +2525,15 @@ export class ProfileUpdateRequestService {
   }
 
   private buildStoredRouting(req: ProfileUpdateRequest): ProfileUpdateRequestRouting {
+    if (this.isClanHeadDeathRequest(req)) {
+      return {
+        clanId: req.clanId,
+        branchId: null,
+        routedToRole: RoleType.BRANCH_HEAD,
+        escalated: false,
+        escalationReason: null,
+      };
+    }
     return {
       clanId: req.clanId,
       branchId: req.branchId,
@@ -2375,6 +2550,12 @@ export class ProfileUpdateRequestService {
   }
 
   private canReviewScope(user: AuthUser, req: ProfileUpdateRequest): boolean {
+    if (this.isClanHeadDeathRequest(req)) {
+      return (
+        this.getManagedBranchIds(user, req.clanId).length > 0 &&
+        !this.policy.isClanHead(user, req.clanId)
+      );
+    }
     if (this.policy.isClanHead(user, req.clanId)) {
       return true;
     }
@@ -2392,6 +2573,17 @@ export class ProfileUpdateRequestService {
   }
 
   private assertCanReviewRequest(user: AuthUser, req: ProfileUpdateRequest): void {
+    if (this.isClanHeadDeathRequest(req)) {
+      if (
+        this.getManagedBranchIds(user, req.clanId).length === 0 ||
+        this.policy.isClanHead(user, req.clanId)
+      ) {
+        throw new ForbiddenException(
+          'Yêu cầu ghi nhận qua đời của Trưởng họ thuộc thẩm quyền phê duyệt của Trưởng chi đương nhiệm',
+        );
+      }
+      return;
+    }
     if (req.branchId === null) {
       if (!this.policy.isClanHead(user, req.clanId)) {
         throw new ForbiddenException('Yêu cầu này thuộc thẩm quyền phê duyệt của Trưởng họ');

@@ -670,19 +670,21 @@ describe('ProfileService (B2-03 & B2-05)', () => {
       }),
     ).rejects.toThrow(BadRequestException);
 
-    // applyDeathRecordInTx cũng chặn đánh dấu Đã mất cho Trưởng họ đương nhiệm
-    await expect(
-      prisma.$transaction((tx: any) =>
-        service.applyDeathRecordInTx(tx, {
-          clanId: CLAN_ID,
-          profileId: headProfile.id,
-          actorId: clanHead.id,
-          deathDate: '2026-10-01',
-          deathCalendar: CalendarType.SOLAR,
-          expectedUpdatedAt: headProfile.updatedAt,
-        }),
-      ),
-    ).rejects.toThrow(BadRequestException);
+    // Theo UC-14 / ADR-0004 (B2-12): applyDeathRecordInTx cho phép đánh dấu Đã mất Trưởng họ đương nhiệm,
+    // khóa tài khoản và thu hồi vai trò CLAN_HEAD (chặn xóa mềm vẫn giữ nguyên).
+    const headDeath = await prisma.$transaction((tx: any) =>
+      service.applyDeathRecordInTx(tx, {
+        clanId: CLAN_ID,
+        profileId: headProfile.id,
+        actorId: clanHead.id,
+        deathDate: '2026-10-01',
+        deathCalendar: CalendarType.SOLAR,
+        expectedUpdatedAt: headProfile.updatedAt,
+      }),
+    );
+    expect(headDeath.profile.status).toBe(MemberStatus.DECEASED);
+    expect(headDeath.revokedRoleIds).toContain('role-clan-head-active');
+    expect(roleAssignments.find((r) => r.id === 'role-clan-head-active')?.validTo).not.toBeNull();
 
     // Trưởng chi chuyển sang chi khác -> tự thu hồi quyền BRANCH_HEAD chi cũ
     const bhMoveProfile = await service.createProfile(clanHead, {
@@ -834,7 +836,7 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     expect(res.items.map((p) => p.id)).toEqual([unlinkedAlive.id]);
   });
 
-  it('locks AccountProfileLink-only accounts, revokes BRANCH_HEAD, blocks CLAN_HEAD, writes UC-14 audit logs, and emits post-commit death_date_updated on direct deathDate edit', async () => {
+  it('locks AccountProfileLink-only accounts, revokes BRANCH_HEAD and CLAN_HEAD on death, blocks soft-delete on CLAN_HEAD, writes UC-14 audit logs, and emits post-commit death_date_updated on direct deathDate edit', async () => {
     const clanHead = makeUser();
 
     // 1. Link-only CLAN_HEAD (accountId = null on MemberProfile, linked via AccountProfileLink)
@@ -860,22 +862,25 @@ describe('ProfileService (B2-03 & B2-05)', () => {
       validTo: null,
     });
 
-    await expect(
-      prisma.$transaction((tx: any) =>
-        service.applyDeathRecordInTx(tx, {
-          clanId: CLAN_ID,
-          profileId: linkOnlyClanHeadProfile.id,
-          actorId: clanHead.id,
-          deathDate: '2026-10-05',
-          deathCalendar: CalendarType.SOLAR,
-          expectedUpdatedAt: linkOnlyClanHeadProfile.updatedAt,
-        }),
-      ),
-    ).rejects.toThrow(BadRequestException);
-
+    // Xóa mềm Trưởng họ đương nhiệm vẫn bị chặn
     await expect(service.softDeleteProfile(clanHead, linkOnlyClanHeadProfile.id)).rejects.toThrow(
       BadRequestException,
     );
+
+    // Ghi nhận qua đời cho Trưởng họ link-only (UC-14 / ADR-0004): khóa tài khoản & thu hồi CLAN_HEAD
+    const chDeath = await prisma.$transaction((tx: any) =>
+      service.applyDeathRecordInTx(tx, {
+        clanId: CLAN_ID,
+        profileId: linkOnlyClanHeadProfile.id,
+        actorId: clanHead.id,
+        deathDate: '2026-10-05',
+        deathCalendar: CalendarType.SOLAR,
+        expectedUpdatedAt: linkOnlyClanHeadProfile.updatedAt,
+      }),
+    );
+    expect(chDeath.profile.status).toBe(MemberStatus.DECEASED);
+    expect(chDeath.revokedRoleIds).toContain('role-ch-link-only');
+    expect(roleAssignments.find((r) => r.id === 'role-ch-link-only')?.validTo).not.toBeNull();
 
     // 2. Link-only BRANCH_HEAD marked DECEASED via applyDeathRecordInTx -> locks account, revokes role, emits 3 audit logs
     const linkOnlyBhProfile = await service.createProfile(clanHead, {

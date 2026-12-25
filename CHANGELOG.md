@@ -4,6 +4,26 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-25] - Khoản chi, điều chỉnh giao dịch & Kế nhiệm Trưởng họ (B2-11 / UC-32, B2-12 / UC-09)
+
+### API & Nghiệp vụ
+
+- **Khoản chi & điều chỉnh giao dịch (`apps/api/src/funds/`, UC-32 / B2-11):**
+  - Thêm `POST /api/fund-transactions/expenses`, `GET /api/fund-transactions/:id`, `GET /api/fund-transactions/:id/history`, `POST /api/fund-transactions/:id/reverse`, `POST /api/fund-transactions/:id/adjust`.
+  - Khóa dòng `Fund` (`FOR UPDATE`) trước khi kiểm tra số dư; chặn chi vượt số dư và đảo khoản thu làm âm số dư (`409`); hỗ trợ `Idempotency-Key` chống trừ tiền hai lần khi retry.
+  - Bắt buộc người thụ hưởng (`beneficiaryName`) và chứng từ (`FinancialVoucher.mediaAssetId`) cho khoản chi; chặn dùng lại biên lai đóng góp (`409`); cho phép điều chỉnh một bước nối chuỗi dài và tra cứu toàn bộ lịch sử.
+- **Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 (`apps/api/src/genealogy/`, UC-09 / B2-12):**
+  - Mở rộng `PolicyService.isTechSupport(user, clanId?)` (giữ hành vi cũ khi không truyền `clanId`) và thêm loại thông báo `CLAN_HEAD_TRANSFERRED` (`ROLE_ASSIGNMENT`, có gửi email, không lộ `evidenceNote`).
+  - Hoàn thiện điều kiện tiên quyết ở UC-14: gỡ chặn ghi nhận qua đời Trưởng họ đương nhiệm (giữ nguyên chặn xóa mềm), thu hồi cả `CLAN_HEAD` khi duyệt `MARK_DECEASED`, định tuyến tới các Trưởng chi đương nhiệm khác người tạo và chặn Trưởng chi duy nhất tự tạo yêu cầu (`409`).
+  - Thêm `GET /api/clans/:clanId/succession-context` và `POST /api/clans/:clanId/transfer-clan-head` (`SuccessionService`) hỗ trợ cả luồng đồng thuận > 50% lẫn nhánh ngoại lệ `fallbackNoBranchHeads` khi mẫu số = 0.
+
+### Kiểm thử & Tài liệu
+
+- Bổ sung `expenses.postgres.spec.ts` (T32-1–T32-14, retry, RBAC, chứng từ) và `succession.postgres.spec.ts` (T09-1–T09-20).
+- Cập nhật `docs/funds.md`, `docs/notifications.md` và `docs/architecture.md`.
+
+---
+
 ## [2026-12-25] - Trưởng chi xử lý đóng góp của Trưởng họ vào quỹ toàn họ (UC-31)
 
 ### API & Nghiệp vụ

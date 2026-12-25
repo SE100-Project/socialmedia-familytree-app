@@ -156,6 +156,8 @@ describe('PolicyService - Ma trận Phân quyền (NFR-01 / FR-03)', () => {
   describe('Kiểm tra Kỹ thuật viên (TECH_SUPPORT - NFR-01)', () => {
     it('Kỹ thuật viên không có quyền truy cập hoặc quản lý dữ liệu nghiệp vụ dòng họ', () => {
       expect(service.isTechSupport(techSupportUser)).toBe(true);
+      expect(service.isTechSupport(techSupportUser, clanA)).toBe(true);
+      expect(service.isTechSupport(techSupportUser, clanB)).toBe(false);
       expect(service.isClanHead(techSupportUser, clanA)).toBe(false);
       expect(service.canManageClan(techSupportUser, clanA)).toBe(false);
       expect(service.canManageBranch(techSupportUser, clanA, branch1)).toBe(false);

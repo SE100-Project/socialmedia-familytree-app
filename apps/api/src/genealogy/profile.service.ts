@@ -1184,22 +1184,6 @@ export class ProfileService {
     const linkedAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, existing);
     const now = new Date();
 
-    if (linkedAccountId) {
-      const activeHeadRole = await tx.roleAssignment.findFirst({
-        where: {
-          clanId,
-          accountId: linkedAccountId,
-          type: RoleType.CLAN_HEAD,
-          OR: [{ validTo: null }, { validTo: { gt: now } }],
-        },
-      });
-      if (activeHeadRole) {
-        throw new BadRequestException(
-          'Không thể chuyển hồ sơ Trưởng họ đang đương nhiệm sang trạng thái Đã mất trước khi chuyển giao vai trò',
-        );
-      }
-    }
-
     // Conditional update requiring ALIVE + expectedUpdatedAt prevents double death-recording races.
     const updateResult = await tx.memberProfile.updateMany({
       where: {
@@ -1254,12 +1238,11 @@ export class ProfileService {
         });
       }
 
-      // 2. Thu hồi toàn bộ vai trò đang hiệu lực trong dòng họ (FR-18) và ghi AuditLog từng vai trò.
+      // 2. Thu hồi toàn bộ vai trò đang hiệu lực trong dòng họ (kể cả CLAN_HEAD theo UC-14 / ADR-0004) và ghi AuditLog từng vai trò.
       const activeRoles = await tx.roleAssignment.findMany({
         where: {
           clanId,
           accountId: linkedAccountId,
-          type: { not: RoleType.CLAN_HEAD },
           OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
       });

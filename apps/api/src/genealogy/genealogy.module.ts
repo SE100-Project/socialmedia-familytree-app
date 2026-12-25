@@ -17,6 +17,7 @@ import { ProfileUpdateRequestsController } from './profile-update-request.contro
 import { ProfileUpdateRequestService } from './profile-update-request.service';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
+import { SuccessionService } from './succession.service';
 
 @Module({
   imports: [AuthModule, MediaModule, TreeModule, NotificationsModule],
@@ -38,6 +39,7 @@ import { RelationshipService } from './relationship.service';
       useExisting: GenealogyDomainEventBus,
     },
     ProfileUpdateRequestService,
+    SuccessionService,
     GenealogyService,
   ],
   exports: [
@@ -48,6 +50,7 @@ import { RelationshipService } from './relationship.service';
     GenealogyDomainEventBus,
     GENEALOGY_DOMAIN_EVENT_BUS,
     ProfileUpdateRequestService,
+    SuccessionService,
     GenealogyService,
   ],
 })

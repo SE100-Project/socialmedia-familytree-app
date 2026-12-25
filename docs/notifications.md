@@ -39,6 +39,7 @@ Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp v�
 | `COMMENT_REACTED` | Có người bày tỏ cảm xúc lần đầu về bình luận (UC-21) | Tác giả bình luận | `POST` | Không |
 | `POST_MENTIONED` | Dành cho nhắc tên (B3-16), chưa phát sinh | Người được nhắc | `POST` | Không |
 | `POST_SHARED` | Dành cho chia sẻ (B3-15), chưa phát sinh | Tác giả bài gốc | `POST` | Không |
+| `CLAN_HEAD_TRANSFERRED` | Chuyển giao quyền Trưởng họ (UC-09 / B2-12) | Luồng thường: người kế nhiệm và các Trưởng chi đương nhiệm; nhánh ngoại lệ: mọi thành viên `ALIVE` + tài khoản `ACTIVE` (trừ Trưởng họ cũ và KTV chỉ có vai trò KTV) | `ROLE_ASSIGNMENT` | Có |
 
 > **Thông báo bảng tin** được gộp theo bài hoặc bình luận (mục 6.1), `refId` luôn là mã bài viết. Không tự báo cho chính mình; người nhận phải `ACTIVE` và còn quyền xem bài. Khi đọc, nếu bài đã ẩn/xóa hoặc người đọc không còn quyền xem thì `content` thành `Nội dung này không còn hiển thị.` và `refId = null`, không sửa CSDL.
 
