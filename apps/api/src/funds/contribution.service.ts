@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import {
   Campaign,
+  MediaAsset,
   MediaKind,
   MediaStatus,
   MemberStatus,
@@ -63,6 +64,16 @@ type ContributionRow = Prisma.ContributionRequestGetPayload<{ include: typeof WI
 const NOT_FOUND = 'Không tìm thấy yêu cầu đóng góp';
 const ALREADY_DECIDED = 'Yêu cầu đóng góp đã được xử lý trước đó';
 const RECEIPT_USED = 'Biên lai này đã được dùng cho một yêu cầu khác';
+
+function toVoucherFile(asset: MediaAsset) {
+  return {
+    mediaAssetId: asset.id,
+    fileName: asset.fileName,
+    fileType: asset.mimeType,
+    fileSize: asset.sizeBytes,
+    storageUrl: asset.storageKey,
+  };
+}
 
 /** Gửi và đối chiếu đóng góp (UC-30, UC-31). Chỉ yêu cầu được xác nhận mới sinh giao dịch thu (BR-08). */
 @Injectable()
@@ -195,10 +206,19 @@ export class ContributionService {
     if (!request || request.requesterId !== user.id) throw new NotFoundException(NOT_FOUND);
     const event = await this.prisma.$transaction(async (tx) => {
       const changed = await tx.contributionRequest.updateMany({
-        where: { id, honorConsent: !honorConsent },
+        where: { id, honorConsent: !honorConsent, status: { not: RequestStatus.REJECTED } },
         data: { honorConsent },
       });
-      if (changed.count === 0) return null;
+      if (changed.count === 0) {
+        const { status } = await tx.contributionRequest.findUniqueOrThrow({
+          where: { id },
+          select: { status: true },
+        });
+        if (status === RequestStatus.REJECTED) {
+          throw new ConflictException('Yêu cầu đã bị từ chối, không đổi được lựa chọn hiện tên');
+        }
+        return null;
+      }
       await this.audit.log({
         actorId: user.id,
         action: 'UPDATE_CONTRIBUTION_HONOR_CONSENT',
@@ -233,17 +253,25 @@ export class ContributionService {
       fund = managed;
     }
     const limit = query.limit ?? 20;
+    const scope: Prisma.ContributionRequestWhereInput = {
+      ...(query.scope === 'managed' ? {} : { requesterId: user.id }),
+      campaign: { fund },
+    };
     const rows = await this.prisma.contributionRequest.findMany({
       where: {
-        ...(query.scope === 'managed' ? {} : { requesterId: user.id }),
-        status: query.status,
-        campaignId: query.campaignId,
-        campaign: { fundId: query.fundId, fund },
+        AND: [
+          scope,
+          {
+            status: query.status,
+            campaignId: query.campaignId,
+            campaign: { fundId: query.fundId },
+          },
+          await this.afterCursor(scope, query.cursor),
+        ],
       },
       include: WITH_DETAILS,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
     const page = rows.slice(0, limit);
     return {
@@ -274,18 +302,25 @@ export class ContributionService {
   ): Promise<PaginatedResult<ContributionHonorDto>> {
     const viewer = await this.access.resolveViewer(user);
     const limit = query.limit ?? 20;
+    const scope: Prisma.ContributionRequestWhereInput = {
+      campaign: { fund: this.access.visibleWhere(viewer) },
+    };
     const rows = await this.prisma.contributionRequest.findMany({
       where: {
-        status: RequestStatus.APPROVED,
-        honorConsent: true,
-        campaignId: query.campaignId,
-        campaign: { fund: this.access.visibleWhere(viewer) },
-        transaction: { is: { reversedBy: { is: null } } },
+        AND: [
+          scope,
+          {
+            status: RequestStatus.APPROVED,
+            honorConsent: true,
+            campaignId: query.campaignId,
+            transaction: { is: { reversedBy: { is: null } } },
+          },
+          await this.afterCursor(scope, query.cursor),
+        ],
       },
       include: { campaign: { select: { name: true } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
     const page = rows.slice(0, limit);
     const names = await this.loadNames(
@@ -301,6 +336,27 @@ export class ContributionService {
         transferredDate: getTodayVietnamDateKey(row.transferredAt),
       })),
       nextCursor: rows.length > limit ? page[page.length - 1].id : null,
+    };
+  }
+
+  /** Điều kiện lấy các dòng sau con trỏ, theo `createdAt desc, id desc`. */
+  private async afterCursor(
+    scope: Prisma.ContributionRequestWhereInput,
+    cursor: string | undefined,
+  ): Promise<Prisma.ContributionRequestWhereInput> {
+    if (!cursor) return {};
+    const row = await this.prisma.contributionRequest.findFirst({
+      where: { AND: [scope, { id: cursor.trim() }] },
+      select: { id: true, createdAt: true },
+    });
+    if (!row) {
+      throw new BadRequestException('Con trỏ phân trang không hợp lệ hoặc ngoài phạm vi được xem');
+    }
+    return {
+      OR: [
+        { createdAt: { lt: row.createdAt } },
+        { createdAt: row.createdAt, id: { lt: row.id } },
+      ],
     };
   }
 
@@ -365,14 +421,14 @@ export class ContributionService {
         );
       }
     }
+    const assetById = new Map(assets.map((asset) => [asset.id, asset]));
+    const now = Date.now();
     await tx.financialVoucher.createMany({
-      data: assets.map((asset) => ({
+      data: mediaIds.map((mediaId, index) => ({
+        ...toVoucherFile(assetById.get(mediaId)!),
         contributionRequestId,
-        mediaAssetId: asset.id,
-        fileName: asset.fileName,
-        fileType: asset.mimeType,
-        fileSize: asset.sizeBytes,
-        storageUrl: asset.storageKey,
+        // Biên lai hiển thị theo `createdAt`: cách nhau 1 ms để giữ thứ tự người gửi chọn
+        createdAt: new Date(now + index),
       })),
     });
   }
@@ -482,16 +538,22 @@ export class ContributionService {
 
   /** Tên theo hồ sơ trong dòng họ; hồ sơ đã gỡ hiện "Khuyết danh" (BR-13). */
   private async loadNames(clanId: string, accountIds: string[]): Promise<Map<string, string>> {
-    const links = await this.prisma.accountProfileLink.findMany({
-      where: { clanId, accountId: { in: Array.from(new Set(accountIds)) } },
-      select: { accountId: true, profile: { select: { fullName: true, status: true } } },
-    });
-    return new Map(
-      links.map(({ accountId, profile }) => [
-        accountId,
-        profile.status === MemberStatus.REMOVED ? ANONYMOUS_PROFILE_NAME : profile.fullName,
-      ]),
-    );
+    const where = { clanId, accountId: { in: Array.from(new Set(accountIds)) } };
+    const profileFields = { fullName: true, status: true } as const;
+    // Dữ liệu cũ chỉ liên kết qua `MemberProfile.accountId` (ADR-0002)
+    const [links, ownProfiles] = await Promise.all([
+      this.prisma.accountProfileLink.findMany({
+        where,
+        select: { accountId: true, profile: { select: profileFields } },
+      }),
+      this.prisma.memberProfile.findMany({ where, select: { accountId: true, ...profileFields } }),
+    ]);
+    const nameOf = (profile: { fullName: string; status: MemberStatus }) =>
+      profile.status === MemberStatus.REMOVED ? ANONYMOUS_PROFILE_NAME : profile.fullName;
+    return new Map([
+      ...ownProfiles.map((own) => [own.accountId!, nameOf(own)] as const),
+      ...links.map((link) => [link.accountId, nameOf(link.profile)] as const),
+    ]);
   }
 
   private async toViews(

@@ -32,7 +32,7 @@ import {
 } from '../events/event-display.helper';
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { MediaAssetUrls, MediaService } from '../media/media.service';
-import { lockMediaForAttach } from '../media/media-lock';
+import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AlbumMediaItemDto,
@@ -1419,6 +1419,7 @@ export class FeedService {
       if (locked.kind !== MediaKind.IMAGE) {
         throw new BadRequestException('Bài viết chỉ hỗ trợ đính kèm tệp ảnh (IMAGE)');
       }
+      assertNotVoucher(locked);
       if (asset.attachments && asset.attachments.length > 0) {
         throw new ConflictException('Tệp ảnh này đã được đính kèm vào một bài viết khác');
       }

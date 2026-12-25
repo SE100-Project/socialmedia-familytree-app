@@ -2,13 +2,20 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConflictException, INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { AccountStatus, FundScope, PrismaClient, RoleType } from '@prisma/client';
 import { AuditModule } from '../audit/audit.module';
+import { AuditService } from '../audit/audit.service';
+import { AuthService } from '../auth/auth.service';
+import { PolicyService } from '../auth/policy.service';
 import { HttpExceptionFilter } from '../common/http-exception.filter';
+import { CreatePostDto } from '../feed/dto';
+import { FeedService } from '../feed/feed.service';
+import { assertPortraitMediaValidInTx } from '../genealogy/profile.service';
+import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaCleanupService } from '../media/media-cleanup.service';
 import { MediaModule } from '../media/media.module';
 import { StorageClient } from '../media/storage.client';
@@ -387,6 +394,103 @@ describePg('Đóng góp trên PostgreSQL (B1-15 / UC-30, UC-31)', () => {
       ['funds.contribution.honor-changed', true],
       ['funds.contribution.honor-changed', false],
     ]);
+  });
+
+  it('biên lai không dùng lại được làm ảnh đại diện, chân dung hoặc ảnh bài viết', async () => {
+    const { receipts } = (await submit('memberA', clanCampaign)).body;
+    const user = { id: ids.memberA, clanId: null, profileLinks: [], roles: [] };
+    await prisma.$transaction(async (tx) => {
+      const used = await lockMediaForAttach(tx, receipts[0].mediaId);
+      expect(() => assertNotVoucher(used)).toThrow(ConflictException);
+      const fresh = await lockMediaForAttach(tx, (await upload('memberA')).id);
+      expect(() => assertNotVoucher(fresh)).not.toThrow();
+    });
+
+    // Cả ba luồng gắn ảnh đều chặn, kể cả khi biên lai là tệp ảnh
+    await prisma.mediaAsset.update({
+      where: { id: receipts[0].mediaId },
+      data: { kind: 'IMAGE', mimeType: 'image/png' },
+    });
+    const service = prisma as unknown as PrismaService;
+    const link = await prisma.accountProfileLink.findFirstOrThrow({
+      where: { accountId: ids.memberA },
+    });
+    await expect(
+      prisma.$transaction((tx) =>
+        assertPortraitMediaValidInTx(tx, link.clanId, receipts[0].mediaId, {
+          uploaderId: ids.memberA,
+        }),
+      ),
+    ).rejects.toThrow(ConflictException);
+    const jwt = app.get(JwtService);
+    const auth = new AuthService(service, jwt, app.get(ConfigService), app.get(AuditService));
+    await expect(auth.updateAvatar(ids.memberA, { mediaId: receipts[0].mediaId })).rejects.toThrow(
+      ConflictException,
+    );
+    const feed = new FeedService(service, new PolicyService(), app.get(AuditService));
+    await expect(
+      feed.createPost(
+        {
+          ...user,
+          clanId: link.clanId,
+          profileId: link.profileId,
+          profileLinks: [{ clanId: link.clanId, profileId: link.profileId }],
+        },
+        { content: 'x', mediaItems: [{ mediaId: receipts[0].mediaId }] } as CreatePostDto,
+      ),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('giữ thứ tự biên lai; không đổi lựa chọn hiện tên sau khi bị từ chối', async () => {
+    const receiptMediaIds = [];
+    for (let i = 0; i < 4; i += 1) receiptMediaIds.push((await upload('memberA')).id);
+    const { id, receipts } = (await submit('memberA', branchCampaign, { receiptMediaIds })).body;
+    expect(receipts.map((r: { mediaId: string }) => r.mediaId)).toEqual(receiptMediaIds);
+
+    await call('headA', 'POST', `/contributions/${id}/reject`, { reason: 'Sai số tiền' });
+    const res = await call('memberA', 'PATCH', `/contributions/${id}/honor-consent`, {
+      honorConsent: true,
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it('phân trang: con trỏ sai hoặc ngoài phạm vi trả 400, các trang không trùng không sót', async () => {
+    const own = (await submit('memberB', clanCampaign)).body.id;
+    for (const cursor of ['khong-hop-le', randomUUID(), own]) {
+      expect((await call('memberA', 'GET', `/contributions?cursor=${cursor}`)).status).toBe(400);
+    }
+    for (const cursor of ['khong-hop-le', randomUUID()]) {
+      expect((await call('memberA', 'GET', `/contributions/honors?cursor=${cursor}`)).status).toBe(
+        400,
+      );
+    }
+    const all = (await call('memberA', 'GET', '/contributions?limit=100')).body.items;
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { body: { items: { id: string }[]; nextCursor: string | null } } = await call(
+        'memberA',
+        'GET',
+        `/contributions?limit=3${cursor ? `&cursor=${cursor}` : ''}`,
+      );
+      seen.push(...page.body.items.map((item) => item.id));
+      cursor = page.body.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(all.map((item: { id: string }) => item.id));
+  });
+
+  it('tài khoản cũ chỉ liên kết qua hồ sơ vẫn hiện đúng tên', async () => {
+    const { id } = (await submit('memberA', branchCampaign)).body;
+    const link = await prisma.accountProfileLink.findFirstOrThrow({
+      where: { accountId: ids.memberA },
+    });
+    await prisma.accountProfileLink.delete({ where: { id: link.id } });
+    try {
+      const view = await call('headA', 'GET', `/contributions/${id}`);
+      expect(view.body.contributorName).toBe('Tên memberA');
+    } finally {
+      await prisma.accountProfileLink.create({ data: link });
+    }
   });
 
   it('biên lai đang dùng không bị xóa tay hay bị lượt dọn tệp mồ côi xóa', async () => {

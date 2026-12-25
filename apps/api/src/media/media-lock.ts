@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { MediaKind, MediaStatus, Prisma, RequestStatus } from '@prisma/client';
 
 export interface LockedMediaAsset {
@@ -8,6 +9,8 @@ export interface LockedMediaAsset {
   clanId: string | null;
   storageKey: string;
   thumbnailKey: string | null;
+  /** Đang là chứng từ tài chính (`FinancialVoucher`). */
+  isVoucher?: boolean;
 }
 
 /**
@@ -23,12 +26,24 @@ export async function lockMediaForAttach(
   mediaId: string,
 ): Promise<LockedMediaAsset | null> {
   const rows = await tx.$queryRaw<LockedMediaAsset[]>`
-    SELECT "id", "status", "kind", "uploaderId", "clanId", "storageKey", "thumbnailKey"
+    SELECT "id", "status", "kind", "uploaderId", "clanId", "storageKey", "thumbnailKey",
+      EXISTS (SELECT 1 FROM "FinancialVoucher" v WHERE v."mediaAssetId" = "MediaAsset"."id") AS "isVoucher"
     FROM "MediaAsset"
     WHERE "id" = ${mediaId}
     FOR SHARE
   `;
   return rows[0] ?? null;
+}
+
+/**
+ * Chứng từ tài chính có quyền xem riêng, nên không dùng lại làm ảnh đại diện, chân dung hay ảnh bài viết.
+ */
+export function assertNotVoucher(media: LockedMediaAsset | null): void {
+  if (media?.isVoucher) {
+    throw new ConflictException(
+      'Tệp này đang được dùng làm chứng từ tài chính, vui lòng tải ảnh khác lên',
+    );
+  }
 }
 
 /**

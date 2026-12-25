@@ -79,7 +79,7 @@ Bus chạy trong tiến trình và không lưu lại; nếu tiến trình dừng
 4. Người quản lý xem biên lai qua `GET /api/media/:mediaId/url`, rồi xác nhận hoặc từ chối. Người gửi nhận thông báo.
 
 - Bấm lặp hoặc hai người cùng xử lý: chỉ một lần thành công, các lần còn lại nhận `409`.
-- Mỗi tệp chỉ làm biên lai cho một yêu cầu (`409` khi dùng lại); tệp đang làm ảnh đại diện, chân dung hoặc ảnh bài viết cũng bị từ chối (`409`). Gửi lại sau khi bị từ chối thì phải tải tệp lên lại.
+- Mỗi tệp chỉ làm biên lai cho một yêu cầu (`409` khi dùng lại); tệp đang làm ảnh đại diện, chân dung hoặc ảnh bài viết cũng bị từ chối (`409`), và ngược lại chứng từ không dùng lại làm các loại ảnh đó được. Gửi lại sau khi bị từ chối thì phải tải tệp lên lại.
 - Ngày chuyển phải nằm trong thời gian đợt và không ở tương lai. Đợt hết hạn nhưng chưa đóng vẫn nhận; đợt đã đóng trả `409`. Yêu cầu gửi trước khi đóng vẫn xác nhận được.
 - Danh sách ghi nhận chỉ gồm khoản đã xác nhận, chưa bị đảo và người đóng góp đồng ý; không có số tiền, không xếp hạng.
 - Khoản chi (B2-11) dùng lại `FinancialVoucher.mediaAssetId`: mọi thành viên xem được quỹ thì xem được chứng từ khoản chi, và một hóa đơn dùng được cho nhiều khoản chi. Chặn xóa và dọn tệp đã tính cả chứng từ gắn với `FundTransaction`.

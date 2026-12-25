@@ -16,7 +16,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Account, AuthType, MediaKind, MediaStatus, MemberStatus, Prisma } from '@prisma/client';
 import { hash, verify } from '@node-rs/argon2';
 import * as crypto from 'crypto';
-import { lockMediaForAttach } from '../media/media-lock';
+import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
@@ -733,6 +733,7 @@ export class AuthService {
       if (locked.kind !== MediaKind.IMAGE) {
         throw new BadRequestException('Ảnh đại diện tài khoản phải là tệp ảnh');
       }
+      assertNotVoucher(locked);
 
       await tx.account.update({
         where: { id: userId },
