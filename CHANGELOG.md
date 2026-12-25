@@ -13,8 +13,8 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 ### API & Nghiệp vụ
 
 - Thêm `/api/contributions`: gửi yêu cầu kèm biên lai, xác nhận, từ chối có lý do, danh sách ghi nhận đóng góp. Mỗi yêu cầu chỉ sinh một khoản thu, kể cả khi duyệt đồng thời (BR-08, BR-12).
-- Media nhận PDF cho chứng từ (`purpose: VOUCHER`). Chỉ người gửi và người quản lý quỹ xem được chứng từ; chứng từ đang dùng không bị xóa hoặc dọn.
-- Thêm thông báo gửi, xác nhận, từ chối đóng góp và sự kiện `funds.contribution.approved` cho bảng tin (B3-17).
+- Media nhận PDF cho chứng từ (`purpose: VOUCHER`). Biên lai đóng góp chỉ người gửi và người quản lý quỹ xem được; chứng từ khoản chi mở cho người xem được quỹ. Chứng từ đang dùng không bị xóa hoặc dọn.
+- Thêm thông báo gửi, xác nhận, từ chối đóng góp và sự kiện `funds.contribution.approved`, `funds.contribution.honor-changed` cho bảng tin (B3-17).
 
 ### Kiểm thử & Tài liệu
 

@@ -292,6 +292,103 @@ describePg('Đóng góp trên PostgreSQL (B1-15 / UC-30, UC-31)', () => {
     expect(mine.body.items.map((item: { id: string }) => item.id)).toContain(id);
   });
 
+  it('chứng từ khoản chi: ai xem được quỹ thì xem được, dùng lại được cho nhiều khoản chi', async () => {
+    const expense = async (fundId: string, mediaAssetId: string) => {
+      const { id } = await prisma.fundTransaction.create({
+        data: {
+          fundId,
+          type: 'EXPENSE',
+          amount: 1000,
+          occurredAt: new Date(),
+          description: 'Mua lễ vật',
+          createdById: ids.clanHead,
+        },
+      });
+      const voucher = {
+        fundTransactionId: id,
+        mediaAssetId,
+        fileName: 'hoa-don.pdf',
+        fileType: 'application/pdf',
+        storageUrl: 'x',
+      };
+      await prisma.financialVoucher.create({ data: voucher });
+      return voucher;
+    };
+    const status = async (who: Who, mediaId: string) =>
+      (await call(who, 'GET', `/media/${mediaId}/url`)).status;
+
+    const branchDoc = (await upload('headA')).id;
+    // PDF chưa gắn vào đâu: chỉ người tải lên xem được
+    expect(await status('headA', branchDoc)).toBe(200);
+    expect(await status('clanHead', branchDoc)).toBe(403);
+    const voucher = await expense(branchFund, branchDoc);
+    await expense(branchFund, branchDoc);
+    await expect(prisma.financialVoucher.create({ data: voucher })).rejects.toMatchObject({
+      code: 'P2002',
+    });
+    for (const [who, expected] of [
+      ['memberA', 200],
+      ['clanHead', 200],
+      ['memberB', 403],
+      ['headB', 403],
+      ['tech', 403],
+    ] as const) {
+      expect([who, await status(who, branchDoc)]).toEqual([who, expected]);
+    }
+
+    const clanDoc = (await upload('clanHead')).id;
+    await expense(clanFund, clanDoc);
+    expect(await status('memberB', clanDoc)).toBe(200);
+    expect(await status('tech', clanDoc)).toBe(403);
+
+    // Biên lai cá nhân dùng lại cho khoản chi vẫn không mở cho thành viên khác
+    const receipt = (await submit('memberA', clanCampaign)).body.receipts[0].mediaId;
+    await expense(clanFund, receipt);
+    expect(await status('memberB', receipt)).toBe(403);
+    expect(await status('clanHead', receipt)).toBe(200);
+  });
+
+  it('không nhận biên lai thuộc dòng họ khác hoặc đang dùng làm ảnh đại diện', async () => {
+    const foreign = (await upload('memberA')).id;
+    await prisma.mediaAsset.update({ where: { id: foreign }, data: { clanId: null } });
+    const other = await submit('memberA', clanCampaign, { receiptMediaIds: [foreign] });
+    expect(other.status).toBe(400);
+
+    const avatar = (await upload('memberA')).id;
+    await prisma.account.update({ where: { id: ids.memberA }, data: { avatarMediaId: avatar } });
+    const used = await submit('memberA', clanCampaign, { receiptMediaIds: [avatar] });
+    expect(used.status).toBe(409);
+    await prisma.account.update({ where: { id: ids.memberA }, data: { avatarMediaId: null } });
+  });
+
+  it('sự kiện ghi nhận theo đúng lựa chọn hiện tên mới nhất', async () => {
+    const { id } = (await submit('memberA', branchCampaign, { honorConsent: true })).body;
+    const consent = (honorConsent: boolean) =>
+      call('memberA', 'PATCH', `/contributions/${id}/honor-consent`, { honorConsent });
+    const seen = () =>
+      events
+        .filter((event) => event.entityId === id)
+        .map((event) => [event.eventType, 'honorConsent' in event && event.honorConsent]);
+
+    // Rút đồng ý trong lúc người quản lý đang duyệt: giữ khóa dòng để lệnh duyệt phải chờ
+    let approving!: ReturnType<typeof call>;
+    await prisma.$transaction(async (tx) => {
+      await tx.contributionRequest.update({ where: { id }, data: { honorConsent: false } });
+      approving = call('headA', 'POST', `/contributions/${id}/approve`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect((await approving).status).toBe(200);
+    expect(seen()).toEqual([['funds.contribution.approved', false]]);
+
+    await consent(true);
+    await consent(true);
+    await consent(false);
+    expect(seen().slice(1)).toEqual([
+      ['funds.contribution.honor-changed', true],
+      ['funds.contribution.honor-changed', false],
+    ]);
+  });
+
   it('biên lai đang dùng không bị xóa tay hay bị lượt dọn tệp mồ côi xóa', async () => {
     const mediaId = (await submit('memberA', clanCampaign)).body.receipts[0].mediaId;
     expect((await call('memberA', 'DELETE', `/media/${mediaId}`)).status).toBe(409);

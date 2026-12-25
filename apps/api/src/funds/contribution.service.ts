@@ -24,7 +24,7 @@ import {
   parseStrictIsoDate,
 } from '../genealogy/genealogy.helpers';
 import { ANONYMOUS_PROFILE_NAME } from '../genealogy/profile-privacy.mapper';
-import { lockMediaForAttach } from '../media/media-lock';
+import { lockMediaForAttach, pendingProfileRequestMediaWhere } from '../media/media-lock';
 import { NotificationService } from '../notifications/notification.service';
 import {
   buildNotificationContent,
@@ -41,7 +41,12 @@ import {
 } from './dto';
 import { FundAccessService } from './fund-access.service';
 import { lockFundInTx, toMoneyNumber } from './fund-ledger';
-import { CONTRIBUTION_APPROVED, FundDomainEventBus } from './fund.events';
+import {
+  CONTRIBUTION_APPROVED,
+  CONTRIBUTION_HONOR_CHANGED,
+  ContributionDomainEvent,
+  FundDomainEventBus,
+} from './fund.events';
 
 const WITH_DETAILS = {
   campaign: { include: { fund: true } },
@@ -100,7 +105,7 @@ export class ContributionService {
             honorConsent: dto.honorConsent ?? false,
           },
         });
-        await this.attachReceipts(tx, user, created.id, dto.receiptMediaIds);
+        await this.attachReceipts(tx, user, fund.clanId, created.id, dto.receiptMediaIds);
 
         await this.audit.log({
           actorId: user.id,
@@ -138,9 +143,14 @@ export class ContributionService {
     const request = await this.loadForReview(user, id, 'APPROVE_CONTRIBUTION');
     const { campaign } = request;
 
-    await this.prisma.$transaction(async (tx) => {
+    const event = await this.prisma.$transaction(async (tx) => {
       await lockFundInTx(tx, campaign.fundId);
       await this.decideInTx(tx, user, request, true, null);
+      // Đọc lại sau khi đã khóa dòng: người gửi có thể vừa rút đồng ý hiện tên
+      const { honorConsent } = await tx.contributionRequest.findUniqueOrThrow({
+        where: { id },
+        select: { honorConsent: true },
+      });
       const transaction = await tx.fundTransaction.create({
         data: {
           fundId: campaign.fundId,
@@ -154,21 +164,10 @@ export class ContributionService {
       });
       await this.logDecision(tx, user, request, RequestStatus.APPROVED, null, transaction.id);
       await this.notify(tx, 'CONTRIBUTION_APPROVED', id, [request.requesterId]);
+      return this.toEvent(CONTRIBUTION_APPROVED, request, honorConsent, user.id);
     });
 
-    this.eventBus.publishEvent({
-      eventType: CONTRIBUTION_APPROVED,
-      eventId: randomUUID(),
-      entityId: id,
-      campaignId: campaign.id,
-      fundId: campaign.fundId,
-      clanId: campaign.fund.clanId,
-      branchId: campaign.fund.branchId,
-      contributorAccountId: request.requesterId,
-      honorConsent: request.honorConsent,
-      actorId: user.id,
-      occurredAt: new Date().toISOString(),
-    });
+    this.eventBus.publishEvent(event);
     return this.getContribution(user, id);
   }
 
@@ -194,18 +193,31 @@ export class ContributionService {
   ): Promise<ContributionViewDto> {
     const request = await this.findRow(id);
     if (!request || request.requesterId !== user.id) throw new NotFoundException(NOT_FOUND);
-    await this.prisma.$transaction(async (tx) => {
-      await tx.contributionRequest.update({ where: { id }, data: { honorConsent } });
+    const event = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.contributionRequest.updateMany({
+        where: { id, honorConsent: !honorConsent },
+        data: { honorConsent },
+      });
+      if (changed.count === 0) return null;
       await this.audit.log({
         actorId: user.id,
         action: 'UPDATE_CONTRIBUTION_HONOR_CONSENT',
         entityType: 'CONTRIBUTION_REQUEST',
         entityId: id,
-        before: { ...this.scopeOf(request), honorConsent: request.honorConsent },
+        before: { ...this.scopeOf(request), honorConsent: !honorConsent },
         after: { ...this.scopeOf(request), honorConsent },
         tx,
       });
+      // Trạng thái đọc sau khi khóa dòng, vì yêu cầu có thể vừa được xác nhận
+      const { status } = await tx.contributionRequest.findUniqueOrThrow({
+        where: { id },
+        select: { status: true },
+      });
+      return status === RequestStatus.APPROVED
+        ? this.toEvent(CONTRIBUTION_HONOR_CHANGED, request, honorConsent, user.id)
+        : null;
     });
+    if (event) this.eventBus.publishEvent(event);
     return this.getContribution(user, id);
   }
 
@@ -314,20 +326,45 @@ export class ContributionService {
   private async attachReceipts(
     tx: Prisma.TransactionClient,
     user: AuthUser,
+    clanId: string,
     contributionRequestId: string,
     mediaIds: string[],
   ): Promise<void> {
     // Khóa theo thứ tự cố định để hai yêu cầu dùng chung tệp không khóa chéo nhau
     for (const mediaId of [...mediaIds].sort()) {
       const locked = await lockMediaForAttach(tx, mediaId);
-      if (!locked || locked.status !== MediaStatus.READY || locked.uploaderId !== user.id) {
+      if (
+        !locked ||
+        locked.status !== MediaStatus.READY ||
+        locked.uploaderId !== user.id ||
+        locked.clanId !== clanId
+      ) {
         throw new BadRequestException('Biên lai không tồn tại hoặc chưa tải lên xong');
       }
       if (locked.kind === MediaKind.VIDEO) {
         throw new BadRequestException('Biên lai phải là ảnh hoặc tệp PDF');
       }
     }
-    const assets = await tx.mediaAsset.findMany({ where: { id: { in: mediaIds } } });
+    const assets = await tx.mediaAsset.findMany({
+      where: { id: { in: mediaIds } },
+      include: {
+        accountAvatar: { select: { id: true } },
+        profilePortrait: { select: { id: true } },
+        _count: { select: { attachments: true } },
+      },
+    });
+    for (const asset of assets) {
+      const inUse =
+        asset.accountAvatar ||
+        asset.profilePortrait ||
+        asset._count.attachments > 0 ||
+        (await tx.profileUpdateRequest.count({ where: pendingProfileRequestMediaWhere(asset.id) }));
+      if (inUse) {
+        throw new ConflictException(
+          'Tệp đang dùng làm ảnh đại diện, chân dung hoặc ảnh bài viết. Vui lòng tải biên lai lên riêng',
+        );
+      }
+    }
     await tx.financialVoucher.createMany({
       data: assets.map((asset) => ({
         contributionRequestId,
@@ -409,6 +446,24 @@ export class ContributionService {
       refId: id,
       email: type !== 'CONTRIBUTION_CREATED',
     });
+  }
+
+  private toEvent(
+    eventType: ContributionDomainEvent['eventType'],
+    request: ContributionRow,
+    honorConsent: boolean,
+    actorId: string,
+  ): ContributionDomainEvent {
+    return {
+      eventType,
+      eventId: randomUUID(),
+      entityId: request.id,
+      ...this.scopeOf(request),
+      contributorAccountId: request.requesterId,
+      honorConsent,
+      actorId,
+      occurredAt: new Date().toISOString(),
+    };
   }
 
   private scopeOf(request: ContributionRow) {

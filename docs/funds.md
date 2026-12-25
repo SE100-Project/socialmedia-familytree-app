@@ -55,7 +55,7 @@ await this.prisma.$transaction(async (tx) => {
 
 ## 4. Sự kiện cho bảng tin (B3-17)
 
-`FundDomainEventBus.onEvent(listener)` nhận `funds.campaign.created`, `.updated`, `.closed` sau khi transaction đã commit. `entityId` là mã đợt, dùng để giữ mỗi đợt một thẻ; `branchId` là phạm vi tối đa của bài đăng. `funds.contribution.approved` phát khi một khoản đóng góp được xác nhận; `honorConsent = false` thì không được hiện tên người đóng góp. Đợt tự hết hạn (`ENDED`) không phát sự kiện: thẻ so `endDate` với ngày hiện tại.
+`FundDomainEventBus.onEvent(listener)` nhận `funds.campaign.created`, `.updated`, `.closed` sau khi transaction đã commit. `entityId` là mã đợt, dùng để giữ mỗi đợt một thẻ; `branchId` là phạm vi tối đa của bài đăng. `funds.contribution.approved` phát khi một khoản đóng góp được xác nhận; `honorConsent = false` thì không được hiện tên người đóng góp. `funds.contribution.honor-changed` phát khi người đóng góp đổi lựa chọn sau khi khoản đã được xác nhận: `false` thì phải gỡ tên đã hiện; nếu nhận nhiều sự kiện của cùng `entityId`, lấy theo `occurredAt` mới nhất. Đợt tự hết hạn (`ENDED`) không phát sự kiện: thẻ so `endDate` với ngày hiện tại.
 
 Bus chạy trong tiến trình và không lưu lại; nếu tiến trình dừng ngay sau khi commit thì sự kiện bị mất, nên bên nhận cần có lượt đối chiếu định kỳ.
 
@@ -79,7 +79,7 @@ Bus chạy trong tiến trình và không lưu lại; nếu tiến trình dừng
 4. Người quản lý xem biên lai qua `GET /api/media/:mediaId/url`, rồi xác nhận hoặc từ chối. Người gửi nhận thông báo.
 
 - Bấm lặp hoặc hai người cùng xử lý: chỉ một lần thành công, các lần còn lại nhận `409`.
-- Mỗi tệp chỉ làm biên lai cho một yêu cầu (`409` khi dùng lại). Gửi lại sau khi bị từ chối thì phải tải tệp lên lại.
+- Mỗi tệp chỉ làm biên lai cho một yêu cầu (`409` khi dùng lại); tệp đang làm ảnh đại diện, chân dung hoặc ảnh bài viết cũng bị từ chối (`409`). Gửi lại sau khi bị từ chối thì phải tải tệp lên lại.
 - Ngày chuyển phải nằm trong thời gian đợt và không ở tương lai. Đợt hết hạn nhưng chưa đóng vẫn nhận; đợt đã đóng trả `409`. Yêu cầu gửi trước khi đóng vẫn xác nhận được.
 - Danh sách ghi nhận chỉ gồm khoản đã xác nhận, chưa bị đảo và người đóng góp đồng ý; không có số tiền, không xếp hạng.
-- Khoản chi (B2-11) dùng lại `FinancialVoucher.mediaAssetId`; quyền xem tệp, chặn xóa và dọn tệp đã tính cả chứng từ gắn với `FundTransaction`.
+- Khoản chi (B2-11) dùng lại `FinancialVoucher.mediaAssetId`: mọi thành viên xem được quỹ thì xem được chứng từ khoản chi, và một hóa đơn dùng được cho nhiều khoản chi. Chặn xóa và dọn tệp đã tính cả chứng từ gắn với `FundTransaction`.

@@ -512,7 +512,7 @@ model MediaAsset {
   accountAvatar   Account?       @relation("AccountAvatar")
   profilePortrait MemberProfile? @relation("ProfilePortrait")
   attachments     Attachment[]
-  financialVoucher FinancialVoucher?
+  financialVouchers FinancialVoucher[]
 
   @@index([clanId, createdAt])
   @@index([uploaderId, status])
@@ -788,8 +788,9 @@ model FinancialVoucher {
   fileSize              Int?
   /// Khóa object trong private bucket, không phải URL công khai.
   storageUrl            String
-  /// Mỗi tệp chỉ làm chứng từ một lần, nên một biên lai không gửi được cho hai yêu cầu.
-  mediaAssetId          String?  @unique
+  /// Một biên lai không gửi được cho hai yêu cầu đóng góp (partial unique index trong migration);
+  /// chứng từ khoản chi được dùng cho nhiều giao dịch.
+  mediaAssetId          String?
   createdAt             DateTime @default(now())
 
   fundTransaction     FundTransaction?     @relation(fields: [fundTransactionId], references: [id], onDelete: Restrict)
@@ -798,6 +799,7 @@ model FinancialVoucher {
 
   @@index([fundTransactionId])
   @@index([contributionRequestId])
+  @@index([mediaAssetId])
 }
 
 // ───────── BẢO MẬT PHIÊN & CHỐNG BRUTE-FORCE CHIA SẺ (FR-02 / NFR-02) ─────────

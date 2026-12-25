@@ -40,6 +40,7 @@ import { pendingProfileRequestMediaWhere } from './media-lock';
 import { StorageClient } from './storage.client';
 
 const VOUCHER_FUND_SELECT = { clanId: true, branchId: true } as const;
+type VoucherFund = { clanId: string; branchId: string | null };
 
 const UPLOAD_URL_TTL_SECONDS = 300; // 5 phút
 const DOWNLOAD_URL_TTL_SECONDS = 1800; // 30 phút
@@ -235,6 +236,36 @@ export class MediaService {
     return this.toMediaAssetView(updated);
   }
 
+  /**
+   * Biên lai đóng góp chứa thông tin tài khoản cá nhân nên chỉ người quản lý quỹ xem được.
+   * Chứng từ khoản chi mở cho mọi thành viên xem được quỹ. Tệp dùng cho cả hai theo quy tắc chặt hơn.
+   */
+  private async canViewVouchers(
+    user: AuthUser,
+    vouchers: Array<{
+      contributionRequest: { campaign: { fund: VoucherFund } } | null;
+      fundTransaction: { fund: VoucherFund } | null;
+    }>,
+  ): Promise<boolean> {
+    const policy = this.policy ?? new PolicyService();
+    const canManage = (fund: VoucherFund) =>
+      policy.canManageFund(user, fund.clanId, fund.branchId);
+    const receiptFunds = vouchers.flatMap((v) => v.contributionRequest?.campaign.fund ?? []);
+    if (receiptFunds.length > 0) return receiptFunds.every(canManage);
+
+    const funds = vouchers.flatMap((v) => v.fundTransaction?.fund ?? []);
+    if (funds.some(canManage)) return true;
+    const link = user.profileLinks.find((l) => funds.some((fund) => fund.clanId === l.clanId));
+    if (!link) return false;
+    const inClan = funds.filter((fund) => fund.clanId === link.clanId);
+    if (inClan.some((fund) => fund.branchId === null)) return true;
+    const profile = await this.prisma.memberProfile.findFirst({
+      where: { id: link.profileId, clanId: link.clanId },
+      select: { branchId: true },
+    });
+    return Boolean(profile?.branchId) && inClan.some((f) => f.branchId === profile!.branchId);
+  }
+
   async getSignedDownloadUrl(
     user: AuthUser,
     mediaId: string,
@@ -259,7 +290,7 @@ export class MediaService {
             profile: { select: { status: true } },
           },
         },
-        financialVoucher: {
+        financialVouchers: {
           select: {
             contributionRequest: {
               select: { campaign: { select: { fund: { select: VOUCHER_FUND_SELECT } } } },
@@ -287,16 +318,14 @@ export class MediaService {
       throw new NotFoundException('Không tìm thấy tệp media');
     }
 
-    // B1-15: chứng từ tài chính chỉ người tải lên và người quản lý quỹ xem được
-    if (asset.financialVoucher) {
-      const fund =
-        asset.financialVoucher.contributionRequest?.campaign.fund ??
-        asset.financialVoucher.fundTransaction?.fund;
-      const policy = this.policy ?? new PolicyService();
-      const canView =
-        asset.uploaderId === user.id ||
-        (fund && policy.canManageFund(user, fund.clanId, fund.branchId));
-      if (!canView) {
+    const vouchers = asset.financialVouchers ?? [];
+    if (vouchers.length > 0) {
+      if (asset.uploaderId !== user.id && !(await this.canViewVouchers(user, vouchers))) {
+        throw new ForbiddenException('Bạn không có quyền xem chứng từ này');
+      }
+    } else if (asset.kind === MediaKind.DOCUMENT) {
+      // PDF chỉ dùng làm chứng từ: khi chưa gắn vào đâu thì chưa biết phạm vi người xem
+      if (asset.uploaderId !== user.id) {
         throw new ForbiddenException('Bạn không có quyền xem chứng từ này');
       }
     } else if (asset.clanId) {
@@ -470,8 +499,7 @@ export class MediaService {
         select: {
           accountAvatar: { select: { id: true } },
           profilePortrait: { select: { id: true } },
-          financialVoucher: { select: { id: true } },
-          _count: { select: { attachments: true } },
+          _count: { select: { attachments: true, financialVouchers: true } },
         },
       });
 
@@ -489,7 +517,7 @@ export class MediaService {
       if ((usageInfo?._count?.attachments ?? 0) > 0) {
         usages.push('bài viết hoặc chứng từ');
       }
-      if (usageInfo?.financialVoucher) {
+      if ((usageInfo?._count?.financialVouchers ?? 0) > 0) {
         usages.push('chứng từ tài chính');
       }
       if (pendingProfileRequestCount > 0) {
