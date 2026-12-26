@@ -348,7 +348,9 @@ function makeGenealogyMockDb() {
               r.clanId === where.clanId &&
               branchMatches &&
               r.type === where.type &&
-              r.accountId === where.accountId &&
+              (where.accountId?.in
+                ? where.accountId.in.includes(r.accountId)
+                : r.accountId === where.accountId) &&
               (where.validTo === null ? r.validTo === null : true)
             );
           }) ?? null

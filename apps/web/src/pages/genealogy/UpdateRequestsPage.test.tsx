@@ -196,6 +196,47 @@ describe('F1-11: Luồng gửi và duyệt cập nhật phả hệ, ghi nhận q
     expect(screen.queryByRole('button', { name: /Từ chối đề nghị/i })).toBeNull();
   });
 
+  it('đề nghị cấp toàn họ của Trưởng họ ghi rõ Trưởng chi duyệt và báo khi chưa có người duyệt', async () => {
+    session.user = makeUser();
+    const request: ProfileUpdateRequestView = {
+      id: 'req-clan-level',
+      clanId: CLAN_ID,
+      branchId: null,
+      requesterId: 'acc-reviewer',
+      type: 'EDIT_PROFILE',
+      subjectId: PROFILE_A.id,
+      before: { fullName: 'Nguyễn Văn An' },
+      proposed: { fullName: 'Nguyễn Văn Ân' },
+      reason: 'Theo gia phả giấy',
+      status: 'PENDING',
+      createdAt: '2026-12-26T00:00:00.000Z',
+      routing: {
+        clanId: CLAN_ID,
+        branchId: null,
+        routedToRole: 'BRANCH_HEAD',
+        escalated: true,
+        escalationReason: null,
+        noReviewer: true,
+      },
+    };
+    vi.spyOn(genealogyApi, 'listBranches').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(genealogyApi, 'listProfiles').mockResolvedValue({
+      items: [PROFILE_A],
+      nextCursor: null,
+    });
+    vi.spyOn(updateRequestsApi, 'listRequests').mockResolvedValue({
+      items: [request],
+      nextCursor: null,
+    });
+    vi.spyOn(updateRequestsApi, 'getRequest').mockResolvedValue(request);
+    renderWithProviders(<UpdateRequestsPage />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Đề nghị của tôi/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Theo gia phả giấy/ }));
+    expect(await screen.findByText('Toàn họ (một Trưởng chi duyệt)')).toBeTruthy();
+    expect(screen.getByText(/Hãy bổ nhiệm một Trưởng chi/)).toBeTruthy();
+  });
+
   it('UpdateRequestsPage hiển thị bảng Trước/Sau, bắt buộc lý do từ chối, báo xung đột 409 rõ và cho Trưởng chi chuyển cấp', async () => {
     session.user = makeUser({
       id: 'acc-branch-head',

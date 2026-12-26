@@ -6,7 +6,7 @@
 - **Mã task**: B1-15 (P0)
 - **Liên quan**: [ADR-0004](./0004-open-business-rules.md) mục 3, [ADR-0007](./0007-funds-and-campaigns.md), [funds.md](../funds.md)
 
-## Trưởng họ đóng góp vào quỹ toàn họ
+## Trưởng họ đóng góp khi không có ai khác duyệt
 
 Quỹ toàn họ chỉ do Trưởng họ quản lý (BR-10), và không ai được tự duyệt (BR-12, có trigger chặn ở CSDL). Vì vậy yêu cầu của chính Trưởng họ vào quỹ toàn họ không có người xử lý nếu giữ nguyên cả hai quy tắc.
 
@@ -18,13 +18,13 @@ Quỹ toàn họ chỉ do Trưởng họ quản lý (BR-10), và không ai đư�
 
 BE-2 đồng ý phương án A khi review PR #61; các thành viên còn lại xác nhận qua PR triển khai. Chi tiết:
 
-- **Khi nào áp dụng:** người gửi đang là Trưởng họ, quỹ là quỹ toàn họ, và không có Trưởng họ nào khác đang hoạt động. Đổi Trưởng họ thì Trưởng họ mới xử lý, ngoại lệ tự hết. Quỹ chi và yêu cầu của thành viên khác giữ quy tắc cũ.
+- **Khi nào áp dụng:** người gửi đang là Trưởng họ, không có Trưởng họ nào khác đang hoạt động, và quỹ là quỹ toàn họ hoặc quỹ của chi không có Trưởng chi nào khác đang hoạt động (*phần quỹ chi: đề xuất 26/12/2026*). Đổi Trưởng họ thì Trưởng họ mới xử lý, ngoại lệ tự hết. Quỹ của chi có Trưởng chi và yêu cầu của thành viên khác giữ quy tắc cũ.
 - **Ai xử lý:** bất kỳ Trưởng chi đang hoạt động nào của dòng họ, trừ người gửi. Người xử lý trước thắng, người sau nhận `409`.
 - **Đổi Trưởng họ đúng lúc đang duyệt:** quyền xử lý thay được kiểm tra lại trong transaction ghi quyết định, có khóa vai trò. Trưởng họ đã đổi thì trả `403`, không ghi gì vào sổ.
 - **Quyền xem:** các Trưởng chi xem được yêu cầu và biên lai khi còn `PENDING`. Xử lý xong thì chỉ người đã xử lý còn xem được.
 - **Nhật ký:** quyết định có `br10Exception: true`.
 - **Chưa có Trưởng chi (đề xuất):** yêu cầu vẫn gửi được và chờ ở `PENDING`; bổ nhiệm Trưởng chi xong thì người đó thấy trong danh sách cần xử lý, nhưng không nhận thông báo cho yêu cầu cũ. Không cho Trưởng họ tự duyệt trong lúc chờ, để giữ BR-12.
-- **Chưa xử lý:** Trưởng họ góp vào quỹ của chi chưa có Trưởng chi vẫn phải chờ bổ nhiệm Trưởng chi đó.
+- **Yêu cầu phả hệ:** cùng quy tắc, xem [ADR-0010](./0010-clan-head-request-review.md).
 
 ## Quyết định đề xuất
 
