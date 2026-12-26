@@ -205,6 +205,16 @@ export class CreateClanDto {
   })
   clanCode?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Mã khởi tạo do người quản trị máy chủ cấp; bắt buộc khi máy chủ đặt CLAN_SETUP_CODE',
+  })
+  @IsOptional()
+  @trimString()
+  @IsString()
+  @MaxLength(128)
+  setupCode?: string;
+
   @ApiProperty({ type: AncestorProfileInputDto })
   @ValidateNested()
   @Type(() => AncestorProfileInputDto)

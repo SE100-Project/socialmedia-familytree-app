@@ -606,6 +606,17 @@ describe('NotificationStreamService & SSE Endpoint Integration Test (B1-20: R1�
     await clientExpired.waitForEvent((_, idx) => idx === 0);
     await clientExpired.waitForClose(6000);
     expect(clientExpired.closed).toBe(true);
+
+    // 5d. Đổi mật khẩu: token cấp trước đó mang số phiên cũ
+    const clientOldSession = await openSse(tokenA);
+    await clientOldSession.waitForEvent((_, idx) => idx === 0);
+    await prisma.account.update({ where: { id: accountAId }, data: { sessionVersion: 1 } });
+    try {
+      await clientOldSession.waitForClose(2000);
+      expect(clientOldSession.closed).toBe(true);
+    } finally {
+      await prisma.account.update({ where: { id: accountAId }, data: { sessionVersion: 0 } });
+    }
   });
 
   it('R5b: kiểm lại nhiều phiên chỉ dùng một truy vấn thu hồi token và chỉ đóng phiên bị thu hồi', async () => {

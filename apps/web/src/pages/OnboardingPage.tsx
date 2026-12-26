@@ -55,6 +55,7 @@ type IntermediateRow = {
 type CreateClanErrors = {
   clanName?: string;
   clanCode?: string;
+  setupCode?: string;
   ancestorName?: string;
   creatorName?: string;
   creatorGeneration?: string;
@@ -177,6 +178,16 @@ export function OnboardingPage() {
   // Trạng thái khởi tạo dòng họ mới
   const [clanName, setClanName] = useState('');
   const [clanCode, setClanCode] = useState('');
+  const [setupCode, setSetupCode] = useState('');
+  const initStatusQuery = useQuery({
+    queryKey: ['clan-init-status', user?.id],
+    queryFn: genealogyApi.getClanInitStatus,
+    enabled: mode === 'create' && Boolean(user?.id),
+    retry: false,
+  });
+  const requiresSetupCode = initStatusQuery.data?.requiresSetupCode === true;
+  const initBlockedReason =
+    initStatusQuery.data?.canInitialize === false ? initStatusQuery.data.reason : null;
   const [ancestorName, setAncestorName] = useState('');
   const [ancestorGender, setAncestorGender] = useState<Gender>('MALE');
   const [ancestorStatus, setAncestorStatus] = useState<'DECEASED' | 'ALIVE'>('DECEASED');
@@ -195,6 +206,7 @@ export function OnboardingPage() {
 
   const clanNameRef = useRef<HTMLInputElement>(null);
   const clanCodeRef = useRef<HTMLInputElement>(null);
+  const setupCodeRef = useRef<HTMLInputElement>(null);
   const ancestorNameRef = useRef<HTMLInputElement>(null);
   const creatorNameRef = useRef<HTMLInputElement>(null);
   const creatorGenerationRef = useRef<HTMLInputElement>(null);
@@ -430,6 +442,9 @@ export function OnboardingPage() {
     if (clanCode.trim() && !CLAN_CODE_REGEX.test(clanCode.trim())) {
       nextErrors.clanCode = 'Mã gia phả chỉ gồm chữ, số, "_" hoặc "-" (tối đa 40 ký tự).';
     }
+    if (requiresSetupCode && !setupCode.trim()) {
+      nextErrors.setupCode = 'Vui lòng nhập mã khởi tạo do người quản trị cấp.';
+    }
     if (!ancestorName.trim()) nextErrors.ancestorName = 'Vui lòng nhập họ tên cụ tổ.';
     if (!creatorName.trim()) nextErrors.creatorName = 'Vui lòng nhập họ tên của bạn.';
 
@@ -469,6 +484,7 @@ export function OnboardingPage() {
       setCreateErrors(nextErrors);
       if (nextErrors.clanName) clanNameRef.current?.focus();
       else if (nextErrors.clanCode) clanCodeRef.current?.focus();
+      else if (nextErrors.setupCode) setupCodeRef.current?.focus();
       else if (nextErrors.ancestorName) ancestorNameRef.current?.focus();
       else if (nextErrors.creatorName) creatorNameRef.current?.focus();
       else if (nextErrors.creatorGeneration) creatorGenerationRef.current?.focus();
@@ -495,6 +511,7 @@ export function OnboardingPage() {
       await genealogyApi.createClan({
         name: clanName.trim(),
         ...(clanCode.trim() ? { clanCode: clanCode.trim().toUpperCase() } : {}),
+        ...(requiresSetupCode ? { setupCode: setupCode.trim() } : {}),
         ancestor: {
           fullName: ancestorName.trim(),
           gender: ancestorGender,
@@ -976,6 +993,12 @@ export function OnboardingPage() {
                 </div>
               </div>
 
+              {initBlockedReason && (
+                <div role="alert" className="alert alert-warning">
+                  {initBlockedReason}
+                </div>
+              )}
+
               <form onSubmit={onInitClan} noValidate className="stack-md">
                 <div className="card stack-md">
                   <h3 className="subsection-title">1. Thông tin dòng họ</h3>
@@ -1030,6 +1053,34 @@ export function OnboardingPage() {
                         }}
                       />
                     </FormField>
+                    {requiresSetupCode && (
+                      <FormField
+                        label="Mã khởi tạo"
+                        htmlFor="init-setup-code"
+                        errorId="init-setup-code-error"
+                        required
+                        hint="Do người quản trị máy chủ cấp cho người lập gia phả"
+                        error={createErrors.setupCode}
+                      >
+                        <Input
+                          ref={setupCodeRef}
+                          id="init-setup-code"
+                          autoComplete="off"
+                          value={setupCode}
+                          hasError={Boolean(createErrors.setupCode)}
+                          aria-invalid={Boolean(createErrors.setupCode)}
+                          aria-describedby={
+                            createErrors.setupCode ? 'init-setup-code-error' : undefined
+                          }
+                          onChange={(e) => {
+                            setSetupCode(e.target.value);
+                            if (createErrors.setupCode) {
+                              setCreateErrors((prev) => ({ ...prev, setupCode: undefined }));
+                            }
+                          }}
+                        />
+                      </FormField>
+                    )}
                   </div>
                 </div>
 
@@ -1378,7 +1429,11 @@ export function OnboardingPage() {
                   <Button type="button" variant="secondary" onClick={() => setMode('join')}>
                     Hủy
                   </Button>
-                  <Button type="submit" isLoading={createSubmitting}>
+                  <Button
+                    type="submit"
+                    isLoading={createSubmitting}
+                    disabled={Boolean(initBlockedReason)}
+                  >
                     <TreePine size={16} aria-hidden="true" />
                     Khởi tạo dòng họ
                   </Button>

@@ -1,6 +1,6 @@
-import { KeyRound, ShieldCheck } from 'lucide-react';
-import { FormEvent, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
 import { Button, FormField, Input } from '../components/ui';
 import { ApiError } from '../lib/api';
@@ -12,7 +12,7 @@ function formatForgotError(err: unknown): string {
     return 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại mạng.';
   }
   if (err instanceof ApiError) {
-    if (err.status >= 500) return 'Hệ thống đang bận. Vui lòng thử lại sau.';
+    if (err.status >= 500 && err.status !== 503) return 'Hệ thống đang bận. Vui lòng thử lại sau.';
     return err.message;
   }
   return err instanceof Error && err.message ? err.message : 'Đã có lỗi xảy ra. Vui lòng thử lại.';
@@ -28,11 +28,29 @@ type ResetFieldErrors = {
   confirmPassword?: string;
 };
 
+type RecoveryMethod = 'email' | 'totp';
+
+const METHOD_OPTIONS: Array<{ value: RecoveryMethod; label: string }> = [
+  { value: 'email', label: 'Liên kết qua email' },
+  { value: 'totp', label: 'Google Authenticator' },
+];
+
+function readTokenFromHash(hash: string): string {
+  return new URLSearchParams(hash.replace(/^#/, '')).get('token') ?? '';
+}
+
 export function ForgotPasswordPage() {
-  const [step, setStep] = useState<'verify' | 'reset' | 'done'>('verify');
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Liên kết trong email có dạng /forgot-password#token=...
+  const [linkToken] = useState(() => readTokenFromHash(location.hash));
+  const [step, setStep] = useState<'verify' | 'sent' | 'reset' | 'done'>(
+    linkToken ? 'reset' : 'verify',
+  );
+  const [method, setMethod] = useState<RecoveryMethod>('email');
   const [identifier, setIdentifier] = useState('');
   const [code, setCode] = useState('');
-  const [resetToken, setResetToken] = useState('');
+  const [resetToken, setResetToken] = useState(linkToken);
   const [expiresInMinutes, setExpiresInMinutes] = useState(15);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -43,6 +61,11 @@ export function ForgotPasswordPage() {
   const [successMsg, setSuccessMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Bỏ token khỏi thanh địa chỉ và lịch sử ngay sau khi đọc
+  useEffect(() => {
+    if (location.hash) navigate(location.pathname, { replace: true });
+  }, [location.hash, location.pathname, navigate]);
+
   const identifierRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const newPwRef = useRef<HTMLInputElement>(null);
@@ -51,6 +74,29 @@ export function ForgotPasswordPage() {
   const normalizedIdentifier = identifier.includes('@')
     ? identifier.trim()
     : normalizePhone(identifier);
+
+  async function onRequestEmail(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    const idErr = validateIdentifier(identifier) ?? undefined;
+    if (idErr) {
+      setVerifyErrors({ identifier: idErr });
+      identifierRef.current?.focus();
+      return;
+    }
+
+    setVerifyErrors({});
+    setSubmitting(true);
+    try {
+      const res = await authApi.forgotPasswordRequestEmail({ identifier: normalizedIdentifier });
+      setSuccessMsg(res.message);
+      setStep('sent');
+    } catch (err) {
+      setError(formatForgotError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function onVerifyTotp(e: FormEvent) {
     e.preventDefault();
@@ -119,18 +165,40 @@ export function ForgotPasswordPage() {
       <main className="auth-card">
         <AuthBrandHeader
           title="Khôi phục mật khẩu"
-          subtitle="Xác thực bằng mã 6 chữ số từ ứng dụng bảo mật"
+          subtitle="Nhận liên kết qua email hoặc dùng mã từ ứng dụng xác thực"
         />
         <div className="auth-privacy-banner">
           <ShieldCheck size={16} aria-hidden="true" />
           <span>
-            Để bảo vệ tài khoản gia đình, hệ thống yêu cầu xác minh mã 6 số từ ứng dụng Google
-            Authenticator trước khi đặt lại mật khẩu.
+            Đặt lại mật khẩu sẽ đăng xuất tài khoản khỏi mọi thiết bị.
           </span>
         </div>
 
         {step === 'verify' && (
-          <form onSubmit={onVerifyTotp} noValidate className="stack-md">
+          <form
+            onSubmit={method === 'email' ? onRequestEmail : onVerifyTotp}
+            noValidate
+            className="stack-md"
+          >
+            <div className="segmented" role="radiogroup" aria-label="Cách khôi phục">
+              {METHOD_OPTIONS.map((opt) => (
+                <label key={opt.value} className="segmented-option">
+                  <input
+                    type="radio"
+                    name="recovery-method"
+                    value={opt.value}
+                    checked={method === opt.value}
+                    onChange={() => {
+                      setMethod(opt.value);
+                      setError('');
+                      setVerifyErrors({});
+                    }}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+            </div>
+
             <FormField
               label="Số điện thoại hoặc Email"
               htmlFor="forgot-identifier"
@@ -156,32 +224,34 @@ export function ForgotPasswordPage() {
               />
             </FormField>
 
-            <FormField
-              label="Mã xác thực 6 chữ số"
-              htmlFor="forgot-totp-code"
-              errorId="forgot-totp-code-error"
-              required
-              error={verifyErrors.code}
-            >
-              <Input
-                ref={codeRef}
-                id="forgot-totp-code"
-                autoComplete="one-time-code"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="123456"
-                value={code}
-                hasError={Boolean(verifyErrors.code)}
-                aria-invalid={Boolean(verifyErrors.code)}
-                aria-describedby={verifyErrors.code ? 'forgot-totp-code-error' : undefined}
-                onChange={(e) => {
-                  setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                  if (verifyErrors.code) {
-                    setVerifyErrors((prev) => ({ ...prev, code: undefined }));
-                  }
-                }}
-              />
-            </FormField>
+            {method === 'totp' && (
+              <FormField
+                label="Mã xác thực 6 chữ số"
+                htmlFor="forgot-totp-code"
+                errorId="forgot-totp-code-error"
+                required
+                error={verifyErrors.code}
+              >
+                <Input
+                  ref={codeRef}
+                  id="forgot-totp-code"
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="123456"
+                  value={code}
+                  hasError={Boolean(verifyErrors.code)}
+                  aria-invalid={Boolean(verifyErrors.code)}
+                  aria-describedby={verifyErrors.code ? 'forgot-totp-code-error' : undefined}
+                  onChange={(e) => {
+                    setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    if (verifyErrors.code) {
+                      setVerifyErrors((prev) => ({ ...prev, code: undefined }));
+                    }
+                  }}
+                />
+              </FormField>
+            )}
 
             {error && (
               <div role="alert" className="alert alert-error">
@@ -190,16 +260,44 @@ export function ForgotPasswordPage() {
             )}
 
             <Button type="submit" isLoading={submitting} fullWidth size="lg">
-              Tiếp tục xác thực
+              {method === 'email' ? (
+                <>
+                  <Mail size={18} aria-hidden="true" />
+                  Gửi liên kết đặt lại
+                </>
+              ) : (
+                'Tiếp tục xác thực'
+              )}
             </Button>
           </form>
+        )}
+
+        {step === 'sent' && (
+          <div className="stack-md">
+            <div role="status" className="alert alert-success">
+              {successMsg}
+            </div>
+            <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+              Không thấy email? Hãy kiểm tra thư rác. Tài khoản không khai báo email thì cần dùng
+              Google Authenticator.
+            </p>
+            <Button type="button" variant="secondary" fullWidth onClick={() => setStep('verify')}>
+              Thử lại hoặc chọn cách khác
+            </Button>
+          </div>
         )}
 
         {step === 'reset' && (
           <form onSubmit={onResetPassword} noValidate className="stack-md">
             <div className="alert alert-info">
-              Xác thực thành công. Vui lòng đặt mật khẩu mới trong vòng{' '}
-              <strong>{expiresInMinutes} phút</strong>.
+              {linkToken && resetToken === linkToken ? (
+                'Vui lòng đặt mật khẩu mới. Liên kết chỉ dùng được một lần.'
+              ) : (
+                <>
+                  Xác thực thành công. Vui lòng đặt mật khẩu mới trong vòng{' '}
+                  <strong>{expiresInMinutes} phút</strong>.
+                </>
+              )}
             </div>
 
             <FormField
@@ -272,7 +370,7 @@ export function ForgotPasswordPage() {
                       setStep('verify');
                     }}
                   >
-                    Nhập lại mã xác thực
+                    {method === 'email' ? 'Nhận liên kết mới' : 'Nhập lại mã xác thực'}
                   </Button>
                 </div>
               </div>

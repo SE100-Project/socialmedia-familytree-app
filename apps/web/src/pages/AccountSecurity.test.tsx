@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../App';
 import { authApi } from '../lib/auth-api';
-import { ApiError } from '../lib/api';
+import { ApiError, getToken, onAuthChange, setToken } from '../lib/api';
 
 const session = vi.hoisted(() => ({
   user: null as null | { status: string; profileId: null; roles: { type: string }[] },
@@ -85,6 +85,7 @@ it('xác thực lại sau khi hết hạn và hoàn tất đặt lại mật kh�
     .mockRejectedValueOnce(new ApiError('Mã đã hết hạn', 400))
     .mockResolvedValue({ success: true, message: 'Thành công' });
   openPage('/forgot-password');
+  fireEvent.click(screen.getByLabelText('Google Authenticator'));
   async function submit() {
     fill('forgot-identifier', '0901000003');
     fill('forgot-totp-code', '123456');
@@ -100,4 +101,50 @@ it('xác thực lại sau khi hết hạn và hoàn tất đặt lại mật kh�
   await submit();
   await screen.findByText('Đăng nhập với mật khẩu mới');
   expect(screen.queryByText('Quay lại đăng nhập')).toBeNull();
+});
+
+it('khôi phục qua email: gửi yêu cầu rồi đặt mật khẩu bằng liên kết, token không còn trên địa chỉ', async () => {
+  const request = vi.spyOn(authApi, 'forgotPasswordRequestEmail').mockResolvedValue({
+    success: true,
+    expiresInMinutes: 15,
+    message: 'Nếu tài khoản tồn tại, liên kết đã được gửi.',
+  });
+  openPage('/forgot-password');
+  expect(document.getElementById('forgot-totp-code')).toBeNull();
+  fill('forgot-identifier', '0901000003');
+  click('Gửi liên kết đặt lại');
+  await screen.findByText('Nếu tài khoản tồn tại, liên kết đã được gửi.');
+  expect(request).toHaveBeenCalledWith({ identifier: '0901000003' });
+  cleanup();
+
+  const reset = vi
+    .spyOn(authApi, 'resetPassword')
+    .mockResolvedValue({ success: true, message: 'Thành công' });
+  openPage('/forgot-password#token=abc123');
+  fill('reset-new-password', 'Example@123');
+  fill('reset-confirm-password', 'Example@123');
+  fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
+  await screen.findByText('Đăng nhập với mật khẩu mới');
+  expect(reset).toHaveBeenCalledWith({ resetToken: 'abc123', newPassword: 'Example@123' });
+});
+
+it('đổi mật khẩu xong dùng token mới cho phiên hiện tại và không tải lại trang', async () => {
+  setToken('token-cu');
+  const changes: boolean[] = [];
+  const unsubscribe = onAuthChange(({ sameAccount }) => changes.push(sameAccount));
+  vi.spyOn(authApi, 'changePassword').mockResolvedValue({
+    success: true,
+    message: 'Đã đăng xuất thiết bị khác.',
+    accessToken: 'token-moi',
+  });
+  openPage('/account');
+  fill('sec-old-password', 'Example@123');
+  fill('sec-new-password', 'Example@456');
+  fill('sec-confirm-password', 'Example@456');
+  click('Cập nhật mật khẩu');
+  await screen.findAllByText('Đã đăng xuất thiết bị khác.');
+  expect(getToken()).toBe('token-moi');
+  expect(changes).toEqual([true]);
+  unsubscribe();
+  setToken(null);
 });

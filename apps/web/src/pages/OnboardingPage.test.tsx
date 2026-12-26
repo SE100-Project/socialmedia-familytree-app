@@ -524,6 +524,61 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     });
   });
 
+  it('máy chủ yêu cầu mã khởi tạo: bắt nhập mã và gửi kèm khi khởi tạo', async () => {
+    const clanBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.endsWith('/api/clans/init-status')) {
+        return jsonResponse({
+          initialized: false,
+          canInitialize: true,
+          requiresSetupCode: true,
+          reason: null,
+        });
+      }
+      if (url.endsWith('/api/clans') && init?.method === 'POST') {
+        clanBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      }
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Khởi tạo dòng họ mới'),
+    );
+    await act(async () => {
+      initBtn!.click();
+    });
+    await flushUi();
+
+    const setup = container.querySelector('#init-setup-code') as HTMLInputElement;
+    expect(setup).not.toBeNull();
+    const form = container.querySelector('form') as HTMLFormElement;
+    const submit = async () => {
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await flushUi();
+    };
+    await act(async () => {
+      setNativeInputValue(container.querySelector('#init-clan-name') as HTMLInputElement, 'Dòng họ Lê');
+      setNativeInputValue(container.querySelector('#init-ancestor-name') as HTMLInputElement, 'Lê Cụ Tổ');
+      setNativeInputValue(container.querySelector('#init-creator-name') as HTMLInputElement, 'Lê Minh');
+    });
+    await submit();
+    expect(clanBodies).toHaveLength(0);
+    expect(container.textContent).toContain('Vui lòng nhập mã khởi tạo');
+
+    await act(async () => {
+      setNativeInputValue(setup, ' ma-khoi-tao-123 ');
+    });
+    await submit();
+    expect(clanBodies).toHaveLength(1);
+    expect(clanBodies[0].setupCode).toBe('ma-khoi-tao-123');
+  });
+
   it('form khởi tạo dòng họ với UNKNOWN cho phép bỏ trống generation và không gửi intermediates', async () => {
     const clanBodies: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
