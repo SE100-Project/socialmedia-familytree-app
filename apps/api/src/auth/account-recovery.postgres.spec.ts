@@ -234,6 +234,27 @@ describePg('Khôi phục mật khẩu, phiên đăng nhập và mã khởi tạo
     expect((await requestEmail(acc.phone)).status).toBe(429);
   });
 
+  it('hai lần gửi email chồng nhau không hủy liên kết của nhau: liên kết mới nhất vẫn dùng được', async () => {
+    const acc = await account();
+    let finishFirstMail!: () => void;
+    mail.send.mockImplementationOnce(
+      () => new Promise<undefined>((resolve) => (finishFirstMail = () => resolve(undefined))),
+    );
+    await requestEmail(acc.phone);
+    const first = await mailedToken(1);
+    await requestEmail(acc.email!);
+    const second = await mailedToken(2);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Email của yêu cầu trước gửi xong sau cùng
+    finishFirstMail();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    const reset = async (resetToken: string) =>
+      (await call('POST', '/auth/reset-password', { resetToken, newPassword: NEW_PASSWORD })).status;
+    expect(await reset(first)).toBe(400);
+    expect(await reset(second)).toBe(200);
+  });
+
   it('liên kết hết hạn, hoặc đã đổi mật khẩu sau khi nhận liên kết, thì không dùng được', async () => {
     const expired = await account();
     await requestEmail(expired.phone);
