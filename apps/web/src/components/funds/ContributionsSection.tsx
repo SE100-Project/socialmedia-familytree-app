@@ -680,25 +680,58 @@ export function ContributionsSection({
             <section className="stack-sm">
               <h3 className="funds-subsection-title">Biên lai chuyển tiền</h3>
               <VoucherListViewer
+                key={activeItem.id}
                 items={activeItem.receipts}
                 emptyText="Không có biên lai đính kèm."
               />
             </section>
 
-            {activeItem.transactionId && (
-              <div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    const txId = activeItem.transactionId!;
-                    closeDetailModal();
-                    onOpenTransaction(txId);
-                  }}
-                >
-                  <Receipt size={14} aria-hidden="true" />
-                  <span>Xem giao dịch thu &amp; lịch sử</span>
-                </Button>
+            {(activeItem.transactionId ||
+              (effectiveScope === 'mine' && activeItem.status !== 'REJECTED')) && (
+              <div className="fund-card-actions">
+                {effectiveScope === 'mine' && activeItem.status !== 'REJECTED' && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={honorConsentMutation.isPending}
+                    onClick={() =>
+                      honorConsentMutation.mutate({
+                        id: activeItem.id,
+                        honorConsent: !activeItem.honorConsent,
+                      })
+                    }
+                  >
+                    {activeItem.honorConsent ? (
+                      <>
+                        <EyeOff size={14} aria-hidden="true" />
+                        <span>Ẩn tên ghi nhận</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye size={14} aria-hidden="true" />
+                        <span>Hiện tên ghi nhận</span>
+                      </>
+                    )}
+                  </Button>
+                )}
+                {activeItem.transactionId && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const txId = activeItem.transactionId!;
+                      setRejectOpen(false);
+                      setRejectReason('');
+                      setRejectError('');
+                      setReviewError('');
+                      setReviewConflict(false);
+                      onOpenTransaction(txId);
+                    }}
+                  >
+                    <Receipt size={14} aria-hidden="true" />
+                    <span>Xem giao dịch thu &amp; lịch sử</span>
+                  </Button>
+                )}
               </div>
             )}
 

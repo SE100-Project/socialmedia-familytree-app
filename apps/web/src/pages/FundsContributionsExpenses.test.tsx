@@ -640,4 +640,150 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
     expect(await screen.findByText('Chi họp mặt đầu năm')).toBeTruthy();
   });
+
+  it('PR #70 regression: chuyển từ modal đóng góp sang giao dịch không mở chồng modal, lọc đợt UPCOMING và đánh dấu Đã bị đảo ở gần đây', async () => {
+    const upcomingCampaign = {
+      ...CAMPAIGN,
+      id: 'camp-upcoming',
+      name: 'Đợt sắp diễn ra 2028',
+      startDate: '2028-01-01',
+      endDate: '2028-06-30',
+      status: 'UPCOMING',
+    };
+    const approvedContrib = {
+      id: 'c-approved-1',
+      campaignId: 'camp-1',
+      campaignName: 'Khuyến học 2027',
+      fundId: 'fund-1',
+      fundName: 'Quỹ Khuyến học',
+      contributorName: 'Nguyễn Văn B',
+      currency: 'VND',
+      amount: 600_000,
+      transferredDate: '2026-12-10',
+      transferContent: 'Dong gop da duyet',
+      honorConsent: false,
+      status: 'APPROVED',
+      createdAt: '2026-12-10T08:00:00.000Z',
+      receipts: [],
+      decision: null,
+      transactionId: 'tx-inc-1',
+      canReview: false,
+    };
+    const incomeTx = {
+      id: 'tx-inc-1',
+      fundId: 'fund-1',
+      fundName: 'Quỹ Khuyến học',
+      branchId: null,
+      type: 'INCOME',
+      currency: 'VND',
+      amount: 600_000,
+      occurredDate: '2026-12-10',
+      description: 'Đóng góp cho đợt "Khuyến học 2027"',
+      beneficiaryName: null,
+      contributionRequestId: 'c-approved-1',
+      reversesId: null,
+      reversedById: null,
+      adjustmentOfId: null,
+      adjustedById: null,
+      isReversed: false,
+      isReversal: false,
+      createdById: 'acc-head',
+      createdByName: 'Trưởng họ',
+      createdAt: '2026-12-10T09:00:00.000Z',
+      vouchers: [],
+    };
+    const reversalTx = {
+      ...incomeTx,
+      id: 'tx-inc-rev',
+      type: 'EXPENSE',
+      reversesId: 'tx-inc-1',
+      isReversal: true,
+      description: 'Đảo giao dịch #tx-inc-1: Nhầm khoản thu',
+    };
+    let modalConsentToggled: boolean | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/branches')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.includes('/funds')) return jsonResponse({ items: [FUND], nextCursor: null });
+      if (url.includes('/campaigns')) {
+        return jsonResponse({ items: [CAMPAIGN, upcomingCampaign], nextCursor: null });
+      }
+      if (url.includes('/contributions/c-approved-1/honor-consent') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        modalConsentToggled = body.honorConsent;
+        return jsonResponse({ ...approvedContrib, honorConsent: body.honorConsent });
+      }
+      if (url.includes('/contributions/c-approved-1')) return jsonResponse(approvedContrib);
+      if (url.includes('/contributions?')) {
+        return jsonResponse({ items: [approvedContrib], nextCursor: null });
+      }
+      if (url.includes('/fund-transactions/tx-inc-1/reverse') && method === 'POST') {
+        return jsonResponse(reversalTx);
+      }
+      if (url.includes('/fund-transactions/tx-inc-1/history')) {
+        return jsonResponse({
+          rootTransactionId: 'tx-inc-1',
+          currentTransactionId: 'tx-inc-1',
+          entries: [{ transaction: incomeTx, stepType: 'ORIGINAL', reason: null, actorName: 'Trưởng họ' }],
+        });
+      }
+      if (url.includes('/fund-transactions/tx-inc-rev/history')) {
+        return jsonResponse({
+          rootTransactionId: 'tx-inc-1',
+          currentTransactionId: null,
+          entries: [
+            { transaction: { ...incomeTx, isReversed: true }, stepType: 'ORIGINAL', reason: null, actorName: 'Trưởng họ' },
+            { transaction: reversalTx, stepType: 'REVERSAL', reason: 'Nhầm khoản thu', actorName: 'Trưởng họ' },
+          ],
+        });
+      }
+      if (url.includes('/fund-transactions/tx-inc-rev')) return jsonResponse(reversalTx);
+      if (url.includes('/fund-transactions/tx-inc-1')) return jsonResponse(incomeTx);
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    // 1. Đợt UPCOMING không có nút Gửi đóng góp và không nằm trong dropdown ContributionModal
+    renderFundsPage(clanHead, '/funds?tab=campaigns');
+    expect(await screen.findByText('Đợt sắp diễn ra 2028')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Gửi đóng góp' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đóng góp' }));
+    const contribFormDialog = await screen.findByRole('dialog');
+    expect(within(contribFormDialog).queryByText(/Đợt sắp diễn ra 2028/)).toBeNull();
+    fireEvent.click(within(contribFormDialog).getByRole('button', { name: 'Hủy' }));
+
+    // 2. Mở modal đóng góp (scope=mine) -> đổi honorConsent trong modal -> bấm Xem giao dịch thu
+    fireEvent.click(screen.getByRole('tab', { name: 'Đóng góp' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Đóng góp của tôi' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
+    const contribDetail = await screen.findByRole('dialog');
+
+    fireEvent.click(within(contribDetail).getByRole('button', { name: 'Hiện tên ghi nhận' }));
+    await waitFor(() => expect(modalConsentToggled).toBe(true));
+
+    fireEvent.click(within(contribDetail).getByRole('button', { name: /Xem giao dịch thu/ }));
+
+    // Chỉ còn đúng 1 dialog là Chi tiết giao dịch (modal đóng góp đã đóng hẳn)
+    await waitFor(() => {
+      const dialogs = screen.getAllByRole('dialog');
+      expect(dialogs).toHaveLength(1);
+      expect(within(dialogs[0]).getByText('Chi tiết giao dịch & Lịch sử')).toBeTruthy();
+    });
+
+    // 3. Lập bút toán đảo -> bản ghi gốc trong Giao dịch gần đây có badge "Đã bị đảo"
+    const txDialog = screen.getByRole('dialog');
+    fireEvent.click(await within(txDialog).findByRole('button', { name: 'Lập bút toán đảo' }));
+    fireEvent.change(within(txDialog).getByLabelText(/Lý do lập bút toán đảo/), {
+      target: { value: 'Nhầm khoản thu' },
+    });
+    fireEvent.click(within(txDialog).getByRole('button', { name: 'Xác nhận lập bút toán đảo' }));
+    await waitFor(() =>
+      expect(within(txDialog).getAllByText(/Đảo giao dịch #tx-inc-1/).length).toBeGreaterThan(0),
+    );
+    fireEvent.click(within(txDialog).getByRole('button', { name: 'Đóng' }));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Chi & Điều chỉnh' }));
+    expect(await screen.findByText('Đã bị đảo')).toBeTruthy();
+  }, 15_000);
 });

@@ -54,17 +54,23 @@ function formatDateTimeVi(iso: string): string {
 interface TransactionDetailModalProps {
   transactionId: string | null;
   manageableFundIds: Set<string>;
+  fundBalancesById?: Map<string, number>;
   onClose: () => void;
   onSelectTransaction?: (transaction: FundTransactionView) => void;
   onLoadedTransaction?: (transaction: FundTransactionView) => void;
+  onRememberTransaction?: (transaction: FundTransactionView) => void;
+  onTransactionReversed?: (originalId: string) => void;
 }
 
 export function TransactionDetailModal({
   transactionId,
   manageableFundIds,
+  fundBalancesById,
   onClose,
   onSelectTransaction,
   onLoadedTransaction,
+  onRememberTransaction,
+  onTransactionReversed,
 }: TransactionDetailModalProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -215,6 +221,8 @@ export function TransactionDetailModal({
       toast.show('success', 'Đã lập bút toán đảo thành công. Lịch sử giao dịch được giữ nguyên.');
       void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
       setMode('view');
+      const originalId = reversal.reversesId ?? tx?.id;
+      if (originalId) onTransactionReversed?.(originalId);
       onSelectTransaction?.(reversal);
     },
     onError: (err) => {
@@ -263,6 +271,8 @@ export function TransactionDetailModal({
       );
       void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
       setMode('view');
+      onTransactionReversed?.(result.originalTransactionId);
+      onRememberTransaction?.(result.reversalTransaction);
       onSelectTransaction?.(result.replacementTransaction);
     },
     onError: (err) => {
@@ -302,6 +312,14 @@ export function TransactionDetailModal({
   }
 
   const todayKey = getTodayVietnamDateKey();
+  const parsedAdjustAmount = /^\d+$/.test(adjustAmount.trim()) ? Number(adjustAmount.trim()) : null;
+  const currentFundBalance = tx ? fundBalancesById?.get(tx.fundId) : undefined;
+  const adjustAvailableBalance =
+    tx && currentFundBalance !== undefined ? currentFundBalance + tx.amount : undefined;
+  const adjustExceedsBalance =
+    adjustAvailableBalance !== undefined &&
+    parsedAdjustAmount !== null &&
+    parsedAdjustAmount > adjustAvailableBalance;
 
   return (
     <Modal
@@ -508,6 +526,15 @@ export function TransactionDetailModal({
                 }}
                 onBlur={() => validateAdjustField('amount')}
               />
+              {adjustExceedsBalance && adjustAvailableBalance !== undefined && (
+                <div className="funds-warning-box" role="alert">
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <span>
+                    Số tiền thay thế vượt quá số dư khả dụng sau khi đảo khoản cũ (
+                    {formatVnd(adjustAvailableBalance)}).
+                  </span>
+                </div>
+              )}
             </FormField>
 
             <FormField
@@ -667,7 +694,11 @@ export function TransactionDetailModal({
 
           <section className="stack-sm">
             <h3 className="funds-subsection-title">Chứng từ đính kèm</h3>
-            <VoucherListViewer items={tx.vouchers} emptyText="Giao dịch này không có chứng từ đính kèm." />
+            <VoucherListViewer
+              key={tx.id}
+              items={tx.vouchers}
+              emptyText="Giao dịch này không có chứng từ đính kèm."
+            />
           </section>
 
           <section className="stack-sm">

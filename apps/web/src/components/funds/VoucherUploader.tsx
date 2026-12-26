@@ -1,5 +1,5 @@
 import { FileText, Image as ImageIcon, RefreshCw, Trash2, Upload } from 'lucide-react';
-import { ChangeEvent, useEffect, useId, useRef } from 'react';
+import { ChangeEvent, useEffect, useId, useRef, useState } from 'react';
 import { formatFileSize, type FundTransactionVoucher } from '../../lib/funds-api';
 import { mediaApi, validateVoucherFile } from '../../lib/media-api';
 import { Button } from '../ui';
@@ -55,6 +55,7 @@ export function VoucherUploader({
 
   const uploadingCount = value.filter((item) => item.status === 'uploading').length;
   const readyCount = value.filter((item) => item.status === 'ready').length;
+  const [limitNotice, setLimitNotice] = useState('');
 
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   useEffect(() => {
@@ -112,6 +113,12 @@ export function VoucherUploader({
     if (selected.length === 0 || disabled) return;
 
     const remaining = Math.max(0, maxFiles - valueRef.current.length);
+    const skipped = Math.max(0, selected.length - remaining);
+    setLimitNotice(
+      skipped > 0
+        ? `Chỉ nhận tối đa ${maxFiles} tệp; đã bỏ qua ${skipped} tệp vượt giới hạn.`
+        : '',
+    );
     const additions: UploadedVoucherItem[] = [];
     const queue: Array<{ item: UploadedVoucherItem; file: File }> = [];
 
@@ -165,6 +172,7 @@ export function VoucherUploader({
     }
     const next = valueRef.current.filter((item) => item.localId !== localId);
     valueRef.current = next;
+    setLimitNotice('');
     onChange(next);
   }
 
@@ -279,6 +287,11 @@ export function VoucherUploader({
           </span>
         </button>
         {hint && <p className="ui-field-hint">{hint}</p>}
+        {limitNotice && (
+          <p className="ui-field-hint" role="status">
+            {limitNotice}
+          </p>
+        )}
         {value.length > 0 && (
           <p className="sr-only" aria-live="polite" aria-atomic="true">
             {uploadingCount > 0

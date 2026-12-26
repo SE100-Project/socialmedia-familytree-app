@@ -57,7 +57,7 @@ export function ContributionModal({
   const toast = useToast();
 
   const openCampaigns = useMemo(
-    () => campaigns.filter((c) => c.status !== 'CLOSED'),
+    () => campaigns.filter((c) => c.status === 'OPEN' || c.status === 'ENDED'),
     [campaigns],
   );
 
