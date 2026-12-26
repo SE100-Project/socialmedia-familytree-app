@@ -39,7 +39,7 @@ Trước thay đổi này, luồng gia nhập dòng họ (UC-04/05), khởi tạ
   - Thứ tự khóa trong transaction: gọi `acquireProfileLifecycleLocks` cho hồ sơ đích và người thân **trước** `SELECT ... FOR UPDATE` trên `Account` và `MemberProfile` để tránh khóa chéo (deadlock) với luồng xóa mềm.
 - **Khởi tạo dòng họ (UC-07):** `POST /api/clans` luôn gán `Clan.rootProfileId = ancestorProfile.id`, đồng thời cho phép người khởi tạo khai báo `relationToAncestor` (`CHILD`, `DESCENDANT` kèm tối đa 20 `intermediates`, hoặc `UNKNOWN`).
 - **Chuyển gốc khi bổ sung tổ tiên (UC-16):** Khi `applyCreateRelationshipInTx` tạo quan hệ `PARENT_CHILD` mà người con đang là `Clan.rootProfileId`, hệ thống chuyển gốc sang người cha/mẹ trong cùng transaction và ghi `AuditLog` `CHANGE_TREE_ROOT`.
-  - **Chỉ Trưởng họ được đổi gốc.** Trưởng chi thực hiện hoặc duyệt thao tác này nhận `403` và cần chuyển cấp; điều kiện kiểm tra ở `applyCreateRelationshipInTx` nên áp dụng cho mọi luồng.
+  - **Đổi gốc phải do Trưởng họ đề nghị hoặc duyệt.** Trưởng chi tự thực hiện, hoặc duyệt đề nghị của người khác Trưởng họ, nhận `403` và cần chuyển cấp; điều kiện kiểm tra ở `applyCreateRelationshipInTx` nên áp dụng cho mọi luồng. Đề nghị do Trưởng họ gửi thì Trưởng chi duyệt được ([ADR-0010](./0010-clan-head-request-review.md)).
   - **Đời khi đổi gốc:** nếu gốc cũ là đời 1, gốc mới nhận đời 1 và mọi hồ sơ đã có đời trong dòng họ lùi một đời; số hồ sơ bị đổi ghi ở `shiftedProfiles` trong nhật ký. *Cần cả nhóm xác nhận vì thay đổi số đời đang hiển thị của toàn họ.*
 
 ### Quyết định 2: Cho phép Trưởng họ nối trực tiếp hồ sơ chờ khi không còn ai khác đủ quyền duyệt

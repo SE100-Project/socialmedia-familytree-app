@@ -4,9 +4,15 @@ import {
   formatIsoDateVi,
   formatVnd,
   isClosingCampaignEarly,
+  MAX_EXPENSE_VOUCHERS,
   MAX_MONEY_AMOUNT,
+  MAX_RECEIPTS,
+  validateAdjustExpenseForm,
   validateCampaignForm,
+  validateContributionForm,
+  validateExpenseForm,
   validateFundForm,
+  validateReverseForm,
 } from './funds-api';
 
 describe('funds-api helpers', () => {
@@ -170,6 +176,143 @@ describe('funds-api helpers', () => {
           endDate: '2027-03-31',
         },
         { isEdit: false, todayKey },
+      ).valid,
+    ).toBe(true);
+  });
+
+  it('validateContributionForm kiểm tra ngày trong đợt, không ở tương lai, tiền và số lượng biên lai', () => {
+    const todayKey = '2027-02-15';
+    const campaignOpts = {
+      todayKey,
+      campaignStartDate: '2027-01-01',
+      campaignEndDate: '2027-03-31',
+    };
+
+    expect(
+      validateContributionForm(
+        {
+          campaignId: '',
+          amount: '0',
+          transferredDate: '2027-02-16',
+          transferContent: '',
+          receiptMediaIds: [],
+        },
+        campaignOpts,
+      ).errors,
+    ).toMatchObject({
+      campaignId: expect.any(String),
+      amount: expect.any(String),
+      transferredDate: expect.any(String),
+      transferContent: expect.any(String),
+      receiptMediaIds: expect.any(String),
+    });
+
+    // Ngày ngoài khoảng đợt
+    expect(
+      validateContributionForm(
+        {
+          campaignId: 'c-1',
+          amount: '500000',
+          transferredDate: '2026-12-31',
+          transferContent: 'Ung ho',
+          receiptMediaIds: ['m-1'],
+        },
+        campaignOpts,
+      ).errors.transferredDate,
+    ).toBe('Ngày chuyển tiền phải nằm trong thời gian của đợt huy động.');
+
+    // Quá 5 biên lai
+    expect(
+      validateContributionForm(
+        {
+          campaignId: 'c-1',
+          amount: '500000',
+          transferredDate: '2027-01-10',
+          transferContent: 'Ung ho',
+          receiptMediaIds: Array.from({ length: MAX_RECEIPTS + 1 }, (_, i) => `m-${i}`),
+        },
+        campaignOpts,
+      ).errors.receiptMediaIds,
+    ).toContain(`${MAX_RECEIPTS}`);
+
+    // Hợp lệ
+    const valid = validateContributionForm(
+      {
+        campaignId: 'c-1',
+        amount: '500000',
+        transferredDate: '2027-01-10',
+        transferContent: 'Nguyen Van A ung ho',
+        receiptMediaIds: ['m-1'],
+      },
+      campaignOpts,
+    );
+    expect(valid.valid).toBe(true);
+    expect(valid.parsedAmount).toBe(500000);
+  });
+
+  it('validateExpenseForm, validateReverseForm và validateAdjustExpenseForm chặn thiếu chứng từ, ngày tương lai và thiếu lý do', () => {
+    const todayKey = '2027-02-15';
+    expect(
+      validateExpenseForm(
+        {
+          fundId: 'f-1',
+          amount: '250000',
+          occurredDate: '2027-02-16',
+          beneficiaryName: 'a'.repeat(151),
+          description: '',
+          voucherMediaIds: [],
+        },
+        { todayKey },
+      ).errors,
+    ).toMatchObject({
+      occurredDate: expect.any(String),
+      beneficiaryName: expect.any(String),
+      description: expect.any(String),
+      voucherMediaIds: expect.any(String),
+    });
+
+    expect(
+      validateExpenseForm(
+        {
+          fundId: 'f-1',
+          amount: '250000',
+          occurredDate: '2027-02-10',
+          beneficiaryName: 'Nhà sách Fahasa',
+          description: 'Mua vở',
+          voucherMediaIds: Array.from({ length: MAX_EXPENSE_VOUCHERS + 1 }, (_, i) => `v-${i}`),
+        },
+        { todayKey },
+      ).errors.voucherMediaIds,
+    ).toContain(`${MAX_EXPENSE_VOUCHERS}`);
+
+    expect(validateReverseForm({ reason: '   ', voucherMediaIds: [] }).valid).toBe(false);
+    expect(validateReverseForm({ reason: 'Ghi nhầm', voucherMediaIds: [] }).valid).toBe(true);
+
+    expect(
+      validateAdjustExpenseForm(
+        {
+          reason: '',
+          amount: '400000',
+          occurredDate: '2027-02-10',
+          beneficiaryName: 'Nhà sách Phương Nam',
+          description: 'Cập nhật hóa đơn',
+          voucherMediaIds: ['v-1'],
+        },
+        { todayKey },
+      ).errors.reason,
+    ).toBeTruthy();
+
+    expect(
+      validateAdjustExpenseForm(
+        {
+          reason: 'Sửa theo hóa đơn đỏ',
+          amount: '400000',
+          occurredDate: '2027-02-10',
+          beneficiaryName: 'Nhà sách Phương Nam',
+          description: 'Cập nhật hóa đơn',
+          voucherMediaIds: ['v-1'],
+        },
+        { todayKey },
       ).valid,
     ).toBe(true);
   });

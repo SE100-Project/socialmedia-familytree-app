@@ -224,7 +224,7 @@ export function groupNotificationsByTime(
 }
 
 export function resolveNotificationTarget(
-  item: Pick<NotificationItem, 'type' | 'refType'>,
+  item: Pick<NotificationItem, 'type' | 'refType'> & { refId?: string | null },
   user: Me | null,
 ): NotificationTarget | null {
   const hasProfile = Boolean(user?.profileId);
@@ -274,12 +274,24 @@ export function resolveNotificationTarget(
     case 'SUPPORT_TICKET_RESOLVED':
     case 'SUPPORT_TICKET_REJECTED':
       return techSupport ? { to: '/tech', label: 'Mở trung tâm vận hành' } : null;
-    case 'CONTRIBUTION_CREATED':
+    case 'CONTRIBUTION_CREATED': {
+      if (!hasProfile) return null;
+      const scope = canReview ? 'managed' : 'mine';
+      const idQuery = item.refId ? `&contributionId=${encodeURIComponent(item.refId)}` : '';
+      return {
+        to: `/funds?tab=contributions&scope=${scope}${idQuery}`,
+        label: canReview ? 'Đối chiếu đóng góp' : 'Xem đóng góp',
+      };
+    }
     case 'CONTRIBUTION_APPROVED':
-    case 'CONTRIBUTION_REJECTED':
-      return hasProfile
-        ? { to: '/funds?tab=campaigns', label: 'Xem quỹ và huy động' }
-        : null;
+    case 'CONTRIBUTION_REJECTED': {
+      if (!hasProfile) return null;
+      const idQuery = item.refId ? `&contributionId=${encodeURIComponent(item.refId)}` : '';
+      return {
+        to: `/funds?tab=contributions&scope=mine${idQuery}`,
+        label: 'Xem kết quả đóng góp',
+      };
+    }
     case 'EVENT_REMINDER':
     case 'EVENT_CANCELLED':
     case 'EVENT_RESCHEDULED':
@@ -296,7 +308,11 @@ export function resolveNotificationTarget(
         return { to: '/tech', label: 'Mở trung tâm vận hành' };
       }
       if (item.refType === 'CONTRIBUTION_REQUEST' && hasProfile) {
-        return { to: '/funds?tab=campaigns', label: 'Xem quỹ và huy động' };
+        const idQuery = item.refId ? `&contributionId=${encodeURIComponent(item.refId)}` : '';
+        return {
+          to: `/funds?tab=contributions&scope=${canReview ? 'managed' : 'mine'}${idQuery}`,
+          label: 'Xem đóng góp',
+        };
       }
       if ((item.refType === 'EVENT' || item.refType === 'POST') && hasProfile) {
         return { to: '/', label: 'Xem bảng tin' };
