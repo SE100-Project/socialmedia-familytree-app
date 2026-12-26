@@ -4,6 +4,21 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-26] - Báo cáo tài chính và đóng góp (B1-16 / UC-34, UC-35)
+
+### API & Nghiệp vụ
+
+- `GET /api/reports/financial`: số dư đầu kỳ, tổng thu, tổng chi, số dư cuối kỳ của từng quỹ; phần do bút toán đảo được tách riêng.
+- `GET /api/reports/contributions` và `/items`: tổng đóng góp theo từng cá nhân và từng khoản để đối chiếu; chỉ tính khoản đã xác nhận, chưa bị đảo.
+- Cả hai xuất được CSV qua `/export`, có ghi nhật ký (`entityType: 'REPORT'`; Trưởng chi xem được nhật ký của quỹ chi mình, Kỹ thuật viên không xem được). Chỉ người quản lý quỹ xem và xuất được.
+- Chưa hỗ trợ nhóm theo hộ gia đình (`400`).
+
+### Tài liệu
+
+- Thêm `docs/reports.md` và [ADR-0012](docs/adr/0012-financial-and-contribution-reports.md) (*Đề xuất — chờ nhóm xác nhận*); cập nhật `docs/architecture.md`.
+
+---
+
 ## [2026-12-26] - Mã khởi tạo dòng họ & Khôi phục mật khẩu (UC-03, UC-07)
 
 ### CSDL

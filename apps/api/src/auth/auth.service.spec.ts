@@ -243,21 +243,26 @@ describe('AuthService Integration Test', () => {
 
     // Thiết lập TOTP mới
     const setup = await service.setupTotp(acc.id);
-    const currentStep = Math.floor(Date.now() / 1000 / 30);
 
-    // Kích hoạt với lastTimeStep là 1 bước trước đó để step hiện tại chưa bị tính là replay
-    await service.verifyTotpSetup(acc.id, {
-      code: generateTotpCode(setup.secret, currentStep - 1),
-    });
+    // Cố định đồng hồ: qua mốc 30 giây giữa chừng thì mã của bước trước bị lùi 2 bước và bị từ chối
+    const fixedNow = Date.now();
+    const currentStep = Math.floor(fixedNow / 1000 / 30);
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedNow);
+    let forgotRes: Awaited<ReturnType<AuthService['forgotPasswordVerifyTotp']>>;
+    try {
+      // Kích hoạt với lastTimeStep là 1 bước trước đó để step hiện tại chưa bị tính là replay
+      await service.verifyTotpSetup(acc.id, {
+        code: generateTotpCode(setup.secret, currentStep - 1),
+      });
 
-    // Sinh mã hợp lệ tại currentStep
-    const validCode = generateTotpCode(setup.secret, currentStep);
-
-    // Bước 1: Gửi SĐT + mã TOTP để lấy resetToken
-    const forgotRes = await service.forgotPasswordVerifyTotp({
-      identifier: testPhone,
-      code: validCode,
-    });
+      // Bước 1: Gửi SĐT + mã TOTP hợp lệ tại currentStep để lấy resetToken
+      forgotRes = await service.forgotPasswordVerifyTotp({
+        identifier: testPhone,
+        code: generateTotpCode(setup.secret, currentStep),
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
     expect(forgotRes.resetToken).toBeDefined();
     expect(forgotRes.expiresInMinutes).toBe(15);
 
