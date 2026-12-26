@@ -38,6 +38,8 @@ import {
 } from '../lib/funds-api';
 import type { FeedPostMediaItem } from '../lib/feed-api';
 import type { NotificationItem } from '../lib/notifications-api';
+import type { SupportTicketStatus, SupportTicketView, TicketAction } from '../lib/support-api';
+import type { SuccessionContext } from '../lib/succession-api';
 import { buildProfileDetailView } from '../lib/profile-detail-api';
 import {
   buildClanTreeIndex,
@@ -1780,6 +1782,340 @@ async function executeMockApi<T>(
       if (!found) throw new ApiError('Không tìm thấy giao dịch quỹ', 404);
       return toTxView(found) as T;
     }
+  }
+
+  // --- Support Tickets (F1-16 / UC-39) ---
+  if (pathname === '/support-tickets' || pathname.startsWith('/support-tickets/')) {
+    const TECH_STATUSES: SupportTicketStatus[] = [
+      'CONFIRMED',
+      'IN_PROGRESS',
+      'NEEDS_FURTHER',
+      'RESOLVED',
+    ];
+    const isTechForClan = (clanId: string) =>
+      user.roles.some((r) => r.type === 'TECH_SUPPORT' && r.clanId === clanId);
+    const canConfirmTicket = (clanId: string, branchId: string | null) =>
+      user.roles.some(
+        (r) =>
+          r.clanId === clanId &&
+          (r.type === 'CLAN_HEAD' || (r.type === 'BRANCH_HEAD' && r.branchId === branchId)),
+      );
+    const computeTicketActions = (t: (typeof db.supportTickets)[number]): TicketAction[] => {
+      const isReq = t.requesterId === user.id;
+      const canConfirm = !isReq && canConfirmTicket(t.clanId, t.branchId);
+      const canHandle = !isReq && t.confirmedById !== user.id && isTechForClan(t.clanId);
+      switch (t.status) {
+        case 'PENDING':
+          return [...(canConfirm ? (['confirm', 'reject'] as const) : []), ...(isReq ? (['cancel'] as const) : [])];
+        case 'CONFIRMED':
+          return [...(canHandle ? (['accept'] as const) : []), ...(isReq ? (['cancel'] as const) : [])];
+        case 'NEEDS_FURTHER':
+          return [...(canHandle ? (['accept'] as const) : []), ...(isReq ? (['supplement'] as const) : [])];
+        case 'IN_PROGRESS': {
+          if (!canHandle || t.assigneeId !== user.id) return [];
+          const profile = t.targetProfileId
+            ? db.profiles.find((p) => p.id === t.targetProfileId)
+            : null;
+          return [
+            ...(t.category === 'PROFILE_DATA' && profile?.status === 'DECEASED'
+              ? (['profile-correction'] as const)
+              : []),
+            'resolve',
+            'needs-further',
+            'reject',
+          ];
+        }
+        default:
+          return [];
+      }
+    };
+    const toTicketView = (t: (typeof db.supportTickets)[number]): SupportTicketView => {
+      const {
+        clanId: _clanId,
+        branchId: _branchId,
+        requesterId: _reqId,
+        confirmedById: _confId,
+        assigneeId: _assId,
+        ...rest
+      } = t;
+      const availableActions = computeTicketActions(t);
+      const profile = t.targetProfileId
+        ? db.profiles.find((p) => p.id === t.targetProfileId)
+        : null;
+      return {
+        ...rest,
+        availableActions,
+        correctableProfile:
+          profile && availableActions.includes('profile-correction')
+            ? {
+                id: profile.id,
+                status: profile.status,
+                fullName: profile.fullName,
+                birthDate: profile.birthDate ? profile.birthDate.slice(0, 10) : null,
+                deathDate: profile.deathDate ? profile.deathDate.slice(0, 10) : null,
+                deathCalendar: profile.deathCalendar ?? null,
+                updatedAt: profile.updatedAt ?? t.updatedAt,
+              }
+            : null,
+      };
+    };
+
+    if (pathname === '/support-tickets' && method === 'GET') {
+      const scope = url.searchParams.get('scope') ?? 'mine';
+      const statusParam = url.searchParams.get('status') as SupportTicketStatus | null;
+      const filtered = db.supportTickets
+        .filter((t) => {
+          if (scope === 'mine') return t.requesterId === user.id;
+          if (scope === 'technical') {
+            return (
+              isTechForClan(t.clanId) &&
+              (TECH_STATUSES.includes(t.status) ||
+                (t.status === 'REJECTED' && t.assigneeId === user.id))
+            );
+          }
+          return canConfirmTicket(t.clanId, t.branchId);
+        })
+        .filter((t) => !statusParam || t.status === statusParam);
+      const page = paginate(filtered, url);
+      return { items: page.items.map(toTicketView), nextCursor: page.nextCursor } as T;
+    }
+
+    if (pathname === '/support-tickets' && method === 'POST') {
+      if (!user.clanId || !user.profileId) {
+        throw new ApiError('Tài khoản chưa liên kết hồ sơ thành viên trong dòng họ', 403);
+      }
+      const body = parseBody<{
+        category?: SupportTicketView['category'];
+        title?: string;
+        description?: string;
+        reason?: string;
+        targetProfileId?: string | null;
+      }>(init);
+      const targetProfile = body.targetProfileId
+        ? db.profiles.find((p) => p.id === body.targetProfileId && p.clanId === user.clanId)
+        : db.profiles.find((p) => p.id === user.profileId);
+      if (!targetProfile) throw new ApiError('Hồ sơ liên quan không tồn tại trong dòng họ', 400);
+      const isHead = user.roles.some((r) => r.type === 'CLAN_HEAD' && r.clanId === user.clanId);
+      const nowIso = new Date().toISOString();
+      const created = {
+        id: nextUuid(),
+        clanId: user.clanId,
+        branchId: targetProfile.branchId ?? null,
+        requesterId: user.id,
+        confirmedById: isHead ? user.id : null,
+        assigneeId: null,
+        category: body.category ?? 'OTHER',
+        title: (body.title ?? '').trim(),
+        description: (body.description ?? '').trim(),
+        reason: (body.reason ?? '').trim(),
+        status: (isHead ? 'CONFIRMED' : 'PENDING') as SupportTicketStatus,
+        requesterName: user.displayName ?? user.email ?? 'Thành viên',
+        targetProfileId: body.targetProfileId ?? null,
+        targetProfileName: body.targetProfileId ? targetProfile.fullName : null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        entries: [
+          {
+            id: nextUuid(),
+            action: 'CREATED',
+            actorName: user.displayName ?? user.email ?? 'Thành viên',
+            note: null,
+            createdAt: nowIso,
+          },
+        ],
+      };
+      db.supportTickets.unshift(created);
+      return toTicketView(created) as T;
+    }
+
+    const ticketActionMatch = pathname.match(
+      /^\/support-tickets\/([^/]+)\/(confirm|reject|cancel|accept|needs-further|supplement|resolve|profile-correction)$/,
+    );
+    if (ticketActionMatch && method === 'POST') {
+      const id = decodeURIComponent(ticketActionMatch[1]);
+      const action = ticketActionMatch[2] as TicketAction;
+      const ticket = db.supportTickets.find((t) => t.id === id);
+      if (!ticket) throw new ApiError('Không tìm thấy phiếu hỗ trợ', 404);
+      if (!computeTicketActions(ticket).includes(action)) {
+        throw new ApiError('Bạn không được thực hiện thao tác này ở trạng thái hiện tại', 403);
+      }
+      const body = parseBody<{
+        note?: string;
+        expectedUpdatedAt?: string;
+        fullName?: string;
+        birthDate?: string;
+        deathDate?: string;
+        deathCalendar?: 'SOLAR' | 'LUNAR';
+      }>(init);
+      const nowIso = new Date().toISOString();
+      const actorName = user.roles.some((r) => r.type === 'TECH_SUPPORT')
+        ? 'Kỹ thuật viên'
+        : (user.displayName ?? user.email ?? 'Thành viên');
+      if (action === 'profile-correction') {
+        const profile = db.profiles.find((p) => p.id === ticket.targetProfileId);
+        if (!profile || profile.status !== 'DECEASED') {
+          throw new ApiError('Chỉ sửa được hồ sơ Đã mất qua phiếu hỗ trợ', 409);
+        }
+        if (body.expectedUpdatedAt && profile.updatedAt && body.expectedUpdatedAt !== profile.updatedAt) {
+          throw new ApiError('Hồ sơ vừa được người khác cập nhật, vui lòng tải lại phiếu', 409);
+        }
+        if (body.fullName) profile.fullName = body.fullName.trim();
+        if (body.birthDate) profile.birthDate = `${body.birthDate}T00:00:00.000Z`;
+        if (body.deathDate) profile.deathDate = `${body.deathDate}T00:00:00.000Z`;
+        if (body.deathCalendar) profile.deathCalendar = body.deathCalendar;
+        profile.updatedAt = nowIso;
+        ticket.targetProfileName = profile.fullName;
+        ticket.updatedAt = nowIso;
+        ticket.entries.push({
+          id: nextUuid(),
+          action: 'PROFILE_CORRECTED',
+          actorName,
+          note: body.note?.trim() ?? null,
+          createdAt: nowIso,
+        });
+        return toTicketView(ticket) as T;
+      }
+      const map: Record<string, { status: SupportTicketStatus; entry: string }> = {
+        confirm: { status: 'CONFIRMED', entry: 'CONFIRMED' },
+        reject: { status: 'REJECTED', entry: 'REJECTED' },
+        cancel: { status: 'CANCELLED', entry: 'CANCELLED' },
+        accept: { status: 'IN_PROGRESS', entry: 'ACCEPTED' },
+        'needs-further': { status: 'NEEDS_FURTHER', entry: 'NEEDS_FURTHER' },
+        supplement: { status: 'NEEDS_FURTHER', entry: 'SUPPLEMENTED' },
+        resolve: { status: 'RESOLVED', entry: 'RESOLVED' },
+      };
+      const step = map[action];
+      ticket.status = step.status;
+      if (action === 'confirm') ticket.confirmedById = user.id;
+      if (action === 'accept') ticket.assigneeId = user.id;
+      ticket.updatedAt = nowIso;
+      ticket.entries.push({
+        id: nextUuid(),
+        action: step.entry,
+        actorName,
+        note: body.note?.trim() ?? null,
+        createdAt: nowIso,
+      });
+      return toTicketView(ticket) as T;
+    }
+
+    const ticketByIdMatch = pathname.match(/^\/support-tickets\/([^/]+)$/);
+    if (ticketByIdMatch && method === 'GET') {
+      const id = decodeURIComponent(ticketByIdMatch[1]);
+      const ticket = db.supportTickets.find((t) => t.id === id);
+      const visible =
+        ticket &&
+        (ticket.requesterId === user.id ||
+          canConfirmTicket(ticket.clanId, ticket.branchId) ||
+          (isTechForClan(ticket.clanId) &&
+            (TECH_STATUSES.includes(ticket.status) || ticket.assigneeId === user.id)));
+      if (!visible) throw new ApiError('Không tìm thấy phiếu hỗ trợ', 404);
+      return toTicketView(ticket) as T;
+    }
+  }
+
+  // --- Clan Head Succession (F1-16 / UC-09) ---
+  const succCtxMatch = pathname.match(/^\/clans\/([^/]+)\/succession-context$/);
+  if (succCtxMatch && method === 'GET') {
+    const clanId = decodeURIComponent(succCtxMatch[1]);
+    if (!user.roles.some((r) => r.type === 'TECH_SUPPORT' && r.clanId === clanId)) {
+      throw new ApiError('Chỉ Kỹ thuật viên của dòng họ này mới có quyền xem bối cảnh kế nhiệm', 403);
+    }
+    const headAcc = db.accounts.find((a) =>
+      a.roles.some((r) => r.type === 'CLAN_HEAD' && r.clanId === clanId),
+    );
+    const headProfile = headAcc?.profileId
+      ? db.profiles.find((p) => p.id === headAcc.profileId)
+      : null;
+    const branchHeads = db.branches
+      .filter((b) => b.clanId === clanId && b.headAccountId && b.headAccountId !== headAcc?.id)
+      .map((b) => ({
+        roleAssignmentId: `role-bh-${b.id}`,
+        branchId: b.id,
+        branchName: b.name,
+        accountId: b.headAccountId!,
+      }));
+    const count = branchHeads.length;
+    const ctx: SuccessionContext = {
+      clanId,
+      clanName: db.clan?.name ?? 'Dòng họ',
+      previousClanHead: headAcc
+        ? {
+            roleAssignmentId: 'role-ch-1',
+            accountId: headAcc.id,
+            profileId: headProfile?.id ?? null,
+            fullName: headProfile?.fullName ?? headAcc.displayName ?? null,
+            status: headProfile?.status ?? null,
+            roleValidTo: null,
+          }
+        : null,
+      activeBranchHeads: branchHeads,
+      activeBranchHeadCount: count,
+      requiredAgreements: count > 0 ? Math.floor(count / 2) + 1 : 0,
+      requiresFallback: count === 0,
+    };
+    return ctx as T;
+  }
+
+  const succTransferMatch = pathname.match(/^\/clans\/([^/]+)\/transfer-clan-head$/);
+  if (succTransferMatch && method === 'POST') {
+    const clanId = decodeURIComponent(succTransferMatch[1]);
+    if (!user.roles.some((r) => r.type === 'TECH_SUPPORT' && r.clanId === clanId)) {
+      throw new ApiError('Chỉ Kỹ thuật viên của dòng họ này mới có quyền chuyển giao quyền Trưởng họ', 403);
+    }
+    const body = parseBody<{
+      successorProfileId?: string;
+      agreedBranchIds?: string[];
+      evidenceNote?: string;
+      fallbackNoBranchHeads?: boolean;
+      deathDate?: string;
+      deathCalendar?: 'SOLAR' | 'LUNAR';
+    }>(init);
+    const successor = db.profiles.find((p) => p.id === body.successorProfileId && p.clanId === clanId);
+    if (!successor || successor.status !== 'ALIVE') {
+      throw new ApiError('Người kế nhiệm phải có hồ sơ ở trạng thái Còn sống', 409);
+    }
+    const succAcc = db.accounts.find((a) => a.profileId === successor.id);
+    if (!succAcc) {
+      throw new ApiError('Hồ sơ người kế nhiệm chưa được liên kết với tài khoản nào', 400);
+    }
+    const headAcc = db.accounts.find((a) =>
+      a.roles.some((r) => r.type === 'CLAN_HEAD' && r.clanId === clanId),
+    );
+    const oldHeadProfile = headAcc?.profileId
+      ? db.profiles.find((p) => p.id === headAcc.profileId)
+      : null;
+    if (!body.fallbackNoBranchHeads && oldHeadProfile?.status !== 'DECEASED') {
+      throw new ApiError('Trưởng họ cũ chưa được ghi nhận qua đời, chưa thể chuyển quyền', 409);
+    }
+    if (body.fallbackNoBranchHeads && !body.evidenceNote?.trim()) {
+      throw new ApiError('Vui lòng nhập căn cứ biên bản họp họ', 400);
+    }
+    let oldClanHeadMarkedDeceased = false;
+    if (body.fallbackNoBranchHeads && oldHeadProfile && oldHeadProfile.status === 'ALIVE') {
+      oldHeadProfile.status = 'DECEASED';
+      oldHeadProfile.deathDate = `${body.deathDate}T00:00:00.000Z`;
+      oldHeadProfile.deathCalendar = body.deathCalendar ?? null;
+      oldClanHeadMarkedDeceased = true;
+    }
+    if (headAcc) {
+      headAcc.roles = headAcc.roles.filter((r) => r.type !== 'CLAN_HEAD');
+    }
+    succAcc.roles = [{ type: 'CLAN_HEAD', clanId, branchId: null }];
+    return {
+      clanId,
+      mode: body.fallbackNoBranchHeads ? 'NO_ACTIVE_BRANCH_HEADS_FALLBACK' : 'BRANCH_HEAD_CONSENSUS',
+      newClanHeadRoleId: nextUuid(),
+      newClanHeadAccountId: succAcc.id,
+      newClanHeadProfileId: successor.id,
+      previousClanHeadAccountId: headAcc?.id ?? null,
+      previousClanHeadProfileId: oldHeadProfile?.id ?? null,
+      denominator: body.fallbackNoBranchHeads ? 0 : (body.agreedBranchIds?.length ?? 0),
+      agreedBranchIds: body.agreedBranchIds ?? [],
+      closedSuccessorBranchHeadRoleIds: [],
+      oldClanHeadMarkedDeceased,
+      notifiedCount: Math.max(1, db.accounts.length - 1),
+    } as T;
   }
 
   if (pathname === '/auth/change-password' && method === 'POST') {

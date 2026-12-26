@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { sanitizeUiMessage } from './api';
 import {
   buildAuditDiffRows,
+  CLAN_ACTION_OPTIONS,
   formatActionLabel,
   formatAuditValue,
   formatEntityTypeLabel,
+  TECH_ACTION_OPTIONS,
 } from './audit-api';
 
 describe('audit-api & sanitizeUiMessage', () => {
@@ -28,6 +30,11 @@ describe('audit-api & sanitizeUiMessage', () => {
     expect(formatAuditValue('[REDACTED]')).toBe('Đã ẩn để bảo mật');
     expect(formatAuditValue('DECEASED')).toBe('Đã mất');
     expect(formatAuditValue('BRANCH_HEAD')).toBe('Trưởng chi');
+    expect(formatEntityTypeLabel('FUND_TRANSACTION')).toBe('Giao dịch sổ quỹ');
+    expect(formatActionLabel('TRANSFER_CLAN_HEAD')).toBe('Chuyển giao quyền Trưởng họ');
+    expect(formatActionLabel('SUPPORT_PROFILE_CORRECTION')).toBe(
+      'Sửa hồ sơ Đã mất theo phiếu hỗ trợ',
+    );
   });
 
   it('ẩn các trường ID kỹ thuật trong bảng đối chiếu trước/sau', () => {
@@ -42,5 +49,16 @@ describe('audit-api & sanitizeUiMessage', () => {
       afterText: 'Đã khóa',
       changed: true,
     });
+  });
+
+  it('mọi mã action trong bộ lọc Nhật ký đều khớp ACTION_LABELS và dùng CREATE_SUPPORT_TICKET', () => {
+    const clanValues = CLAN_ACTION_OPTIONS.map((opt) => opt.value).filter(Boolean);
+    const techValues = TECH_ACTION_OPTIONS.map((opt) => opt.value).filter(Boolean);
+    expect(clanValues).toContain('CREATE_SUPPORT_TICKET');
+    expect(clanValues).not.toContain('SUPPORT_TICKET_CREATED');
+    for (const action of [...clanValues, ...techValues]) {
+      expect(formatActionLabel(action)).not.toBe('Cập nhật dữ liệu');
+      expect(formatActionLabel(action)).not.toBe(action);
+    }
   });
 });
