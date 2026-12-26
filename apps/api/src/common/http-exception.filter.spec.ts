@@ -68,7 +68,7 @@ describe('HttpExceptionFilter (NFR-08)', () => {
     ['P2034', 409],
     ['P2010', 500],
   ])('lỗi Prisma %s trả HTTP %i, không lộ tên bảng hay cột', (code, status) => {
-    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const { mockHost, mockStatus, mockJson } = createMockArgumentsHost();
     filter.catch(
@@ -81,6 +81,17 @@ describe('HttpExceptionFilter (NFR-08)', () => {
     );
     expect(mockStatus).toHaveBeenCalledWith(status);
     expect(JSON.stringify(mockJson.mock.calls)).not.toMatch(/Account|phone|constraint/);
+    if (status < 500) {
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]).toHaveLength(1);
+    }
+  });
+
+  it('lỗi nội bộ có status 4xx nhưng không có expose: true vẫn trả 500', () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { mockHost, mockStatus } = createMockArgumentsHost();
+    filter.catch(Object.assign(new Error('internal client error'), { status: 400 }), mockHost);
+    expect(mockStatus).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
   });
 
   it('không đưa query string vào phản hồi và log', () => {

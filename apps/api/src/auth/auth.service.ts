@@ -1212,10 +1212,11 @@ export class AuthService implements OnModuleDestroy {
       await this.replacePasswordInTx(tx, resetReq.accountId, newPasswordHash);
     });
 
-    // Người quên mật khẩu thường đã bị chặn vì nhập sai nhiều lần: mở lại để đăng nhập được ngay
+    // Người quên mật khẩu thường đã bị chặn vì nhập sai nhiều lần: mở lại để đăng nhập và xác thực lại ngay
     const { id, phone, email } = resetReq.account;
     await this.loginRateLimit.reset([
       `acc:${id}`,
+      `reauth:acc:${id}`,
       `id:${phone}`,
       ...(email ? [`id:${email.toLowerCase()}`] : []),
     ]);

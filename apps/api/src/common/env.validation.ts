@@ -13,7 +13,7 @@ const SAMPLE_SECRETS = new Set([
 ]);
 
 /** Thiếu đơn vị thì thư viện hiểu là mili giây: "900" làm token hết hạn sau chưa đầy một giây. */
-const DURATION = /^\d+\s?(s|m|h|d)$/;
+const DURATION = /^[1-9]\d*\s?(s|m|h|d)$/;
 
 function isStrongSecret(value: string): boolean {
   return value.length >= MIN_SECRET_LENGTH && !SAMPLE_SECRETS.has(value);

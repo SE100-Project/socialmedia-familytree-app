@@ -44,8 +44,9 @@ const PRISMA_ERRORS: Record<string, { statusCode: number; error: string; message
 
 /** Lỗi do body-parser của Express ném ra (vd nội dung quá lớn), Nest không đổi sang HttpException. */
 function clientErrorStatus(exception: unknown): number | null {
-  const status = (exception as { status?: unknown } | null)?.status;
-  return typeof status === 'number' && status >= 400 && status < 500 ? status : null;
+  const err = exception as { status?: unknown; expose?: unknown } | null;
+  if (!err || err.expose !== true) return null;
+  return typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : null;
 }
 
 /**
@@ -87,7 +88,6 @@ export class HttpExceptionFilter implements ExceptionFilter {
       // Service nên tự bắt các lỗi này để báo rõ hơn, nên vẫn ghi lại để biết chỗ còn thiếu
       this.logger.warn(
         `[${request.method}] ${path} - Prisma ${exception.code} (${String(exception.meta?.modelName ?? '?')})`,
-        exception.stack,
       );
     } else if (clientErrorStatus(exception) !== null) {
       statusCode = clientErrorStatus(exception)!;

@@ -77,12 +77,12 @@ describe('validateEnv: kiểm tra biến môi trường khi khởi động', () 
     );
   });
 
-  it('JWT_ACCESS_TTL thiếu đơn vị bị từ chối', () => {
+  it('JWT_ACCESS_TTL thiếu đơn vị hoặc bằng 0 bị từ chối', () => {
     const env = { ...base, NODE_ENV: 'development' };
     for (const ttl of ['15m', '1 h', '7d']) {
       expect(validateEnv({ ...env, JWT_ACCESS_TTL: ttl })).toBeTruthy();
     }
-    for (const ttl of ['900', '15 phut']) {
+    for (const ttl of ['900', '15 phut', '0s', '0m']) {
       expect(() => validateEnv({ ...env, JWT_ACCESS_TTL: ttl })).toThrow('JWT_ACCESS_TTL phải có');
     }
   });

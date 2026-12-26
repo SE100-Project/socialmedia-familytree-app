@@ -114,10 +114,14 @@ export function AccountSecurityPage() {
   const [setupPassword, setSetupPassword] = useState('');
   const [setupPasswordError, setSetupPasswordError] = useState<string | undefined>();
   const setupPasswordRef = useRef<HTMLInputElement>(null);
-  function closeConfirmSetup() {
+  function resetConfirmSetup() {
     setConfirmSetup(false);
     setSetupPassword('');
     setSetupPasswordError(undefined);
+  }
+  function closeConfirmSetup() {
+    if (totpLoading) return;
+    resetConfirmSetup();
   }
   function clearSetup() {
     setTotpSetup(null);
@@ -147,13 +151,13 @@ export function AccountSecurityPage() {
     setTotpLoading(true);
     try {
       const res = await authApi.setupTotp({ currentPassword: setupPassword });
-      closeConfirmSetup();
+      resetConfirmSetup();
       clearSetup();
       setTotpVerifiedMsg('');
       setTotpSetup(res);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        closeConfirmSetup();
+        resetConfirmSetup();
         toast.show('error', formatSecurityError(err));
       } else {
         // Giữ hộp thoại để nhập lại; khóa đang dùng (nếu có) vẫn còn hiệu lực
@@ -266,7 +270,7 @@ export function AccountSecurityPage() {
         title="Tạo khóa Google Authenticator?"
         footer={
           <div className="row-wrap">
-            <Button variant="secondary" onClick={closeConfirmSetup}>
+            <Button variant="secondary" disabled={totpLoading} onClick={closeConfirmSetup}>
               Hủy
             </Button>
             <Button type="submit" form="totp-setup-form" isLoading={totpLoading}>
