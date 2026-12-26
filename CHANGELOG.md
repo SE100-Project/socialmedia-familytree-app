@@ -14,6 +14,24 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-26] - Siết xác thực và lớp HTTP của API (PR 1B)
+
+### Cần làm trước khi triển khai
+
+- Máy chủ thật phải đặt `TOTP_ENCRYPTION_KEY` (từ 32 ký tự, khác `JWT_ACCESS_SECRET`), thiếu thì API không khởi động. Máy phát triển không phải làm gì.
+
+### API & Nghiệp vụ
+
+- `POST /api/auth/totp/setup` bắt buộc `currentPassword`; giao diện hỏi mật khẩu trước khi tạo khóa Google Authenticator. Nhập sai mật khẩu hiện tại 5 lần thì chờ 15 phút, tính chung với đổi mật khẩu.
+- Bí mật Google Authenticator dùng khóa mã hóa riêng; dữ liệu cũ tự chuyển sang khóa mới. Mỗi mã 6 số chỉ dùng được một lần, kể cả khi gửi đồng thời.
+- `challengeToken` khi đăng ký được mã hóa, không còn đọc được số điện thoại, email và hash mật khẩu.
+- Đăng nhập bằng số điện thoại/email không tồn tại tốn thời gian như khi sai mật khẩu, nên không dò được tài khoản qua thời gian phản hồi.
+- Lỗi trùng dữ liệu, tham chiếu sai, không tìm thấy và tranh chấp giao dịch trả `409`/`400`/`404` thay vì `500`; nội dung quá lớn trả `413`. Query string không còn nằm trong log lỗi và trường `path`.
+- Swagger chỉ mở ở `development`/`test`. `WEB_ORIGIN` nhận nhiều địa chỉ, cách nhau bằng dấu phẩy.
+- `JWT_ACCESS_TTL` phải có đơn vị (`15m`, `1h`), sai thì API không khởi động.
+
+---
+
 ## [2026-12-26] - Siết đăng ký, đăng nhập Google và khởi động máy chủ (PR 1A)
 
 ### Cần làm sau khi kéo mã về

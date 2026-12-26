@@ -15,7 +15,7 @@ import { Link } from 'react-router-dom';
 import { AuthBrandHeader, OtpCodeInput, PasswordInput } from '../components/auth/AuthFormBits';
 import { Button, FormField, Input } from '../components/ui';
 import { useOptionalToast } from '../components/ui/Toast';
-import { api, setToken } from '../lib/api';
+import { ApiError, api, setToken } from '../lib/api';
 import { authApi, type PersonalGender, type RegisterOtpRequestResponse } from '../lib/auth-api';
 import {
   formatAuthError,
@@ -66,6 +66,7 @@ export function RegisterPage() {
 
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [emailRequired, setEmailRequired] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
@@ -139,7 +140,10 @@ export function RegisterPage() {
 
     const errors: RegisterFieldErrors = {
       phone: validatePhone(phone) ?? undefined,
-      email: validateEmailOptional(email) ?? undefined,
+      email:
+        emailRequired && !email.trim()
+          ? 'Vui lòng nhập email để nhận mã xác minh.'
+          : (validateEmailOptional(email) ?? undefined),
       password: validatePassword(password, 8) ?? undefined,
       confirmPassword: !confirmPassword
         ? 'Vui lòng nhập lại mật khẩu để xác nhận.'
@@ -157,7 +161,13 @@ export function RegisterPage() {
     try {
       await requestOtpChallenge();
     } catch (err) {
-      setError(formatAuthError(err, 'register'));
+      if (err instanceof ApiError && err.status === 400 && !email.trim() && /email/i.test(err.message)) {
+        setEmailRequired(true);
+        setFieldErrors((prev) => ({ ...prev, email: err.message }));
+        window.setTimeout(() => emailRef.current?.focus(), 0);
+      } else {
+        setError(formatAuthError(err, 'register'));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -560,7 +570,8 @@ export function RegisterPage() {
               label="Email"
               htmlFor="register-email"
               errorId="register-email-error"
-              hint="Tùy chọn — cũng có thể dùng để đăng nhập"
+              required={emailRequired}
+              hint="Dùng để nhận mã xác minh đăng ký, khôi phục mật khẩu và có thể dùng để đăng nhập"
               error={fieldErrors.email}
             >
               <Input

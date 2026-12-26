@@ -15,6 +15,8 @@ File mẫu dùng credential dành cho máy cá nhân. Đổi `POSTGRES_PASSWORD`
 
 Đặt `CLAN_SETUP_CODE` nếu muốn chỉ người có mã mới khởi tạo được dòng họ đầu tiên. Mọi môi trường ngoài `development`/`test` (kể cả khi chưa đặt `NODE_ENV` hoặc `NODE_ENV=production`) bắt buộc phải đặt, nếu không thì không ai khởi tạo được ([ADR-0011](./adr/0011-clan-setup-and-password-recovery.md)).
 
+Đặt `TOTP_ENCRYPTION_KEY` là khóa mã hóa bí mật Google Authenticator. Khi phát triển có thể để trống (dùng khóa mẫu); bản triển khai thật bắt buộc phải có, dài từ 32 ký tự và khác `JWT_ACCESS_SECRET`.
+
 Khởi động các container:
 
 ```powershell
@@ -37,7 +39,7 @@ Compose đợi PostgreSQL healthy, sau đó API đồng bộ schema từ `apps/a
 
 - Web: [http://localhost:5173](http://localhost:5173)
 - API: [http://localhost:3000/api](http://localhost:3000/api)
-- Swagger: [http://localhost:3000/api/docs](http://localhost:3000/api/docs)
+- Swagger (chỉ mở khi `NODE_ENV` là `development` hoặc `test`): [http://localhost:3000/api/docs](http://localhost:3000/api/docs)
 - Kiểm tra API và database: [http://localhost:3000/api/health](http://localhost:3000/api/health)
 - Hộp thư thử nghiệm Mailpit: [http://localhost:8025](http://localhost:8025)
 - SMTP: `localhost:1025`

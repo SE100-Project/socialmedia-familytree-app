@@ -8,7 +8,7 @@ Tài liệu quy định chuẩn giao tiếp REST API giữa Backend (NestJS) và
 * **Tiền tố gốc**: Tất cả các API nghiệp vụ đều bắt đầu bằng `/api/...` (đã cấu hình qua `app.setGlobalPrefix('api')`).
 * **Định danh khóa chính (ID)**: Sử dụng chuỗi UUID v4 chuẩn (ví dụ: `40be3e41-4758-473e-84a8-665ccabeb24f`).
 * **Thời gian (DateTime)**: Định dạng chuỗi chuẩn **ISO 8601** UTC (ví dụ: `2026-10-29T12:00:00.000Z`).
-* **Swagger Documentation**: Truy cập trực tiếp tại `http://localhost:3000/api/docs`.
+* **Swagger Documentation**: Truy cập trực tiếp tại `http://localhost:3000/api/docs` khi `NODE_ENV` là `development` hoặc `test`; máy chủ thật không mở.
 
 ---
 
@@ -25,6 +25,10 @@ Tất cả các lỗi (HttpException 4xx, 5xx) đều được xử lý qua `Htt
   "path": "/api/auth/register"
 }
 ```
+
+* `path` không kèm query string.
+* Lỗi ràng buộc dữ liệu mà service chưa tự xử lý được đổi sang mã 4xx, không trả `500`: trùng dữ liệu (`P2002`) và tranh chấp giao dịch (`P2034`) → `409`; tham chiếu không hợp lệ (`P2003`) → `400`; không tìm thấy (`P2025`) → `404`. Service vẫn nên tự bắt để báo rõ hơn.
+* Nội dung gửi lên vượt 100 KB → `413`.
 
 * **Xử lý ở Frontend (`apps/web/src/lib/api.ts`)**:
   * Khi gọi API bị lỗi, client chỉ cần đọc trường `error.response?.data?.message` để hiển thị Toast thông báo tiếng Việt cho người dùng.

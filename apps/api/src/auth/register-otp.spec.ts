@@ -1,4 +1,4 @@
-import { createHash, randomInt } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { HttpException, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
@@ -120,12 +120,27 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
     expect(created.phone).toBe(dto.phone);
   });
 
-  it('không dò được mã từ challengeToken bằng cách băm thử', async () => {
+  it('challengeToken không để lộ thông tin đăng ký, hash mật khẩu hay hash của mã', async () => {
+    const dto = newMember();
+    const challenge = await service.requestRegisterOtp(dto);
+    const claims = jwt.decode(challenge.challengeToken) as Record<string, string>;
+    expect(Object.keys(claims).sort()).toEqual(['data', 'exp', 'iat', 'jti', 'purpose']);
+    const readable = JSON.stringify(claims) + Buffer.from(claims.data, 'base64url').toString();
+    for (const hidden of [dto.phone, dto.email!, 'argon2', 'otpHash', sentCode()]) {
+      expect(readable).not.toContain(hidden);
+    }
+  });
+
+  it('từ chối dữ liệu đăng ký không do máy chủ niêm phong', async () => {
     const challenge = await service.requestRegisterOtp(newMember());
-    const { jti, otpHash } = jwt.decode(challenge.challengeToken) as Record<string, string>;
-    const code = sentCode();
-    for (const guess of [`${jti}:${code}`, `register-otp:${jti}:${code}`, code]) {
-      expect(createHash('sha256').update(guess).digest('hex')).not.toBe(otpHash);
+    const claims = jwt.decode(challenge.challengeToken) as Record<string, string>;
+    const raw = Buffer.from(claims.data, 'base64url');
+    raw[raw.length - 1] ^= 1;
+    for (const data of [raw.toString('base64url'), '', undefined]) {
+      const forged = await jwt.signAsync({ purpose: 'register-otp', jti: claims.jti, data });
+      await expect(
+        service.verifyRegisterOtp({ challengeToken: forged, code: sentCode() }),
+      ).rejects.toThrow('Phiên xác minh không hợp lệ');
     }
   });
 

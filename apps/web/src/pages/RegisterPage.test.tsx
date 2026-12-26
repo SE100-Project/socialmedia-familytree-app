@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
@@ -33,6 +33,7 @@ function renderPage() {
 
 describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () => {
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     setToken(null);
   });
@@ -129,5 +130,50 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
       challengeToken: 'tok-challenge',
       code: '123456',
     });
+  });
+
+  it('khi máy chủ trả 400 yêu cầu email để gửi mã xác minh thì gắn lỗi ngay dưới ô Email, focus vào ô và đánh dấu bắt buộc', async () => {
+    const serverMsg =
+      'Hệ thống chưa gửi được mã qua tin nhắn. Vui lòng nhập email để nhận mã xác minh.';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/register/request-otp')) {
+        return jsonResponse({ message: serverMsg }, 400);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText(/Họ và tên/), { target: { value: 'Nguyễn Văn C' } });
+    fireEvent.click(screen.getByLabelText('Nam'));
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/ }));
+
+    fireEvent.change(await screen.findByLabelText(/Số điện thoại/), {
+      target: { value: '0912345679' },
+    });
+    fireEvent.change(document.getElementById('register-password') as HTMLInputElement, {
+      target: { value: 'Abc@12345' },
+    });
+    fireEvent.change(document.getElementById('register-confirm') as HTMLInputElement, {
+      target: { value: 'Abc@12345' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục xác minh/ }));
+
+    expect(await screen.findAllByText(serverMsg)).toHaveLength(1);
+    const emailInput = document.getElementById('register-email') as HTMLInputElement;
+    expect(emailInput.getAttribute('aria-invalid')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(emailInput));
+
+    // Lần gửi lại khi vẫn để trống email sẽ chặn ngay ở client, không gọi thêm request lỗi
+    const callsBefore = fetchMock.mock.calls.filter(([u]) =>
+      String(u).endsWith('/auth/register/request-otp'),
+    ).length;
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục xác minh/ }));
+    expect(await screen.findByText('Vui lòng nhập email để nhận mã xác minh.')).toBeTruthy();
+    const callsAfter = fetchMock.mock.calls.filter(([u]) =>
+      String(u).endsWith('/auth/register/request-otp'),
+    ).length;
+    expect(callsAfter).toBe(callsBefore);
   });
 });

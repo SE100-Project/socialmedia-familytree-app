@@ -11,6 +11,7 @@ import {
   PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
+  SetupTotpDto,
   UpdateAvatarDto,
   VerifyRegisterOtpDto,
   VerifyTotpSetupDto,
@@ -161,8 +162,10 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'CSDL v1.2 §6.2: Khởi tạo mã bí mật Google Authenticator' })
-  setupTotp(@CurrentUser() user: AuthUser) {
-    return this.auth.setupTotp(user.id);
+  @ApiResponse({ status: 400, description: 'Thiếu hoặc sai mật khẩu hiện tại' })
+  @ApiResponse({ status: 429, description: 'Nhập sai mật khẩu hiện tại quá 5 lần trong 15 phút' })
+  setupTotp(@CurrentUser() user: AuthUser, @Body() dto: SetupTotpDto) {
+    return this.auth.setupTotp(user.id, dto);
   }
 
   @Post('totp/verify-setup')

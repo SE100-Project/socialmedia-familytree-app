@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AccountStatus, NotificationChannel, Prisma, RequestStatus } from '@prisma/client';
+import { parseWebOrigins } from '../common/web-origins';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_SMTP_SEND_TIMEOUT_MS,
@@ -558,7 +559,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   private resolveHomepageUrl(): string | null {
-    const raw = this.config.get<string>('WEB_ORIGIN')?.trim();
+    const raw = parseWebOrigins(this.config.get<string>('WEB_ORIGIN'))[0];
     if (!raw) {
       return null;
     }
@@ -566,7 +567,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
       // Chỉ giữ nguyên origin trang chủ, không tự ghép thêm route
       return new URL(raw).origin;
     } catch {
-      return raw.replace(/\/+$/, '');
+      return raw;
     }
   }
 

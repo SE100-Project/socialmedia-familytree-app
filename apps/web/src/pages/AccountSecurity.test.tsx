@@ -56,6 +56,7 @@ it('cho tài khoản chưa liên kết đổi mật khẩu và kiểm tra hai l�
 it('Kỹ thuật viên có thể xác nhận tạo khóa, hiện, ẩn và đóng thiết lập', async () => {
   const setup = vi
     .spyOn(authApi, 'setupTotp')
+    .mockRejectedValueOnce(new ApiError('Mật khẩu hiện tại không chính xác', 400))
     .mockResolvedValue({ secret: 'DEMO', uri: 'otpauth://totp/demo', message: '' });
   openPage('/account', true);
   click('Thiết lập ứng dụng xác thực');
@@ -64,7 +65,17 @@ it('Kỹ thuật viên có thể xác nhận tạo khóa, hiện, ẩn và đón
   expect(setup).not.toHaveBeenCalled();
   click('Thiết lập ứng dụng xác thực');
   click('Tạo khóa mới');
+  expect(screen.getByText('Vui lòng nhập mật khẩu hiện tại.')).toBeTruthy();
+  expect(setup).not.toHaveBeenCalled();
+  fill('sec-totp-password', 'SaiMatKhau');
+  click('Tạo khóa mới');
+  await screen.findByText('Mật khẩu hiện tại không chính xác');
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  fill('sec-totp-password', 'Example@123');
+  click('Tạo khóa mới');
   await screen.findByText('Hiện khóa');
+  expect(setup).toHaveBeenLastCalledWith({ currentPassword: 'Example@123' });
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByText('DEMO')).toBeNull();
   click('Hiện khóa');
   expect(screen.getByText('DEMO')).toBeTruthy();

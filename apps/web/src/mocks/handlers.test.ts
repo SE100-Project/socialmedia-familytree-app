@@ -401,9 +401,19 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
     );
     expect(changed.success).toBe(true);
 
+    for (const currentPassword of ['', 'Dev@123456']) {
+      await expect(
+        mockApi(
+          '/auth/totp/setup',
+          { method: 'POST', body: JSON.stringify({ currentPassword }) },
+          login.accessToken,
+        ),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+
     const setup = await mockApi<{ secret: string; uri: string }>(
       '/auth/totp/setup',
-      { method: 'POST' },
+      { method: 'POST', body: JSON.stringify({ currentPassword: 'NewPass@123' }) },
       login.accessToken,
     );
     expect(setup.secret).toBeTruthy();

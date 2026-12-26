@@ -87,6 +87,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-giapha}:${POSTGRES_PASSWORD:-giapha}@db:5432/${POSTGRES_DB:-giapha}?schema=public
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-development-secret-change-me}
       JWT_ACCESS_TTL: 15m
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
       CLAN_SETUP_CODE: ${CLAN_SETUP_CODE:-}
       PORT: 3000
       WEB_ORIGIN: http://localhost:5173
