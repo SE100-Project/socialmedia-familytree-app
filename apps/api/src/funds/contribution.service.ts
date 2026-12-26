@@ -18,6 +18,7 @@ import {
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
+import { findProxyReviewerIds } from '../auth/clan-head-proxy';
 import { PaginatedResult } from '../common/pagination.dto';
 import {
   getTodayVietnamDateKey,
@@ -33,7 +34,7 @@ import {
   NOTIFICATION_TYPES,
 } from '../notifications/notification.types';
 import { PrismaService } from '../prisma/prisma.service';
-import { ClanHeadContributionProxy, findProxyReviewerIds } from './clan-head-contribution';
+import { ClanHeadContributionProxy } from './clan-head-contribution';
 import {
   ContributionHonorDto,
   ContributionViewDto,
@@ -140,11 +141,10 @@ export class ContributionService {
           excludeAccountId: user.id,
           requestType: NOTIFICATION_TYPES.CONTRIBUTION_CREATED,
           requestId: created.id,
-          // Trưởng họ góp quỹ toàn họ: báo các Trưởng chi xử lý thay (ADR-0008)
-          fallback:
-            !fund.branchId && viewer.isClanHead
-              ? () => findProxyReviewerIds(tx, fund.clanId, user.id)
-              : undefined,
+          // Trưởng họ góp mà không có ai khác duyệt: báo các Trưởng chi xử lý thay (ADR-0008)
+          fallback: viewer.isClanHead
+            ? () => findProxyReviewerIds(tx, fund.clanId, user.id)
+            : undefined,
         });
         await this.notify(tx, 'CONTRIBUTION_CREATED', created.id, recipientIds);
         return created.id;

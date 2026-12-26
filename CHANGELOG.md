@@ -4,6 +4,25 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-26] - Gỡ kẹt duyệt yêu cầu của Trưởng họ (UC-13, UC-31)
+
+### API & Nghiệp vụ
+
+- Yêu cầu phả hệ cấp toàn họ do chính Trưởng họ gửi không còn bị kẹt: một Trưởng chi bất kỳ đang hoạt động duyệt hoặc từ chối thay, có thông báo và `reviewedForClanHead: true` trong nhật ký. Trưởng họ vẫn không tự duyệt được (BR-12).
+- Trưởng họ góp vào quỹ của chi chưa có Trưởng chi: một Trưởng chi khác xử lý thay. Hai luồng dùng chung `ClanHeadApprovalProxy`.
+- Trưởng họ đề nghị thêm cha/mẹ cho gốc cây thì Trưởng chi duyệt được.
+- Người duyệt không còn thấy giá trị đề nghị của ngày sinh, tiểu sử, chân dung khi chủ hồ sơ không cho họ xem trường đó.
+
+### Giao diện
+
+- Trang đề nghị phả hệ ghi đúng ai duyệt yêu cầu cấp toàn họ, và hướng dẫn bổ nhiệm Trưởng chi khi chưa có người duyệt.
+
+### Tài liệu
+
+- Thêm [ADR-0010](docs/adr/0010-clan-head-request-review.md) (*Đề xuất — chờ nhóm xác nhận*); cập nhật ADR-0005, ADR-0008, `docs/funds.md`.
+
+---
+
 ## [2026-12-25] - Khoản chi, điều chỉnh giao dịch & Kế nhiệm Trưởng họ (B2-11 / UC-32, B2-12 / UC-09)
 
 ### API & Nghiệp vụ

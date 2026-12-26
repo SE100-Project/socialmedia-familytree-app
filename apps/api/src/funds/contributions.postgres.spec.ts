@@ -445,17 +445,46 @@ describePg('Đóng góp trên PostgreSQL (B1-15 / UC-30, UC-31)', () => {
     expect(list.map((item: { id: string }) => item.id)).not.toContain(id);
   });
 
-  it('ngoại lệ chỉ áp dụng cho yêu cầu của Trưởng họ vào quỹ toàn họ', async () => {
+  it('ngoại lệ chỉ áp dụng cho yêu cầu của Trưởng họ chưa có ai khác duyệt được', async () => {
     // Thành viên góp quỹ toàn họ, Trưởng họ góp quỹ của chi khác: quy tắc cũ giữ nguyên
     const byMember = (await submit('memberA', clanCampaign)).body.id;
     expect((await call('headA', 'GET', `/contributions/${byMember}`)).status).toBe(404);
     expect((await call('headA', 'POST', `/contributions/${byMember}/approve`)).status).toBe(403);
     const toBranch = (await submit('clanHead', branchCampaign)).body.id;
+    expect((await call('headB', 'GET', `/contributions/${toBranch}`)).status).toBe(404);
     expect((await call('headA', 'POST', `/contributions/${toBranch}/approve`)).status).toBe(200);
     const log = await prisma.auditLog.findFirstOrThrow({
       where: { entityId: toBranch, action: 'APPROVE_CONTRIBUTION' },
     });
     expect(log.after).not.toHaveProperty('br10Exception');
+  });
+
+  it('Trưởng họ góp quỹ của chi chưa có Trưởng chi: Trưởng chi khác xử lý thay', async () => {
+    const roles = { type: RoleType.BRANCH_HEAD, accountId: ids.headA };
+    await prisma.roleAssignment.updateMany({ where: roles, data: { validTo: new Date() } });
+    try {
+      const before = await balance(branchFund);
+      const { id, receipts } = (await submit('clanHead', branchCampaign)).body;
+      const notified = await prisma.notification.findMany({ where: { refId: id } });
+      expect(notified.map((row) => row.accountId)).toEqual([ids.headB]);
+      expect((await call('headB', 'GET', `/contributions/${id}`)).body.canReview).toBe(true);
+      expect((await call('headB', 'GET', `/media/${receipts[0].mediaId}/url`)).status).toBe(200);
+      const list = (await call('headB', 'GET', '/contributions?scope=managed&limit=100')).body.items;
+      expect(list.map((item: { id: string }) => item.id)).toContain(id);
+      expect((await call('headB', 'POST', `/contributions/${id}/approve`)).status).toBe(200);
+      expect(await balance(branchFund)).toBe(before + 500_000);
+      const log = await prisma.auditLog.findFirstOrThrow({
+        where: { entityId: id, action: 'APPROVE_CONTRIBUTION' },
+      });
+      expect(log.after).toMatchObject({ br10Exception: true });
+
+      // Khoản của thành viên vẫn do Trưởng họ duyệt, Trưởng chi khác không thấy
+      const byMember = (await submit('memberA', branchCampaign)).body.id;
+      expect((await call('headB', 'GET', `/contributions/${byMember}`)).status).toBe(404);
+      expect((await call('clanHead', 'POST', `/contributions/${byMember}/approve`)).status).toBe(200);
+    } finally {
+      await prisma.roleAssignment.updateMany({ where: roles, data: { validTo: null } });
+    }
   });
 
   it('có Trưởng họ mới thì Trưởng chi không xử lý thay nữa', async () => {
