@@ -494,6 +494,7 @@ function createInMemoryHarness() {
       }),
     },
     $executeRaw: jest.fn(async () => 1),
+    $queryRaw: jest.fn(async () => []),
     $transaction: jest.fn(async (cb: (tx: any) => Promise<any>) => {
       const snapshot: InMemoryStore = {
         branches: store.branches.map((x) => ({ ...x })),

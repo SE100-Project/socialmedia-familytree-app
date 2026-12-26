@@ -1,12 +1,15 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  Award,
   Calendar,
   Flag,
+  HeartHandshake,
   Info,
   Lock,
   Pencil,
   Plus,
+  Receipt,
   RefreshCw,
   Target,
   TrendingDown,
@@ -15,8 +18,14 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { ContributionModal } from '../components/funds/ContributionModal';
+import { ContributionsSection } from '../components/funds/ContributionsSection';
+import { ExpenseModal } from '../components/funds/ExpenseModal';
+import { ExpensesSection, type RecentTransactionItem } from '../components/funds/ExpensesSection';
+import { HonorsModal } from '../components/funds/HonorsModal';
+import { TransactionDetailModal } from '../components/funds/TransactionDetailModal';
 import {
   Button,
   FormField,
@@ -43,15 +52,18 @@ import {
   type CampaignFormValues,
   type CampaignStatus,
   type CampaignView,
+  type ContributionListScope,
   type FundFormErrors,
   type FundFormValues,
   type FundScope,
+  type FundTransactionView,
   type FundView,
 } from '../lib/funds-api';
 import { genealogyApi } from '../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../lib/me';
 
-type FundsTab = 'funds' | 'campaigns';
+type FundsTab = 'funds' | 'campaigns' | 'contributions' | 'expenses';
+const RECENT_TX_LIMIT = 15;
 
 const PAGE_LIMIT = 20;
 
@@ -97,16 +109,190 @@ export function FundsPage() {
   const managedBranchIds = useMemo(() => getManagedBranchIds(user), [user]);
   const canCreateFund = clanHead || managedBranchIds.length > 0;
 
-  const activeTab: FundsTab = searchParams.get('tab') === 'campaigns' ? 'campaigns' : 'funds';
+  const rawTab = searchParams.get('tab');
+  const activeTab: FundsTab =
+    rawTab === 'campaigns' || rawTab === 'contributions' || rawTab === 'expenses'
+      ? rawTab
+      : 'funds';
   const campaignFundFilter = searchParams.get('fundId') ?? '';
+  const contributionScopeParam: ContributionListScope =
+    searchParams.get('scope') === 'managed'
+      ? 'managed'
+      : searchParams.get('scope') === 'mine'
+        ? 'mine'
+        : canCreateFund
+          ? 'managed'
+          : 'mine';
+  const selectedContributionId = searchParams.get('contributionId');
+  const selectedTransactionId = searchParams.get('transactionId');
+
+  // Modals for contribution, honors, expense
+  const [contribModalOpen, setContribModalOpen] = useState(false);
+  const [contribDefaultCampaignId, setContribDefaultCampaignId] = useState<string | undefined>();
+  const [honorsModalOpen, setHonorsModalOpen] = useState(false);
+  const [honorsCampaignId, setHonorsCampaignId] = useState('');
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseDefaultFundId, setExpenseDefaultFundId] = useState<string | undefined>();
+
+  // Recent transactions stored in sessionStorage per user
+  const recentTxStorageKey = `funds_recent_tx_${user?.id ?? 'anon'}`;
+  const [recentTransactions, setRecentTransactions] = useState<RecentTransactionItem[]>(() => {
+    try {
+      const raw = sessionStorage.getItem(recentTxStorageKey);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as RecentTransactionItem[]).slice(0, RECENT_TX_LIMIT) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(recentTxStorageKey);
+      if (!raw) {
+        setRecentTransactions([]);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      setRecentTransactions(
+        Array.isArray(parsed) ? (parsed as RecentTransactionItem[]).slice(0, RECENT_TX_LIMIT) : [],
+      );
+    } catch {
+      setRecentTransactions([]);
+    }
+  }, [recentTxStorageKey]);
+
+  const rememberTransaction = useCallback(
+    (tx: FundTransactionView) => {
+      const entry: RecentTransactionItem = {
+        id: tx.id,
+        fundName: tx.fundName,
+        type: tx.type,
+        amount: tx.amount,
+        occurredDate: tx.occurredDate,
+        description: tx.description,
+        isReversed: tx.isReversed,
+        isReversal: tx.isReversal,
+      };
+      setRecentTransactions((prev) => {
+        const next = [entry, ...prev.filter((item) => item.id !== entry.id)].slice(
+          0,
+          RECENT_TX_LIMIT,
+        );
+        try {
+          sessionStorage.setItem(recentTxStorageKey, JSON.stringify(next));
+        } catch {
+          /* ignore storage error */
+        }
+        return next;
+      });
+    },
+    [recentTxStorageKey],
+  );
+
+  const markTransactionReversed = useCallback(
+    (originalId: string) => {
+      setRecentTransactions((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.id === originalId && !item.isReversed) {
+            changed = true;
+            return { ...item, isReversed: true };
+          }
+          return item;
+        });
+        if (!changed) return prev;
+        try {
+          sessionStorage.setItem(recentTxStorageKey, JSON.stringify(next));
+        } catch {
+          /* ignore storage error */
+        }
+        return next;
+      });
+    },
+    [recentTxStorageKey],
+  );
 
   function handleTabChange(next: FundsTab) {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('tab', next);
-    if (next !== 'campaigns') {
-      nextParams.delete('fundId');
-    }
-    setSearchParams(nextParams, { replace: true });
+    setSearchParams(
+      (prev) => {
+        const nextParams = new URLSearchParams(prev);
+        nextParams.set('tab', next);
+        if (next !== 'campaigns') {
+          nextParams.delete('fundId');
+        }
+        if (next !== 'contributions') {
+          nextParams.delete('contributionId');
+          nextParams.delete('scope');
+        }
+        if (next !== 'expenses') {
+          nextParams.delete('transactionId');
+        }
+        return nextParams;
+      },
+      { replace: true },
+    );
+  }
+
+  function handleContributionScopeChange(nextScope: ContributionListScope) {
+    setSearchParams(
+      (prev) => {
+        const nextParams = new URLSearchParams(prev);
+        nextParams.set('tab', 'contributions');
+        nextParams.set('scope', nextScope);
+        nextParams.delete('contributionId');
+        return nextParams;
+      },
+      { replace: true },
+    );
+  }
+
+  function handleSelectContribution(id: string | null) {
+    setSearchParams(
+      (prev) => {
+        const nextParams = new URLSearchParams(prev);
+        if (id) {
+          nextParams.set('tab', 'contributions');
+          nextParams.set('contributionId', id);
+        } else {
+          nextParams.delete('contributionId');
+        }
+        return nextParams;
+      },
+      { replace: true },
+    );
+  }
+
+  function handleOpenTransaction(id: string | null) {
+    setSearchParams(
+      (prev) => {
+        const nextParams = new URLSearchParams(prev);
+        if (id) {
+          nextParams.set('transactionId', id);
+          nextParams.delete('contributionId');
+        } else {
+          nextParams.delete('transactionId');
+        }
+        return nextParams;
+      },
+      { replace: true },
+    );
+  }
+
+  function openContributionModal(campaignId?: string) {
+    setContribDefaultCampaignId(campaignId);
+    setContribModalOpen(true);
+  }
+
+  function openHonorsModal(campaignId?: string) {
+    setHonorsCampaignId(campaignId ?? '');
+    setHonorsModalOpen(true);
+  }
+
+  function openExpenseModal(fundId?: string) {
+    setExpenseDefaultFundId(fundId);
+    setExpenseModalOpen(true);
   }
 
   // Filters
@@ -131,6 +317,14 @@ export function FundsPage() {
   const allFundsQuery = useQuery({
     queryKey: FUND_QUERY_KEYS.options(),
     queryFn: () => fundsApi.listFunds({ limit: 100 }),
+    staleTime: 30_000,
+  });
+
+  // Full list of campaigns for contribution modal & filters
+  const allCampaignsQuery = useQuery({
+    queryKey: FUND_QUERY_KEYS.campaignOptions(),
+    queryFn: () => fundsApi.listCampaigns({ limit: 100 }),
+    staleTime: 30_000,
   });
 
   const fundsListQuery = useInfiniteQuery({
@@ -169,6 +363,18 @@ export function FundsPage() {
     return branches.filter((b) => allowedIds.has(b.id));
   }, [allFunds, branches, clanHead, managedBranchIds]);
   const manageableFunds = useMemo(() => allFunds.filter((f) => f.canManage), [allFunds]);
+  const manageableFundIds = useMemo(
+    () => new Set(manageableFunds.map((f) => f.id)),
+    [manageableFunds],
+  );
+  const fundBalancesById = useMemo(
+    () => new Map(allFunds.map((f) => [f.id, f.balance])),
+    [allFunds],
+  );
+  const allCampaigns = useMemo(
+    () => allCampaignsQuery.data?.items ?? [],
+    [allCampaignsQuery.data],
+  );
   const fundItems = useMemo(
     () => fundsListQuery.data?.pages.flatMap((page) => page.items) ?? [],
     [fundsListQuery.data],
@@ -234,9 +440,14 @@ export function FundsPage() {
 
   function clearCampaignFilters() {
     setCampaignStatusFilter('');
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete('fundId');
-    setSearchParams(nextParams, { replace: true });
+    setSearchParams(
+      (prev) => {
+        const nextParams = new URLSearchParams(prev);
+        nextParams.delete('fundId');
+        return nextParams;
+      },
+      { replace: true },
+    );
   }
 
   function invalidateFundsData() {
@@ -485,15 +696,21 @@ export function FundsPage() {
   }
 
   function handleViewFundCampaigns(fundId: string) {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('tab', 'campaigns');
-    nextParams.set('fundId', fundId);
-    setSearchParams(nextParams, { replace: true });
+    setSearchParams(
+      (prev) => {
+        const nextParams = new URLSearchParams(prev);
+        nextParams.set('tab', 'campaigns');
+        nextParams.set('fundId', fundId);
+        return nextParams;
+      },
+      { replace: true },
+    );
   }
 
   async function handleRefresh() {
     await Promise.all([
       allFundsQuery.refetch(),
+      allCampaignsQuery.refetch(),
       fundsListQuery.refetch(),
       campaignsQuery.refetch(),
     ]);
@@ -507,6 +724,8 @@ export function FundsPage() {
   const tabs = [
     { id: 'funds' as FundsTab, label: 'Quỹ dòng họ', icon: <Wallet size={16} /> },
     { id: 'campaigns' as FundsTab, label: 'Đợt huy động', icon: <Target size={16} /> },
+    { id: 'contributions' as FundsTab, label: 'Đóng góp', icon: <HeartHandshake size={16} /> },
+    { id: 'expenses' as FundsTab, label: 'Chi & Điều chỉnh', icon: <Receipt size={16} /> },
   ];
 
   return (
@@ -746,6 +965,14 @@ export function FundsPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            onClick={() => openExpenseModal(fund.id)}
+                          >
+                            <Receipt size={14} aria-hidden="true" />
+                            <span>Ghi khoản chi</span>
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             onClick={() => openEditFundModal(fund)}
                           >
                             <Pencil size={14} aria-hidden="true" />
@@ -797,10 +1024,15 @@ export function FundsPage() {
                 value={campaignFundFilter}
                 onChange={(e) => {
                   const next = e.target.value;
-                  const nextParams = new URLSearchParams(searchParams);
-                  if (next) nextParams.set('fundId', next);
-                  else nextParams.delete('fundId');
-                  setSearchParams(nextParams, { replace: true });
+                  setSearchParams(
+                    (prev) => {
+                      const nextParams = new URLSearchParams(prev);
+                      if (next) nextParams.set('fundId', next);
+                      else nextParams.delete('fundId');
+                      return nextParams;
+                    },
+                    { replace: true },
+                  );
                 }}
               >
                 <option value="">Tất cả quỹ</option>
@@ -974,26 +1206,46 @@ export function FundsPage() {
                         </div>
                       </div>
 
-                      {campaign.canManage && campaign.status !== 'CLOSED' && (
-                        <div className="fund-card-actions">
+                      <div className="fund-card-actions">
+                        {(campaign.status === 'OPEN' || campaign.status === 'ENDED') && (
                           <Button
-                            variant="secondary"
+                            variant="primary"
                             size="sm"
-                            onClick={() => openEditCampaignModal(campaign)}
+                            onClick={() => openContributionModal(campaign.id)}
                           >
-                            <Pencil size={14} aria-hidden="true" />
-                            <span>Chỉnh sửa</span>
+                            <HeartHandshake size={14} aria-hidden="true" />
+                            <span>Gửi đóng góp</span>
                           </Button>
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={() => openCloseCampaignModal(campaign)}
-                          >
-                            <Lock size={14} aria-hidden="true" />
-                            <span>Đóng đợt</span>
-                          </Button>
-                        </div>
-                      )}
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openHonorsModal(campaign.id)}
+                        >
+                          <Award size={14} aria-hidden="true" />
+                          <span>Ghi nhận</span>
+                        </Button>
+                        {campaign.canManage && campaign.status !== 'CLOSED' && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openEditCampaignModal(campaign)}
+                            >
+                              <Pencil size={14} aria-hidden="true" />
+                              <span>Chỉnh sửa</span>
+                            </Button>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              onClick={() => openCloseCampaignModal(campaign)}
+                            >
+                              <Lock size={14} aria-hidden="true" />
+                              <span>Đóng đợt</span>
+                            </Button>
+                          </>
+                        )}
+                      </div>
                     </article>
                   );
                 })}
@@ -1017,6 +1269,35 @@ export function FundsPage() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {activeTab === 'contributions' && (
+        <div {...tabPanelProps('funds-page', 'contributions')} className="stack-md">
+          <ContributionsSection
+            canReviewAny={canCreateFund}
+            isClanHead={clanHead}
+            allFunds={allFunds}
+            allCampaigns={allCampaigns}
+            scope={contributionScopeParam}
+            onScopeChange={handleContributionScopeChange}
+            selectedContributionId={selectedContributionId}
+            onSelectContribution={handleSelectContribution}
+            onOpenCreateContribution={openContributionModal}
+            onOpenHonors={openHonorsModal}
+            onOpenTransaction={(txId) => handleOpenTransaction(txId)}
+          />
+        </div>
+      )}
+
+      {activeTab === 'expenses' && (
+        <div {...tabPanelProps('funds-page', 'expenses')} className="stack-md">
+          <ExpensesSection
+            manageableFunds={manageableFunds}
+            recentTransactions={recentTransactions}
+            onOpenCreateExpense={openExpenseModal}
+            onOpenTransaction={(txId) => handleOpenTransaction(txId)}
+          />
         </div>
       )}
 
@@ -1545,6 +1826,44 @@ export function FundsPage() {
           </form>
         )}
       </Modal>
+      <ContributionModal
+        isOpen={contribModalOpen}
+        onClose={() => setContribModalOpen(false)}
+        campaigns={allCampaigns}
+        defaultCampaignId={contribDefaultCampaignId}
+      />
+
+      <HonorsModal
+        isOpen={honorsModalOpen}
+        onClose={() => setHonorsModalOpen(false)}
+        campaigns={allCampaigns}
+        selectedCampaignId={honorsCampaignId}
+        onChangeCampaignId={setHonorsCampaignId}
+      />
+
+      <ExpenseModal
+        isOpen={expenseModalOpen}
+        onClose={() => setExpenseModalOpen(false)}
+        manageableFunds={manageableFunds}
+        defaultFundId={expenseDefaultFundId}
+        onCreated={(tx) => {
+          rememberTransaction(tx);
+        }}
+      />
+
+      <TransactionDetailModal
+        transactionId={selectedTransactionId}
+        manageableFundIds={manageableFundIds}
+        fundBalancesById={fundBalancesById}
+        onClose={() => handleOpenTransaction(null)}
+        onLoadedTransaction={rememberTransaction}
+        onRememberTransaction={rememberTransaction}
+        onTransactionReversed={markTransactionReversed}
+        onSelectTransaction={(tx) => {
+          rememberTransaction(tx);
+          handleOpenTransaction(tx.id);
+        }}
+      />
     </div>
   );
 }
