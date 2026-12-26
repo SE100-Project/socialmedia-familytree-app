@@ -89,6 +89,12 @@ export function formatRoleLabel(user: Me | null): string {
   return user.profileId ? 'Thành viên' : 'Tài khoản mới';
 }
 
+export function getDefaultRouteForUser(user: Me): string {
+  if (user.profileId) return '/';
+  if (isTechSupport(user)) return '/tech';
+  return '/onboarding';
+}
+
 type MeContextValue = {
   user: Me | null;
   loading: boolean;

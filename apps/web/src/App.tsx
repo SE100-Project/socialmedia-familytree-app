@@ -19,8 +19,17 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { FormEvent, useState } from 'react';
-import { Link, NavLink, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { FormEvent, type ReactNode, useState } from 'react';
+import {
+  Link,
+  NavLink,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import { NotificationBell } from './components/notifications/NotificationBell';
 import {
   Avatar,
@@ -28,6 +37,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  ErrorBoundary,
   Spinner,
   ToastProvider,
 } from './components/ui';
@@ -37,6 +47,7 @@ import { isMockMode } from './lib/api';
 import {
   canViewAuditLogs,
   formatRoleLabel,
+  getDefaultRouteForUser,
   getManagedBranchIds,
   isClanHead,
   isPureTechSupport,
@@ -57,6 +68,7 @@ import { FundsPage } from './pages/FundsPage';
 import { HomePage } from './pages/HomePage';
 import { JoinRequestsPage } from './pages/JoinRequestsPage';
 import { LoginPage } from './pages/LoginPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -83,10 +95,13 @@ const ONBOARDING_NAV_ITEMS: NavItem[] = [
   { to: '/onboarding', label: 'Tham gia dòng họ', end: true, icon: UserPlus },
 ];
 
-function getDefaultRouteForUser(user: Me): string {
-  if (user.profileId) return '/';
-  if (isTechSupport(user)) return '/tech';
-  return '/onboarding';
+function RouteErrorBoundary({ title, children }: { title: string; children: ReactNode }) {
+  const location = useLocation();
+  return (
+    <ErrorBoundary variant="section" resetKey={location.pathname} title={title}>
+      {children}
+    </ErrorBoundary>
+  );
 }
 
 function AccountMenuContent({
@@ -483,16 +498,37 @@ export function App() {
             <Route path="/notifications" element={<NotificationsPage />} />
           </Route>
           <Route element={<MemberGuard />}>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/tree" element={<FamilyTreePage />} />
+            <Route
+              path="/"
+              element={
+                <RouteErrorBoundary title="Không thể hiển thị bảng tin">
+                  <HomePage />
+                </RouteErrorBoundary>
+              }
+            />
+            <Route
+              path="/tree"
+              element={
+                <RouteErrorBoundary title="Không thể hiển thị cây gia phả">
+                  <FamilyTreePage />
+                </RouteErrorBoundary>
+              }
+            />
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/profiles" element={<ProfilesPage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
-            <Route path="/funds" element={<FundsPage />} />
+            <Route
+              path="/funds"
+              element={
+                <RouteErrorBoundary title="Không thể hiển thị quỹ dòng họ">
+                  <FundsPage />
+                </RouteErrorBoundary>
+              }
+            />
             <Route path="/update-requests" element={<UpdateRequestsPage />} />
             <Route path="/join-requests" element={<JoinRequestsPage />} />
           </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </MeProvider>
     </ToastProvider>
