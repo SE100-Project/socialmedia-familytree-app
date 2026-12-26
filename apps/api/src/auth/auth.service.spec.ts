@@ -226,7 +226,7 @@ describe('AuthService Integration Test', () => {
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
 
     // Bước 1: Setup
-    const setup = await service.setupTotp(acc.id);
+    const setup = await service.setupTotp(acc.id, { currentPassword: newPass });
     expect(setup.secret).toBeDefined();
     expect(setup.uri).toContain('otpauth://totp/GiaPhaSo:');
 
@@ -242,7 +242,7 @@ describe('AuthService Integration Test', () => {
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
 
     // Thiết lập TOTP mới
-    const setup = await service.setupTotp(acc.id);
+    const setup = await service.setupTotp(acc.id, { currentPassword: newPass });
 
     // Cố định đồng hồ: qua mốc 30 giây giữa chừng thì mã của bước trước bị lùi 2 bước và bị từ chối
     const fixedNow = Date.now();

@@ -111,6 +111,14 @@ export function AccountSecurityPage() {
   }
 
   const [confirmSetup, setConfirmSetup] = useState(false);
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupPasswordError, setSetupPasswordError] = useState<string | undefined>();
+  const setupPasswordRef = useRef<HTMLInputElement>(null);
+  function closeConfirmSetup() {
+    setConfirmSetup(false);
+    setSetupPassword('');
+    setSetupPasswordError(undefined);
+  }
   function clearSetup() {
     setTotpSetup(null);
     setTotpCodeError(undefined);
@@ -127,18 +135,31 @@ export function AccountSecurityPage() {
       toast.show('error', 'Hãy chọn khóa và sao chép thủ công.');
     }
   }
-  async function onSetupTotp() {
-    setConfirmSetup(false);
-    clearSetup();
-    setTotpVerifiedMsg('');
+  async function onSetupTotp(e: FormEvent) {
+    e.preventDefault();
+    if (totpLoading) return;
+    if (!setupPassword) {
+      setSetupPasswordError('Vui lòng nhập mật khẩu hiện tại.');
+      setupPasswordRef.current?.focus();
+      return;
+    }
+    setSetupPasswordError(undefined);
     setTotpLoading(true);
     try {
-      const res = await authApi.setupTotp();
+      const res = await authApi.setupTotp({ currentPassword: setupPassword });
+      closeConfirmSetup();
+      clearSetup();
+      setTotpVerifiedMsg('');
       setTotpSetup(res);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401)
+      if (err instanceof ApiError && err.status === 401) {
+        closeConfirmSetup();
         toast.show('error', formatSecurityError(err));
-      else setTotpError(formatSecurityError(err));
+      } else {
+        // Giữ hộp thoại để nhập lại; khóa đang dùng (nếu có) vẫn còn hiệu lực
+        setSetupPasswordError(formatSecurityError(err));
+        setupPasswordRef.current?.focus();
+      }
     } finally {
       setTotpLoading(false);
     }
@@ -241,21 +262,48 @@ export function AccountSecurityPage() {
 
       <Modal
         isOpen={confirmSetup}
-        onClose={() => setConfirmSetup(false)}
+        onClose={closeConfirmSetup}
         title="Tạo khóa Google Authenticator?"
         footer={
           <div className="row-wrap">
-            <Button variant="secondary" autoFocus onClick={() => setConfirmSetup(false)}>
+            <Button variant="secondary" onClick={closeConfirmSetup}>
               Hủy
             </Button>
-            <Button onClick={() => void onSetupTotp()}>Tạo khóa mới</Button>
+            <Button type="submit" form="totp-setup-form" isLoading={totpLoading}>
+              Tạo khóa mới
+            </Button>
           </div>
         }
       >
-        <p>
-          Khóa cũ sẽ ngừng hoạt động ngay khi tạo khóa mới. Đóng thiết lập sẽ không khôi phục khóa
-          cũ. Bạn cần xác nhận mã mới để có thể lấy lại mật khẩu.
-        </p>
+        <form id="totp-setup-form" className="stack-md" onSubmit={onSetupTotp} noValidate>
+          <p>
+            Khóa cũ sẽ ngừng hoạt động ngay khi tạo khóa mới. Đóng thiết lập sẽ không khôi phục khóa
+            cũ. Bạn cần xác nhận mã mới để có thể lấy lại mật khẩu.
+          </p>
+          <FormField
+            label="Mật khẩu hiện tại"
+            htmlFor="sec-totp-password"
+            errorId="sec-totp-password-error"
+            required
+            hint="Nhập lại để xác nhận chính bạn đang thiết lập"
+            error={setupPasswordError}
+          >
+            <PasswordInput
+              ref={setupPasswordRef}
+              id="sec-totp-password"
+              autoFocus
+              value={setupPassword}
+              hasError={Boolean(setupPasswordError)}
+              aria-invalid={Boolean(setupPasswordError)}
+              aria-describedby={setupPasswordError ? 'sec-totp-password-error' : undefined}
+              onChange={(e) => {
+                setSetupPassword(e.target.value);
+                if (setupPasswordError) setSetupPasswordError(undefined);
+              }}
+              autoComplete="current-password"
+            />
+          </FormField>
+        </form>
       </Modal>
       <div className="grid-2">
         <section className="card stack-md">

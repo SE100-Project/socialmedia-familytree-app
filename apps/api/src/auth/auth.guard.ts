@@ -59,10 +59,23 @@ export class JwtAuthGuard implements CanActivate {
     if (!payload.sub) throw new UnauthorizedException();
     const acc = await this.prisma.account.findUnique({
       where: { id: payload.sub },
-      include: {
+      // Chạy ở mọi request: chỉ lấy cột cần dùng, không kéo passwordHash hay googleSub vào bộ nhớ
+      select: {
+        id: true,
+        accountCode: true,
+        displayName: true,
+        phone: true,
+        email: true,
+        status: true,
+        gender: true,
+        birthDate: true,
+        sessionVersion: true,
         profile: { select: { id: true, clanId: true, fullName: true } },
         accountProfileLinks: { select: { clanId: true, profileId: true } },
-        roles: { where: { OR: [{ validTo: null }, { validTo: { gt: new Date() } }] } },
+        roles: {
+          where: { OR: [{ validTo: null }, { validTo: { gt: new Date() } }] },
+          select: { type: true, clanId: true, branchId: true },
+        },
       },
     });
     if (!acc || acc.status !== 'ACTIVE') {
