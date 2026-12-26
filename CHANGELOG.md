@@ -4,6 +4,66 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-26] - Báo cáo tài chính và đóng góp (B1-16 / UC-34, UC-35)
+
+### API & Nghiệp vụ
+
+- `GET /api/reports/financial`: số dư đầu kỳ, tổng thu, tổng chi, số dư cuối kỳ của từng quỹ; phần do bút toán đảo được tách riêng.
+- `GET /api/reports/contributions` và `/items`: tổng đóng góp theo từng cá nhân và từng khoản để đối chiếu; chỉ tính khoản đã xác nhận, chưa bị đảo.
+- Cả hai xuất được CSV qua `/export`, có ghi nhật ký (`entityType: 'REPORT'`; Trưởng chi xem được nhật ký của quỹ chi mình, Kỹ thuật viên không xem được). Chỉ người quản lý quỹ xem và xuất được.
+- Chưa hỗ trợ nhóm theo hộ gia đình (`400`).
+
+### Tài liệu
+
+- Thêm `docs/reports.md` và [ADR-0012](docs/adr/0012-financial-and-contribution-reports.md) (*Đề xuất — chờ nhóm xác nhận*); cập nhật `docs/architecture.md`.
+
+---
+
+## [2026-12-26] - Mã khởi tạo dòng họ & Khôi phục mật khẩu (UC-03, UC-07)
+
+### CSDL
+
+- Migration `20261226090000_account_session_version`: thêm `Account.sessionVersion`.
+
+### API & Nghiệp vụ
+
+- Khởi tạo dòng họ cần mã `CLAN_SETUP_CODE` đặt ở máy chủ. Môi trường production chưa đặt mã thì không ai khởi tạo được; máy phát triển để trống thì như cũ.
+- Thêm `POST /api/auth/forgot-password/request-email`: gửi liên kết đặt lại mật khẩu dùng một lần qua email, không lộ tài khoản có tồn tại hay không.
+- Đổi hoặc đặt lại mật khẩu đăng xuất mọi thiết bị khác; `change-password` trả `accessToken` mới cho phiên hiện tại.
+- Khôi phục bằng Google Authenticator giới hạn 5 lần sai trong 15 phút và không còn báo tài khoản nào chưa kích hoạt.
+- Production không còn chấp nhận token Google giả lập dùng khi phát triển.
+
+### Giao diện
+
+- Trang quên mật khẩu cho chọn email hoặc Google Authenticator; biểu mẫu khởi tạo dòng họ hỏi mã khi máy chủ yêu cầu.
+
+### Tài liệu
+
+- Thêm [ADR-0011](docs/adr/0011-clan-setup-and-password-recovery.md) (*Đề xuất — chờ nhóm xác nhận*).
+
+---
+
+## [2026-12-26] - Gỡ kẹt duyệt yêu cầu của Trưởng họ (UC-13, UC-31)
+
+### API & Nghiệp vụ
+
+- Yêu cầu phả hệ cấp toàn họ do chính Trưởng họ gửi không còn bị kẹt: một Trưởng chi bất kỳ đang hoạt động duyệt hoặc từ chối thay, có thông báo và `reviewedForClanHead: true` trong nhật ký. Trưởng họ vẫn không tự duyệt được (BR-12).
+- Trưởng chi đang bị báo mất không tự duyệt, không tự từ chối và không được báo duyệt yêu cầu đó.
+- Trưởng chi bị khóa tài khoản không còn được tính là người duyệt: yêu cầu mới của chi đó chuyển lên cấp toàn họ, yêu cầu cũ của Trưởng họ báo đúng khi chưa có người duyệt.
+- Trưởng họ góp vào quỹ của chi chưa có Trưởng chi: một Trưởng chi khác xử lý thay. Hai luồng dùng chung `ClanHeadApprovalProxy`.
+- Trưởng họ đề nghị thêm cha/mẹ cho gốc cây thì Trưởng chi duyệt được.
+- Người duyệt không còn thấy giá trị đề nghị của ngày sinh, tiểu sử, chân dung khi chủ hồ sơ không cho họ xem trường đó.
+
+### Giao diện
+
+- Trang đề nghị phả hệ ghi đúng ai duyệt yêu cầu cấp toàn họ, và hướng dẫn bổ nhiệm Trưởng chi khi chưa có người duyệt.
+
+### Tài liệu
+
+- Thêm [ADR-0010](docs/adr/0010-clan-head-request-review.md) (*Đề xuất — chờ nhóm xác nhận*); cập nhật ADR-0005, ADR-0008, `docs/funds.md`.
+
+---
+
 ## [2026-12-25] - Khoản chi, điều chỉnh giao dịch & Kế nhiệm Trưởng họ (B2-11 / UC-32, B2-12 / UC-09)
 
 ### API & Nghiệp vụ

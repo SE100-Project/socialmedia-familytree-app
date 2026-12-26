@@ -76,6 +76,8 @@ const joinRequestMeta = new Map<
 const VALID_JOIN_RELATIONS = new Set<string>(['CHILD_OF', 'PARENT_OF', 'SPOUSE_OF', 'OTHER']);
 const VALID_PLACEMENT_RELATIONS = new Set<string>(['CHILD_OF', 'PARENT_OF', 'SPOUSE_OF']);
 const mockTotpSecrets = new Map<string, { secret: string; verified: boolean }>();
+const RECOVERY_FAILED_MESSAGE =
+  'Thông tin tài khoản hoặc mã xác thực không chính xác. Nếu chưa kích hoạt Google Authenticator, hãy nhận liên kết qua email.';
 const mockResetTokens = new Map<string, { accountId: string; expiresAt: number }>();
 const mockRegisterChallenges = new Map<
   string,
@@ -631,17 +633,14 @@ async function executeMockApi<T>(
       (a) => a.phone?.toLowerCase() === key || a.email?.toLowerCase() === key,
     );
     if (!account || account.status === 'LOCKED') {
-      throw new ApiError('Thông tin tài khoản hoặc mã xác thực không chính xác', 400);
+      throw new ApiError(RECOVERY_FAILED_MESSAGE, 400);
     }
     const totp = mockTotpSecrets.get(account.id);
     if (!totp || !totp.verified) {
-      throw new ApiError(
-        'Tài khoản này chưa kích hoạt Google Authenticator. Vui lòng liên hệ Trưởng họ hoặc Kỹ thuật viên để được hỗ trợ.',
-        400,
-      );
+      throw new ApiError(RECOVERY_FAILED_MESSAGE, 400);
     }
     if (!/^[0-9]{6}$/.test(body.code ?? '') || body.code === '000000') {
-      throw new ApiError('Thông tin tài khoản hoặc mã xác thực không chính xác', 400);
+      throw new ApiError(RECOVERY_FAILED_MESSAGE, 400);
     }
     for (const [key, entry] of mockResetTokens) {
       if (entry.accountId === account.id) mockResetTokens.delete(key);
@@ -657,6 +656,13 @@ async function executeMockApi<T>(
       message:
         'Xác thực Google Authenticator thành công. Vui lòng đặt mật khẩu mới với token này trong vòng 15 phút.',
     } as T;
+  }
+
+  if (pathname === '/auth/forgot-password/request-email' && method === 'POST') {
+    throw new ApiError(
+      'Bản demo không gửi email. Vui lòng khôi phục bằng Google Authenticator.',
+      503,
+    );
   }
 
   if (pathname === '/auth/reset-password' && method === 'POST') {
@@ -2121,7 +2127,7 @@ async function executeMockApi<T>(
       throw new ApiError('Mật khẩu phải từ 8 ký tự trở lên', 400);
     }
     user.password = body.newPassword;
-    return { success: true, message: 'Đổi mật khẩu thành công' } as T;
+    return { success: true, message: 'Đổi mật khẩu thành công', accessToken: token } as T;
   }
 
   if (pathname === '/auth/totp/setup' && method === 'POST') {
@@ -2261,6 +2267,20 @@ async function executeMockApi<T>(
       if (request.requesterId === user.id && request.status === 'PENDING')
         request.status = 'CANCELLED';
     return { message: 'Đã gia nhập dòng họ.', profileId: p.id, clanId: p.clanId } as T;
+  }
+
+  if (pathname === '/clans/init-status' && method === 'GET') {
+    const linked = Boolean(user.profileId || user.clanId);
+    return {
+      initialized: Boolean(db.clan),
+      canInitialize: !db.clan && !linked,
+      requiresSetupCode: false,
+      reason: linked
+        ? 'Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm'
+        : db.clan
+          ? 'Hệ thống đã có dữ liệu dòng họ. Vui lòng gửi yêu cầu xin gia nhập gia phả.'
+          : null,
+    } as T;
   }
 
   if (pathname === '/clans' && method === 'POST') {

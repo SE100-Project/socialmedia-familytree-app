@@ -4,7 +4,7 @@ import { AccountAvatarCard } from '../components/auth/AccountAvatarCard';
 import { PasswordInput } from '../components/auth/AuthFormBits';
 import { PersonalInfoCard } from '../components/auth/PersonalInfoCard';
 import { Button, FormField, Input, Modal, useToast } from '../components/ui';
-import { ApiError } from '../lib/api';
+import { ApiError, replaceToken } from '../lib/api';
 import { QRCodeSVG } from 'qrcode.react';
 import { authApi, type TotpSetupResponse } from '../lib/auth-api';
 import { validatePassword } from '../lib/authValidation';
@@ -95,6 +95,7 @@ export function AccountSecurityPage() {
     setPwSubmitting(true);
     try {
       const res = await authApi.changePassword({ oldPassword, newPassword });
+      replaceToken(res.accessToken);
       setPwSuccess(res.message);
       setOldPassword('');
       setNewPassword('');

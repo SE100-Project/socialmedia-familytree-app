@@ -829,6 +829,7 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Yêu cầu c
     expect(statusBeforeInit).toEqual({
       initialized: false,
       canInitialize: true,
+      requiresSetupCode: false,
       reason: null,
     });
 

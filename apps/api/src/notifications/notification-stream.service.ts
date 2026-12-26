@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { AccountStatus, Prisma } from '@prisma/client';
 import type { Response } from 'express';
+import { AccessTokenPayload, isCurrentSession } from '../auth/access-token';
 import { TokenRevocationService } from '../auth/token-revocation.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -292,7 +293,8 @@ export class NotificationStreamService implements OnModuleDestroy {
   }
 
   /**
-   * Kiểm lại toàn bộ kết nối đang mở: đóng ngay nếu token hết hạn, bị thu hồi hoặc tài khoản không còn ACTIVE.
+   * Kiểm lại toàn bộ kết nối đang mở: đóng ngay nếu token hết hạn, bị thu hồi,
+   * mật khẩu đã đổi sau khi cấp token, hoặc tài khoản không còn ACTIVE.
    */
   async revalidateConnections(): Promise<void> {
     if (this.isRevalidating || this.isDestroyed || this.allConnections.size === 0) {
@@ -304,10 +306,11 @@ export class NotificationStreamService implements OnModuleDestroy {
       const snapshot = Array.from(this.allConnections);
       const uniqueTokens = Array.from(new Set(snapshot.map((c) => c.token)));
       const invalidTokens = new Set<string>();
+      const payloads = new Map<string, AccessTokenPayload>();
 
       for (const token of uniqueTokens) {
         try {
-          await this.jwt.verifyAsync<{ sub: string }>(token);
+          payloads.set(token, await this.jwt.verifyAsync<AccessTokenPayload>(token));
         } catch {
           invalidTokens.add(token);
         }
@@ -334,7 +337,7 @@ export class NotificationStreamService implements OnModuleDestroy {
         ),
       );
 
-      let activeAccountIds: Set<string> | null = null;
+      let activeAccountsById: Map<string, { sessionVersion?: number }> | null = null;
       if (remainingAccountIds.length > 0) {
         try {
           const activeAccounts = await this.prisma.account.findMany({
@@ -342,9 +345,9 @@ export class NotificationStreamService implements OnModuleDestroy {
               id: { in: remainingAccountIds },
               status: AccountStatus.ACTIVE,
             },
-            select: { id: true },
+            select: { id: true, sessionVersion: true },
           });
-          activeAccountIds = new Set(activeAccounts.map((a) => a.id));
+          activeAccountsById = new Map(activeAccounts.map((a) => [a.id, a]));
         } catch (err) {
           this.logger.warn(
             `Lỗi kiểm tra trạng thái tài khoản cho kênh SSE (sẽ thử lại ở lượt sau): ${
@@ -359,9 +362,11 @@ export class NotificationStreamService implements OnModuleDestroy {
           continue;
         }
         const tokenInvalid = invalidTokens.has(conn.token);
-        const accountInactive =
-          activeAccountIds !== null && !activeAccountIds.has(conn.accountId);
-        if (tokenInvalid || accountInactive) {
+        const account = activeAccountsById?.get(conn.accountId);
+        const accountInactive = activeAccountsById !== null && !account;
+        const payload = payloads.get(conn.token);
+        const sessionEnded = !!account && !!payload && !isCurrentSession(payload, account);
+        if (tokenInvalid || accountInactive || sessionEnded) {
           this.closeConnection(conn);
         }
       }

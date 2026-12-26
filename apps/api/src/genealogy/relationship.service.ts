@@ -112,6 +112,8 @@ export class RelationshipService {
     params: {
       clanId: string;
       actorId: string;
+      /** Người gửi yêu cầu đang được duyệt, nếu có: đổi gốc cây cần một trong hai người là Trưởng họ. */
+      requesterId?: string;
       dto: CreateRelationshipDto;
       startDate?: Date | null;
       fromProfile?: MemberProfile;
@@ -151,10 +153,14 @@ export class RelationshipService {
 
     await this.assertNoDuplicateOrCycleInTx(tx, dto);
 
-    // UC-16: thêm cha/mẹ cho gốc cây là đổi gốc của cả dòng họ, nên chỉ Trưởng họ được thực hiện.
+    // UC-16: thêm cha/mẹ cho gốc cây là đổi gốc của cả dòng họ, nên phải do Trưởng họ đề nghị hoặc duyệt.
     const changesClanRoot = await this.isClanRootChangeInTx(tx, clanId, dto);
     if (changesClanRoot) {
-      await this.assertActorIsClanHeadInTx(tx, clanId, actorId);
+      await this.assertHasClanHeadInTx(
+        tx,
+        clanId,
+        [actorId, params.requesterId].filter((id): id is string => Boolean(id)),
+      );
     }
 
     const existingInactiveSameEdge = await tx.relationship.findFirst({
@@ -600,15 +606,15 @@ export class RelationshipService {
   }
 
   /** Đọc vai trò trong transaction vì đây là lối vào chung của mọi luồng duyệt phả hệ. */
-  private async assertActorIsClanHeadInTx(
+  private async assertHasClanHeadInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
-    actorId: string,
+    accountIds: string[],
   ): Promise<void> {
     const clanHead = await tx.roleAssignment.findFirst({
       where: {
         clanId,
-        accountId: actorId,
+        accountId: { in: accountIds },
         type: RoleType.CLAN_HEAD,
         OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
       },

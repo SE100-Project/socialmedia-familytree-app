@@ -547,6 +547,7 @@ export function UpdateRequestsPage() {
 
   const activeRequest: ProfileUpdateRequestView | null = detailQuery.data ?? null;
   const isSelfRequest = Boolean(activeRequest && user && activeRequest.requesterId === user.id);
+  const managedBranchIds = getManagedBranchIds(user);
   const canEscalate = Boolean(
     activeRequest &&
       activeRequest.status === 'PENDING' &&
@@ -554,7 +555,9 @@ export function UpdateRequestsPage() {
       canApprove &&
       activeTab === 'inbox' &&
       !isSelfRequest &&
-      activeRequest.branchId,
+      activeRequest.branchId &&
+      managedBranchIds.includes(activeRequest.branchId) &&
+      !activeRequest.routing?.escalated,
   );
 
   const tabItems = [
@@ -765,7 +768,9 @@ export function UpdateRequestsPage() {
                     <dd>
                       {activeRequest.branchId
                         ? (branchNameById.get(activeRequest.branchId) ?? 'Cấp Chi')
-                        : 'Toàn họ (Trưởng họ)'}
+                        : activeRequest.routing?.routedToRole === 'BRANCH_HEAD'
+                          ? 'Toàn họ (một Trưởng chi duyệt)'
+                          : 'Toàn họ (Trưởng họ duyệt)'}
                     </dd>
                   </div>
                 </dl>
@@ -836,6 +841,15 @@ export function UpdateRequestsPage() {
                 {/* Khu vực hành động khi PENDING */}
                 {activeRequest.status === 'PENDING' && (
                   <div className="stack-md review-actions-section">
+                    {activeRequest.routing?.noReviewer && (
+                      <div role="status" className="alert alert-info row-wrap">
+                        <AlertTriangle size={16} aria-hidden="true" />
+                        <span>
+                          Chưa có ai duyệt được đề nghị này vì dòng họ chưa có Trưởng chi nào khác
+                          đang hoạt động. Hãy bổ nhiệm một Trưởng chi ở trang Chi nhánh.
+                        </span>
+                      </div>
+                    )}
                     {reviewError && (
                       <div role="alert" className="alert alert-error stack-sm">
                         <span>{reviewError}</span>

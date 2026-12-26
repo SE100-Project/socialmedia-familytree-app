@@ -254,9 +254,17 @@ export interface IntermediateProfileInput {
   birthDate?: string;
 }
 
+export interface ClanInitStatus {
+  initialized: boolean;
+  canInitialize: boolean;
+  requiresSetupCode: boolean;
+  reason: string | null;
+}
+
 export interface CreateClanPayload {
   name: string;
   clanCode?: string;
+  setupCode?: string;
   ancestor: {
     fullName: string;
     gender: Gender;
@@ -329,6 +337,8 @@ export interface CreateRelationshipPayload {
 
 export const genealogyApi = {
   getCurrentClan: () => api<Clan>('/clans/current'),
+
+  getClanInitStatus: () => api<ClanInitStatus>('/clans/init-status'),
 
   createClan: (payload: CreateClanPayload) =>
     api<{

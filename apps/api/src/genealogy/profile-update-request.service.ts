@@ -26,6 +26,7 @@ import {
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
+import { ClanHeadApprovalProxy } from '../auth/clan-head-proxy';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
 import { NotificationService } from '../notifications/notification.service';
@@ -113,6 +114,8 @@ export interface ProfileUpdateRequestRouting {
     | 'TARGET_IS_BRANCH_HEAD'
     | 'MANUAL_ESCALATION'
     | null;
+  /** Yêu cầu của chính Trưởng họ nhưng dòng họ chưa có Trưởng chi nào khác duyệt thay được (ADR-0010). */
+  noReviewer?: boolean;
 }
 
 export interface ProfileUpdateRequestDetail extends ProfileUpdateRequest {
@@ -362,6 +365,14 @@ export class ProfileUpdateRequestService {
           excludeAccountId: requester.id,
           requestType: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
           requestId: created.id,
+          // Trưởng họ gửi mà không có ai khác duyệt: báo các Trưởng chi duyệt thay (ADR-0010)
+          fallback: this.policy.isClanHead(requester, clanId)
+            ? () =>
+                this.listActiveBranchHeadsExcludingInTx(tx, clanId, [
+                  requester.id,
+                  dto.type === ProfileRequestType.MARK_DECEASED ? prepared.targetAccountId : null,
+                ])
+            : undefined,
         });
 
     await this.notifications.notifyInTx(tx, {
@@ -378,7 +389,12 @@ export class ProfileUpdateRequestService {
       email: false,
     });
 
-    return { ...created, routing };
+    return {
+      ...created,
+      routing: this.isOwnRequestNeedingProxy(requester, created, [routing.branchId])
+        ? { ...routing, routedToRole: RoleType.BRANCH_HEAD, noReviewer: approverIds.length === 0 }
+        : routing,
+    };
   }
 
   /**
@@ -589,6 +605,7 @@ export class ProfileUpdateRequestService {
       }
     }
 
+    const proxy = await ClanHeadApprovalProxy.load(this.prisma, user, clanId);
     let accessFilter: Prisma.ProfileUpdateRequestWhereInput;
     if (effectiveScope === 'mine' || !isManager) {
       accessFilter = { requesterId: user.id };
@@ -621,11 +638,13 @@ export class ProfileUpdateRequestService {
               branchId: null,
               proposed: { path: ['targetIsClanHead'], equals: true },
             },
+            ...this.proxyViewWhere(proxy),
           ],
         };
       }
     } else {
-      // scope === 'all' for managers: clan head sees whole clan; branch head sees own requests + managed branches + clan-head death requests
+      // scope === 'all' for managers: clan head sees whole clan; branch head sees own requests + managed branches
+      // + clan-head death requests + requests they review on the clan head's behalf
       accessFilter = isClanHead
         ? {}
         : {
@@ -637,6 +656,7 @@ export class ProfileUpdateRequestService {
                 branchId: null,
                 proposed: { path: ['targetIsClanHead'], equals: true },
               },
+              ...this.proxyViewWhere(proxy),
             ],
           };
     }
@@ -670,12 +690,10 @@ export class ProfileUpdateRequestService {
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
     const sanitized = await this.sanitizeRequestsBeforeForViewer(this.prisma, clanId, user, sliced);
+    const routings = await this.buildStoredRoutings(user, clanId, proxy, sanitized);
 
     return {
-      items: sanitized.map((req) => ({
-        ...req,
-        routing: this.buildStoredRouting(req),
-      })),
+      items: sanitized.map((req, index) => ({ ...req, routing: routings[index] })),
       nextCursor,
     };
   }
@@ -702,11 +720,13 @@ export class ProfileUpdateRequestService {
       throw new NotFoundException('Không tìm thấy yêu cầu cập nhật phả hệ');
     }
 
-    this.assertCanViewRequest(user, req);
+    const proxy = await ClanHeadApprovalProxy.load(this.prisma, user, clanId);
+    this.assertCanViewRequest(user, req, proxy);
     const [sanitized] = await this.sanitizeRequestsBeforeForViewer(this.prisma, clanId, user, [
       req,
     ]);
-    return { ...sanitized, routing: this.buildStoredRouting(sanitized) };
+    const [routing] = await this.buildStoredRoutings(user, clanId, proxy, [sanitized]);
+    return { ...sanitized, routing };
   }
 
   /**
@@ -732,14 +752,18 @@ export class ProfileUpdateRequestService {
         throw new NotFoundException('Không tìm thấy yêu cầu cập nhật phả hệ');
       }
 
-      this.assertCanViewRequest(user, req);
+      const proxy = await ClanHeadApprovalProxy.load(tx, user, clanId);
+      this.assertCanViewRequest(user, { ...req, decision: null }, proxy);
 
       if (req.status !== RequestStatus.PENDING) {
         throw new BadRequestException('Chỉ có thể trao đổi trên yêu cầu đang chờ duyệt');
       }
 
       if (dto.requestAdditionalInfo) {
-        if (req.requesterId === user.id || !this.canReviewScope(user, req)) {
+        if (
+          req.requesterId === user.id ||
+          !(this.canReviewScope(user, req) || this.isProxied(proxy, req))
+        ) {
           throw new ForbiddenException(
             'Chỉ người duyệt trong phạm vi thẩm quyền mới được gửi yêu cầu bổ sung minh chứng',
           );
@@ -928,6 +952,14 @@ export class ProfileUpdateRequestService {
         excludeAccountId: req.requesterId,
         requestType: NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
         requestId,
+        // Người gửi chính là Trưởng họ: chuyển cấp xong thì Trưởng chi khác duyệt thay (ADR-0010)
+        fallback: async () =>
+          (await this.isActiveClanHeadInTx(tx, clanId, req.requesterId))
+            ? this.listActiveBranchHeadsExcludingInTx(tx, clanId, [
+                req.requesterId,
+                await this.findDeathTargetAccountId(tx, req),
+              ])
+            : [],
       });
 
       await this.notifications.notifyInTx(tx, {
@@ -987,18 +1019,12 @@ export class ProfileUpdateRequestService {
         throw new BadRequestException('Người duyệt không được là người tạo yêu cầu (BR-12)');
       }
 
-      this.assertCanReviewRequest(approver, req);
+      const proxied = await this.assertCanDecideInTx(tx, approver, req);
 
-      if (this.isClanHeadDeathRequest(req) && req.subjectId) {
-        const subject = await tx.memberProfile.findUnique({ where: { id: req.subjectId } });
-        if (subject && subject.clanId === clanId) {
-          const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
-          if (targetAccountId && targetAccountId === approver.id) {
-            throw new BadRequestException(
-              'Người duyệt không được tự xử lý yêu cầu ghi nhận qua đời cho hồ sơ của chính mình (BR-12)',
-            );
-          }
-        }
+      if ((await this.findDeathTargetAccountId(tx, req)) === approver.id) {
+        throw new BadRequestException(
+          'Người duyệt không được tự xử lý yêu cầu ghi nhận qua đời cho hồ sơ của chính mình (BR-12)',
+        );
       }
 
       if (req.status !== RequestStatus.PENDING) {
@@ -1025,6 +1051,7 @@ export class ProfileUpdateRequestService {
         approver,
         req,
         decisionReason,
+        proxied,
       );
 
       let decision: ApprovalDecision;
@@ -1083,6 +1110,7 @@ export class ProfileUpdateRequestService {
             ? { revokedRoleCount: applied.revokedRoleIds.length }
             : {}),
           ...(postCommitDeathEvent ? { emittedEventType: postCommitDeathEvent.eventType } : {}),
+          ...(proxied ? { reviewedForClanHead: true } : {}),
         },
         reason: decisionReason,
         tx,
@@ -1150,18 +1178,12 @@ export class ProfileUpdateRequestService {
         throw new BadRequestException('Người duyệt không được là người tạo yêu cầu (BR-12)');
       }
 
-      this.assertCanReviewRequest(approver, req);
+      const proxied = await this.assertCanDecideInTx(tx, approver, req);
 
-      if (this.isClanHeadDeathRequest(req) && req.subjectId) {
-        const subject = await tx.memberProfile.findUnique({ where: { id: req.subjectId } });
-        if (subject && subject.clanId === clanId) {
-          const targetAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, subject);
-          if (targetAccountId && targetAccountId === approver.id) {
-            throw new BadRequestException(
-              'Người duyệt không được tự xử lý yêu cầu ghi nhận qua đời cho hồ sơ của chính mình (BR-12)',
-            );
-          }
-        }
+      if ((await this.findDeathTargetAccountId(tx, req)) === approver.id) {
+        throw new BadRequestException(
+          'Người duyệt không được tự xử lý yêu cầu ghi nhận qua đời cho hồ sơ của chính mình (BR-12)',
+        );
       }
 
       if (req.status !== RequestStatus.PENDING) {
@@ -1211,7 +1233,12 @@ export class ProfileUpdateRequestService {
         entityType: AUDIT_ENTITY_TYPES.PROFILE_UPDATE_REQUEST,
         entityId: requestId,
         before: { status: RequestStatus.PENDING },
-        after: { status: RequestStatus.REJECTED, decisionId: decision.id, reason },
+        after: {
+          status: RequestStatus.REJECTED,
+          decisionId: decision.id,
+          reason,
+          ...(proxied ? { reviewedForClanHead: true } : {}),
+        },
         reason,
         tx,
       });
@@ -1901,17 +1928,22 @@ export class ProfileUpdateRequestService {
     approver: AuthUser,
     req: ProfileUpdateRequest,
     decisionReason: string,
+    /** Duyệt thay yêu cầu của Trưởng họ: phạm vi thay đổi theo quyền của Trưởng họ, không theo chi của người duyệt. */
+    proxied: boolean,
   ): Promise<{
     applied: ApproveProfileUpdateResult['applied'];
     deathEventDraft?: Omit<MemberDeceasedEvent, 'approvedAt'>;
   }> {
     const proposed = (req.proposed ?? {}) as Record<string, unknown>;
     const before = (req.before ?? null) as Record<string, unknown> | null;
+    const assertInScope = (branchIds: Array<string | null>) => {
+      if (!proxied) this.assertApproverCanManageBranches(approver, req.clanId, branchIds);
+    };
 
     switch (req.type) {
       case ProfileRequestType.EDIT_PROFILE: {
         const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
-        this.assertApproverCanManageBranches(approver, req.clanId, [
+        assertInScope([
           subject.branchId,
           ...(proposed.branchId !== undefined ? [proposed.branchId as string | null] : []),
         ]);
@@ -2030,7 +2062,7 @@ export class ProfileUpdateRequestService {
 
       case ProfileRequestType.REMOVE_PROFILE: {
         const subject = await this.requireProfileForApprovalInTx(tx, req.clanId, req.subjectId);
-        this.assertApproverCanManageBranches(approver, req.clanId, [subject.branchId]);
+        assertInScope([subject.branchId]);
 
         const baseUpdatedAt = this.extractExpectedUpdatedAt(before, proposed);
         const removed = await this.profileService.applySoftDeleteInTx(tx, {
@@ -2075,8 +2107,8 @@ export class ProfileUpdateRequestService {
             );
           }
         } else {
-          this.assertApproverCanManageBranches(approver, req.clanId, [subject.branchId]);
-          if (targetAccountId && !this.policy.isClanHead(approver, req.clanId)) {
+          assertInScope([subject.branchId]);
+          if (targetAccountId && !proxied && !this.policy.isClanHead(approver, req.clanId)) {
             const targetBranchHeadRole = await tx.roleAssignment.findFirst({
               where: {
                 clanId: req.clanId,
@@ -2151,7 +2183,7 @@ export class ProfileUpdateRequestService {
         if (proposed.profile && typeof proposed.profile === 'object') {
           const p = proposed.profile as unknown as NormalizedProfilePayload;
           const targetBranchId = p.branchId !== undefined ? p.branchId : subject.branchId;
-          this.assertApproverCanManageBranches(approver, req.clanId, [
+          assertInScope([
             subject.branchId,
             targetBranchId,
           ]);
@@ -2175,6 +2207,7 @@ export class ProfileUpdateRequestService {
           const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
             clanId: req.clanId,
             actorId: approver.id,
+            requesterId: req.requesterId,
             dto: {
               type: relType,
               fromId: subject.id,
@@ -2189,7 +2222,7 @@ export class ProfileUpdateRequestService {
 
         const targetId = proposed.targetProfileId as string;
         const target = await this.requireProfileForApprovalInTx(tx, req.clanId, targetId);
-        this.assertApproverCanManageBranches(approver, req.clanId, [
+        assertInScope([
           subject.branchId,
           target.branchId,
         ]);
@@ -2197,6 +2230,7 @@ export class ProfileUpdateRequestService {
         const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
           clanId: req.clanId,
           actorId: approver.id,
+          requesterId: req.requesterId,
           dto: {
             type: relType,
             fromId: subject.id,
@@ -2223,7 +2257,7 @@ export class ProfileUpdateRequestService {
             branches.push(subject.branchId);
           }
 
-          this.assertApproverCanManageBranches(approver, req.clanId, branches);
+          assertInScope(branches);
 
           const createdProfile = await this.createProfileWithAuditInTx(tx, approver.id, {
             clanId: req.clanId,
@@ -2247,6 +2281,7 @@ export class ProfileUpdateRequestService {
             const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
               clanId: req.clanId,
               actorId: approver.id,
+              requesterId: req.requesterId,
               dto: {
                 type: relType,
                 fromId: isReverse ? createdProfile.id : subject.id,
@@ -2275,7 +2310,7 @@ export class ProfileUpdateRequestService {
           };
           const fromProfile = await this.requireProfileForApprovalInTx(tx, req.clanId, rel.fromId);
           const toProfile = await this.requireProfileForApprovalInTx(tx, req.clanId, rel.toId);
-          this.assertApproverCanManageBranches(approver, req.clanId, [
+          assertInScope([
             fromProfile.branchId,
             toProfile.branchId,
           ]);
@@ -2284,6 +2319,7 @@ export class ProfileUpdateRequestService {
           const createdRel = await this.relationshipService.applyCreateRelationshipInTx(tx, {
             clanId: req.clanId,
             actorId: approver.id,
+            requesterId: req.requesterId,
             dto: {
               type: rel.type,
               fromId: rel.fromId,
@@ -2309,7 +2345,7 @@ export class ProfileUpdateRequestService {
         ) {
           throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
         }
-        this.assertApproverCanManageBranches(approver, req.clanId, [
+        assertInScope([
           existingRel.from.branchId,
           existingRel.to.branchId,
         ]);
@@ -2466,6 +2502,8 @@ export class ProfileUpdateRequestService {
         clanId,
         branchId: singleBranchId,
         type: RoleType.BRANCH_HEAD,
+        // Trưởng chi bị khóa tài khoản không duyệt được, nên không giữ yêu cầu ở cấp chi
+        account: { status: AccountStatus.ACTIVE },
         OR: [{ validTo: null }, { validTo: { gt: now } }],
       },
       select: { accountId: true },
@@ -2524,6 +2562,78 @@ export class ProfileUpdateRequestService {
     };
   }
 
+  /**
+   * Yêu cầu do chính Trưởng họ đang đăng nhập gửi, thuộc cấp toàn họ hoặc thuộc chi không còn Trưởng
+   * chi nào duyệt được: cần một Trưởng chi duyệt thay.
+   */
+  private isOwnRequestNeedingProxy(
+    user: AuthUser,
+    req: Pick<ProfileUpdateRequest, 'clanId' | 'branchId' | 'requesterId' | 'type' | 'proposed'>,
+    staffedBranchIds: ReadonlyArray<string | null> = [],
+  ): boolean {
+    return (
+      (req.branchId === null || !staffedBranchIds.includes(req.branchId)) &&
+      req.requesterId === user.id &&
+      this.policy.isClanHead(user, req.clanId) &&
+      !this.isClanHeadDeathRequest(req)
+    );
+  }
+
+  private async buildStoredRoutings(
+    user: AuthUser,
+    clanId: string,
+    proxy: ClanHeadApprovalProxy,
+    requests: ProfileUpdateRequest[],
+  ): Promise<ProfileUpdateRequestRouting[]> {
+    const mayWait = requests.some(
+      (req) => req.status === RequestStatus.PENDING && this.isOwnRequestNeedingProxy(user, req),
+    );
+    const reviewers = mayWait
+      ? await this.prisma.roleAssignment.findMany({
+          where: {
+            clanId,
+            type: RoleType.BRANCH_HEAD,
+            accountId: { not: user.id },
+            account: { status: AccountStatus.ACTIVE },
+            OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+          },
+          select: { accountId: true, branchId: true },
+        })
+      : [];
+    const staffedBranchIds = reviewers.map((role) => role.branchId);
+    return Promise.all(
+      requests.map(async (req) => {
+        const routing = this.buildStoredRouting(req);
+        if (
+          req.status === RequestStatus.PENDING &&
+          this.isOwnRequestNeedingProxy(user, req, staffedBranchIds)
+        ) {
+          const targetAccountId = await this.findDeathTargetAccountId(this.prisma, req);
+          return {
+            ...routing,
+            routedToRole: RoleType.BRANCH_HEAD,
+            noReviewer: !reviewers.some((role) => role.accountId !== targetAccountId),
+          };
+        }
+        return this.isProxied(proxy, req)
+          ? { ...routing, routedToRole: RoleType.BRANCH_HEAD }
+          : routing;
+      }),
+    );
+  }
+
+  /** Tài khoản của người được báo mất; người này không được tự duyệt hay từ chối (BR-12). */
+  private async findDeathTargetAccountId(
+    db: Prisma.TransactionClient,
+    req: Pick<ProfileUpdateRequest, 'clanId' | 'type' | 'subjectId'>,
+  ): Promise<string | null> {
+    if (req.type !== ProfileRequestType.MARK_DECEASED || !req.subjectId) return null;
+    const subject = await db.memberProfile.findUnique({ where: { id: req.subjectId } });
+    return subject && subject.clanId === req.clanId
+      ? this.resolveLinkedAccountIdInTx(db, req.clanId, subject)
+      : null;
+  }
+
   private buildStoredRouting(req: ProfileUpdateRequest): ProfileUpdateRequestRouting {
     if (this.isClanHeadDeathRequest(req)) {
       return {
@@ -2565,11 +2675,54 @@ export class ProfileUpdateRequestService {
     return false;
   }
 
-  private assertCanViewRequest(user: AuthUser, req: ProfileUpdateRequest): void {
-    if (req.requesterId === user.id || this.canReviewScope(user, req)) {
+  /** Yêu cầu của Trưởng họ mà người dùng được duyệt thay; báo mất Trưởng họ có quy tắc riêng (UC-14). */
+  private isProxied(proxy: ClanHeadApprovalProxy, req: ProfileUpdateRequest): boolean {
+    return !this.isClanHeadDeathRequest(req) && proxy.covers(req);
+  }
+
+  /** Người duyệt thay xem được khi đang chờ, hoặc khi chính mình đã xử lý. */
+  private proxyViewWhere(proxy: ClanHeadApprovalProxy): Prisma.ProfileUpdateRequestWhereInput[] {
+    return [
+      ...proxy.requesters.map(({ requesterId, staffedBranchIds }) => ({
+        status: RequestStatus.PENDING,
+        requesterId,
+        OR: [{ branchId: null }, { branchId: { notIn: staffedBranchIds } }],
+      })),
+      { decision: { is: { approverId: proxy.userId } } },
+    ];
+  }
+
+  private assertCanViewRequest(
+    user: AuthUser,
+    req: ProfileUpdateRequest & { decision: Pick<ApprovalDecision, 'approverId'> | null },
+    proxy: ClanHeadApprovalProxy,
+  ): void {
+    if (
+      req.requesterId === user.id ||
+      this.canReviewScope(user, req) ||
+      (req.status === RequestStatus.PENDING && this.isProxied(proxy, req)) ||
+      (proxy.isBranchHead && req.decision?.approverId === user.id)
+    ) {
       return;
     }
     throw new ForbiddenException('Bạn không có quyền xem yêu cầu cập nhật phả hệ này');
+  }
+
+  /**
+   * Kiểm quyền duyệt/từ chối trong transaction. Trả `true` khi người duyệt đang duyệt thay yêu cầu
+   * của Trưởng họ (ADR-0010), quyền này được đọc lại từ CSDL và khóa cho đến khi ghi xong.
+   */
+  private async assertCanDecideInTx(
+    tx: Prisma.TransactionClient,
+    user: AuthUser,
+    req: ProfileUpdateRequest,
+  ): Promise<boolean> {
+    if (!this.canReviewScope(user, req)) {
+      const proxy = await ClanHeadApprovalProxy.loadForDecision(tx, user, req.clanId);
+      if (this.isProxied(proxy, req)) return true;
+    }
+    this.assertCanReviewRequest(user, req);
+    return false;
   }
 
   private assertCanReviewRequest(user: AuthUser, req: ProfileUpdateRequest): void {
@@ -2918,24 +3071,29 @@ export class ProfileUpdateRequestService {
     return link?.accountId ?? null;
   }
 
+  private async isActiveClanHeadInTx(
+    tx: Prisma.TransactionClient,
+    clanId: string,
+    accountId: string,
+  ): Promise<boolean> {
+    const headRole = await tx.roleAssignment.findFirst({
+      where: {
+        clanId,
+        accountId,
+        type: RoleType.CLAN_HEAD,
+        OR: [{ validTo: null }, { validTo: { gt: new Date() } }],
+      },
+    });
+    return Boolean(headRole);
+  }
+
   private async assertNotActiveClanHeadInTx(
     tx: Prisma.TransactionClient,
     clanId: string,
     linkedAccountId: string | null,
     message: string,
   ): Promise<void> {
-    if (!linkedAccountId) return;
-
-    const now = new Date();
-    const headRole = await tx.roleAssignment.findFirst({
-      where: {
-        clanId,
-        accountId: linkedAccountId,
-        type: RoleType.CLAN_HEAD,
-        OR: [{ validTo: null }, { validTo: { gt: now } }],
-      },
-    });
-    if (headRole) {
+    if (linkedAccountId && (await this.isActiveClanHeadInTx(tx, clanId, linkedAccountId))) {
       throw new BadRequestException(message);
     }
   }
@@ -3091,7 +3249,45 @@ export class ProfileUpdateRequestService {
       return next;
     };
 
-    return requests.map((req) => {
+    /**
+     * Giá trị đề nghị của trường riêng tư mà người xem không được thấy cũng phải bỏ, như lúc duyệt.
+     * Chính chủ tự gửi thì giữ nguyên, kể cả khi Trưởng chi chi khác duyệt thay Trưởng họ: người duyệt
+     * phải thấy giá trị mình đang duyệt. Giá trị hiện tại trong `before` vẫn bị che (ADR-0010).
+     */
+    const sanitizeProposed = (req: T): T => {
+      const subject = req.subjectId ? subjectMap.get(req.subjectId) : undefined;
+      const proposed = req.proposed;
+      if (
+        req.type !== ProfileRequestType.EDIT_PROFILE ||
+        !subject ||
+        viewerIsClanHead ||
+        isProfileOwner(subject, viewerUser) ||
+        req.requesterId === viewerUser.id ||
+        req.requesterId === subject.accountId ||
+        !proposed ||
+        typeof proposed !== 'object' ||
+        Array.isArray(proposed)
+      ) {
+        return req;
+      }
+      const privacy = privacyMap.get(subject.id) ?? null;
+      if (subject.accountId === null && privacy === null) return req;
+      const scopes = mapPrivacySettingsDto(subject.id, privacy);
+      const next: Record<string, unknown> = { ...(proposed as Record<string, unknown>) };
+      for (const [field, scope] of [
+        ['birthDate', scopes.birthDateScope],
+        ['bio', scopes.bioScope],
+        ['portraitMediaId', scopes.avatarScope],
+      ] as const) {
+        if (field in next && !canViewerSeeScope(scope, subject.branchId, false, viewer).allowed) {
+          delete next[field];
+        }
+      }
+      return { ...req, proposed: next as Prisma.JsonValue };
+    };
+
+    return requests.map((original) => {
+      const req = sanitizeProposed(original);
       if (req.before === null || typeof req.before !== 'object' || Array.isArray(req.before)) {
         return req;
       }

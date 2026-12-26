@@ -207,9 +207,21 @@ export class ForgotPasswordVerifyTotpDto {
   code: string;
 }
 
+export class ForgotPasswordRequestEmailDto {
+  @ApiProperty({
+    description: 'Số điện thoại hoặc Email của tài khoản cần khôi phục',
+    example: '0901000001',
+  })
+  @trimString()
+  @IsString()
+  @IsNotEmpty({ message: 'Vui lòng nhập số điện thoại hoặc email' })
+  @MaxLength(254)
+  identifier: string;
+}
+
 export class ResetPasswordDto {
   @ApiProperty({
-    description: 'Token khôi phục mật khẩu cấp sau khi xác thực TOTP (hạn 15 phút)',
+    description: 'Token khôi phục mật khẩu, lấy từ xác thực TOTP hoặc liên kết trong email (hạn 15 phút)',
     example: 'a1b2c3d4...',
   })
   @trimString()

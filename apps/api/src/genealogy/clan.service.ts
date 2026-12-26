@@ -2,13 +2,18 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Clan, MemberProfile, MemberStatus, RelationType, RoleType } from '@prisma/client';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
+import { LoginRateLimitService } from '../auth/login-rate-limit.service';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateClanDto, CreatorRelationToAncestor } from './dto';
@@ -22,6 +27,8 @@ import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
 
 const MAX_INTERMEDIATES = 20;
+const SETUP_CODE_MISSING =
+  'Máy chủ chưa đặt mã khởi tạo dòng họ. Vui lòng liên hệ người quản trị máy chủ.';
 
 export interface InitClanResult {
   clan: Clan;
@@ -34,6 +41,8 @@ export interface InitClanResult {
 export interface ClanInitStatus {
   initialized: boolean;
   canInitialize: boolean;
+  /** Máy chủ yêu cầu mã khởi tạo do người quản trị cấp. */
+  requiresSetupCode: boolean;
   reason: string | null;
 }
 
@@ -49,6 +58,8 @@ export class ClanService {
     private readonly audit: AuditService,
     private readonly profileService: ProfileService,
     private readonly relationshipService: RelationshipService,
+    @Optional() private readonly config?: ConfigService,
+    @Optional() private readonly rateLimit?: LoginRateLimitService,
   ) {}
 
   /**
@@ -58,11 +69,13 @@ export class ClanService {
   async getInitStatus(user: AuthUser): Promise<ClanInitStatus> {
     const existingClanCount = await this.prisma.clan.count();
     const initialized = existingClanCount > 0;
+    const requiresSetupCode = !initialized && this.setupCode() !== null;
 
     if (this.policy.isTechSupport(user)) {
       return {
         initialized,
         canInitialize: false,
+        requiresSetupCode,
         reason: 'Tài khoản kỹ thuật viên không được phép khởi tạo dòng họ',
       };
     }
@@ -71,6 +84,7 @@ export class ClanService {
       return {
         initialized,
         canInitialize: false,
+        requiresSetupCode,
         reason: 'Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm',
       };
     }
@@ -79,13 +93,24 @@ export class ClanService {
       return {
         initialized: true,
         canInitialize: false,
+        requiresSetupCode,
         reason: 'Hệ thống đã có dữ liệu dòng họ. Vui lòng gửi yêu cầu xin gia nhập gia phả.',
+      };
+    }
+
+    if (this.isSetupCodeMissing()) {
+      return {
+        initialized: false,
+        canInitialize: false,
+        requiresSetupCode,
+        reason: SETUP_CODE_MISSING,
       };
     }
 
     return {
       initialized: false,
       canInitialize: true,
+      requiresSetupCode,
       reason: null,
     };
   }
@@ -101,6 +126,8 @@ export class ClanService {
     if (user.profileId || user.profileLinks.length > 0 || user.roles.length > 0) {
       throw new ConflictException('Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm');
     }
+
+    await this.assertSetupCode(user.id, dto.setupCode);
 
     const relationToAncestor =
       dto.creator.relationToAncestor ?? CreatorRelationToAncestor.UNKNOWN;
@@ -308,6 +335,48 @@ export class ClanService {
       throw new NotFoundException('Không tìm thấy thông tin dòng họ');
     }
     return clan;
+  }
+
+  private setupCode(): string | null {
+    return this.config?.get<string>('CLAN_SETUP_CODE')?.trim() || null;
+  }
+
+  /** Production bắt buộc có mã; thiếu mã thì khóa khởi tạo thay vì mở cho bất kỳ ai. */
+  private isSetupCodeMissing(): boolean {
+    return process.env.NODE_ENV === 'production' && this.setupCode() === null;
+  }
+
+  /**
+   * UC-07: người khởi tạo trở thành Trưởng họ, nên phải có mã do người quản trị máy chủ cấp.
+   * Không có mã thì ai đăng ký trước cũng chiếm được quyền Trưởng họ khi hệ thống còn trống.
+   */
+  private async assertSetupCode(accountId: string, provided?: string): Promise<void> {
+    const expected = this.setupCode();
+    if (!expected) {
+      if (this.isSetupCodeMissing()) throw new ForbiddenException(SETUP_CODE_MISSING);
+      return;
+    }
+
+    const key = `clan-setup:acc:${accountId}`;
+    try {
+      await this.rateLimit?.reserveAttempt([
+        { key, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
+      ]);
+    } catch (err) {
+      if (err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        throw new HttpException(
+          'Bạn đã nhập sai mã khởi tạo quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      throw err;
+    }
+
+    const digest = (value: string) => createHash('sha256').update(value).digest();
+    if (!timingSafeEqual(digest(provided?.trim() ?? ''), digest(expected))) {
+      throw new ForbiddenException('Mã khởi tạo dòng họ không đúng');
+    }
+    await this.rateLimit?.reset([key]);
   }
 
   private generateClanCode(name: string): string {

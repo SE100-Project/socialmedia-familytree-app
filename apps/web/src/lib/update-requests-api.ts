@@ -35,6 +35,8 @@ export interface ProfileUpdateRequestRouting {
   routedToRole: 'CLAN_HEAD' | 'BRANCH_HEAD';
   escalated: boolean;
   escalationReason: string | null;
+  /** Yêu cầu của Trưởng họ nhưng dòng họ chưa có Trưởng chi nào khác duyệt thay được. */
+  noReviewer?: boolean;
 }
 
 export interface ProfileUpdateRequestView {

@@ -243,21 +243,26 @@ describe('AuthService Integration Test', () => {
 
     // Thiết lập TOTP mới
     const setup = await service.setupTotp(acc.id);
-    const currentStep = Math.floor(Date.now() / 1000 / 30);
 
-    // Kích hoạt với lastTimeStep là 1 bước trước đó để step hiện tại chưa bị tính là replay
-    await service.verifyTotpSetup(acc.id, {
-      code: generateTotpCode(setup.secret, currentStep - 1),
-    });
+    // Cố định đồng hồ: qua mốc 30 giây giữa chừng thì mã của bước trước bị lùi 2 bước và bị từ chối
+    const fixedNow = Date.now();
+    const currentStep = Math.floor(fixedNow / 1000 / 30);
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedNow);
+    let forgotRes: Awaited<ReturnType<AuthService['forgotPasswordVerifyTotp']>>;
+    try {
+      // Kích hoạt với lastTimeStep là 1 bước trước đó để step hiện tại chưa bị tính là replay
+      await service.verifyTotpSetup(acc.id, {
+        code: generateTotpCode(setup.secret, currentStep - 1),
+      });
 
-    // Sinh mã hợp lệ tại currentStep
-    const validCode = generateTotpCode(setup.secret, currentStep);
-
-    // Bước 1: Gửi SĐT + mã TOTP để lấy resetToken
-    const forgotRes = await service.forgotPasswordVerifyTotp({
-      identifier: testPhone,
-      code: validCode,
-    });
+      // Bước 1: Gửi SĐT + mã TOTP hợp lệ tại currentStep để lấy resetToken
+      forgotRes = await service.forgotPasswordVerifyTotp({
+        identifier: testPhone,
+        code: generateTotpCode(setup.secret, currentStep),
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
     expect(forgotRes.resetToken).toBeDefined();
     expect(forgotRes.expiresInMinutes).toBe(15);
 
@@ -275,6 +280,33 @@ describe('AuthService Integration Test', () => {
       password: brandNewPass,
     });
     expect(loginBrandNew.accessToken).toBeDefined();
+  });
+
+  it('production, staging và môi trường chưa đặt NODE_ENV không chấp nhận token Google giả lập', async () => {
+    const previous = process.env.NODE_ENV;
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response('{}', { status: 400 }));
+    try {
+      for (const env of ['production', 'staging', undefined]) {
+        if (env === undefined) {
+          delete process.env.NODE_ENV;
+        } else {
+          process.env.NODE_ENV = env;
+        }
+        await expect(service.googleLogin({ idToken: mockGoogleToken })).rejects.toThrow(
+          'Google ID Token không hợp lệ',
+        );
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = previous;
+      }
+      fetchMock.mockRestore();
+    }
   });
 
   it('CSDL v1.2 §6.2: Xác thực tài khoản qua Google Sign-In', async () => {
@@ -360,7 +392,7 @@ describe('AuthService Integration Test', () => {
     const guard = new JwtAuthGuard(jwt, prisma);
 
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
-    const token = await jwt.signAsync({ sub: acc.id });
+    const token = await jwt.signAsync({ sub: acc.id, sv: acc.sessionVersion });
 
     const mockCtx = (authToken: string) =>
       ({
@@ -398,7 +430,7 @@ describe('AuthService Integration Test', () => {
 
     // 1. Tài khoản mới đăng ký (chưa liên kết hồ sơ) -> profileId=null, clanId=null, roles=[]
     const unlinkedAcc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
-    const unlinkedToken = await jwt.signAsync({ sub: unlinkedAcc.id });
+    const unlinkedToken = await jwt.signAsync({ sub: unlinkedAcc.id, sv: unlinkedAcc.sessionVersion });
     const unlinkedReq: { headers: { authorization: string }; user?: AuthUser } = {
       headers: { authorization: `Bearer ${unlinkedToken}` },
     };
@@ -420,7 +452,7 @@ describe('AuthService Integration Test', () => {
 
     // 2. Tài khoản Trưởng họ từ seed (đã liên kết hồ sơ + có vai trò CLAN_HEAD)
     const headAcc = await prisma.account.findUniqueOrThrow({ where: { phone: '0901000001' } });
-    const headToken = await jwt.signAsync({ sub: headAcc.id });
+    const headToken = await jwt.signAsync({ sub: headAcc.id, sv: headAcc.sessionVersion });
     const headReq: { headers: { authorization: string }; user?: AuthUser } = {
       headers: { authorization: `Bearer ${headToken}` },
     };
@@ -616,7 +648,7 @@ describe('AuthService Integration Test', () => {
     const guardNodeB = new JwtAuthGuard(jwt, prisma, new TokenRevocationService(prisma));
 
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
-    const token = await jwt.signAsync({ sub: acc.id });
+    const token = await jwt.signAsync({ sub: acc.id, sv: acc.sessionVersion });
 
     const mockCtx = {
       switchToHttp: () => ({

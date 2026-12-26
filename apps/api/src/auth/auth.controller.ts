@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { AuthService } from './auth.service';
 import {
   ChangePasswordDto,
+  ForgotPasswordRequestEmailDto,
   ForgotPasswordVerifyTotpDto,
   GoogleLoginDto,
   LoginDto,
@@ -139,6 +140,10 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'UC-03. Đổi mật khẩu chủ động khi đang đăng nhập' })
+  @ApiResponse({
+    status: 200,
+    description: 'Mọi phiên khác bị đăng xuất; dùng accessToken trả về cho phiên hiện tại',
+  })
   changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto) {
     return this.auth.changePassword(user.id, dto);
   }
@@ -163,8 +168,22 @@ export class AuthController {
   @Post('forgot-password/verify-totp')
   @HttpCode(200)
   @ApiOperation({ summary: 'UC-03. Quên mật khẩu: Xác thực mã TOTP từ Google Authenticator để lấy resetToken' })
-  forgotPasswordVerifyTotp(@Body() dto: ForgotPasswordVerifyTotpDto) {
-    return this.auth.forgotPasswordVerifyTotp(dto);
+  @ApiResponse({ status: 429, description: 'Thử sai quá số lần cho phép' })
+  forgotPasswordVerifyTotp(@Body() dto: ForgotPasswordVerifyTotpDto, @Req() req?: Request) {
+    return this.auth.forgotPasswordVerifyTotp(dto, this.extractClientIp(req));
+  }
+
+  @Post('forgot-password/request-email')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'UC-03. Quên mật khẩu: gửi liên kết đặt lại mật khẩu dùng một lần qua email' })
+  @ApiResponse({
+    status: 200,
+    description: 'Luôn trả cùng một nội dung, không cho biết tài khoản hay email có tồn tại hay không',
+  })
+  @ApiResponse({ status: 429, description: 'Yêu cầu quá nhiều lần' })
+  @ApiResponse({ status: 503, description: 'Máy chủ chưa cấu hình gửi email' })
+  forgotPasswordRequestEmail(@Body() dto: ForgotPasswordRequestEmailDto, @Req() req?: Request) {
+    return this.auth.forgotPasswordRequestEmail(dto, this.extractClientIp(req));
   }
 
   @Post('reset-password')
