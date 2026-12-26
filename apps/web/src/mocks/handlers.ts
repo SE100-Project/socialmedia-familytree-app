@@ -1997,7 +1997,13 @@ async function executeMockApi<T>(
     if (ticketByIdMatch && method === 'GET') {
       const id = decodeURIComponent(ticketByIdMatch[1]);
       const ticket = db.supportTickets.find((t) => t.id === id);
-      if (!ticket) throw new ApiError('Không tìm thấy phiếu hỗ trợ', 404);
+      const visible =
+        ticket &&
+        (ticket.requesterId === user.id ||
+          canConfirmTicket(ticket.clanId, ticket.branchId) ||
+          (isTechForClan(ticket.clanId) &&
+            (TECH_STATUSES.includes(ticket.status) || ticket.assigneeId === user.id)));
+      if (!visible) throw new ApiError('Không tìm thấy phiếu hỗ trợ', 404);
       return toTicketView(ticket) as T;
     }
   }

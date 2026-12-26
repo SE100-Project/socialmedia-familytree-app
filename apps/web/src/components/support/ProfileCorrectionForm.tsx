@@ -42,11 +42,14 @@ export function ProfileCorrectionForm({
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  const [fullName, setFullName] = useState(profile.fullName);
-  const [birthDate, setBirthDate] = useState(profile.birthDate?.slice(0, 10) ?? '');
-  const [deathDate, setDeathDate] = useState(profile.deathDate?.slice(0, 10) ?? '');
+  const [initialProfile] = useState(profile);
+  const hasNewerVersion = profile.updatedAt !== initialProfile.updatedAt;
+
+  const [fullName, setFullName] = useState(initialProfile.fullName);
+  const [birthDate, setBirthDate] = useState(initialProfile.birthDate?.slice(0, 10) ?? '');
+  const [deathDate, setDeathDate] = useState(initialProfile.deathDate?.slice(0, 10) ?? '');
   const [deathCalendar, setDeathCalendar] = useState<CalendarType | ''>(
-    profile.deathCalendar ?? '',
+    initialProfile.deathCalendar ?? '',
   );
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState<ProfileCorrectionFormErrors>({});
@@ -55,10 +58,14 @@ export function ProfileCorrectionForm({
 
   const previewChanges = useMemo(() => {
     const rows: Array<{ label: string; before: string; after: string }> = [];
-    if (fullName.trim() !== profile.fullName) {
-      rows.push({ label: 'Họ tên', before: profile.fullName, after: fullName.trim() || '—' });
+    if (fullName.trim() !== initialProfile.fullName) {
+      rows.push({
+        label: 'Họ tên',
+        before: initialProfile.fullName,
+        after: fullName.trim() || '—',
+      });
     }
-    const origBirth = profile.birthDate?.slice(0, 10) ?? '';
+    const origBirth = initialProfile.birthDate?.slice(0, 10) ?? '';
     if (birthDate.trim() !== origBirth) {
       rows.push({
         label: 'Ngày sinh',
@@ -66,7 +73,7 @@ export function ProfileCorrectionForm({
         after: formatIsoDateVi(birthDate.trim()),
       });
     }
-    const origDeath = profile.deathDate?.slice(0, 10) ?? '';
+    const origDeath = initialProfile.deathDate?.slice(0, 10) ?? '';
     if (deathDate.trim() !== origDeath) {
       rows.push({
         label: 'Ngày mất',
@@ -74,7 +81,7 @@ export function ProfileCorrectionForm({
         after: formatIsoDateVi(deathDate.trim()),
       });
     }
-    const origCal = profile.deathCalendar ?? '';
+    const origCal = initialProfile.deathCalendar ?? '';
     if (deathCalendar !== origCal) {
       rows.push({
         label: 'Loại lịch ngày mất',
@@ -83,13 +90,13 @@ export function ProfileCorrectionForm({
       });
     }
     return rows;
-  }, [fullName, birthDate, deathDate, deathCalendar, profile]);
+  }, [fullName, birthDate, deathDate, deathCalendar, initialProfile]);
 
   const mutation = useMutation({
     mutationFn: async () => {
       const check = validateProfileCorrectionForm(
         { fullName, birthDate, deathDate, deathCalendar, note },
-        profile,
+        initialProfile,
       );
       if (!check.valid) {
         setErrors(check.errors);
@@ -105,7 +112,7 @@ export function ProfileCorrectionForm({
       return supportApi.correctProfile(ticketId, {
         ...check.changedFields,
         note: note.trim(),
-        expectedUpdatedAt: profile.updatedAt,
+        expectedUpdatedAt: initialProfile.updatedAt,
       });
     },
     onSuccess: (updated) => {
@@ -127,7 +134,7 @@ export function ProfileCorrectionForm({
   function handleBlur(field: keyof ProfileCorrectionFormErrors) {
     const check = validateProfileCorrectionForm(
       { fullName, birthDate, deathDate, deathCalendar, note },
-      profile,
+      initialProfile,
     );
     setErrors((prev) => ({ ...prev, [field]: check.errors[field] }));
   }
@@ -153,6 +160,20 @@ export function ProfileCorrectionForm({
         Chỉ được chỉnh sửa các trường thông tin cơ bản của hồ sơ <strong>Đã mất</strong> (không thay
         đổi quan hệ huyết thống, chi phái, thế hệ hay trạng thái sống).
       </div>
+
+      {hasNewerVersion && (
+        <div className="funds-warning-box" role="status">
+          <span>
+            Hồ sơ vừa có cập nhật mới trong lúc bạn đang chỉnh sửa. Bạn nên tải lại phiếu trước khi
+            lưu để tránh ghi đè dữ liệu.
+          </span>
+          <div className="funds-error-actions">
+            <Button variant="secondary" size="sm" onClick={onConflict}>
+              Tải lại phiếu
+            </Button>
+          </div>
+        </div>
+      )}
 
       {(submitError || errors.general) && (
         <div className="alert alert-error" role="alert">

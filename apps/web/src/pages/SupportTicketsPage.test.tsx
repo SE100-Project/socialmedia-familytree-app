@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { ProfileCorrectionForm } from '../components/support/ProfileCorrectionForm';
 import { ToastProvider } from '../components/ui';
 import type { Me } from '../lib/me';
 import { SupportTicketsPage } from './SupportTicketsPage';
@@ -237,5 +238,91 @@ describe('SupportTicketsPage (UC-39)', () => {
     expect(values).toContain('NEEDS_FURTHER');
     expect(values).toContain('RESOLVED');
     expect(values).toContain('REJECTED');
+  });
+
+  it('ProfileCorrectionForm chốt snapshot expectedUpdatedAt khi prop profile đổi do refetch nền', async () => {
+    const initialUpdatedAt = '2026-12-01T08:00:00.000Z';
+    const newerUpdatedAt = '2026-12-05T10:30:00.000Z';
+    let sentPayload: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/support-tickets/t-snap/profile-correction') && init?.method === 'POST') {
+        sentPayload = JSON.parse(String(init.body ?? '{}'));
+        return jsonResponse({
+          id: 't-snap',
+          category: 'PROFILE_DATA',
+          title: 'Sửa ngày mất',
+          description: 'desc',
+          reason: 'reason',
+          status: 'IN_PROGRESS',
+          requesterName: 'Nguyễn Văn B',
+          targetProfileId: 'prof-dead-1',
+          targetProfileName: 'Cụ Nguyễn Tổ',
+          createdAt: initialUpdatedAt,
+          updatedAt: newerUpdatedAt,
+          entries: [],
+          availableActions: [],
+          correctableProfile: null,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const baseProfile = {
+      id: 'prof-dead-1',
+      status: 'DECEASED' as const,
+      fullName: 'Cụ Nguyễn Tổ',
+      birthDate: '1910-01-01',
+      deathDate: '1985-08-15',
+      deathCalendar: 'LUNAR' as const,
+      updatedAt: initialUpdatedAt,
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <ProfileCorrectionForm
+            ticketId="t-snap"
+            profile={baseProfile}
+            onSuccess={vi.fn()}
+            onConflict={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <ProfileCorrectionForm
+            ticketId="t-snap"
+            profile={{ ...baseProfile, updatedAt: newerUpdatedAt, fullName: 'Cụ Nguyễn Tổ (mới)' }}
+            onSuccess={vi.fn()}
+            onConflict={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(/Hồ sơ vừa có cập nhật mới trong lúc bạn đang chỉnh sửa/),
+    ).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Ngày mất'), { target: { value: '1985-08-16' } });
+    fireEvent.change(screen.getByLabelText(/Căn cứ chỉnh sửa/), {
+      target: { value: 'Theo bia mộ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu chỉnh sửa hồ sơ' }));
+
+    await waitFor(() => expect(sentPayload).not.toBeNull());
+    expect(sentPayload).toEqual({
+      deathDate: '1985-08-16',
+      note: 'Theo bia mộ',
+      expectedUpdatedAt: initialUpdatedAt,
+    });
   });
 });

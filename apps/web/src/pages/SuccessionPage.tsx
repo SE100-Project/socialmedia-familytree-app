@@ -8,7 +8,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { ProfilePicker } from '../components/genealogy/ProfilePicker';
 import { Button, FormField, Input, Modal, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
@@ -55,6 +55,7 @@ export function SuccessionPage() {
   );
 
   const [selectedClanIdState, setSelectedClanIdState] = useState('');
+  const [clanNameById, setClanNameById] = useState<Record<string, string>>({});
   const selectedClanId =
     selectedClanIdState && techClanIds.includes(selectedClanIdState)
       ? selectedClanIdState
@@ -108,6 +109,14 @@ export function SuccessionPage() {
   );
 
   const context = contextQuery.data;
+  useEffect(() => {
+    if (!context?.clanId || !context.clanName) return;
+    setClanNameById((prev) =>
+      prev[context.clanId] === context.clanName
+        ? prev
+        : { ...prev, [context.clanId]: context.clanName },
+    );
+  }, [context?.clanId, context?.clanName]);
   const prevHead = context?.previousClanHead ?? null;
   const isFallback = Boolean(context?.requiresFallback);
   const needDeathRecord = Boolean(isFallback && prevHead?.status === 'ALIVE');
@@ -321,7 +330,12 @@ export function SuccessionPage() {
             >
               {techClanIds.map((id) => (
                 <option key={id} value={id}>
-                  {context?.clanId === id ? context.clanName : id}
+                  {clanNameById[id] ??
+                    (context?.clanId === id
+                      ? context.clanName
+                      : id.length > 12
+                        ? `Dòng họ (${id.slice(0, 8)}…)`
+                        : id)}
                 </option>
               ))}
             </select>
