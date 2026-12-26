@@ -1135,7 +1135,7 @@ export class AuthService implements OnModuleDestroy {
         tokenHash: this.hashResetToken(resetToken),
         expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 1000 * 60),
       },
-      select: { id: true },
+      select: { id: true, createdAt: true },
     });
     // Token nằm sau dấu # nên trình duyệt không gửi lên máy chủ và không lọt vào log truy cập
     const link = `${this.webOrigin()}/forgot-password#token=${resetToken}`;
@@ -1160,8 +1160,9 @@ export class AuthService implements OnModuleDestroy {
         .catch(() => undefined);
       throw err;
     }
+    // Chỉ hủy yêu cầu tạo trước: hai email gửi chồng nhau mà hủy lẫn nhau thì không liên kết nào dùng được
     await this.prisma.passwordResetRequest.updateMany({
-      where: { accountId: acc.id, usedAt: null, id: { not: created.id } },
+      where: { accountId: acc.id, usedAt: null, createdAt: { lt: created.createdAt } },
       data: { usedAt: new Date() },
     });
   }
