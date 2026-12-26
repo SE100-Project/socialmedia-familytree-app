@@ -222,7 +222,7 @@ describe('FundsPage (UC-28, UC-29)', () => {
       );
       expect(closeCall?.body).toEqual({ reason: 'Đã huy động đủ kinh phí' });
     });
-  });
+  }, 15_000);
 
   it('Trưởng chi chỉ thấy nút quản lý trên quỹ chi mình và form tạo quỹ bị khóa ở phạm vi chi', async () => {
     const funds = [

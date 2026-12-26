@@ -85,9 +85,144 @@ export interface CloseCampaignPayload {
   reason?: string;
 }
 
+export type ContributionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type ContributionListScope = 'mine' | 'managed';
+export type TransactionType = 'INCOME' | 'EXPENSE';
+export type HistoryStepType = 'ORIGINAL' | 'REVERSAL' | 'REPLACEMENT';
+
+export interface ContributionReceipt {
+  mediaId: string | null;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number | null;
+}
+
+export interface ContributionDecision {
+  approved: boolean;
+  reason: string | null;
+  decidedAt: string;
+  decidedByName: string;
+}
+
+export interface ContributionView {
+  id: string;
+  campaignId: string;
+  campaignName: string;
+  fundId: string;
+  fundName: string;
+  contributorName: string;
+  currency: 'VND';
+  amount: number;
+  transferredDate: string;
+  transferContent: string | null;
+  honorConsent: boolean;
+  status: ContributionStatus;
+  createdAt: string;
+  receipts: ContributionReceipt[];
+  decision: ContributionDecision | null;
+  transactionId: string | null;
+  canReview: boolean;
+}
+
+export interface ContributionHonorView {
+  contributionId: string;
+  contributorName: string;
+  campaignId: string;
+  campaignName: string;
+  transferredDate: string;
+}
+
+export interface CreateContributionPayload {
+  campaignId: string;
+  amount: number;
+  transferredDate: string;
+  transferContent: string;
+  receiptMediaIds: string[];
+  honorConsent?: boolean;
+}
+
+export interface FundTransactionVoucher {
+  mediaId: string | null;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number | null;
+}
+
+export interface FundTransactionView {
+  id: string;
+  fundId: string;
+  fundName: string;
+  branchId: string | null;
+  type: TransactionType;
+  currency: 'VND';
+  amount: number;
+  occurredDate: string;
+  description: string;
+  beneficiaryName: string | null;
+  contributionRequestId: string | null;
+  reversesId: string | null;
+  reversedById: string | null;
+  adjustmentOfId: string | null;
+  adjustedById: string | null;
+  isReversed: boolean;
+  isReversal: boolean;
+  createdById: string;
+  createdByName: string;
+  createdAt: string;
+  vouchers: FundTransactionVoucher[];
+  balanceAfter?: number;
+}
+
+export interface CreateExpensePayload {
+  fundId: string;
+  amount: number;
+  occurredDate: string;
+  beneficiaryName: string;
+  description: string;
+  voucherMediaIds: string[];
+  idempotencyKey?: string;
+}
+
+export interface ReverseFundTransactionPayload {
+  reason: string;
+  voucherMediaIds?: string[];
+}
+
+export interface AdjustExpensePayload {
+  reason: string;
+  amount: number;
+  occurredDate: string;
+  beneficiaryName: string;
+  description: string;
+  voucherMediaIds: string[];
+}
+
+export interface AdjustExpenseResponse {
+  originalTransactionId: string;
+  reversalTransaction: FundTransactionView;
+  replacementTransaction: FundTransactionView;
+  fundBalance: number;
+}
+
+export interface FundTransactionHistoryEntry {
+  transaction: FundTransactionView;
+  stepType: HistoryStepType;
+  reason: string | null;
+  actorName: string | null;
+}
+
+export interface FundTransactionHistory {
+  rootTransactionId: string;
+  currentTransactionId: string | null;
+  entries: FundTransactionHistoryEntry[];
+}
+
 export const MAX_MONEY_AMOUNT = 999_999_999_999;
+export const MAX_RECEIPTS = 5;
+export const MAX_EXPENSE_VOUCHERS = 10;
 export const FUND_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{1,39}$/;
 export const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const FUND_QUERY_KEYS = {
   all: ['funds'] as const,
@@ -96,8 +231,28 @@ export const FUND_QUERY_KEYS = {
   list: (scope?: FundScope | '', branchId?: string) =>
     ['funds', 'list', scope || 'all', branchId || 'all'] as const,
   campaignsRoot: () => ['funds', 'campaigns'] as const,
+  campaignOptions: () => ['funds', 'campaigns', 'options'] as const,
   campaigns: (fundId?: string, status?: CampaignStatus | '') =>
     ['funds', 'campaigns', fundId || 'all', status || 'all'] as const,
+  contributionsRoot: () => ['funds', 'contributions'] as const,
+  contributions: (
+    scope: ContributionListScope,
+    status?: ContributionStatus | '',
+    fundId?: string,
+    campaignId?: string,
+  ) =>
+    [
+      'funds',
+      'contributions',
+      scope,
+      status || 'all',
+      fundId || 'all',
+      campaignId || 'all',
+    ] as const,
+  contributionDetail: (id: string) => ['funds', 'contribution', id] as const,
+  honors: (campaignId?: string) => ['funds', 'honors', campaignId || 'all'] as const,
+  transaction: (id: string) => ['funds', 'transaction', id] as const,
+  transactionHistory: (id: string) => ['funds', 'transaction-history', id] as const,
 };
 
 export const CAMPAIGN_STATUS_LABELS: Record<CampaignStatus, string> = {
@@ -110,6 +265,23 @@ export const CAMPAIGN_STATUS_LABELS: Record<CampaignStatus, string> = {
 export const FUND_SCOPE_LABELS: Record<FundScope, string> = {
   CLAN: 'Toàn họ',
   BRANCH: 'Theo chi',
+};
+
+export const CONTRIBUTION_STATUS_LABELS: Record<ContributionStatus, string> = {
+  PENDING: 'Chờ đối chiếu',
+  APPROVED: 'Đã xác nhận',
+  REJECTED: 'Đã từ chối',
+};
+
+export const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
+  INCOME: 'Khoản thu',
+  EXPENSE: 'Khoản chi',
+};
+
+export const HISTORY_STEP_LABELS: Record<HistoryStepType, string> = {
+  ORIGINAL: 'Giao dịch gốc',
+  REVERSAL: 'Bút toán đảo',
+  REPLACEMENT: 'Khoản chi thay thế',
 };
 
 export function formatVnd(amount: number): string {
@@ -308,6 +480,238 @@ export function validateCampaignForm(
   };
 }
 
+export function formatFileSize(bytes: number | null | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `exp-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function parsePositiveIntegerAmount(
+  raw: string,
+  label: string,
+): { amount: number; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { amount: 0, error: `Vui lòng nhập ${label.toLowerCase()}.` };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { amount: 0, error: `${label} phải là số nguyên dương (VNĐ).` };
+  }
+  const amount = Number(trimmed);
+  if (!Number.isSafeInteger(amount) || amount < 1) {
+    return { amount: 0, error: `${label} phải lớn hơn 0.` };
+  }
+  if (amount > MAX_MONEY_AMOUNT) {
+    return { amount: 0, error: `${label} vượt quá giới hạn cho phép.` };
+  }
+  return { amount };
+}
+
+export interface ContributionFormValues {
+  campaignId: string;
+  amount: string;
+  transferredDate: string;
+  transferContent: string;
+  receiptMediaIds: string[];
+}
+
+export interface ContributionFormErrors {
+  campaignId?: string;
+  amount?: string;
+  transferredDate?: string;
+  transferContent?: string;
+  receiptMediaIds?: string;
+}
+
+export function validateContributionForm(
+  values: ContributionFormValues,
+  options?: {
+    todayKey?: string;
+    campaignStartDate?: string | null;
+    campaignEndDate?: string | null;
+  },
+): { valid: boolean; errors: ContributionFormErrors; parsedAmount: number } {
+  const errors: ContributionFormErrors = {};
+  const todayKey = options?.todayKey ?? getTodayVietnamDateKey();
+  const startKey = options?.campaignStartDate ? options.campaignStartDate.slice(0, 10) : null;
+  const endKey = options?.campaignEndDate ? options.campaignEndDate.slice(0, 10) : null;
+
+  if (!values.campaignId.trim()) {
+    errors.campaignId = 'Vui lòng chọn đợt huy động.';
+  }
+
+  const parsed = parsePositiveIntegerAmount(values.amount, 'Số tiền');
+  if (parsed.error) errors.amount = parsed.error;
+
+  const transferredDate = values.transferredDate.trim();
+  if (!transferredDate) {
+    errors.transferredDate = 'Vui lòng chọn ngày chuyển tiền.';
+  } else if (!isValidCalendarDate(transferredDate)) {
+    errors.transferredDate = 'Ngày chuyển tiền không hợp lệ.';
+  } else if (transferredDate > todayKey) {
+    errors.transferredDate = 'Ngày chuyển tiền không được ở trong tương lai.';
+  } else if ((startKey && transferredDate < startKey) || (endKey && transferredDate > endKey)) {
+    errors.transferredDate = 'Ngày chuyển tiền phải nằm trong thời gian của đợt huy động.';
+  }
+
+  const content = values.transferContent.trim();
+  if (!content) {
+    errors.transferContent = 'Vui lòng nhập nội dung chuyển tiền.';
+  } else if (content.length > 500) {
+    errors.transferContent = 'Nội dung chuyển tiền không được vượt quá 500 ký tự.';
+  }
+
+  const uniqueReceipts = Array.from(new Set(values.receiptMediaIds.filter(Boolean)));
+  if (uniqueReceipts.length === 0) {
+    errors.receiptMediaIds = 'Vui lòng đính kèm ít nhất 1 biên lai.';
+  } else if (uniqueReceipts.length > MAX_RECEIPTS) {
+    errors.receiptMediaIds = `Chỉ được đính kèm tối đa ${MAX_RECEIPTS} biên lai.`;
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    parsedAmount: parsed.amount,
+  };
+}
+
+export interface ExpenseFormValues {
+  fundId: string;
+  amount: string;
+  occurredDate: string;
+  beneficiaryName: string;
+  description: string;
+  voucherMediaIds: string[];
+}
+
+export interface ExpenseFormErrors {
+  fundId?: string;
+  amount?: string;
+  occurredDate?: string;
+  beneficiaryName?: string;
+  description?: string;
+  voucherMediaIds?: string;
+}
+
+export function validateExpenseForm(
+  values: ExpenseFormValues,
+  options?: { todayKey?: string },
+): { valid: boolean; errors: ExpenseFormErrors; parsedAmount: number } {
+  const errors: ExpenseFormErrors = {};
+  const todayKey = options?.todayKey ?? getTodayVietnamDateKey();
+
+  if (!values.fundId.trim()) {
+    errors.fundId = 'Vui lòng chọn quỹ chi.';
+  }
+
+  const parsed = parsePositiveIntegerAmount(values.amount, 'Số tiền chi');
+  if (parsed.error) errors.amount = parsed.error;
+
+  const occurredDate = values.occurredDate.trim();
+  if (!occurredDate) {
+    errors.occurredDate = 'Vui lòng chọn ngày chi.';
+  } else if (!isValidCalendarDate(occurredDate)) {
+    errors.occurredDate = 'Ngày chi không hợp lệ.';
+  } else if (occurredDate > todayKey) {
+    errors.occurredDate = 'Ngày chi không được lớn hơn ngày hiện tại.';
+  }
+
+  const beneficiaryName = values.beneficiaryName.trim();
+  if (!beneficiaryName) {
+    errors.beneficiaryName = 'Vui lòng nhập người thụ hưởng.';
+  } else if (beneficiaryName.length > 150) {
+    errors.beneficiaryName = 'Người thụ hưởng không được vượt quá 150 ký tự.';
+  }
+
+  const description = values.description.trim();
+  if (!description) {
+    errors.description = 'Vui lòng nhập nội dung chi.';
+  } else if (description.length > 1000) {
+    errors.description = 'Nội dung chi không được vượt quá 1000 ký tự.';
+  }
+
+  const uniqueVouchers = Array.from(new Set(values.voucherMediaIds.filter(Boolean)));
+  if (uniqueVouchers.length === 0) {
+    errors.voucherMediaIds = 'Khoản chi bắt buộc có ít nhất 1 chứng từ.';
+  } else if (uniqueVouchers.length > MAX_EXPENSE_VOUCHERS) {
+    errors.voucherMediaIds = `Chỉ được đính kèm tối đa ${MAX_EXPENSE_VOUCHERS} chứng từ.`;
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    parsedAmount: parsed.amount,
+  };
+}
+
+export interface ReverseFormValues {
+  reason: string;
+  voucherMediaIds: string[];
+}
+
+export interface ReverseFormErrors {
+  reason?: string;
+  voucherMediaIds?: string;
+}
+
+export function validateReverseForm(
+  values: ReverseFormValues,
+): { valid: boolean; errors: ReverseFormErrors } {
+  const errors: ReverseFormErrors = {};
+  const reason = values.reason.trim();
+  if (!reason) {
+    errors.reason = 'Vui lòng nhập lý do lập bút toán đảo.';
+  } else if (reason.length > 500) {
+    errors.reason = 'Lý do không được vượt quá 500 ký tự.';
+  }
+  const uniqueVouchers = Array.from(new Set(values.voucherMediaIds.filter(Boolean)));
+  if (uniqueVouchers.length > MAX_EXPENSE_VOUCHERS) {
+    errors.voucherMediaIds = `Chỉ được đính kèm tối đa ${MAX_EXPENSE_VOUCHERS} chứng từ.`;
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export interface AdjustExpenseFormValues extends Omit<ExpenseFormValues, 'fundId'> {
+  reason: string;
+}
+
+export interface AdjustExpenseFormErrors extends Omit<ExpenseFormErrors, 'fundId'> {
+  reason?: string;
+}
+
+export function validateAdjustExpenseForm(
+  values: AdjustExpenseFormValues,
+  options?: { todayKey?: string },
+): { valid: boolean; errors: AdjustExpenseFormErrors; parsedAmount: number } {
+  const expenseResult = validateExpenseForm(
+    { ...values, fundId: 'existing' },
+    options,
+  );
+  const errors: AdjustExpenseFormErrors = { ...expenseResult.errors };
+  delete (errors as ExpenseFormErrors).fundId;
+
+  const reason = values.reason.trim();
+  if (!reason) {
+    errors.reason = 'Vui lòng nhập lý do điều chỉnh khoản chi.';
+  } else if (reason.length > 500) {
+    errors.reason = 'Lý do không được vượt quá 500 ký tự.';
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    parsedAmount: expenseResult.parsedAmount,
+  };
+}
+
 export const fundsApi = {
   listFunds(params?: {
     scope?: FundScope;
@@ -377,6 +781,114 @@ export const fundsApi = {
 
   closeCampaign(id: string, payload: CloseCampaignPayload = {}): Promise<CampaignView> {
     return api<CampaignView>(`/campaigns/${encodeURIComponent(id)}/close`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // --- Đóng góp & đối chiếu ---
+  listContributions(params?: {
+    scope?: ContributionListScope;
+    status?: ContributionStatus;
+    fundId?: string;
+    campaignId?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<PaginatedResult<ContributionView>> {
+    const search = new URLSearchParams();
+    if (params?.scope) search.set('scope', params.scope);
+    if (params?.status) search.set('status', params.status);
+    if (params?.fundId) search.set('fundId', params.fundId);
+    if (params?.campaignId) search.set('campaignId', params.campaignId);
+    if (params?.cursor) search.set('cursor', params.cursor);
+    if (params?.limit) search.set('limit', String(params.limit));
+    const qs = search.toString();
+    return api<PaginatedResult<ContributionView>>(`/contributions${qs ? `?${qs}` : ''}`);
+  },
+
+  getContribution(id: string): Promise<ContributionView> {
+    return api<ContributionView>(`/contributions/${encodeURIComponent(id)}`);
+  },
+
+  createContribution(payload: CreateContributionPayload): Promise<ContributionView> {
+    return api<ContributionView>('/contributions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  approveContribution(id: string): Promise<ContributionView> {
+    return api<ContributionView>(`/contributions/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  rejectContribution(id: string, reason: string): Promise<ContributionView> {
+    return api<ContributionView>(`/contributions/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  updateHonorConsent(id: string, honorConsent: boolean): Promise<ContributionView> {
+    return api<ContributionView>(`/contributions/${encodeURIComponent(id)}/honor-consent`, {
+      method: 'PATCH',
+      body: JSON.stringify({ honorConsent }),
+    });
+  },
+
+  listHonors(params?: {
+    campaignId?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<PaginatedResult<ContributionHonorView>> {
+    const search = new URLSearchParams();
+    if (params?.campaignId) search.set('campaignId', params.campaignId);
+    if (params?.cursor) search.set('cursor', params.cursor);
+    if (params?.limit) search.set('limit', String(params.limit));
+    const qs = search.toString();
+    return api<PaginatedResult<ContributionHonorView>>(
+      `/contributions/honors${qs ? `?${qs}` : ''}`,
+    );
+  },
+
+  // --- Khoản chi, bút toán đảo & điều chỉnh ---
+  createExpense(
+    payload: CreateExpensePayload,
+    idempotencyKey?: string,
+  ): Promise<FundTransactionView> {
+    const headers: Record<string, string> = {};
+    if (idempotencyKey) {
+      headers['Idempotency-Key'] = idempotencyKey;
+    }
+    return api<FundTransactionView>('/fund-transactions/expenses', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getTransaction(id: string): Promise<FundTransactionView> {
+    return api<FundTransactionView>(`/fund-transactions/${encodeURIComponent(id)}`);
+  },
+
+  getTransactionHistory(id: string): Promise<FundTransactionHistory> {
+    return api<FundTransactionHistory>(`/fund-transactions/${encodeURIComponent(id)}/history`);
+  },
+
+  reverseTransaction(
+    id: string,
+    payload: ReverseFundTransactionPayload,
+  ): Promise<FundTransactionView> {
+    return api<FundTransactionView>(`/fund-transactions/${encodeURIComponent(id)}/reverse`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  adjustExpense(id: string, payload: AdjustExpensePayload): Promise<AdjustExpenseResponse> {
+    return api<AdjustExpenseResponse>(`/fund-transactions/${encodeURIComponent(id)}/adjust`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });

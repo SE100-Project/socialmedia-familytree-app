@@ -4929,8 +4929,603 @@ tr:has(.row-select.is-selected) {
 @media (prefers-reduced-motion: reduce) {
   .campaign-progress-fill,
   .fund-skeleton-bar,
-  .funds-preset-chip {
+  .funds-preset-chip,
+  .voucher-progress-fill,
+  .contrib-segment-btn {
     animation: none;
     transition: none;
+  }
+}
+
+/* Contributions, Vouchers, Expenses & Transaction History (F1-15) */
+.funds-subsection-title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.funds-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.funds-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.funds-checkbox-row input[type='checkbox'] {
+  margin-top: 2px;
+  accent-color: var(--brand);
+}
+
+.contrib-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.contrib-segmented {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  gap: 4px;
+}
+
+.contrib-segment-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 7px 12px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.contrib-segment-btn:focus-visible,
+.voucher-upload-trigger:focus-visible,
+.tx-history-link:focus-visible,
+.tx-copy-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.voucher-reuse-chip:has(input:focus-visible),
+.funds-checkbox-row:has(input:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.fund-card-badges .badge {
+  white-space: nowrap;
+}
+
+.funds-char-count {
+  display: block;
+  margin-top: 2px;
+  text-align: right;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.contrib-reject-meta {
+  font-size: 0.82rem;
+  opacity: 0.85;
+}
+
+.tx-code-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tx-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tx-copy-btn:hover {
+  color: var(--brand-dark);
+  border-color: var(--brand);
+}
+
+.contrib-segment-btn.is-active {
+  background: var(--surface);
+  color: var(--brand-dark);
+  box-shadow: var(--shadow-sm);
+}
+
+.contrib-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.contrib-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.contrib-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.contrib-card-title {
+  margin: 6px 0 2px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.contrib-card-meta {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.contrib-card-amount {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--brand-dark);
+  white-space: nowrap;
+}
+
+.contrib-card-content {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.contrib-reject-note {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #a61d24);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.contrib-reject-form {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.voucher-dropzone {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voucher-file-input {
+  display: none;
+}
+
+.voucher-upload-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1.5px dashed var(--border-strong, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.voucher-upload-trigger:hover:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+}
+
+.voucher-upload-trigger.has-error {
+  border-color: var(--danger, #b42318);
+}
+
+.voucher-upload-trigger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.voucher-list,
+.voucher-viewer-list,
+.honors-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voucher-item,
+.voucher-viewer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.voucher-item--error {
+  border-color: var(--danger, #b42318);
+  background: var(--danger-soft, #fdecec);
+}
+
+.voucher-item-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.voucher-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--brand-dark);
+  flex-shrink: 0;
+}
+
+.voucher-item-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.voucher-file-name {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voucher-item-meta {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.voucher-item-error {
+  font-size: 0.78rem;
+  color: var(--danger, #b42318);
+}
+
+.voucher-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.voucher-item-actions button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+}
+
+.voucher-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.voucher-progress-fill {
+  height: 100%;
+  background: var(--brand);
+  transition: width 150ms ease;
+}
+
+.voucher-reuse-box {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+
+.voucher-reuse-title {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.voucher-reuse-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.voucher-reuse-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.8rem;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.voucher-reuse-chip.is-selected {
+  border-color: var(--brand);
+  background: var(--brand-soft, #e8f5ee);
+  color: var(--brand-dark);
+}
+
+.voucher-preview-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-height: 70vh;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  padding: 8px;
+}
+
+.voucher-preview-img {
+  max-width: 100%;
+  max-height: 65vh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.voucher-direct-link {
+  font-weight: 600;
+  text-decoration: underline;
+  color: inherit;
+}
+
+.honors-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.honors-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--brand-soft, #e8f5ee);
+  color: var(--brand-dark);
+  flex-shrink: 0;
+}
+
+.honors-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.honors-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.funds-lookup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.funds-lookup-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.funds-lookup-row .ui-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.tx-detail-summary {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tx-detail-amount {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--brand-dark);
+}
+
+.tx-detail-desc {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+
+.tx-detail-meta {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  font-size: 0.84rem;
+}
+
+.tx-detail-meta dt {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.tx-detail-meta dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.tx-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.tx-history-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tx-history-step {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tx-history-step.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft, #f3faf6);
+}
+
+.tx-history-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tx-history-desc,
+.tx-history-reason {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.tx-history-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.tx-history-link {
+  border: 0;
+  background: transparent;
+  color: var(--brand-dark);
+  font-weight: 600;
+  font-size: 0.78rem;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}
+
+@media (max-width: 640px) {
+  .contrib-card-top,
+  .funds-lookup-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .contrib-card-amount {
+    align-self: flex-start;
+  }
+
+  .funds-form-row,
+  .tx-detail-meta {
+    grid-template-columns: 1fr;
+  }
+
+  .contrib-segmented {
+    width: 100%;
+  }
+
+  .contrib-segment-btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 40px;
+  }
+
+  .voucher-item-actions button {
+    min-width: 40px;
+    min-height: 40px;
   }
 }
