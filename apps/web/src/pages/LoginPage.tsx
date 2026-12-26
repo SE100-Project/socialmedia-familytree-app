@@ -61,6 +61,7 @@ export function LoginPage() {
       const { accessToken } = await api<{ accessToken: string }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ identifier: normalizedIdentifier, password }),
+        skipAuthReset: true,
       });
       setToken(accessToken);
       navigate('/', { replace: true });

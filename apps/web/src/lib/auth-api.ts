@@ -88,6 +88,7 @@ export const authApi = {
     api<AuthActionResponse & { accessToken: string }>('/auth/change-password', {
       method: 'POST',
       body: JSON.stringify(payload),
+      skipAuthReset: true,
     }),
 
   setupTotp: () =>
@@ -105,6 +106,7 @@ export const authApi = {
     api<ForgotPasswordVerifyTotpResponse>('/auth/forgot-password/verify-totp', {
       method: 'POST',
       body: JSON.stringify(payload),
+      skipAuthReset: true,
     }),
 
   forgotPasswordRequestEmail: (payload: { identifier: string }) =>

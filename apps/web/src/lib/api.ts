@@ -11,7 +11,39 @@ export interface AuthChange {
   sameAccount: boolean;
 }
 
+const AUTH_SYNC_CHANNEL = 'giapha-auth-sync';
+export const DEFAULT_API_TIMEOUT_MS = 20_000;
+
+export interface ApiRequestInit extends RequestInit {
+  /**
+   * Bỏ qua việc tự xóa phiên đăng nhập khi nhận HTTP 401.
+   * Dùng cho các endpoint kiểm tra thông tin xác thực (đăng nhập, đổi mật khẩu, xác minh bước 2).
+   */
+  skipAuthReset?: boolean;
+  /** Thời gian chờ tối đa (ms). Đặt 0 hoặc Infinity để tắt timeout. Mặc định 20 giây. */
+  timeoutMs?: number;
+}
+
 const authListeners = new Set<(change: AuthChange) => void>();
+let authSyncChannel: BroadcastChannel | null = null;
+
+function ensureAuthSyncChannel(): BroadcastChannel | null {
+  if (authSyncChannel) return authSyncChannel;
+  if (typeof BroadcastChannel === 'undefined') return null;
+  try {
+    authSyncChannel = new BroadcastChannel(AUTH_SYNC_CHANNEL);
+    authSyncChannel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+      if (event.data?.type === 'LOGOUT' && token !== null) {
+        storeToken(null, { sameAccount: false }, false);
+      }
+    };
+    return authSyncChannel;
+  } catch {
+    return null;
+  }
+}
+
+ensureAuthSyncChannel();
 
 export class ApiError extends Error {
   status: number;
@@ -29,7 +61,7 @@ export function getToken(): string | null {
   return token;
 }
 
-function storeToken(t: string | null, change: AuthChange) {
+function storeToken(t: string | null, change: AuthChange, broadcast = true) {
   token = t;
   try {
     if (t) sessionStorage.setItem('accessToken', t);
@@ -37,16 +69,23 @@ function storeToken(t: string | null, change: AuthChange) {
   } catch {
     /* bỏ qua */
   }
+  if (t === null && broadcast && !change.sameAccount) {
+    try {
+      ensureAuthSyncChannel()?.postMessage({ type: 'LOGOUT' });
+    } catch {
+      /* bỏ qua nếu BroadcastChannel không khả dụng */
+    }
+  }
   authListeners.forEach((listener) => listener(change));
 }
 
 export function setToken(t: string | null) {
-  storeToken(t, { sameAccount: false });
+  storeToken(t, { sameAccount: false }, true);
 }
 
 /** Thay token của cùng một tài khoản (vd sau khi đổi mật khẩu): giữ nguyên dữ liệu và trang đang mở. */
 export function replaceToken(t: string) {
-  storeToken(t, { sameAccount: true });
+  storeToken(t, { sameAccount: true }, false);
 }
 
 export function onAuthChange(listener: (change: AuthChange) => void) {
@@ -76,28 +115,115 @@ export function sanitizeUiMessage(message: string): string {
     .trim();
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+function normalizeHeaders(input?: HeadersInit): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!input) return result;
+  if (typeof Headers !== 'undefined' && input instanceof Headers) {
+    input.forEach((value, key) => {
+      result[key] = value;
+    });
+    return result;
+  }
+  if (Array.isArray(input)) {
+    for (const [key, value] of input) {
+      result[key] = value;
+    }
+    return result;
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (value !== undefined) result[key] = value;
+  }
+  return result;
+}
+
+function hasHeader(headers: Record<string, string>, name: string): boolean {
+  const lower = name.toLowerCase();
+  return Object.keys(headers).some((k) => k.toLowerCase() === lower);
+}
+
+export async function api<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+  const {
+    skipAuthReset = false,
+    timeoutMs = DEFAULT_API_TIMEOUT_MS,
+    ...fetchInit
+  } = init;
+  const requestToken = token;
+
+  const maybeResetAuthOn401 = () => {
+    // Chỉ xóa phiên khi request có mang token hiện tại (tránh request cũ hoặc form kiểm tra mật khẩu tự đá user)
+    if (!skipAuthReset && requestToken !== null && token === requestToken) {
+      setToken(null);
+    }
+  };
+
   if (isMockMode()) {
     try {
       const { mockApi } = await import('../mocks/handlers');
-      return await mockApi<T>(path, init, token);
+      return await mockApi<T>(path, fetchInit, requestToken);
     } catch (error) {
-      if ((error as { status?: number }).status === 401) setToken(null);
+      if ((error as { status?: number }).status === 401) maybeResetAuthOn401();
       if (error instanceof ApiError) {
         throw new ApiError(sanitizeUiMessage(error.message), error.status, error.code);
       }
       throw error;
     }
   }
-  const res = await fetch(`/api${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
-  });
-  if (res.status === 401) setToken(null);
+
+  const headers = normalizeHeaders(fetchInit.headers);
+  const hasBody = fetchInit.body !== undefined && fetchInit.body !== null;
+  const isFormData = typeof FormData !== 'undefined' && fetchInit.body instanceof FormData;
+  if (hasBody && !isFormData && !hasHeader(headers, 'content-type')) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (requestToken && !hasHeader(headers, 'authorization')) {
+    headers['Authorization'] = `Bearer ${requestToken}`;
+  }
+
+  const useTimeout = timeoutMs > 0 && Number.isFinite(timeoutMs);
+  let res: Response;
+
+  if (useTimeout) {
+    const controller = new AbortController();
+    const callerSignal = fetchInit.signal;
+    let timedOut = false;
+
+    const onCallerAbort = () => controller.abort(callerSignal?.reason);
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        controller.abort(callerSignal.reason);
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+    }
+
+    const timer = globalThis.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+
+    try {
+      res = await fetch(`/api${path}`, {
+        ...fetchInit,
+        headers,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (timedOut) {
+        throw new ApiError('Yêu cầu quá thời gian chờ. Vui lòng thử lại.', 408, 'REQUEST_TIMEOUT');
+      }
+      throw err;
+    } finally {
+      globalThis.clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
+  } else {
+    res = await fetch(`/api${path}`, {
+      ...fetchInit,
+      headers,
+    });
+  }
+
+  if (res.status === 401) maybeResetAuthOn401();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const rawMsg = body.message;
@@ -111,6 +237,19 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       res.status,
       typeof body.code === 'string' ? body.code : undefined,
     );
+  }
+
+  if (res.status === 204 || res.status === 205) {
+    return undefined as T;
+  }
+  const contentLength = res.headers?.get?.('content-length');
+  if (contentLength === '0') {
+    return undefined as T;
+  }
+  if (typeof res.text === 'function') {
+    const text = await res.text();
+    if (!text.trim()) return undefined as T;
+    return JSON.parse(text) as T;
   }
   return res.json() as Promise<T>;
 }

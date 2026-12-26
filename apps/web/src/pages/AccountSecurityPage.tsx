@@ -102,9 +102,11 @@ export function AccountSecurityPage() {
       setConfirmPassword('');
       toast.show('success', res.message);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401)
-        toast.show('error', formatSecurityError(err));
-      else setPwError(formatSecurityError(err));
+      const msg = formatSecurityError(err);
+      setPwError(msg);
+      if (err instanceof ApiError && err.status === 401) {
+        toast.show('error', msg);
+      }
     } finally {
       setPwSubmitting(false);
     }
