@@ -5,6 +5,7 @@ import {
   NotFoundException,
   ValidationPipe,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   AccountStatus,
   Branch,
@@ -1015,25 +1016,132 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
     });
   });
 
-  it('production chưa đặt CLAN_SETUP_CODE thì không ai khởi tạo được dòng họ', async () => {
-    const previous = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'production';
-    try {
-      const user = unlinkedUser('acc-production');
-      await expect(service.getInitStatus(user)).resolves.toMatchObject({
-        canInitialize: false,
-        reason: expect.stringContaining('chưa đặt mã khởi tạo'),
-      });
-      await expect(
-        service.createClan(user, {
-          name: 'Dòng họ Mở',
-          ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
-          creator: { fullName: 'Người Lạ', gender: Gender.MALE },
-        }),
-      ).rejects.toThrow(ForbiddenException);
-    } finally {
-      process.env.NODE_ENV = previous;
-    }
+  describe('CLAN_SETUP_CODE fail-closed (PR 2A / P0-1)', () => {
+    it.each(['production', 'staging', 'PRODUCTION', '', undefined])(
+      'NODE_ENV=%p chưa đặt CLAN_SETUP_CODE thì khóa khởi tạo dòng họ',
+      async (nodeEnv) => {
+        const previous = process.env.NODE_ENV;
+        if (nodeEnv === undefined) {
+          delete process.env.NODE_ENV;
+        } else {
+          process.env.NODE_ENV = nodeEnv;
+        }
+        try {
+          const user = unlinkedUser('acc-fail-closed');
+          await expect(service.getInitStatus(user)).resolves.toEqual({
+            initialized: false,
+            canInitialize: false,
+            requiresSetupCode: false,
+            reason: expect.stringContaining('chưa đặt mã khởi tạo'),
+          });
+          await expect(
+            service.createClan(user, {
+              name: 'Dòng họ Mở',
+              ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+              creator: { fullName: 'Người Lạ', gender: Gender.MALE },
+            }),
+          ).rejects.toThrow(ForbiddenException);
+        } finally {
+          if (previous === undefined) {
+            delete process.env.NODE_ENV;
+          } else {
+            process.env.NODE_ENV = previous;
+          }
+        }
+      },
+    );
+
+    it.each(['development', 'test'])(
+      'NODE_ENV=%p không đặt CLAN_SETUP_CODE vẫn cho khởi tạo bình thường',
+      async (nodeEnv) => {
+        const previous = process.env.NODE_ENV;
+        process.env.NODE_ENV = nodeEnv;
+        try {
+          const user = unlinkedUser(`acc-${nodeEnv}`);
+          await expect(service.getInitStatus(user)).resolves.toEqual({
+            initialized: false,
+            canInitialize: true,
+            requiresSetupCode: false,
+            reason: null,
+          });
+          const created = await service.createClan(user, {
+            name: `Dòng họ ${nodeEnv}`,
+            ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+            creator: { fullName: 'Trưởng Họ', gender: Gender.MALE },
+          });
+          expect(created.role).toBe(RoleType.CLAN_HEAD);
+        } finally {
+          if (previous === undefined) {
+            delete process.env.NODE_ENV;
+          } else {
+            process.env.NODE_ENV = previous;
+          }
+        }
+      },
+    );
+
+    it.each(['production', 'staging', undefined])(
+      'NODE_ENV=%p đã đặt CLAN_SETUP_CODE thì yêu cầu nhập đúng mã mới khởi tạo được',
+      async (nodeEnv) => {
+        const previous = process.env.NODE_ENV;
+        if (nodeEnv === undefined) {
+          delete process.env.NODE_ENV;
+        } else {
+          process.env.NODE_ENV = nodeEnv;
+        }
+        try {
+          const setupCode = 'secret-setup-code-1234';
+          const configMock = {
+            get: (key: string) => (key === 'CLAN_SETUP_CODE' ? setupCode : undefined),
+          } as unknown as ConfigService;
+          const clanWithCode = new ClanService(
+            db.prisma as unknown as PrismaService,
+            new PolicyService(),
+            auditMock as unknown as AuditService,
+            profileService,
+            relationshipService,
+            configMock,
+          );
+          const user = unlinkedUser('acc-with-code');
+
+          await expect(clanWithCode.getInitStatus(user)).resolves.toEqual({
+            initialized: false,
+            canInitialize: true,
+            requiresSetupCode: true,
+            reason: null,
+          });
+          await expect(
+            clanWithCode.createClan(user, {
+              name: 'Dòng họ Bảo Vệ',
+              ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+              creator: { fullName: 'Người Khởi Tạo', gender: Gender.MALE },
+            }),
+          ).rejects.toThrow('Mã khởi tạo dòng họ không đúng');
+          await expect(
+            clanWithCode.createClan(user, {
+              name: 'Dòng họ Bảo Vệ',
+              setupCode: 'sai-ma',
+              ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+              creator: { fullName: 'Người Khởi Tạo', gender: Gender.MALE },
+            }),
+          ).rejects.toThrow('Mã khởi tạo dòng họ không đúng');
+
+          const created = await clanWithCode.createClan(user, {
+            name: 'Dòng họ Bảo Vệ',
+            setupCode,
+            ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+            creator: { fullName: 'Người Khởi Tạo', gender: Gender.MALE },
+          });
+          expect(created.role).toBe(RoleType.CLAN_HEAD);
+        } finally {
+          if (previous === undefined) {
+            delete process.env.NODE_ENV;
+          } else {
+            process.env.NODE_ENV = previous;
+          }
+        }
+      },
+    );
   });
 
   describe('B2-02: Quản lý chi (GET/POST/PATCH /branches - UC-08)', () => {
