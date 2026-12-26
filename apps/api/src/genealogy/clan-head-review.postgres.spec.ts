@@ -11,6 +11,7 @@ import { AuditModule } from '../audit/audit.module';
 import { HttpExceptionFilter } from '../common/http-exception.filter';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { acquireTxAdvisoryLock } from './genealogy.helpers';
 import { GenealogyModule } from './genealogy.module';
 
 const describePg = process.env.DATABASE_URL ? describe : describe.skip;
@@ -69,6 +70,19 @@ describePg('Trưởng chi duyệt thay yêu cầu phả hệ của Trưởng h�
     (
       await call(who, 'GET', `/profile-update-requests?scope=${scope}&limit=100`)
     ).body.items.map((item: { id: string }) => item.id) as string[];
+
+  const routingOf = async (who: Who, id: string) =>
+    (await call(who, 'GET', `/profile-update-requests/${id}`)).body.routing;
+
+  async function withLocked<T>(who: Who[], run: () => Promise<T>): Promise<T> {
+    const where = { id: { in: who.map((key) => ids[key]) } };
+    await prisma.account.updateMany({ where, data: { status: AccountStatus.LOCKED } });
+    try {
+      return await run();
+    } finally {
+      await prisma.account.updateMany({ where, data: { status: AccountStatus.ACTIVE } });
+    }
+  }
 
   async function withRoles<T>(
     where: { type: RoleType; accountId?: { in: string[] } },
@@ -227,16 +241,70 @@ describePg('Trưởng chi duyệt thay yêu cầu phả hệ của Trưởng h�
     expect(await listed('headB', 'inbox')).not.toContain(request.id);
 
     // Trưởng chi A bị khóa thì không còn ai duyệt: Trưởng chi khác duyệt thay
-    await prisma.account.update({ where: { id: ids.headA }, data: { status: AccountStatus.LOCKED } });
-    try {
+    await withLocked(['headA'], async () => {
       expect(await listed('headB', 'inbox')).toContain(request.id);
       expect((await approve('headB', request.id)).status).toBeLessThan(300);
-    } finally {
-      await prisma.account.update({
-        where: { id: ids.headA },
-        data: { status: AccountStatus.ACTIVE },
+    });
+  });
+
+  it('Trưởng chi bị khóa tài khoản không được tính là người duyệt khi gửi và khi xem lại', async () => {
+    const inA = await makeProfile('Người chi A', branchA);
+    const before = await propose('clanHead', 'EDIT_PROFILE', inA.id, { fullName: 'Sửa' });
+    expect(before.routing).toMatchObject({ branchId: branchA, routedToRole: 'BRANCH_HEAD' });
+    expect(before.routing).not.toHaveProperty('noReviewer');
+    expect(await routingOf('clanHead', before.id)).not.toHaveProperty('noReviewer');
+
+    await withLocked(['headA'], async () => {
+      const other = await makeProfile('Người chi A khác', branchA);
+      const request = await propose('clanHead', 'EDIT_PROFILE', other.id, { fullName: 'Sửa' });
+      expect(request.routing).toMatchObject({
+        branchId: null,
+        escalationReason: 'NO_ACTIVE_BRANCH_HEAD',
+        noReviewer: false,
       });
-    }
+      expect((await routingOf('clanHead', before.id)).noReviewer).toBe(false);
+    });
+    await withLocked(['headA', 'headB'], async () => {
+      const other = await makeProfile('Người chi A khác', branchA);
+      const request = await propose('clanHead', 'EDIT_PROFILE', other.id, { fullName: 'Sửa' });
+      expect(request.routing).toMatchObject({ branchId: null, noReviewer: true });
+      // Yêu cầu gửi từ trước khi Trưởng chi bị khóa cũng phải báo
+      expect((await routingOf('clanHead', before.id)).noReviewer).toBe(true);
+    });
+  });
+
+  it('bổ nhiệm Trưởng chi xong trong lúc Trưởng chi khác đang duyệt thay: bị từ chối', async () => {
+    const inA = await makeProfile('Người chi A', branchA);
+    const request = await propose('clanHead', 'EDIT_PROFILE', inA.id, { fullName: 'Sửa' });
+    await withRoles({ type: RoleType.BRANCH_HEAD, accountId: { in: [ids.headA] } }, async () => {
+      expect(await listed('headB', 'inbox')).toContain(request.id);
+      let pending!: ReturnType<typeof approve>;
+      const appointed = await prisma.$transaction(
+        async (tx) => {
+          await acquireTxAdvisoryLock(tx, 'branch_head', clanId);
+          const role = await tx.roleAssignment.create({
+            data: { accountId: ids.memberA, clanId, branchId: branchA, type: RoleType.BRANCH_HEAD },
+          });
+          pending = approve('headB', request.id);
+          for (let i = 0, waiting = 0; waiting === 0; i += 1) {
+            if (i > 100) throw new Error('Thao tác duyệt không đợi khóa bổ nhiệm');
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            const [row] = await tx.$queryRaw<Array<{ count: number }>>`
+              SELECT COUNT(*)::int AS "count" FROM pg_stat_activity
+              WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+            waiting = row.count;
+          }
+          return role;
+        },
+        { timeout: 10_000 },
+      );
+      try {
+        expect((await pending).status).toBe(403);
+        expect((await approve('memberA', request.id)).status).toBeLessThan(300);
+      } finally {
+        await prisma.roleAssignment.delete({ where: { id: appointed.id } });
+      }
+    });
   });
 
   it('chưa có Trưởng chi: báo rõ chưa có người duyệt, bổ nhiệm xong thì duyệt được', async () => {
@@ -270,7 +338,7 @@ describePg('Trưởng chi duyệt thay yêu cầu phả hệ của Trưởng h�
     });
   });
 
-  it('báo mất một Trưởng chi do Trưởng họ gửi: chính người đó không duyệt, Trưởng chi khác duyệt', async () => {
+  it('báo mất một Trưởng chi do Trưởng họ gửi: chính người đó không xử lý, Trưởng chi khác duyệt', async () => {
     const extra = await prisma.account.create({
       data: { accountCode: 'HR9', phone: '0920000009', passwordHash: 'x' },
     });
@@ -284,15 +352,37 @@ describePg('Trưởng chi duyệt thay yêu cầu phả hệ của Trưởng h�
       deathCalendar: 'SOLAR',
     });
     expect(request.branchId).toBeNull();
+    expect(request.routing.noReviewer).toBe(false);
+    const notified = await prisma.notification.findMany({ where: { refId: request.id } });
+    expect(notified.map((row) => row.accountId).sort()).toEqual([ids.headA, ids.headB].sort());
     tokens.memberA = await app.get(JwtService).signAsync({ sub: extra.id });
     try {
       expect((await approve('memberA', request.id)).status).toBe(400);
+      const url = `/profile-update-requests/${request.id}/reject`;
+      expect((await call('memberA', 'POST', url, { reason: 'Tôi còn sống' })).status).toBe(400);
     } finally {
       tokens.memberA = await app.get(JwtService).signAsync({ sub: ids.memberA });
     }
+    // Chỉ còn đúng người được báo mất thì coi như chưa có người duyệt
+    await withLocked(['headA', 'headB'], async () => {
+      expect((await routingOf('clanHead', request.id)).noReviewer).toBe(true);
+    });
+    expect((await routingOf('clanHead', request.id)).noReviewer).toBe(false);
     expect((await approve('headA', request.id)).status).toBeLessThan(300);
     expect(await prisma.account.findUniqueOrThrow({ where: { id: extra.id } })).toMatchObject({
       status: AccountStatus.LOCKED,
+    });
+  });
+
+  it('báo mất Trưởng chi duy nhất: không ai được báo duyệt và báo rõ chưa có người duyệt', async () => {
+    await withLocked(['headB'], async () => {
+      const request = await propose('clanHead', 'MARK_DECEASED', profiles.headA, {
+        deathDate: '2026-01-05',
+        deathCalendar: 'SOLAR',
+      });
+      expect(request.routing).toMatchObject({ branchId: null, noReviewer: true });
+      expect(await prisma.notification.count({ where: { refId: request.id } })).toBe(0);
+      await call('clanHead', 'POST', `/profile-update-requests/${request.id}/cancel`);
     });
   });
 
@@ -335,5 +425,22 @@ describePg('Trưởng chi duyệt thay yêu cầu phả hệ của Trưởng h�
     expect((await approve('headB', request.id)).status).toBe(403);
     expect((await call('headA', 'GET', url)).body.proposed.birthDate).toContain('1990-02-03');
     expect((await approve('headA', request.id)).status).toBeLessThan(300);
+  });
+
+  it('trường riêng tư của chính Trưởng họ: người duyệt thay thấy giá trị mới, không thấy giá trị cũ', async () => {
+    await prisma.memberProfile.update({
+      where: { id: profiles.clanHead },
+      data: { birthDate: new Date('1950-05-06') },
+    });
+    await prisma.privacySetting.create({
+      data: { profileId: profiles.clanHead, birthDateScope: VisibilityScope.PRIVATE },
+    });
+    const request = await propose('clanHead', 'EDIT_PROFILE', profiles.clanHead, {
+      birthDate: '1951-05-06',
+    });
+    const seen = (await call('headB', 'GET', `/profile-update-requests/${request.id}`)).body;
+    expect(seen.proposed.birthDate).toContain('1951-05-06');
+    expect(JSON.stringify(seen.before)).not.toContain('1950-05-06');
+    expect((await approve('headB', request.id)).status).toBeLessThan(300);
   });
 });

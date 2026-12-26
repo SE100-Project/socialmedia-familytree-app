@@ -1,4 +1,5 @@
 import { AccountStatus, Prisma, RoleType } from '@prisma/client';
+import { acquireTxAdvisoryLock } from '../genealogy/genealogy.helpers';
 import { AuthUser } from './auth.guard';
 
 type Db = Pick<Prisma.TransactionClient, 'roleAssignment'>;
@@ -72,8 +73,10 @@ export class ClanHeadApprovalProxy {
   }
 
   /**
-   * Nạp lại trong transaction ghi quyết định. Khóa đọc các vai trò liên quan nên việc đổi Trưởng họ
-   * hoặc miễn nhiệm Trưởng chi phải đợi quyết định này xong, hoặc đã xong thì được thấy ngay ở đây.
+   * Nạp lại trong transaction ghi quyết định. Việc đổi Trưởng họ, bổ nhiệm hoặc miễn nhiệm Trưởng chi
+   * phải đợi quyết định này xong, hoặc đã xong thì được thấy ngay ở đây. Khóa `branch_head` (dùng chung
+   * với UC-08, UC-09) chặn cả vai trò chưa có dòng nào để khóa; khóa dòng chặn các luồng đóng vai trò
+   * không dùng khóa đó, như ghi nhận qua đời.
    */
   static async loadForDecision(
     tx: Prisma.TransactionClient,
@@ -81,6 +84,7 @@ export class ClanHeadApprovalProxy {
     clanId: string,
   ): Promise<ClanHeadApprovalProxy> {
     if (!this.isBranchHeadOf(user, clanId)) return this.load(tx, user, clanId);
+    await acquireTxAdvisoryLock(tx, 'branch_head', clanId);
     await tx.$queryRaw`
       SELECT "id" FROM "RoleAssignment"
       WHERE "clanId" = ${clanId}

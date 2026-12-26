@@ -52,7 +52,8 @@ export class ClanHeadContributionProxy {
 
   /** Điều kiện truy vấn tương đương `canView`. */
   viewWhere(): Prisma.ContributionRequestWhereInput {
-    const { clanId, userId, requesters } = this.proxy;
+    const { clanId, userId, isBranchHead, requesters } = this.proxy;
+    if (!isBranchHead) return { OR: [] }; // không khớp dòng nào
     return {
       OR: [
         ...requesters.map(({ requesterId, staffedBranchIds }) => ({

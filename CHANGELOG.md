@@ -9,6 +9,8 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 ### API & Nghiệp vụ
 
 - Yêu cầu phả hệ cấp toàn họ do chính Trưởng họ gửi không còn bị kẹt: một Trưởng chi bất kỳ đang hoạt động duyệt hoặc từ chối thay, có thông báo và `reviewedForClanHead: true` trong nhật ký. Trưởng họ vẫn không tự duyệt được (BR-12).
+- Trưởng chi đang bị báo mất không tự duyệt, không tự từ chối và không được báo duyệt yêu cầu đó.
+- Trưởng chi bị khóa tài khoản không còn được tính là người duyệt: yêu cầu mới của chi đó chuyển lên cấp toàn họ, yêu cầu cũ của Trưởng họ báo đúng khi chưa có người duyệt.
 - Trưởng họ góp vào quỹ của chi chưa có Trưởng chi: một Trưởng chi khác xử lý thay. Hai luồng dùng chung `ClanHeadApprovalProxy`.
 - Trưởng họ đề nghị thêm cha/mẹ cho gốc cây thì Trưởng chi duyệt được.
 - Người duyệt không còn thấy giá trị đề nghị của ngày sinh, tiểu sử, chân dung khi chủ hồ sơ không cho họ xem trường đó.
