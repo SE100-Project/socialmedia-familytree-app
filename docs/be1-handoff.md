@@ -28,7 +28,7 @@
 ### Dành cho BE-2 và BE-3 (NestJS Modules & Services)
 
 1. **Bảo vệ endpoint & lấy thông tin người dùng**:
-   - Import `AuthModule` vào module nghiệp vụ (`GenealogyModule`, `TreeModule`, `FeedModule`).
+   - Import `AuthModule` vào module nghiệp vụ (`GenealogyModule`, `TreeModule`, `FeedModule`). Module mà `AuthModule` cũng dùng tới (`MediaModule`, `AuditModule`, `NotificationsModule`) thì import `AuthGuardsModule` để không tạo vòng phụ thuộc; không dùng `forwardRef`.
    - Gắn `@UseGuards(JwtAuthGuard)` và `@ApiBearerAuth()` lên controller/route.
    - Dùng `@CurrentUser() user: AuthUser` để lấy `{ id, accountCode, phone, email, status, profileId, clanId, profileLinks, roles }`.
 
