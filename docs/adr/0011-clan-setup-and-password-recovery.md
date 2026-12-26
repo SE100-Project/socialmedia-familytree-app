@@ -17,7 +17,7 @@ Hệ thống chỉ có một dòng họ và người khởi tạo trở thành T
 Quy tắc:
 
 - Biến môi trường `CLAN_SETUP_CODE`. Có giá trị thì `POST /api/clans` bắt buộc `setupCode` đúng, sai nhận `403`; mỗi tài khoản sai 5 lần thì chờ 15 phút.
-- Để trống khi phát triển thì không hỏi mã. Để trống khi `NODE_ENV=production` thì **không ai khởi tạo được**, để quên cấu hình không thành lỗ hổng.
+- Để trống khi phát triển thì không hỏi mã. Để trống khi `NODE_ENV` khác `development`/`test` (kể cả chưa đặt) thì **không ai khởi tạo được**, để quên cấu hình không thành lỗ hổng.
 - `GET /api/clans/init-status` trả thêm `requiresSetupCode` để giao diện hiện ô nhập mã.
 - Dòng họ đã khởi tạo thì mã không còn tác dụng.
 

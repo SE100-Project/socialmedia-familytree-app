@@ -1017,7 +1017,7 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
   });
 
   describe('CLAN_SETUP_CODE fail-closed (PR 2A / P0-1)', () => {
-    it.each(['production', 'staging', 'PRODUCTION', '', undefined])(
+    it.each(['production', 'staging', 'PRODUCTION', '', '   ', undefined])(
       'NODE_ENV=%p chưa đặt CLAN_SETUP_CODE thì khóa khởi tạo dòng họ',
       async (nodeEnv) => {
         const previous = process.env.NODE_ENV;
@@ -1051,7 +1051,7 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
       },
     );
 
-    it.each(['development', 'test'])(
+    it.each(['development', ' development ', 'test', ' test '])(
       'NODE_ENV=%p không đặt CLAN_SETUP_CODE vẫn cho khởi tạo bình thường',
       async (nodeEnv) => {
         const previous = process.env.NODE_ENV;

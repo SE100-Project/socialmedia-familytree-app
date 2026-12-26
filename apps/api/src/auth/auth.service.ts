@@ -68,6 +68,8 @@ interface RegisterOtpPayload {
 
 const RESET_TOKEN_TTL_MINUTES = 15;
 const REGISTER_OTP_TTL_MINUTES = 5;
+const REGISTER_IP_MAX_ATTEMPTS = 10;
+const REGISTER_OTP_EMAIL_MAX_ATTEMPTS = 5;
 /** Người đăng ký đang chờ trên màn hình nên không đợi hết 60 giây mặc định của SMTP. */
 const REGISTER_OTP_SEND_TIMEOUT_MS = 15_000;
 const RECOVERY_FAILED_MESSAGE =
@@ -152,11 +154,17 @@ export class AuthService implements OnModuleDestroy {
    * - Chỉ log và trả `devOtp` khi NODE_ENV là development/test VÀ REGISTER_OTP_DEV_PREVIEW=true.
    */
   async requestRegisterOtp(dto: RegisterDto, clientIp?: string) {
+    const devPreview = this.isRegisterOtpPreviewEnabled();
+    if (!devPreview && !this.hasRegisterOtpEmailChannel()) {
+      throw new ServiceUnavailableException(
+        'Máy chủ chưa cấu hình gửi mã xác minh nên chưa nhận đăng ký mới.',
+      );
+    }
+
     const { phone, email, displayName, gender, birthDate } = await this.validateRegisterInput(
       dto,
       clientIp,
     );
-    const devPreview = this.isRegisterOtpPreviewEnabled();
     if (!devPreview) this.assertRegisterOtpDeliverable(email);
 
     const existing = await this.prisma.account.findFirst({
@@ -169,7 +177,10 @@ export class AuthService implements OnModuleDestroy {
       throw new ConflictException('Số điện thoại hoặc email đã được đăng ký');
     }
 
-    if (email) await this.reserveRegisterOtpEmail(email);
+    const emailEntry: RateLimitEntry | null = email
+      ? { key: `reg:mail:${email}`, maxAttempts: REGISTER_OTP_EMAIL_MAX_ATTEMPTS }
+      : null;
+    if (emailEntry) await this.reserveRegisterOtpEmail(emailEntry);
 
     const passwordHash = await hash(dto.password);
     const otp = String(crypto.randomInt(100000, 1000000));
@@ -207,6 +218,15 @@ export class AuthService implements OnModuleDestroy {
         );
         // Bản xem thử đã có `devOtp` nên vẫn đăng ký được khi máy cá nhân chưa bật Mailpit
         if (!devPreview) {
+          const releaseEntries: RateLimitEntry[] = [
+            ...(emailEntry ? [emailEntry] : []),
+            ...(clientIp
+              ? [{ key: `reg:ip:${clientIp}`, maxAttempts: REGISTER_IP_MAX_ATTEMPTS }]
+              : []),
+          ];
+          if (releaseEntries.length > 0) {
+            await this.loginRateLimit.releaseAttempt(releaseEntries).catch(() => undefined);
+          }
           throw new ServiceUnavailableException(
             'Chưa gửi được mã xác minh. Vui lòng thử lại sau ít phút.',
           );
@@ -278,7 +298,7 @@ export class AuthService implements OnModuleDestroy {
       // Giữ lượt nguyên tử theo IP (chống request đồng thời vượt hạn mức)
       try {
         await this.loginRateLimit.reserveAttempt([
-          { key: `reg:ip:${clientIp}`, maxAttempts: 10 },
+          { key: `reg:ip:${clientIp}`, maxAttempts: REGISTER_IP_MAX_ATTEMPTS },
         ]);
       } catch (e) {
         if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
@@ -357,12 +377,23 @@ export class AuthService implements OnModuleDestroy {
       .digest('hex');
   }
 
+  private resendApiKey(): string | null {
+    return (
+      this.config.get<string>('RESEND_API_KEY')?.trim() ||
+      process.env.RESEND_API_KEY?.trim() ||
+      null
+    );
+  }
+
   private isRegisterOtpPreviewEnabled(): boolean {
-    return isDevOrTestEnv() && process.env.REGISTER_OTP_DEV_PREVIEW === 'true';
+    const flag =
+      this.config.get<string>('REGISTER_OTP_DEV_PREVIEW')?.trim() ??
+      process.env.REGISTER_OTP_DEV_PREVIEW?.trim();
+    return isDevOrTestEnv() && flag === 'true';
   }
 
   private hasRegisterOtpEmailChannel(): boolean {
-    return !!process.env.RESEND_API_KEY || !!this.mail?.isConfigured();
+    return Boolean(this.resendApiKey()) || !!this.mail?.isConfigured();
   }
 
   private assertRegisterOtpDeliverable(email: string | null): void {
@@ -379,9 +410,9 @@ export class AuthService implements OnModuleDestroy {
   }
 
   /** Mỗi hộp thư nhận tối đa 5 mã trong 15 phút, dù yêu cầu đến từ nhiều IP. */
-  private async reserveRegisterOtpEmail(email: string): Promise<void> {
+  private async reserveRegisterOtpEmail(entry: RateLimitEntry): Promise<void> {
     try {
-      await this.loginRateLimit.reserveAttempt([{ key: `reg:mail:${email}`, maxAttempts: 5 }]);
+      await this.loginRateLimit.reserveAttempt([entry]);
     } catch (e) {
       if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
         throw new HttpException(
@@ -413,7 +444,7 @@ export class AuthService implements OnModuleDestroy {
     const subject = `[Gia Phả Số] Mã xác minh đăng ký: ${otp}`;
     const text = `Xin chào ${displayName ?? 'bạn'},\n\nMã xác minh đăng ký tài khoản Gia Phả Số của bạn là: ${otp}\nMã có hiệu lực trong ${REGISTER_OTP_TTL_MINUTES} phút.`;
 
-    const apiKey = process.env.RESEND_API_KEY;
+    const apiKey = this.resendApiKey();
     if (!apiKey) {
       await this.mail!.send(
         {
@@ -434,7 +465,10 @@ export class AuthService implements OnModuleDestroy {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: process.env.EMAIL_FROM ?? 'Gia Pha So <onboarding@resend.dev>',
+        from:
+          this.config.get<string>('EMAIL_FROM')?.trim() ||
+          process.env.EMAIL_FROM?.trim() ||
+          'Gia Pha So <onboarding@resend.dev>',
         to: [email],
         subject,
         text,

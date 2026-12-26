@@ -15,6 +15,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { LoginRateLimitService } from '../auth/login-rate-limit.service';
 import { PolicyService } from '../auth/policy.service';
+import { isDevOrTestEnv } from '../common/runtime-env';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateClanDto, CreatorRelationToAncestor } from './dto';
 import {
@@ -347,9 +348,7 @@ export class ClanService {
    * khởi tạo dòng họ khi quên cấu hình biến môi trường.
    */
   private isSetupCodeMissing(): boolean {
-    const nodeEnv = process.env.NODE_ENV;
-    const isDevOrTest = nodeEnv === 'development' || nodeEnv === 'test';
-    return !isDevOrTest && this.setupCode() === null;
+    return !isDevOrTestEnv() && this.setupCode() === null;
   }
 
   /**
