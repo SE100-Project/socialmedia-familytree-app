@@ -1,0 +1,301 @@
+// @vitest-environment happy-dom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../components/ui';
+import type { Me } from '../lib/me';
+import { SuccessionPage } from './SuccessionPage';
+
+const session = vi.hoisted(() => ({ user: null as Me | null }));
+
+vi.mock('../lib/me', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/me')>()),
+  useMe: () => ({
+    ...session,
+    loading: false,
+    loggingOut: false,
+    refreshMe: vi.fn(),
+    logout: vi.fn(),
+  }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  session.user = null;
+});
+
+const pureTech: Me = {
+  id: 'acc-tech',
+  profileId: null,
+  clanId: null,
+  displayName: 'Kỹ thuật viên',
+  roles: [{ type: 'TECH_SUPPORT', clanId: 'clan-1', branchId: null }],
+};
+
+const PREV_ID = '550e8400-e29b-41d4-a716-446655440001';
+const SUCC_ID = '550e8400-e29b-41d4-a716-446655440099';
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function renderSuccession(user: Me) {
+  session.user = user;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/tech/succession']}>
+          <SuccessionPage />
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('SuccessionPage (UC-09)', () => {
+  it('KTV thuần KHÔNG gọi GET /profiles, nhập UUID + chọn đủ > 50% Trưởng chi và xác nhận bước 2 thành công', async () => {
+    const calledUrls: string[] = [];
+    let transferBody: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/succession-context')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          clanName: 'Họ Nguyễn Đặng Giang',
+          previousClanHead: {
+            roleAssignmentId: 'r-1',
+            accountId: 'acc-old',
+            profileId: PREV_ID,
+            fullName: 'Nguyễn Văn Cụ',
+            status: 'DECEASED',
+            roleValidTo: null,
+          },
+          activeBranchHeads: [
+            { roleAssignmentId: 'rb-1', branchId: 'br-1', branchName: 'Chi Trưởng', accountId: 'a1' },
+            { roleAssignmentId: 'rb-2', branchId: 'br-2', branchName: 'Chi Thứ', accountId: 'a2' },
+            { roleAssignmentId: 'rb-3', branchId: 'br-3', branchName: 'Chi Út', accountId: 'a3' },
+          ],
+          activeBranchHeadCount: 3,
+          requiredAgreements: 2,
+          requiresFallback: false,
+        });
+      }
+      if (url.includes('/transfer-clan-head') && init?.method === 'POST') {
+        transferBody = JSON.parse(String(init.body ?? '{}'));
+        return jsonResponse({
+          clanId: 'clan-1',
+          mode: 'BRANCH_HEAD_CONSENSUS',
+          newClanHeadRoleId: 'r-new',
+          newClanHeadAccountId: 'acc-new',
+          newClanHeadProfileId: SUCC_ID,
+          previousClanHeadAccountId: 'acc-old',
+          previousClanHeadProfileId: PREV_ID,
+          denominator: 3,
+          agreedBranchIds: ['br-1', 'br-2'],
+          closedSuccessorBranchHeadRoleIds: ['rb-1'],
+          oldClanHeadMarkedDeceased: false,
+          notifiedCount: 4,
+        });
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    renderSuccession(pureTech);
+
+    expect(await screen.findByText(/Nguyễn Văn Cụ/)).toBeTruthy();
+    expect(calledUrls.some((u) => u.includes('/profiles'))).toBe(false);
+
+    fireEvent.change(screen.getByLabelText(/Mã hồ sơ người kế nhiệm/), {
+      target: { value: SUCC_ID },
+    });
+
+    const submitBtn = screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' });
+    expect((submitBtn as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Chi Trưởng'));
+    expect((submitBtn as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Chi Thứ'));
+    expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(submitBtn);
+    const confirmDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận chuyển quyền' }));
+
+    await waitFor(() => expect(transferBody).not.toBeNull());
+    expect(transferBody).toEqual({
+      successorProfileId: SUCC_ID,
+      agreedBranchIds: ['br-1', 'br-2'],
+    });
+    expect(await screen.findByText('Chuyển giao thành công')).toBeTruthy();
+  });
+
+  it('cảnh báo rõ khi Trưởng họ tiền nhiệm chưa DECEASED ở luồng thường và khóa gửi', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/succession-context')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          clanName: 'Họ Nguyễn',
+          previousClanHead: {
+            roleAssignmentId: 'r-1',
+            accountId: 'acc-old',
+            profileId: PREV_ID,
+            fullName: 'Nguyễn Văn Đương Nhiệm',
+            status: 'ALIVE',
+            roleValidTo: null,
+          },
+          activeBranchHeads: [
+            { roleAssignmentId: 'rb-1', branchId: 'br-1', branchName: 'Chi Trưởng', accountId: 'a1' },
+          ],
+          activeBranchHeadCount: 1,
+          requiredAgreements: 1,
+          requiresFallback: false,
+        });
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    renderSuccession(pureTech);
+    expect(
+      await screen.findByText(/Trưởng họ tiền nhiệm chưa được ghi nhận qua đời/),
+    ).toBeTruthy();
+    const submitBtn = screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' });
+    expect((submitBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('nhánh ngoại lệ không còn Trưởng chi: bắt buộc biên bản + ngày mất khi Trưởng họ cũ ALIVE và hiển thị nút Tải lại bối cảnh khi gặp 409', async () => {
+    let sentBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/succession-context')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          clanName: 'Họ Nguyễn',
+          previousClanHead: {
+            roleAssignmentId: 'r-1',
+            accountId: 'acc-old',
+            profileId: PREV_ID,
+            fullName: 'Nguyễn Văn Cũ',
+            status: 'ALIVE',
+            roleValidTo: null,
+          },
+          activeBranchHeads: [],
+          activeBranchHeadCount: 0,
+          requiredAgreements: 0,
+          requiresFallback: true,
+        });
+      }
+      if (url.includes('/transfer-clan-head') && init?.method === 'POST') {
+        sentBody = JSON.parse(String(init.body ?? '{}'));
+        return jsonResponse({ message: 'Bối cảnh kế nhiệm đã thay đổi' }, 409);
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    renderSuccession(pureTech);
+    expect(await screen.findByText(/Chế độ ngoại lệ:/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/Mã hồ sơ người kế nhiệm/), {
+      target: { value: SUCC_ID },
+    });
+    fireEvent.change(screen.getByLabelText(/Ngày mất/), {
+      target: { value: '2026-12-10' },
+    });
+    fireEvent.change(screen.getByLabelText(/Loại lịch ngày mất/), {
+      target: { value: 'SOLAR' },
+    });
+    fireEvent.change(screen.getByLabelText(/Căn cứ biên bản họp họ/), {
+      target: { value: 'Biên bản họp họ ngày 20/12/2026' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận chuyển quyền' }));
+
+    await waitFor(() => expect(sentBody).not.toBeNull());
+    expect(sentBody).toEqual({
+      successorProfileId: SUCC_ID,
+      fallbackNoBranchHeads: true,
+      evidenceNote: 'Biên bản họp họ ngày 20/12/2026',
+      deathDate: '2026-12-10',
+      deathCalendar: 'SOLAR',
+    });
+    expect(await screen.findByText('Bối cảnh kế nhiệm đã thay đổi')).toBeTruthy();
+  });
+
+  it('nhánh ngoại lệ với Trưởng họ cũ REMOVED KHÔNG khóa cứng nút gửi và hiện cảnh báo không chặn', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/succession-context')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          clanName: 'Họ Nguyễn',
+          previousClanHead: {
+            roleAssignmentId: 'r-1',
+            accountId: 'acc-old',
+            profileId: PREV_ID,
+            fullName: 'Khuyết danh',
+            status: 'REMOVED',
+            roleValidTo: null,
+          },
+          activeBranchHeads: [],
+          activeBranchHeadCount: 0,
+          requiredAgreements: 0,
+          requiresFallback: true,
+        });
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    renderSuccession(pureTech);
+    expect(
+      await screen.findByText(/Hệ thống sẽ xác minh ngày mất đã ghi nhận/),
+    ).toBeTruthy();
+    const submitBtn = screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' });
+    expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('khử trùng activeBranchHeads theo branchId để không hiện 2 checkbox trùng chi', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/succession-context')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          clanName: 'Họ Nguyễn',
+          previousClanHead: {
+            roleAssignmentId: 'r-1',
+            accountId: 'acc-old',
+            profileId: PREV_ID,
+            fullName: 'Nguyễn Văn Cụ',
+            status: 'DECEASED',
+            roleValidTo: null,
+          },
+          activeBranchHeads: [
+            { roleAssignmentId: 'rb-1', branchId: 'br-1', branchName: 'Chi Trưởng', accountId: 'a1' },
+            { roleAssignmentId: 'rb-2', branchId: 'br-1', branchName: 'Chi Trưởng', accountId: 'a2' },
+            { roleAssignmentId: 'rb-3', branchId: 'br-2', branchName: 'Chi Thứ', accountId: 'a3' },
+          ],
+          activeBranchHeadCount: 2,
+          requiredAgreements: 2,
+          requiresFallback: false,
+        });
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    renderSuccession(pureTech);
+    expect(await screen.findByText('Chi Trưởng')).toBeTruthy();
+    expect(screen.getAllByRole('checkbox', { name: 'Chi Trưởng' })).toHaveLength(1);
+    expect(screen.getAllByRole('checkbox', { name: 'Chi Thứ' })).toHaveLength(1);
+    expect(screen.getByRole('progressbar', { name: 'Tiến độ đồng thuận Trưởng chi' })).toBeTruthy();
+  });
+});

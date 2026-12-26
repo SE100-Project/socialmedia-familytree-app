@@ -28,6 +28,11 @@ describe('audit-api & sanitizeUiMessage', () => {
     expect(formatAuditValue('[REDACTED]')).toBe('Đã ẩn để bảo mật');
     expect(formatAuditValue('DECEASED')).toBe('Đã mất');
     expect(formatAuditValue('BRANCH_HEAD')).toBe('Trưởng chi');
+    expect(formatEntityTypeLabel('FUND_TRANSACTION')).toBe('Giao dịch sổ quỹ');
+    expect(formatActionLabel('TRANSFER_CLAN_HEAD')).toBe('Chuyển giao quyền Trưởng họ');
+    expect(formatActionLabel('SUPPORT_PROFILE_CORRECTION')).toBe(
+      'Sửa hồ sơ Đã mất theo phiếu hỗ trợ',
+    );
   });
 
   it('ẩn các trường ID kỹ thuật trong bảng đối chiếu trước/sau', () => {

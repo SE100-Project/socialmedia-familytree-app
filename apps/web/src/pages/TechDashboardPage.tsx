@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  Crown,
   Database,
   Eye,
   KeyRound,
+  LifeBuoy,
   Lock,
   RefreshCw,
   Server,
@@ -132,6 +134,14 @@ export function TechDashboardPage() {
             <RefreshCw size={16} aria-hidden="true" />
             Kiểm tra hệ thống
           </Button>
+          <Link to="/support?scope=technical" className="ui-btn ui-btn--secondary ui-btn--md">
+            <LifeBuoy size={16} aria-hidden="true" />
+            Phiếu hỗ trợ
+          </Link>
+          <Link to="/tech/succession" className="ui-btn ui-btn--secondary ui-btn--md">
+            <Crown size={16} aria-hidden="true" />
+            Kế nhiệm Trưởng họ
+          </Link>
           <Link to="/audit-logs" className="ui-btn ui-btn--primary ui-btn--md">
             <ClipboardList size={16} aria-hidden="true" />
             Mở nhật ký hệ thống

@@ -5529,3 +5529,164 @@ tr:has(.row-select.is-selected) {
     min-height: 40px;
   }
 }
+
+/* Support Tickets & Clan Head Succession (F1-16) */
+.support-correction-form {
+  padding-top: 4px;
+}
+
+.support-diff-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.support-diff-title {
+  margin: 0 0 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.support-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.support-diff-table th,
+.support-diff-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.support-diff-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.support-diff-after {
+  font-weight: 700;
+  color: var(--brand-dark);
+}
+
+.succession-result-card {
+  border-color: var(--brand);
+  background: var(--brand-soft, #f3faf6);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.succession-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.succession-branch-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.succession-branch-list .funds-checkbox-row.is-selected {
+  border-color: var(--brand);
+  background: var(--brand-soft, #f3faf6);
+  color: var(--text-primary);
+}
+
+.succession-branch-list .funds-checkbox-row:focus-within {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.succession-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.succession-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent, #d97706);
+  transition: width 180ms ease, background-color 180ms ease;
+}
+
+.succession-progress-fill.is-met {
+  background: var(--brand);
+}
+
+.support-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.support-modal-footer-danger,
+.support-modal-footer-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.support-modal-footer-main {
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .succession-progress-fill {
+    transition: none;
+  }
+}
+
+.succession-death-box {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+@media (max-width: 640px) {
+  .succession-branch-list {
+    grid-template-columns: 1fr;
+  }
+
+  .succession-stat-pill {
+    align-self: flex-start;
+  }
+
+  .support-modal-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .support-modal-footer-danger,
+  .support-modal-footer-main {
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .support-modal-footer button {
+    min-height: 40px;
+  }
+}
