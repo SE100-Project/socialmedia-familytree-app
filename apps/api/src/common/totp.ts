@@ -114,11 +114,26 @@ export function getTotpUri(accountIdentifier: string, issuer: string, secretBase
   return `otpauth://totp/${encodedIssuer}:${encodedAccount}?secret=${secretBase32}&issuer=${encodedIssuer}&algorithm=SHA1&digits=6&period=30`;
 }
 
+/** Khóa dùng khi phát triển/kiểm thử mà chưa đặt TOTP_ENCRYPTION_KEY; máy chủ thật bắt buộc đặt khóa riêng. */
+export const DEV_TOTP_ENCRYPTION_KEY = 'local-dev-totp-encryption-key-change-me';
+
+const derivedKeys = new Map<string, Buffer>();
+
+/** scrypt cố ý chậm (khoảng 50 ms) và chặn cả tiến trình, nên mỗi khóa cấu hình chỉ dẫn xuất một lần. */
+function deriveKey(encryptionSecret: string): Buffer {
+  let key = derivedKeys.get(encryptionSecret);
+  if (!key) {
+    key = crypto.scryptSync(encryptionSecret, 'giapha-totp-salt-v1', 32);
+    derivedKeys.set(encryptionSecret, key);
+  }
+  return key;
+}
+
 /**
  * Mã hóa bí mật TOTP bằng AES-256-GCM.
  */
 export function encryptTotpSecret(secret: string, encryptionSecret: string): string {
-  const key = crypto.scryptSync(encryptionSecret, 'giapha-totp-salt-v1', 32);
+  const key = deriveKey(encryptionSecret);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
@@ -136,7 +151,7 @@ export function decryptTotpSecret(encryptedData: string, encryptionSecret: strin
   }
 
   const [ivHex, tagHex, textHex] = parts;
-  const key = crypto.scryptSync(encryptionSecret, 'giapha-totp-salt-v1', 32);
+  const key = deriveKey(encryptionSecret);
   const iv = Buffer.from(ivHex, 'hex');
   const tag = Buffer.from(tagHex, 'hex');
   const encrypted = Buffer.from(textHex, 'hex');

@@ -1,4 +1,5 @@
-import { BadRequestException, HttpStatus, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, HttpStatus, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { HttpExceptionFilter } from './http-exception.filter';
 
 describe('HttpExceptionFilter (NFR-08)', () => {
@@ -8,11 +9,13 @@ describe('HttpExceptionFilter (NFR-08)', () => {
     filter = new HttpExceptionFilter();
   });
 
-  const createMockArgumentsHost = () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const createMockArgumentsHost = (url = '/api/test') => {
     const mockJson = jest.fn();
     const mockStatus = jest.fn().mockReturnValue({ json: mockJson });
     const mockResponse = { status: mockStatus };
-    const mockRequest = { url: '/api/test', method: 'GET' };
+    const mockRequest = { url, method: 'GET' };
 
     const mockHost = {
       switchToHttp: () => ({
@@ -56,6 +59,47 @@ describe('HttpExceptionFilter (NFR-08)', () => {
         path: '/api/test',
       }),
     );
+  });
+
+  it.each([
+    ['P2002', 409],
+    ['P2003', 400],
+    ['P2025', 404],
+    ['P2034', 409],
+    ['P2010', 500],
+  ])('lỗi Prisma %s trả HTTP %i, không lộ tên bảng hay cột', (code, status) => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { mockHost, mockStatus, mockJson } = createMockArgumentsHost();
+    filter.catch(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed on phone', {
+        code,
+        clientVersion: 'test',
+        meta: { modelName: 'Account', target: ['phone'] },
+      }),
+      mockHost,
+    );
+    expect(mockStatus).toHaveBeenCalledWith(status);
+    expect(JSON.stringify(mockJson.mock.calls)).not.toMatch(/Account|phone|constraint/);
+    if (status < 500) {
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]).toHaveLength(1);
+    }
+  });
+
+  it('lỗi nội bộ có status 4xx nhưng không có expose: true vẫn trả 500', () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { mockHost, mockStatus } = createMockArgumentsHost();
+    filter.catch(Object.assign(new Error('internal client error'), { status: 400 }), mockHost);
+    expect(mockStatus).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
+  });
+
+  it('không đưa query string vào phản hồi và log', () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { mockHost, mockJson } = createMockArgumentsHost('/api/profiles?search=Nguyen%20Van%20A');
+    filter.catch(new Error('hỏng'), mockHost);
+    expect(mockJson.mock.calls[0][0].path).toBe('/api/profiles');
+    expect(JSON.stringify(error.mock.calls)).not.toContain('Nguyen');
   });
 });
 

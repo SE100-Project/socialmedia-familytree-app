@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -10,7 +10,13 @@ import { PrismaClient, RoleType } from '@prisma/client';
 import { hash } from '@node-rs/argon2';
 import { AuditModule } from '../audit/audit.module';
 import { HttpExceptionFilter } from '../common/http-exception.filter';
-import { generateTotpCode } from '../common/totp';
+import {
+  decryptTotpSecret,
+  DEV_TOTP_ENCRYPTION_KEY,
+  encryptTotpSecret,
+  generateTotpCode,
+  generateTotpSecret,
+} from '../common/totp';
 import { GenealogyModule } from '../genealogy/genealogy.module';
 import { MailTransport } from '../notifications/mail.transport';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -22,6 +28,7 @@ const describePg = process.env.DATABASE_URL ? describe : describe.skip;
 const PASSWORD = 'MatKhauCu@123';
 const NEW_PASSWORD = 'MatKhauMoi@456';
 const SETUP_CODE = 'ma-khoi-tao-thu-nghiem';
+const JWT_SECRET = 'recovery-test-secret-1234567890';
 
 describePg('Khôi phục mật khẩu, phiên đăng nhập và mã khởi tạo trên PostgreSQL (UC-03, UC-07)', () => {
   const schema = `test_recovery_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -100,7 +107,7 @@ describePg('Khôi phục mật khẩu, phiên đăng nhập và mã khởi tạo
           isGlobal: true,
           load: [
             () => ({
-              JWT_ACCESS_SECRET: 'recovery-test-secret-1234567890',
+              JWT_ACCESS_SECRET: JWT_SECRET,
               CLAN_SETUP_CODE: SETUP_CODE,
             }),
           ],
@@ -314,7 +321,7 @@ describePg('Khôi phục mật khẩu, phiên đăng nhập và mã khởi tạo
   it('khôi phục bằng Google Authenticator bị chặn sau 5 lần sai và không lộ tài khoản nào đã kích hoạt', async () => {
     const acc = await account();
     const session = await tokenOf(acc.phone);
-    const { secret } = (await call('POST', '/auth/totp/setup', undefined, session)).body;
+    const { secret } = (await call('POST', '/auth/totp/setup', { currentPassword: PASSWORD }, session)).body;
     const step = Math.floor(Date.now() / 30_000);
     await call(
       'POST',
@@ -340,6 +347,108 @@ describePg('Khôi phục mật khẩu, phiên đăng nhập và mã khởi tạo
     await verify(acc.email!, wrong);
     expect((await verify(acc.phone, right)).status).toBe(429);
     expect((await verify(acc.email!, right)).status).toBe(429);
+  });
+
+  it('thiết lập Google Authenticator cần đúng mật khẩu; nhập sai không làm mất khóa đang dùng', async () => {
+    const acc = await account();
+    const session = await tokenOf(acc.phone);
+    const setup = (body?: unknown) => call('POST', '/auth/totp/setup', body, session);
+    const stored = () => prisma.totpCredential.findUnique({ where: { accountId: acc.id } });
+
+    expect((await setup({})).status).toBe(400);
+    expect((await setup({ currentPassword: 'sai-mat-khau' })).status).toBe(400);
+    expect(await stored()).toBeNull();
+
+    const { secret } = (await setup({ currentPassword: PASSWORD })).body;
+    const code = generateTotpCode(secret, Math.floor(Date.now() / 30_000));
+    expect((await call('POST', '/auth/totp/verify-setup', { code }, session)).status).toBe(200);
+    const active = await stored();
+    expect(active?.verified).toBe(true);
+
+    // Nhập đúng ở trên đã xóa bộ đếm: còn đủ 5 lượt, sau đó mật khẩu đúng cũng phải chờ
+    for (let i = 0; i < 5; i += 1) {
+      expect((await setup({ currentPassword: 'sai-mat-khau' })).status).toBe(400);
+    }
+    expect((await setup({ currentPassword: PASSWORD })).status).toBe(429);
+    expect(
+      (
+        await call(
+          'POST',
+          '/auth/change-password',
+          { oldPassword: PASSWORD, newPassword: NEW_PASSWORD },
+          session,
+        )
+      ).status,
+    ).toBe(429);
+    expect(await stored()).toEqual(active);
+    expect(await me(session)).toBe(200);
+  });
+
+  it('một mã Google Authenticator gửi đồng thời nhiều lần chỉ dùng được một lần', async () => {
+    const acc = await account();
+    const secret = generateTotpSecret();
+    await prisma.totpCredential.create({
+      data: {
+        accountId: acc.id,
+        secretEncrypted: encryptTotpSecret(secret, DEV_TOTP_ENCRYPTION_KEY),
+        verified: true,
+      },
+    });
+    const code = generateTotpCode(secret, Math.floor(Date.now() / 30_000));
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        call('POST', '/auth/forgot-password/verify-totp', { identifier: acc.phone, code }),
+      ),
+    );
+    expect(results.map((res) => res.status).sort()).toEqual([200, 400, 400, 400]);
+  });
+
+  it('khóa mã hóa bằng JWT_ACCESS_SECRET cũ vẫn dùng được và được mã hóa lại bằng khóa riêng', async () => {
+    const acc = await account();
+    const secret = generateTotpSecret();
+    const { id } = await prisma.totpCredential.create({
+      data: {
+        accountId: acc.id,
+        secretEncrypted: encryptTotpSecret(secret, JWT_SECRET),
+        verified: true,
+      },
+    });
+    const verify = (code: string) =>
+      call('POST', '/auth/forgot-password/verify-totp', { identifier: acc.phone, code });
+    const step = Math.floor(Date.now() / 30_000);
+    expect((await verify(generateTotpCode(secret, step))).status).toBe(200);
+    const migrated = await prisma.totpCredential.findUniqueOrThrow({ where: { id } });
+    expect(decryptTotpSecret(migrated.secretEncrypted, DEV_TOTP_ENCRYPTION_KEY)).toBe(secret);
+
+    // Khóa không giải mã được thì báo như mã sai, không trả lỗi 500
+    await prisma.totpCredential.update({
+      where: { id },
+      data: { secretEncrypted: encryptTotpSecret(secret, 'mot-khoa-khac'), lastTimeStep: null },
+    });
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const broken = await verify(generateTotpCode(secret, step));
+      expect(broken.status).toBe(400);
+      expect(JSON.stringify(logged.mock.calls)).toContain(id);
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(secret);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('đăng nhập sai, tài khoản không tồn tại và tài khoản Google nhận cùng một thông báo', async () => {
+    const acc = await account();
+    const wrong = await login(acc.phone, 'sai-mat-khau');
+    const unknown = await login('0938888887', 'sai-mat-khau');
+    const google = await account({
+      authType: 'GOOGLE',
+      passwordHash: null,
+      googleSub: `google-${randomUUID()}`,
+    });
+    const googleOnly = await login(google.phone, 'sai-mat-khau');
+    expect([wrong.status, unknown.status, googleOnly.status]).toEqual([401, 401, 401]);
+    expect(unknown.body.message).toBe(wrong.body.message);
+    expect(googleOnly.body.message).toBe(wrong.body.message);
   });
 
   it('khởi tạo dòng họ cần đúng mã, chặn sau 5 lần sai và không giữ mã trong nhật ký', async () => {

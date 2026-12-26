@@ -175,6 +175,14 @@ export class ChangePasswordDto {
   newPassword: string;
 }
 
+export class SetupTotpDto {
+  @ApiProperty({ description: 'Mật khẩu hiện tại, để xác nhận chính chủ' })
+  @IsString({ message: 'Vui lòng nhập mật khẩu hiện tại' })
+  @IsNotEmpty({ message: 'Vui lòng nhập mật khẩu hiện tại' })
+  @MaxLength(128)
+  currentPassword: string;
+}
+
 export class VerifyTotpSetupDto {
   @ApiProperty({
     description: 'Mã OTP 6 chữ số từ Google Authenticator',

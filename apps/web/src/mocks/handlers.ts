@@ -1795,6 +1795,11 @@ async function executeMockApi<T>(
   }
 
   if (pathname === '/auth/totp/setup' && method === 'POST') {
+    const body = parseBody<{ currentPassword?: string }>(init);
+    if (!body.currentPassword) throw new ApiError('Vui lòng nhập mật khẩu hiện tại', 400);
+    if (user.password !== body.currentPassword) {
+      throw new ApiError('Mật khẩu hiện tại không chính xác', 400);
+    }
     const secret = 'JBSWY3DPEHPK3PXP';
     mockTotpSecrets.set(user.id, { secret, verified: false });
     const label = encodeURIComponent(user.phone || user.email || user.accountCode || 'member');
