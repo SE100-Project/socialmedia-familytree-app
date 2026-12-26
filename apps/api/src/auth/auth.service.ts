@@ -218,14 +218,10 @@ export class AuthService implements OnModuleDestroy {
         );
         // Bản xem thử đã có `devOtp` nên vẫn đăng ký được khi máy cá nhân chưa bật Mailpit
         if (!devPreview) {
-          const releaseEntries: RateLimitEntry[] = [
-            ...(emailEntry ? [emailEntry] : []),
-            ...(clientIp
-              ? [{ key: `reg:ip:${clientIp}`, maxAttempts: REGISTER_IP_MAX_ATTEMPTS }]
-              : []),
-          ];
-          if (releaseEntries.length > 0) {
-            await this.loginRateLimit.releaseAttempt(releaseEntries).catch(() => undefined);
+          // Chỉ trả lại lượt của email để người dùng không bị khóa oan theo hộp thư;
+          // giữ nguyên lượt theo IP (reg:ip) để tránh lợi dụng email bị từ chối nhằm lách giới hạn IP / spam SMTP.
+          if (emailEntry) {
+            await this.loginRateLimit.releaseAttempt([emailEntry]).catch(() => undefined);
           }
           throw new ServiceUnavailableException(
             'Chưa gửi được mã xác minh. Vui lòng thử lại sau ít phút.',

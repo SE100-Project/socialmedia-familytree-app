@@ -14,7 +14,7 @@ const {
   VisibilityScope,
 } = prismaPkg;
 import { hash } from '@node-rs/argon2';
-import { encryptTotpSecret, generateTotpSecret } from '../src/common/totp.ts';
+import { base32Decode, encryptTotpSecret } from '../src/common/totp.ts';
 
 if (process.env.NODE_ENV?.trim().toLowerCase() === 'production') {
   throw new Error(
@@ -181,36 +181,38 @@ async function main() {
     ],
   });
 
-  // 6. Cấu hình TOTP mẫu cho Trưởng họ và Thành viên
-  console.log('6. Tạo cấu hình TOTP mẫu...');
-  const configuredTotpKey = process.env.TOTP_ENCRYPTION_KEY?.trim();
-  if (!configuredTotpKey) {
-    console.warn(
-      '   [Cảnh báo] Chưa đặt TOTP_ENCRYPTION_KEY; dùng khóa tạm riêng cho môi trường dev (không dùng JWT_ACCESS_SECRET). Đặt cùng giá trị TOTP_ENCRYPTION_KEY trong apps/api/.env nếu cần giải mã TOTP mẫu.',
+  // 6. Cấu hình TOTP mẫu cho Trưởng họ và Thành viên (chỉ tạo khi đặt SEED_TOTP_SECRET)
+  const seedTotpSecret = process.env.SEED_TOTP_SECRET?.trim();
+  if (!seedTotpSecret) {
+    console.log(
+      '6. Bỏ qua tạo TOTP mẫu (chưa đặt SEED_TOTP_SECRET; xem .env.example nếu cần thử nghiệm Google Authenticator).',
     );
+  } else {
+    base32Decode(seedTotpSecret);
+    console.log('6. Tạo cấu hình TOTP mẫu...');
+    const configuredTotpKey = process.env.TOTP_ENCRYPTION_KEY?.trim();
+    if (!configuredTotpKey) {
+      console.warn(
+        '   [Cảnh báo] Chưa đặt TOTP_ENCRYPTION_KEY; dùng khóa tạm riêng cho môi trường dev (không dùng JWT_ACCESS_SECRET). Đặt cùng giá trị TOTP_ENCRYPTION_KEY trong apps/api/.env để API giải mã được TOTP mẫu.',
+      );
+    }
+    const totpEncryptionKey = configuredTotpKey || 'local-dev-totp-encryption-key-change-me';
+
+    await prisma.totpCredential.createMany({
+      data: [
+        {
+          accountId: accTruongHo.id,
+          secretEncrypted: encryptTotpSecret(seedTotpSecret, totpEncryptionKey),
+          verified: true,
+        },
+        {
+          accountId: accThanhVien.id,
+          secretEncrypted: encryptTotpSecret(seedTotpSecret, totpEncryptionKey),
+          verified: true,
+        },
+      ],
+    });
   }
-  const totpEncryptionKey = configuredTotpKey || 'local-dev-totp-encryption-key-change-me';
-
-  // Sinh khóa TOTP ngẫu nhiên riêng cho từng tài khoản mẫu (không hardcode secret RFC công khai).
-  // Nếu cần secret cố định khi thử nghiệm cục bộ, có thể đặt biến môi trường SEED_TOTP_SECRET (Base32).
-  const overrideSecret = process.env.SEED_TOTP_SECRET?.trim();
-  const truongHoSecret = overrideSecret || generateTotpSecret();
-  const thanhVienSecret = overrideSecret || generateTotpSecret();
-
-  await prisma.totpCredential.createMany({
-    data: [
-      {
-        accountId: accTruongHo.id,
-        secretEncrypted: encryptTotpSecret(truongHoSecret, totpEncryptionKey),
-        verified: true,
-      },
-      {
-        accountId: accThanhVien.id,
-        secretEncrypted: encryptTotpSecret(thanhVienSecret, totpEncryptionKey),
-        verified: true,
-      },
-    ],
-  });
 
   // 7. Tạo Cây gia phả (Hồ sơ thành viên + Dâu/Rể)
   console.log('7. Tạo cây gia phả đa thế hệ...');

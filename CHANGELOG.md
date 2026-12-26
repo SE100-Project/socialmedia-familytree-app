@@ -4,6 +4,16 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-26] - Chốt chặn `CLAN_SETUP_CODE` và `prisma/seed.ts` (PR 2A)
+
+### API & Nghiệp vụ
+
+- `CLAN_SETUP_CODE` chuyển sang fail-closed cho mọi môi trường ngoài `development`/`test` (dùng chung `isDevOrTestEnv()`).
+- `prisma/seed.ts` chặn chạy khi `NODE_ENV=production`, đọc `TOTP_ENCRYPTION_KEY` (không fallback `JWT_ACCESS_SECRET`), bỏ hardcode secret RFC mẫu và chỉ tạo TOTP mẫu khi đặt `SEED_TOTP_SECRET` (khai báo trong `.env.example`).
+- Đăng ký OTP: trả `503` sớm trước rate-limit khi thiếu kênh gửi; khi gửi lỗi `503`, chỉ hoàn lượt theo email (`reg:mail`) và giữ nguyên giới hạn theo IP (`reg:ip`); cắt khoảng trắng (`trim`) các biến môi trường `NODE_ENV`, `RESEND_API_KEY`, `EMAIL_FROM`, `REGISTER_OTP_DEV_PREVIEW`.
+
+---
+
 ## [2026-12-26] - Siết đăng ký, đăng nhập Google và khởi động máy chủ (PR 1A)
 
 ### Cần làm sau khi kéo mã về

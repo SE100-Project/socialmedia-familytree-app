@@ -32,12 +32,14 @@ describe('prisma/seed.ts hardening (PR 2A / P1)', () => {
     },
   );
 
-  it('đọc TOTP_ENCRYPTION_KEY, không fallback JWT_ACCESS_SECRET và không hardcode secret RFC mẫu', () => {
+  it('đọc TOTP_ENCRYPTION_KEY, chỉ tạo TOTP mẫu khi có SEED_TOTP_SECRET, không fallback JWT_ACCESS_SECRET và không hardcode secret RFC mẫu', () => {
     const source = readFileSync(SEED_PATH, 'utf8');
+    const envExample = readFileSync(resolve(API_DIR, '../../.env.example'), 'utf8');
 
     expect(source).toContain('TOTP_ENCRYPTION_KEY');
-    expect(source).toContain('generateTotpSecret');
+    expect(source).toContain('SEED_TOTP_SECRET');
     expect(source).not.toContain('process.env.JWT_ACCESS_SECRET');
     expect(source).not.toContain('JBSWY3DPEHPK3PXP');
+    expect(envExample).toContain('SEED_TOTP_SECRET=');
   });
 });

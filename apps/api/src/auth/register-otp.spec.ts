@@ -203,7 +203,7 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
     await expect(statusOf(service.requestRegisterOtp(newMember(), ip))).resolves.toBe(200);
   });
 
-  it('gửi SMTP lỗi (503) nhả lại lượt reg:mail và reg:ip', async () => {
+  it('gửi SMTP lỗi (503) nhả lại lượt reg:mail nhưng vẫn giữ giới hạn theo IP (reg:ip)', async () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const ip = `${run}-smtp-retry`;
     const dto = newMember();
@@ -227,6 +227,19 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
     await expect(statusOf(service.requestRegisterOtp(dto2, ip2))).resolves.toBe(200);
     await expect(statusOf(service.requestRegisterOtp(dto2, ip2))).resolves.toBe(429);
     expect(mail.send).toHaveBeenCalledTimes(12);
+  });
+
+  it('gửi SMTP lỗi (503) không hoàn lượt IP để chặn lợi dụng email bị từ chối lách giới hạn IP', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const ip = `${run}-smtp-ip-limit`;
+
+    mail.send.mockRejectedValue(new Error('Người nhận bị từ chối'));
+    for (let i = 0; i < 10; i++) {
+      await expect(statusOf(service.requestRegisterOtp(newMember(), ip))).resolves.toBe(503);
+    }
+
+    await expect(statusOf(service.requestRegisterOtp(newMember(), ip))).resolves.toBe(429);
+    expect(mail.send).toHaveBeenCalledTimes(10);
   });
 
   it('RESEND_API_KEY chỉ chứa khoảng trắng được bỏ qua và fallback đúng sang SMTP / 503', async () => {
