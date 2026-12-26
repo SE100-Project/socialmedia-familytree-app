@@ -15,6 +15,7 @@ import { MediaModule } from './media/media.module';
 import { EventsModule } from './events/events.module';
 import { FundsModule } from './funds/funds.module';
 import { EventRemindersModule } from './event-reminders/event-reminders.module';
+import { ReportsModule } from './reports/reports.module';
 
 // Modular monolith: mỗi nhóm use case là một module (xem docs/architecture.md).
 // Thêm module mới (genealogy, tree, feed, events, funds, reports, audit...) vào imports ở đây.
@@ -33,6 +34,7 @@ import { EventRemindersModule } from './event-reminders/event-reminders.module';
     EventsModule,
     EventRemindersModule,
     FundsModule,
+    ReportsModule,
     InvitationsModule,
     SupportModule,
   ],

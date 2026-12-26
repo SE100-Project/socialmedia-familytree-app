@@ -26,7 +26,7 @@ import {
 import { EventService } from './event.service';
 import { MemorialCalendarService } from './memorial-calendar.service';
 
-@ApiTags('Events & Memorial Calendar (UC-15, UC-25, UC-26)')
+@ApiTags('Events & Memorial Calendar (UC-15, UC-25, UC-26, UC-37)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('events')
@@ -49,16 +49,20 @@ export class EventsController {
   @Get('upcoming')
   @ApiOperation({
     summary:
-      'Xem danh sách sự kiện và lịch giỗ sắp tới (mặc định 30 ngày tới, loại trừ sự kiện đã hủy) (UC-26)',
+      'Xem danh sách sự kiện, lịch giỗ và sinh nhật sắp tới (mặc định 30 ngày tới, loại trừ sự kiện đã hủy, tôn trọng cau_hinh_rieng_tu) (UC-26, UC-37)',
   })
-  @ApiResponse({ status: 200, description: 'Danh sách các kỳ sự kiện sắp diễn ra' })
+  @ApiResponse({
+    status: 200,
+    description: 'Danh sách các kỳ sự kiện, ngày giỗ và sinh nhật sắp diễn ra theo phạm vi quyền',
+  })
   listUpcomingEvents(@CurrentUser() user: AuthUser, @Query() query: UpcomingEventsQueryDto) {
     return this.eventService.listUpcomingEvents(user, query);
   }
 
   @Get('calendar/convert')
   @ApiOperation({
-    summary: 'Quy đổi Âm lịch <-> Dương lịch Việt Nam (UTC+7) và xem quy tắc năm nhuận/tháng thiếu (UC-15, UC-25)',
+    summary:
+      'Quy đổi Âm lịch <-> Dương lịch Việt Nam (UTC+7) và xem quy tắc năm nhuận/tháng thiếu (UC-15, UC-25)',
   })
   @ApiResponse({ status: 200, description: 'Kết quả quy đổi ngày âm/dương' })
   convertCalendar(@Query() query: ConvertCalendarQueryDto) {
@@ -99,7 +103,10 @@ export class EventsController {
   @Patch(':id')
   @ApiOperation({ summary: 'Cập nhật thông tin sự kiện trong phạm vi quản lý (UC-25)' })
   @ApiResponse({ status: 200, description: 'Cập nhật sự kiện thành công' })
-  @ApiResponse({ status: 400, description: 'Sự kiện đã hủy hoặc sửa trái quy tắc lịch giỗ tự động' })
+  @ApiResponse({
+    status: 400,
+    description: 'Sự kiện đã hủy hoặc sửa trái quy tắc lịch giỗ tự động',
+  })
   @ApiResponse({ status: 403, description: 'Không đủ quyền quản lý sự kiện' })
   updateEvent(
     @CurrentUser() user: AuthUser,
@@ -112,7 +119,8 @@ export class EventsController {
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Hủy sự kiện (chuyển cancelled=true, ngừng nhắc lịch và phát sự kiện cho B3-17) (UC-25)',
+    summary:
+      'Hủy sự kiện (chuyển cancelled=true, ngừng nhắc lịch và phát sự kiện cho B3-17) (UC-25)',
   })
   @ApiResponse({ status: 200, description: 'Đã hủy sự kiện thành công' })
   @ApiResponse({ status: 403, description: 'Không đủ quyền hủy sự kiện' })

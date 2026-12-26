@@ -8,7 +8,14 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { CalendarType, Event, MemberStatus, Prisma, RoleType } from '@prisma/client';
+import {
+  CalendarType,
+  Event,
+  MemberStatus,
+  Prisma,
+  RoleType,
+  VisibilityScope,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
@@ -20,6 +27,11 @@ import {
   resolveMemberClanId,
   toUtcDateKey,
 } from '../genealogy/genealogy.helpers';
+import {
+  canViewerSeeScope,
+  DEFAULT_PRIVACY_SCOPES,
+  isProfileOwner,
+} from '../genealogy/profile-privacy.mapper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   EventDisplayFields,
@@ -32,6 +44,7 @@ import {
   ConvertCalendarQueryDto,
   CreateEventDto,
   ListEventsQueryDto,
+  UpcomingEventKindType,
   UpcomingEventsQueryDto,
   UpdateEventDto,
 } from './dto';
@@ -110,10 +123,16 @@ export interface CancelEventResultDto {
   event: EventViewDto;
 }
 
+export interface UpcomingEventItemDto extends Omit<ScheduledEventOccurrence, 'kind'> {
+  kind: UpcomingEventKindType;
+  /** Tuổi tròn vào ngày sinh nhật sắp tới (chỉ có khi `kind = SINH_NHAT`) */
+  turningAge?: number | null;
+}
+
 export interface UpcomingEventsResultDto {
   from: string;
   to: string;
-  items: ScheduledEventOccurrence[];
+  items: UpcomingEventItemDto[];
 }
 
 export interface ConvertCalendarResultDto {
@@ -126,6 +145,7 @@ export interface ConvertCalendarResultDto {
 
 interface ViewerContext {
   clanId: string;
+  viewerBranchId: string | null;
   isClanHead: boolean;
   managedBranchIds: string[];
   allowedBranchIds: string[];
@@ -643,9 +663,7 @@ export class EventService implements EventScheduleProvider {
 
     const pageEntries = projected.slice(startIndex, startIndex + limit);
     const hasMore = startIndex + limit < projected.length;
-    const profileMap = await this.loadSourceProfiles(
-      pageEntries.map((e) => e.row.sourceProfileId),
-    );
+    const profileMap = await this.loadSourceProfiles(pageEntries.map((e) => e.row.sourceProfileId));
     const items = pageEntries.map((entry) =>
       this.toEventView(entry.row, user, profileMap, entry.occurrence),
     );
@@ -711,8 +729,10 @@ export class EventService implements EventScheduleProvider {
   }
 
   /**
-   * UC-26 / F2-06: Xem danh sách sự kiện & lịch giỗ sắp tới (mặc định 30 ngày tới theo giờ Việt Nam).
-   * Luôn loại trừ sự kiện đã hủy.
+   * UC-26 & UC-37 (B3-11): Xem danh sách sự kiện, lịch giỗ và sinh nhật sắp tới (mặc định 30 ngày tới theo giờ Việt Nam).
+   * - Luôn loại trừ sự kiện đã hủy (`cancelled = false`).
+   * - Sinh nhật chỉ lấy từ hồ sơ còn sống (`status = ALIVE`, có `birthDate`) và tôn trọng nghiêm ngặt
+   *   `cau_hinh_rieng_tu.birthDateScope` (`PRIVATE` / `BRANCH` / `CLAN`) qua `canViewerSeeScope`.
    */
   async listUpcomingEvents(
     user: AuthUser,
@@ -730,21 +750,164 @@ export class EventService implements EventScheduleProvider {
       this.assertCanViewBranchFilter(viewer, query.branchId);
     }
 
-    const items = await this.getScheduledOccurrences({
-      clanId: viewer.clanId,
-      allowedBranchIds: viewer.isClanHead ? null : viewer.allowedBranchIds,
-      branchId: query.branchId,
-      kind: query.kind,
-      fromDate,
-      toDate,
-      referenceDate: fromDate,
+    const wantEvents = query.kind !== 'SINH_NHAT';
+    const wantBirthdays =
+      query.kind === 'SINH_NHAT' || (query.kind === undefined && query.includeBirthdays !== false);
+
+    const [eventItems, birthdayItems] = await Promise.all([
+      wantEvents
+        ? this.getScheduledOccurrences({
+            clanId: viewer.clanId,
+            allowedBranchIds: viewer.isClanHead ? null : viewer.allowedBranchIds,
+            branchId: query.branchId,
+            kind:
+              query.kind === 'LICH_GIO' || query.kind === 'SU_KIEN_THUONG' ? query.kind : undefined,
+            fromDate,
+            toDate,
+            referenceDate: fromDate,
+          })
+        : Promise.resolve([]),
+      wantBirthdays
+        ? this.getUpcomingBirthdaysForViewer(user, viewer, {
+            fromDate,
+            toDate,
+            referenceDate: fromDate,
+            branchId: query.branchId,
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const combined: UpcomingEventItemDto[] = [...eventItems, ...birthdayItems].sort((a, b) => {
+      const dateCmp = a.solarDate.localeCompare(b.solarDate);
+      if (dateCmp !== 0) return dateCmp;
+      const kindCmp = a.kind.localeCompare(b.kind);
+      if (kindCmp !== 0) return kindCmp;
+      return a.eventId.localeCompare(b.eventId);
     });
 
     return {
       from: fromDate,
       to: toDate,
-      items: items.slice(0, limit),
+      items: combined.slice(0, limit),
     };
+  }
+
+  /**
+   * B3-11 (UC-37): Chiếu sinh nhật sắp tới của các hồ sơ còn sống (`ALIVE`) trong dòng họ,
+   * lọc nghiêm ngặt theo `cau_hinh_rieng_tu.birthDateScope` (`PRIVATE` / `BRANCH` / `CLAN`):
+   * - Chủ hồ sơ và Trưởng họ: thấy cả `PRIVATE`, `BRANCH`, `CLAN`.
+   * - Thành viên cùng chi / Trưởng chi đó: thấy `BRANCH` và `CLAN`, bị ẩn `PRIVATE`.
+   * - Thành viên chi khác: chỉ thấy `CLAN`, bị ẩn `BRANCH` và `PRIVATE`.
+   * - Hồ sơ `DECEASED` / `REMOVED` không bao giờ xuất hiện trong danh sách sinh nhật.
+   */
+  private async getUpcomingBirthdaysForViewer(
+    user: AuthUser,
+    viewer: ViewerContext,
+    params: {
+      fromDate: string;
+      toDate: string;
+      referenceDate: string;
+      branchId?: string;
+    },
+  ): Promise<UpcomingEventItemDto[]> {
+    const profiles = await this.prisma.memberProfile.findMany({
+      where: {
+        clanId: viewer.clanId,
+        status: MemberStatus.ALIVE,
+        birthDate: { not: null },
+        ...(params.branchId ? { branchId: params.branchId } : {}),
+      },
+      select: {
+        id: true,
+        clanId: true,
+        branchId: true,
+        accountId: true,
+        fullName: true,
+        birthDate: true,
+        status: true,
+        branch: { select: { name: true } },
+        privacy: { select: { birthDateScope: true } },
+      },
+    });
+
+    const privacyViewer = {
+      user,
+      clanId: viewer.clanId,
+      viewerBranchId: viewer.viewerBranchId,
+      policy: this.policy,
+    };
+
+    const items: UpcomingEventItemDto[] = [];
+    for (const profile of profiles) {
+      if (profile.status !== MemberStatus.ALIVE || !profile.birthDate) {
+        continue;
+      }
+
+      const birthDateIso = toUtcDateKey(profile.birthDate);
+      const owner = isProfileOwner({ id: profile.id, accountId: profile.accountId ?? null }, user);
+      const hasPrivacyOwner = profile.accountId !== null || profile.privacy != null;
+      const birthDateScope =
+        profile.privacy?.birthDateScope ?? DEFAULT_PRIVACY_SCOPES.birthDateScope;
+
+      if (hasPrivacyOwner) {
+        const { allowed } = canViewerSeeScope(
+          birthDateScope,
+          profile.branchId,
+          owner,
+          privacyViewer,
+        );
+        if (!allowed) {
+          continue;
+        }
+      }
+
+      const occurrences = projectOccurrencesInRange({
+        calendar: CalendarType.SOLAR,
+        originalDate: birthDateIso,
+        solarDate: null,
+        recurringYearly: true,
+        fromDate: params.fromDate,
+        toDate: params.toDate,
+      });
+
+      const birthYear = Number(birthDateIso.slice(0, 4));
+      for (const occ of occurrences) {
+        if (occ.solarDate < birthDateIso) {
+          continue;
+        }
+        const occYear = Number(occ.solarDate.slice(0, 4));
+        const turningAge = occYear - birthYear;
+        const daysUntil = diffDaysBetweenDateKeys(occ.solarDate, params.referenceDate);
+        items.push({
+          eventId: `birthday:${profile.id}`,
+          occurrenceKey: `birthday:${profile.id}:${occ.solarDate}`,
+          clanId: profile.clanId,
+          branchId: profile.branchId,
+          branchName: profile.branch?.name ?? null,
+          scope:
+            profile.branchId && birthDateScope === VisibilityScope.BRANCH ? 'TRONG_CHI' : 'TOAN_HO',
+          kind: 'SINH_NHAT',
+          title: `Sinh nhật ${profile.fullName}`,
+          description: turningAge > 0 ? `Mừng sinh nhật lần thứ ${turningAge}` : 'Mừng sinh nhật',
+          location: null,
+          calendar: CalendarType.SOLAR,
+          originalDate: birthDateIso,
+          originalDateLabel: formatOriginalDateLabel(CalendarType.SOLAR, birthDateIso, true),
+          solarDate: occ.solarDate,
+          lunarDate: occ.lunarDate,
+          recurringYearly: true,
+          sourceProfileId: profile.id,
+          sourceProfileName: profile.fullName,
+          cancelled: false,
+          daysUntil,
+          reminderWindow: this.classifyReminderWindow(daysUntil),
+          fallbackRule: occ.fallbackRule,
+          turningAge,
+        });
+      }
+    }
+
+    return items;
   }
 
   /**
@@ -788,7 +951,9 @@ export class EventService implements EventScheduleProvider {
     const fromDate = toUtcDateKey(parseStrictIsoDate(params.fromDate, 'fromDate'));
     const toDate = toUtcDateKey(parseStrictIsoDate(params.toDate, 'toDate'));
     if (fromDate > toDate) {
-      throw new BadRequestException('Ngày bắt đầu (fromDate) không được lớn hơn ngày kết thúc (toDate)');
+      throw new BadRequestException(
+        'Ngày bắt đầu (fromDate) không được lớn hơn ngày kết thúc (toDate)',
+      );
     }
     if (diffDaysBetweenDateKeys(toDate, fromDate) > MAX_EVENT_QUERY_RANGE_DAYS) {
       throw new BadRequestException(
@@ -958,7 +1123,13 @@ export class EventService implements EventScheduleProvider {
       new Set([...(profile?.branchId ? [profile.branchId] : []), ...managedBranchIds]),
     );
 
-    return { clanId, isClanHead, managedBranchIds, allowedBranchIds };
+    return {
+      clanId,
+      viewerBranchId: profile?.branchId ?? null,
+      isClanHead,
+      managedBranchIds,
+      allowedBranchIds,
+    };
   }
 
   private async resolveManagedBranchForWrite(
@@ -1126,9 +1297,7 @@ export class EventService implements EventScheduleProvider {
         ? toUtcDateKey(parseStrictIsoDate(query.to, 'Ngày kết thúc (to)'))
         : `${from.slice(0, 4)}-12-31`;
       if (from > to) {
-        throw new BadRequestException(
-          'Ngày bắt đầu (from) không được lớn hơn ngày kết thúc (to)',
-        );
+        throw new BadRequestException('Ngày bắt đầu (from) không được lớn hơn ngày kết thúc (to)');
       }
       if (diffDaysBetweenDateKeys(to, from) > MAX_EVENT_QUERY_RANGE_DAYS) {
         throw new BadRequestException(
@@ -1203,7 +1372,9 @@ export class EventService implements EventScheduleProvider {
     sourceProfileIds: Array<string | null>,
   ): Promise<Map<string, SourceProfileSummary>> {
     const uniqueIds = Array.from(
-      new Set(sourceProfileIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
+      new Set(
+        sourceProfileIds.filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
     );
     if (uniqueIds.length === 0) {
       return new Map();

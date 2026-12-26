@@ -9,6 +9,7 @@ import { ContributionsController } from './contributions.controller';
 import { ExpenseService } from './expense.service';
 import { FundTransactionsController } from './expenses.controller';
 import { FundAccessService } from './fund-access.service';
+import { FundQueryService } from './fund-query.service';
 import { FUND_DOMAIN_EVENT_BUS, FundDomainEventBus } from './fund.events';
 import { FundService } from './fund.service';
 import { CampaignsController, FundsController } from './funds.controller';
@@ -24,6 +25,7 @@ import { CampaignsController, FundsController } from './funds.controller';
   providers: [
     FundAccessService,
     FundService,
+    FundQueryService,
     CampaignService,
     ContributionService,
     ExpenseService,
@@ -33,6 +35,7 @@ import { CampaignsController, FundsController } from './funds.controller';
   exports: [
     FundAccessService,
     FundService,
+    FundQueryService,
     CampaignService,
     ContributionService,
     ExpenseService,

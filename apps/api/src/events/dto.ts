@@ -34,6 +34,8 @@ const ISO_DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export const EVENT_SCOPES: readonly EventScopeType[] = ['TOAN_HO', 'TRONG_CHI'];
 export const EVENT_KINDS: readonly EventKindType[] = ['LICH_GIO', 'SU_KIEN_THUONG'];
+export const UPCOMING_EVENT_KINDS = ['LICH_GIO', 'SU_KIEN_THUONG', 'SINH_NHAT'] as const;
+export type UpcomingEventKindType = (typeof UPCOMING_EVENT_KINDS)[number];
 
 export class CreateEventDto {
   @ApiProperty({
@@ -103,7 +105,8 @@ export class CreateEventDto {
   @trimString()
   @IsString()
   @Matches(ORIGINAL_DATE_PATTERN, {
-    message: 'originalDate phải đúng định dạng YYYY-MM-DD (hoặc YYYY-MM-DD-L cho tháng nhuận Âm lịch)',
+    message:
+      'originalDate phải đúng định dạng YYYY-MM-DD (hoặc YYYY-MM-DD-L cho tháng nhuận Âm lịch)',
   })
   originalDate: string;
 
@@ -162,7 +165,8 @@ export class UpdateEventDto {
   @trimString()
   @IsString()
   @Matches(ORIGINAL_DATE_PATTERN, {
-    message: 'originalDate phải đúng định dạng YYYY-MM-DD (hoặc YYYY-MM-DD-L cho tháng nhuận Âm lịch)',
+    message:
+      'originalDate phải đúng định dạng YYYY-MM-DD (hoặc YYYY-MM-DD-L cho tháng nhuận Âm lịch)',
   })
   originalDate?: string;
 
@@ -221,14 +225,20 @@ export class ListEventsQueryDto extends CursorPaginationDto {
   @Max(12)
   month?: number;
 
-  @ApiPropertyOptional({ example: '2026-01-01', description: 'Lọc từ ngày dương lịch (YYYY-MM-DD)' })
+  @ApiPropertyOptional({
+    example: '2026-01-01',
+    description: 'Lọc từ ngày dương lịch (YYYY-MM-DD)',
+  })
   @IsOptional()
   @trimString()
   @IsString()
   @Matches(ISO_DATE_ONLY_PATTERN, { message: 'from phải đúng định dạng YYYY-MM-DD' })
   from?: string;
 
-  @ApiPropertyOptional({ example: '2026-12-31', description: 'Lọc đến ngày dương lịch (YYYY-MM-DD)' })
+  @ApiPropertyOptional({
+    example: '2026-12-31',
+    description: 'Lọc đến ngày dương lịch (YYYY-MM-DD)',
+  })
   @IsOptional()
   @trimString()
   @IsString()
@@ -273,10 +283,25 @@ export class UpcomingEventsQueryDto {
   @Max(366)
   days?: number;
 
-  @ApiPropertyOptional({ enum: EVENT_KINDS })
+  @ApiPropertyOptional({
+    enum: UPCOMING_EVENT_KINDS,
+    description: 'Lọc theo loại sự kiện sắp tới: LICH_GIO, SU_KIEN_THUONG hoặc SINH_NHAT (UC-37)',
+  })
   @IsOptional()
-  @IsIn(EVENT_KINDS, { message: 'Loại sự kiện phải là LICH_GIO hoặc SU_KIEN_THUONG' })
-  kind?: EventKindType;
+  @IsIn(UPCOMING_EVENT_KINDS, {
+    message: 'Loại sự kiện sắp tới phải là LICH_GIO, SU_KIEN_THUONG hoặc SINH_NHAT',
+  })
+  kind?: UpcomingEventKindType;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Có bao gồm sinh nhật sắp tới của thành viên còn sống (tôn trọng cau_hinh_rieng_tu.birthDateScope) hay không (mặc định true)',
+  })
+  @IsOptional()
+  @parseBooleanQuery()
+  @IsBoolean({ message: 'includeBirthdays phải là kiểu boolean' })
+  includeBirthdays?: boolean;
 
   @ApiPropertyOptional({ description: 'Lọc theo chi nhánh cụ thể (UUID)' })
   @IsOptional()
@@ -322,7 +347,8 @@ export class ConvertCalendarQueryDto {
 
 export class SyncMemorialEventsDto {
   @ApiPropertyOptional({
-    description: 'Chỉ đồng bộ lịch giỗ cho một chi cụ thể (bắt buộc đúng chi nếu người gọi là Trưởng chi)',
+    description:
+      'Chỉ đồng bộ lịch giỗ cho một chi cụ thể (bắt buộc đúng chi nếu người gọi là Trưởng chi)',
   })
   @IsOptional()
   @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
@@ -330,7 +356,8 @@ export class SyncMemorialEventsDto {
 
   @ApiPropertyOptional({
     example: 2026,
-    description: 'Năm dương lịch mục tiêu để tính solarDate cho kỳ giỗ (mặc định năm hiện tại giờ Việt Nam)',
+    description:
+      'Năm dương lịch mục tiêu để tính solarDate cho kỳ giỗ (mặc định năm hiện tại giờ Việt Nam)',
   })
   @IsOptional()
   @Type(() => Number)

@@ -20,20 +20,28 @@ import {
   CloseCampaignDto,
   CreateCampaignDto,
   CreateFundDto,
+  FundLedgerQueryDto,
+  FundLedgerResponseDto,
+  FundSummaryDto,
+  FundSummaryQueryDto,
   FundViewDto,
   ListCampaignsQueryDto,
   ListFundsQueryDto,
   UpdateCampaignDto,
   UpdateFundDto,
 } from './dto';
+import { FundQueryService } from './fund-query.service';
 import { FundService } from './fund.service';
 
-@ApiTags('Quỹ dòng họ (UC-28)')
+@ApiTags('Quỹ dòng họ (UC-28, UC-33)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('funds')
 export class FundsController {
-  constructor(private readonly funds: FundService) {}
+  constructor(
+    private readonly funds: FundService,
+    private readonly fundQueries: FundQueryService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Danh sách quỹ trong phạm vi được xem, kèm số dư tính từ sổ (UC-28)' })
@@ -49,6 +57,37 @@ export class FundsController {
   @ApiResponse({ status: 409, description: 'Mã quỹ đã được dùng' })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateFundDto) {
     return this.funds.createFund(user, dto);
+  }
+
+  @Get(':id/summary')
+  @ApiOperation({
+    summary: 'Tổng thu, tổng chi và số dư quỹ theo kỳ hoặc toàn thời gian (UC-33 / BR-09)',
+  })
+  @ApiResponse({ status: 200, type: FundSummaryDto })
+  @ApiResponse({ status: 400, description: 'Khoảng thời gian from/to không hợp lệ' })
+  @ApiResponse({ status: 404, description: 'Quỹ không tồn tại hoặc ngoài phạm vi được xem' })
+  getSummary(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: FundSummaryQueryDto,
+  ) {
+    return this.fundQueries.getFundSummary(user, id, query);
+  }
+
+  @Get(':id/ledger')
+  @ApiOperation({
+    summary:
+      'Sổ thu chi chi tiết của quỹ kèm chứng từ, lọc theo kỳ/loại và phân trang con trỏ (UC-33)',
+  })
+  @ApiResponse({ status: 200, type: FundLedgerResponseDto })
+  @ApiResponse({ status: 400, description: 'Bộ lọc hoặc con trỏ phân trang không hợp lệ' })
+  @ApiResponse({ status: 404, description: 'Quỹ không tồn tại hoặc ngoài phạm vi được xem' })
+  getLedger(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: FundLedgerQueryDto,
+  ) {
+    return this.fundQueries.getFundLedger(user, id, query);
   }
 
   @Get(':id')
@@ -80,7 +119,9 @@ export class CampaignsController {
   constructor(private readonly campaigns: CampaignService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Danh sách đợt huy động trong phạm vi được xem, lọc theo quỹ, trạng thái' })
+  @ApiOperation({
+    summary: 'Danh sách đợt huy động trong phạm vi được xem, lọc theo quỹ, trạng thái',
+  })
   @ApiResponse({ status: 200, description: '{ items: CampaignViewDto[], nextCursor }' })
   list(@CurrentUser() user: AuthUser, @Query() query: ListCampaignsQueryDto) {
     return this.campaigns.listCampaigns(user, query);

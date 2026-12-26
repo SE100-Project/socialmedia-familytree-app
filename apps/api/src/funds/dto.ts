@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
 import { FundScope, RequestStatus, TransactionType } from '@prisma/client';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -373,7 +373,8 @@ export class CreateExpenseDto {
 
   @ApiProperty({
     type: [String],
-    description: 'Danh sách mediaId chứng từ khoản chi đã tải lên với purpose VOUCHER (ảnh hoặc PDF)',
+    description:
+      'Danh sách mediaId chứng từ khoản chi đã tải lên với purpose VOUCHER (ảnh hoặc PDF)',
   })
   @IsArray({ message: 'Khoản chi bắt buộc có ít nhất 1 chứng từ' })
   @ArrayMinSize(1, { message: 'Khoản chi bắt buộc có ít nhất 1 chứng từ' })
@@ -430,7 +431,10 @@ export class AdjustExpenseDto {
   @Max(MAX_MONEY_AMOUNT, { message: 'Số tiền chi vượt quá giới hạn cho phép' })
   amount: number;
 
-  @ApiProperty({ example: '2026-12-25', description: 'Ngày chi thay thế (YYYY-MM-DD, giờ Việt Nam)' })
+  @ApiProperty({
+    example: '2026-12-25',
+    description: 'Ngày chi thay thế (YYYY-MM-DD, giờ Việt Nam)',
+  })
   @Matches(DATE_ONLY, { message: 'Ngày chi phải có dạng YYYY-MM-DD' })
   occurredDate: string;
 
@@ -521,4 +525,132 @@ export class FundTransactionHistoryDto {
   @ApiProperty({ nullable: true, type: String }) currentTransactionId: string | null;
   @ApiProperty({ type: [FundTransactionHistoryEntryDto] })
   entries: FundTransactionHistoryEntryDto[];
+}
+
+const parseOptionalBool = () =>
+  Transform(({ value }: { value: unknown }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    if (value === true || value === 'true' || value === '1') return true;
+    if (value === false || value === 'false' || value === '0') return false;
+    return value;
+  });
+
+export class FundSummaryQueryDto {
+  @ApiPropertyOptional({
+    example: '2026-01-01',
+    description: 'Ngày đầu kỳ (YYYY-MM-DD, giờ Việt Nam, tùy chọn)',
+  })
+  @IsOptional()
+  @trimString()
+  @Matches(DATE_ONLY, { message: 'Ngày đầu kỳ phải có dạng YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-12-31',
+    description: 'Ngày cuối kỳ (YYYY-MM-DD, giờ Việt Nam, tính cả ngày cuối, tùy chọn)',
+  })
+  @IsOptional()
+  @trimString()
+  @Matches(DATE_ONLY, { message: 'Ngày cuối kỳ phải có dạng YYYY-MM-DD' })
+  to?: string;
+}
+
+export class FundLedgerQueryDto extends FundSummaryQueryDto {
+  @ApiPropertyOptional({
+    enum: TransactionType,
+    description: 'Lọc theo loại giao dịch: INCOME (Thu) hoặc EXPENSE (Chi)',
+  })
+  @IsOptional()
+  @IsEnum(TransactionType, { message: 'Loại giao dịch phải là INCOME hoặc EXPENSE' })
+  type?: TransactionType;
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Có bao gồm các bút toán đảo trong danh sách sổ thu chi hay không (mặc định true)',
+  })
+  @IsOptional()
+  @parseOptionalBool()
+  @IsBoolean({ message: 'includeReversals phải là kiểu boolean' })
+  includeReversals?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Tìm kiếm theo nội dung giao dịch hoặc người thụ hưởng (tối đa 200 ký tự)',
+  })
+  @IsOptional()
+  @trimString()
+  @IsString({ message: 'Từ khóa tìm kiếm phải là chuỗi' })
+  @MaxLength(200, { message: 'Từ khóa tìm kiếm tối đa 200 ký tự' })
+  search?: string;
+
+  @ApiPropertyOptional({
+    description: 'Con trỏ phân trang keyset (base64url) hoặc UUID giao dịch cuối trang trước',
+  })
+  @IsOptional()
+  @trimString()
+  @IsString({ message: 'cursor phải là chuỗi hợp lệ' })
+  @MaxLength(512, { message: 'cursor không hợp lệ' })
+  cursor?: string;
+
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'limit phải là số nguyên' })
+  @Min(1, { message: 'limit tối thiểu là 1' })
+  @Max(50, { message: 'limit tối đa là 50' })
+  limit?: number;
+}
+
+export class FundLedgerSummaryDto {
+  @ApiProperty({ description: 'Số dư đầu kỳ (VND)' }) openingBalance: number;
+  @ApiProperty({ description: 'Tổng thu trong kỳ / toàn thời gian (VND)' }) totalIncome: number;
+  @ApiProperty({ description: 'Trong đó thu từ bút toán đảo khoản chi (VND)' })
+  incomeFromReversals: number;
+  @ApiProperty({ description: 'Tổng chi trong kỳ / toàn thời gian (VND)' }) totalExpense: number;
+  @ApiProperty({ description: 'Trong đó chi từ bút toán đảo khoản thu (VND)' })
+  expenseFromReversals: number;
+  @ApiProperty({ description: 'Số dư cuối kỳ = openingBalance + totalIncome - totalExpense (VND)' })
+  balance: number;
+  @ApiProperty({ description: 'Đồng bộ với báo cáo UC-34 (= balance)' }) closingBalance: number;
+  @ApiProperty({ description: 'Số dư hiện tại toàn thời gian của quỹ (khớp v_so_du_quy, VND)' })
+  currentBalance: number;
+  @ApiProperty({ description: 'Tổng số giao dịch trong kỳ' }) transactionCount: number;
+  @ApiProperty({ description: 'Số giao dịch thu trong kỳ' }) incomeCount: number;
+  @ApiProperty({ description: 'Số giao dịch chi trong kỳ' }) expenseCount: number;
+}
+
+export class FundSummaryDto extends FundLedgerSummaryDto {
+  @ApiProperty() fundId: string;
+  @ApiProperty() code: string;
+  @ApiProperty() name: string;
+  @ApiProperty({ nullable: true, type: String }) purpose: string | null;
+  @ApiProperty({ enum: FundScope }) scope: FundScope;
+  @ApiProperty({ nullable: true, type: String }) branchId: string | null;
+  @ApiProperty({ nullable: true, type: String }) branchName: string | null;
+  @ApiProperty({ example: 'VND' }) currency: 'VND';
+  @ApiProperty() canManage: boolean;
+  @ApiProperty({ nullable: true, type: String }) from: string | null;
+  @ApiProperty({ nullable: true, type: String }) to: string | null;
+  @ApiProperty({ description: 'Số dư khởi tạo ban đầu của quỹ (Fund.openingBalance, VND)' })
+  fundOpeningBalance: number;
+  @ApiProperty() generatedAt: string;
+}
+
+export class FundLedgerItemDto extends FundTransactionViewDto {
+  @ApiProperty({ nullable: true, type: String }) campaignId: string | null;
+  @ApiProperty({ nullable: true, type: String }) campaignName: string | null;
+}
+
+export class FundLedgerResponseDto {
+  @ApiProperty() fundId: string;
+  @ApiProperty() code: string;
+  @ApiProperty() name: string;
+  @ApiProperty({ enum: FundScope }) scope: FundScope;
+  @ApiProperty({ nullable: true, type: String }) branchId: string | null;
+  @ApiProperty({ nullable: true, type: String }) branchName: string | null;
+  @ApiProperty({ example: 'VND' }) currency: 'VND';
+  @ApiProperty({ nullable: true, type: String }) from: string | null;
+  @ApiProperty({ nullable: true, type: String }) to: string | null;
+  @ApiProperty({ type: FundLedgerSummaryDto }) summary: FundLedgerSummaryDto;
+  @ApiProperty({ type: [FundLedgerItemDto] }) items: FundLedgerItemDto[];
+  @ApiProperty({ nullable: true, type: String }) nextCursor: string | null;
 }
