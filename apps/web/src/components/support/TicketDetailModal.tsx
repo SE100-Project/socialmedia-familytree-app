@@ -114,12 +114,18 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
   });
 
   const ticket: SupportTicketView | undefined = detailQuery.data;
+  const isTicketUnavailable = Boolean(
+    detailQuery.isError &&
+      detailQuery.error instanceof ApiError &&
+      (detailQuery.error.status === 403 || detailQuery.error.status === 404),
+  );
 
   useEffect(() => {
     if (mode === 'correct' && ticket && !ticket.correctableProfile) {
+      toast.show('info', 'Hồ sơ này hiện không còn đủ điều kiện chỉnh sửa theo phiếu.');
       setMode('view');
     }
-  }, [mode, ticket]);
+  }, [mode, ticket, toast]);
 
   async function copyTargetProfileId(profileId: string) {
     try {
@@ -219,7 +225,7 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
     if (!noteMutation.isPending) noteMutation.mutate();
   }
 
-  const actions = ticket?.availableActions ?? [];
+  const actions = isTicketUnavailable ? [] : (ticket?.availableActions ?? []);
   const isTakeover = Boolean(ticket && ticket.status === 'IN_PROGRESS' && actions.includes('accept'));
   const isClosed = Boolean(
     ticket &&
@@ -386,8 +392,10 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
           <span className="fund-skeleton-bar fund-skeleton-bar--title" aria-hidden="true" />
           <span className="fund-skeleton-bar fund-skeleton-bar--long" aria-hidden="true" />
         </div>
-      ) : !ticket ? (
+      ) : !ticket || isTicketUnavailable ? (
         (() => {
+          const isForbidden =
+            detailQuery.error instanceof ApiError && detailQuery.error.status === 403;
           const isNotFound =
             detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
           return (
@@ -395,14 +403,16 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
               <p className="funds-state-title">
                 {isNotFound
                   ? 'Không tìm thấy phiếu hỗ trợ'
-                  : 'Không thể tải thông tin phiếu hỗ trợ'}
+                  : isForbidden
+                    ? 'Không có quyền xem phiếu hỗ trợ'
+                    : 'Không thể tải thông tin phiếu hỗ trợ'}
               </p>
               <p className="muted-text">
                 {detailQuery.error instanceof Error
                   ? detailQuery.error.message
                   : 'Phiếu không tồn tại hoặc nằm ngoài phạm vi bạn được xem.'}
               </p>
-              {!isNotFound && (
+              {!isNotFound && !isForbidden && (
                 <Button
                   type="button"
                   variant="secondary"

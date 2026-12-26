@@ -191,7 +191,7 @@ export function ProfileCorrectionForm({
           <span>{submitError || errors.general}</span>
           {isConflict && (
             <div className="funds-error-actions">
-              <Button variant="secondary" size="sm" onClick={onConflict}>
+              <Button type="button" variant="secondary" size="sm" onClick={onConflict}>
                 Tải lại phiếu
               </Button>
             </div>

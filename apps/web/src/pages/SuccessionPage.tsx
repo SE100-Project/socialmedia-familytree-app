@@ -416,7 +416,7 @@ export function SuccessionPage() {
           <span className="fund-skeleton-bar fund-skeleton-bar--title" aria-hidden="true" />
           <span className="fund-skeleton-bar fund-skeleton-bar--long" aria-hidden="true" />
         </div>
-      ) : contextQuery.isError || !context ? (
+      ) : !context ? (
         <div className="card funds-state-box">
           <p className="funds-state-title">Không thể tải bối cảnh kế nhiệm</p>
           <p className="muted-text">
@@ -424,12 +424,30 @@ export function SuccessionPage() {
               ? contextQuery.error.message
               : 'Vui lòng thử lại.'}
           </p>
-          <Button variant="secondary" size="sm" onClick={handleReloadContext}>
+          <Button type="button" variant="secondary" size="sm" onClick={handleReloadContext}>
             Thử lại
           </Button>
         </div>
       ) : (
         <>
+          {contextQuery.isError && (
+            <div className="funds-warning-box" role="status">
+              <span>
+                Không thể làm mới bối cảnh kế nhiệm lúc này. Dữ liệu đang hiển thị là bản đã tải
+                trước đó.
+              </span>
+              <div className="funds-error-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void contextQuery.refetch()}
+                >
+                  Thử lại
+                </Button>
+              </div>
+            </div>
+          )}
           <section
             className="card stack-sm"
             aria-label={

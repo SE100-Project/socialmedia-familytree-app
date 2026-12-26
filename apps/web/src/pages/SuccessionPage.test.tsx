@@ -570,4 +570,58 @@ describe('SuccessionPage (UC-09)', () => {
     expect(screen.getByTestId('state').textContent).toBe('ready');
     apiMod.setToken(null);
   });
+
+  it('refetch nền bị lỗi vẫn giữ nguyên form kế nhiệm đang nhập và hiện cảnh báo kèm nút Thử lại', async () => {
+    let contextCalls = 0;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/succession-context')) {
+        contextCalls += 1;
+        if (contextCalls === 2) {
+          return jsonResponse({ message: 'Mất kết nối tạm thời' }, 500);
+        }
+        return jsonResponse({
+          clanId: 'clan-1',
+          clanName: 'Họ Nguyễn',
+          previousClanHead: {
+            roleAssignmentId: 'r-1',
+            accountId: 'acc-old',
+            profileId: PREV_ID,
+            fullName: 'Nguyễn Văn Cụ',
+            status: 'DECEASED',
+            roleValidTo: '2026-12-01T00:00:00.000Z',
+          },
+          activeBranchHeads: [],
+          activeBranchHeadCount: 0,
+          requiredAgreements: 0,
+          requiresFallback: true,
+        });
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    session.user = pureTech;
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/tech/succession']}>
+            <SuccessionPage />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    const noteInput = (await screen.findByLabelText(/Căn cứ biên bản họp họ/)) as HTMLTextAreaElement;
+    fireEvent.change(noteInput, { target: { value: 'Biên bản họp họ đang soạn dở' } });
+
+    await queryClient.refetchQueries({ queryKey: ['succession', 'context', 'clan-1'] });
+    expect(
+      await screen.findByText(/Không thể làm mới bối cảnh kế nhiệm lúc này/),
+    ).toBeTruthy();
+    expect(
+      (screen.getByLabelText(/Căn cứ biên bản họp họ/) as HTMLTextAreaElement).value,
+    ).toBe('Biên bản họp họ đang soạn dở');
+  });
 });

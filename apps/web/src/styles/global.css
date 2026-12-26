@@ -5459,7 +5459,7 @@ tr:has(.row-select.is-selected) {
 
 .tx-history-step.is-active {
   border-color: var(--brand-primary);
-  background: var(--brand-soft, #f3faf6);
+  background: var(--brand-primary-soft);
 }
 
 .tx-history-step-head {
@@ -5575,7 +5575,7 @@ tr:has(.row-select.is-selected) {
 
 .succession-result-card {
   border-color: var(--brand-primary);
-  background: var(--brand-soft, #f3faf6);
+  background: var(--brand-primary-soft);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5603,7 +5603,7 @@ tr:has(.row-select.is-selected) {
 
 .succession-branch-list .funds-checkbox-row.is-selected {
   border-color: var(--brand-primary);
-  background: var(--brand-soft, #f3faf6);
+  background: var(--brand-primary-soft);
   color: var(--text-primary);
 }
 
@@ -5624,7 +5624,7 @@ tr:has(.row-select.is-selected) {
 .succession-progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--accent, #d97706);
+  background: var(--brand-accent);
   transition: width 180ms ease, background-color 180ms ease;
 }
 

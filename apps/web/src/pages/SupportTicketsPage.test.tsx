@@ -169,7 +169,8 @@ describe('SupportTicketsPage (UC-39)', () => {
       note: 'Theo bia mộ dòng họ',
       expectedUpdatedAt: profileUpdatedAt,
     });
-    expect(await within(dialog).findByRole('button', { name: 'Tải lại phiếu' })).toBeTruthy();
+    const reloadInConflict = await within(dialog).findByRole('button', { name: 'Tải lại phiếu' });
+    expect(reloadInConflict.getAttribute('type')).toBe('button');
   });
 
   it('Tài khoản Onboarding không gọi API và thấy thông báo chưa có quyền gửi phiếu', async () => {
