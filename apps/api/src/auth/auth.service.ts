@@ -479,11 +479,9 @@ export class AuthService implements OnModuleDestroy {
   async googleLogin(dto: GoogleLoginDto) {
     let payload: { sub: string; email?: string } | null = null;
 
-    // Hỗ trợ mock token cho môi trường test/dev local; production/staging luôn xác thực với Google
+    // Hỗ trợ mock token chỉ khi NODE_ENV được khai báo tường minh là test hoặc development
     const allowMockGoogle =
-      process.env.NODE_ENV === 'test' ||
-      process.env.NODE_ENV === 'development' ||
-      (!process.env.NODE_ENV && !process.env.GOOGLE_CLIENT_ID);
+      process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
     if (allowMockGoogle && dto.idToken.startsWith('mock_google_id_token_')) {
       const parts = dto.idToken.split('_');
       payload = {

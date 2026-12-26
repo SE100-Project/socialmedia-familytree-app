@@ -277,21 +277,29 @@ describe('AuthService Integration Test', () => {
     expect(loginBrandNew.accessToken).toBeDefined();
   });
 
-  it('production và staging không chấp nhận token Google giả lập', async () => {
+  it('production, staging và môi trường chưa đặt NODE_ENV không chấp nhận token Google giả lập', async () => {
     const previous = process.env.NODE_ENV;
     const fetchMock = jest
       .spyOn(globalThis, 'fetch')
       .mockImplementation(async () => new Response('{}', { status: 400 }));
     try {
-      for (const env of ['production', 'staging']) {
-        process.env.NODE_ENV = env;
+      for (const env of ['production', 'staging', undefined]) {
+        if (env === undefined) {
+          delete process.env.NODE_ENV;
+        } else {
+          process.env.NODE_ENV = env;
+        }
         await expect(service.googleLogin({ idToken: mockGoogleToken })).rejects.toThrow(
           'Google ID Token không hợp lệ',
         );
       }
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     } finally {
-      process.env.NODE_ENV = previous;
+      if (previous === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = previous;
+      }
       fetchMock.mockRestore();
     }
   });
