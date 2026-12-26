@@ -569,4 +569,71 @@ describe('FundsPage (UC-28, UC-29)', () => {
     expect(await screen.findByText('Đợt của Quỹ B')).toBeTruthy();
     expect((screen.getByLabelText('Quỹ áp dụng') as HTMLSelectElement).value).toBe('');
   });
+
+  it('Trưởng chi duyệt thay đóng góp của quỹ chi khác chưa có Trưởng chi hiển thị nhãn Xử lý thay cho Trưởng họ', async () => {
+    const funds = [
+      {
+        id: 'fund-br2',
+        code: 'CHI-THU',
+        name: 'Quỹ Chi Thứ',
+        purpose: 'Quỹ chi chưa có Trưởng chi',
+        scope: 'BRANCH',
+        branchId: 'br-2',
+        branchName: 'Chi Thứ',
+        currency: 'VND',
+        balance: 0,
+        openingBalance: 0,
+        totalIncome: 0,
+        totalExpense: 0,
+        version: 1,
+        canManage: false,
+      },
+    ];
+    const contributions = [
+      {
+        id: 'contrib-proxy-br2',
+        fundId: 'fund-br2',
+        fundName: 'Quỹ Chi Thứ',
+        campaignId: 'camp-br2',
+        campaignName: 'Đợt đóng góp Chi Thứ',
+        contributorAccountId: 'acc-head',
+        contributorName: 'Trưởng họ',
+        amount: 500000,
+        currency: 'VND',
+        transferredDate: '2026-12-26',
+        transferContent: 'Đóng góp của Trưởng họ cho Chi Thứ',
+        honorConsent: true,
+        status: 'PENDING',
+        decision: null,
+        transactionId: null,
+        receipts: [],
+        canReview: true,
+        createdAt: '2026-12-26T00:00:00.000Z',
+        updatedAt: '2026-12-26T00:00:00.000Z',
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://test.local');
+      if (url.pathname === '/api/branches') {
+        return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/funds') {
+        return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/campaigns') {
+        return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/contributions') {
+        return new Response(JSON.stringify({ items: contributions, nextCursor: null }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+    });
+
+    renderFundsPage(branchHead, '/funds?tab=contributions&scope=managed');
+    expect(await screen.findByText('Đóng góp của Trưởng họ cho Chi Thứ')).toBeTruthy();
+    expect(screen.getByText('Xử lý thay cho Trưởng họ')).toBeTruthy();
+  });
 });
