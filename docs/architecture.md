@@ -10,7 +10,7 @@ Web (React)  ──REST/JSON──▶  Controller  ▶  Service (nghiệp vụ, 
 ## Ánh xạ use case → module (`apps/api/src/<module>`)
 | Module | Use case | Trạng thái |
 |---|---|---|
-| `auth` | UC-01, 02, 03, 41 | đã có: đăng ký (kèm `displayName`, `gender`, `birthDate`), đăng nhập (SĐT/email, Google), đăng xuất thu hồi token, đổi mật khẩu, TOTP, khôi phục mật khẩu |
+| `auth` | UC-01, 02, 03, 41 | đã có: đăng ký (kèm `displayName`, `gender`, `birthDate`), đăng nhập (SĐT/email, Google), đăng xuất thu hồi token, đổi mật khẩu (đăng xuất thiết bị khác), TOTP, khôi phục mật khẩu bằng TOTP hoặc email ([ADR-0011](./adr/0011-clan-setup-and-password-recovery.md)) |
 | `join` + `invitations` (yêu cầu/lời mời gia nhập, liên kết hồ sơ) | UC-04, 05, 06 | đã có: yêu cầu gia nhập & duyệt/liên kết hồ sơ (UC-04, 05) và lời mời gia nhập (`invitations`, UC-06) |
 | `genealogy` (dòng họ, chi, hồ sơ, quan hệ, yêu cầu cập nhật, qua đời, chuyển quyền) | UC-07–15 | đã có: dòng họ, chi, hồ sơ, quan hệ, kế nhiệm Trưởng họ (UC-09), yêu cầu cập nhật phả hệ & ghi nhận qua đời (UC-07–14); lịch giỗ tự động (UC-15) ở module `events` |
 | `tree` (đọc cây, tra cứu, chi tiết hồ sơ; CTE) | UC-16, 17, 18, 37 | đã có: API đọc cây (Recursive CTE), tìm kiếm và chi tiết hồ sơ theo phạm vi (UC-16, 17, 18) |

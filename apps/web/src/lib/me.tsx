@@ -131,7 +131,8 @@ export function MeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthChange(() => {
+    const unsubscribe = onAuthChange(({ sameAccount }) => {
+      if (sameAccount) return;
       queryClient.clear();
       clearTreeFallbackCache();
       void fetchMe();

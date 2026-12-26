@@ -8,6 +8,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { Gender, RoleType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AccessTokenPayload, isCurrentSession } from './access-token';
 import { TokenRevocationService } from './token-revocation.service';
 
 export interface AuthUser {
@@ -48,14 +49,16 @@ export class JwtAuthGuard implements CanActivate {
     if (this.tokenRevocation && (await this.tokenRevocation.isRevoked(token))) {
       throw new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại');
     }
-    let sub: string;
+    let payload: AccessTokenPayload;
     try {
-      sub = (await this.jwt.verifyAsync<{ sub: string }>(token)).sub;
+      payload = await this.jwt.verifyAsync<AccessTokenPayload>(token);
     } catch {
       throw new UnauthorizedException();
     }
+    // Cùng khóa ký còn có token xác minh đăng ký (không có `sub`), không phải access token
+    if (!payload.sub) throw new UnauthorizedException();
     const acc = await this.prisma.account.findUnique({
-      where: { id: sub },
+      where: { id: payload.sub },
       include: {
         profile: { select: { id: true, clanId: true, fullName: true } },
         accountProfileLinks: { select: { clanId: true, profileId: true } },
@@ -64,6 +67,9 @@ export class JwtAuthGuard implements CanActivate {
     });
     if (!acc || acc.status !== 'ACTIVE') {
       throw new UnauthorizedException('Tài khoản đã bị khóa hoặc không tồn tại');
+    }
+    if (!isCurrentSession(payload, acc)) {
+      throw new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại');
     }
 
     const primaryLink = acc.accountProfileLinks[0];

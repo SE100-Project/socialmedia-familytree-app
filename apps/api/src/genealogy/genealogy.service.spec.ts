@@ -984,6 +984,7 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
       await expect(service.getInitStatus(unlinked)).resolves.toEqual({
         initialized: false,
         canInitialize: true,
+        requiresSetupCode: false,
         reason: null,
       });
       await expect(service.getInitStatus(tech)).resolves.toMatchObject({
@@ -1012,6 +1013,27 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         canInitialize: false,
       });
     });
+  });
+
+  it('production chưa đặt CLAN_SETUP_CODE thì không ai khởi tạo được dòng họ', async () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const user = unlinkedUser('acc-production');
+      await expect(service.getInitStatus(user)).resolves.toMatchObject({
+        canInitialize: false,
+        reason: expect.stringContaining('chưa đặt mã khởi tạo'),
+      });
+      await expect(
+        service.createClan(user, {
+          name: 'Dòng họ Mở',
+          ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+          creator: { fullName: 'Người Lạ', gender: Gender.MALE },
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
   });
 
   describe('B2-02: Quản lý chi (GET/POST/PATCH /branches - UC-08)', () => {

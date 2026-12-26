@@ -8,7 +8,9 @@ import {
   Inject,
   Injectable,
   Logger,
+  OnModuleDestroy,
   Optional,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -22,10 +24,12 @@ import {
   pendingProfileRequestMediaWhere,
 } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
+import { MailTransport } from '../notifications/mail.transport';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
 import { generateAccountCode } from '../common/account-code';
-import { LoginRateLimitService } from './login-rate-limit.service';
+import { AccessTokenPayload } from './access-token';
+import { LoginRateLimitService, RateLimitEntry } from './login-rate-limit.service';
 import { TokenRevocationService } from './token-revocation.service';
 import {
   decryptTotpSecret,
@@ -36,6 +40,7 @@ import {
 } from '../common/totp';
 import {
   ChangePasswordDto,
+  ForgotPasswordRequestEmailDto,
   ForgotPasswordVerifyTotpDto,
   GoogleLoginDto,
   LoginDto,
@@ -59,12 +64,18 @@ interface RegisterOtpPayload {
   otpHash: string;
 }
 
+const RESET_TOKEN_TTL_MINUTES = 15;
+const RECOVERY_FAILED_MESSAGE =
+  'Thông tin tài khoản hoặc mã xác thực không chính xác. Nếu chưa kích hoạt Google Authenticator, hãy nhận liên kết qua email.';
+
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleDestroy {
   private readonly logger = new Logger(AuthService.name);
   private readonly totpEncryptionKey: string;
   private readonly tokenRevocation: TokenRevocationService;
   private readonly loginRateLimit: LoginRateLimitService;
+  /** Email khôi phục đang gửi nền, chờ xong trước khi tắt ứng dụng. */
+  private readonly pendingRecoveryEmails = new Set<Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -73,12 +84,17 @@ export class AuthService {
     @Optional() tokenRevocation?: TokenRevocationService,
     @Optional() loginRateLimit?: LoginRateLimitService,
     @Optional() @Inject(forwardRef(() => MediaService)) private readonly media?: MediaService,
+    @Optional() private readonly mail?: MailTransport,
   ) {
     this.totpEncryptionKey =
       this.config.get<string>('TOTP_ENCRYPTION_KEY') ??
       this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
     this.tokenRevocation = tokenRevocation ?? new TokenRevocationService(prisma);
     this.loginRateLimit = loginRateLimit ?? new LoginRateLimitService(prisma);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await Promise.allSettled([...this.pendingRecoveryEmails]);
   }
 
   /** Chuẩn hóa + kiểm tra thông tin cá nhân tự khai (họ tên, giới tính, ngày sinh). */
@@ -366,8 +382,9 @@ export class AuthService {
    * hai phiên cùng tài khoản cấp trong cùng một giây không trùng token, nên đăng xuất (thu hồi theo hash
    * token) một phiên không làm mất phiên còn lại.
    */
-  private issueAccessToken(accountId: string): Promise<string> {
-    return this.jwt.signAsync({ sub: accountId }, { jwtid: crypto.randomUUID() });
+  private issueAccessToken(account: Pick<Account, 'id' | 'sessionVersion'>): Promise<string> {
+    const payload: AccessTokenPayload = { sub: account.id, sv: account.sessionVersion };
+    return this.jwt.signAsync(payload, { jwtid: crypto.randomUUID() });
   }
 
   /** UC-02 / FR-02 / NFR-02: Đăng xuất và lưu hash JWT vào kho chia sẻ để thu hồi ngay ở mọi instance */
@@ -446,7 +463,7 @@ export class AuthService {
     }
 
     return {
-      accessToken: await this.issueAccessToken(acc.id),
+      accessToken: await this.issueAccessToken(acc),
       user: {
         id: acc.id,
         accountCode: acc.accountCode,
@@ -462,8 +479,10 @@ export class AuthService {
   async googleLogin(dto: GoogleLoginDto) {
     let payload: { sub: string; email?: string } | null = null;
 
-    // Hỗ trợ mock token cho môi trường test/dev local
-    if (dto.idToken.startsWith('mock_google_id_token_')) {
+    // Hỗ trợ mock token chỉ khi NODE_ENV được khai báo tường minh là test hoặc development
+    const allowMockGoogle =
+      process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
+    if (allowMockGoogle && dto.idToken.startsWith('mock_google_id_token_')) {
       const parts = dto.idToken.split('_');
       payload = {
         sub: parts[4] || 'mock-google-sub-12345',
@@ -507,7 +526,7 @@ export class AuthService {
         throw new UnauthorizedException('Tài khoản đã bị khóa');
       }
       return {
-        accessToken: await this.issueAccessToken(acc.id),
+        accessToken: await this.issueAccessToken(acc),
         user: {
           id: acc.id,
           accountCode: acc.accountCode,
@@ -580,7 +599,7 @@ export class AuthService {
     }
 
     return {
-      accessToken: await this.issueAccessToken(acc.id),
+      accessToken: await this.issueAccessToken(acc),
       user: {
         id: acc.id,
         accountCode: acc.accountCode,
@@ -610,12 +629,15 @@ export class AuthService {
     }
 
     const newPasswordHash = await hash(dto.newPassword);
-    await this.prisma.account.update({
-      where: { id: userId },
-      data: { passwordHash: newPasswordHash },
-    });
+    const updated = await this.prisma.$transaction((tx) =>
+      this.replacePasswordInTx(tx, userId, newPasswordHash),
+    );
 
-    return { success: true, message: 'Đổi mật khẩu thành công' };
+    return {
+      success: true,
+      message: 'Đổi mật khẩu thành công. Các thiết bị khác đã được đăng xuất.',
+      accessToken: await this.issueAccessToken(updated),
+    };
   }
 
   /**
@@ -878,74 +900,89 @@ export class AuthService {
 
   /**
    * UC-03 / CSDL v1.2 §6.2: Quên mật khẩu - Xác thực mã Google Authenticator (TOTP).
+   * Mọi trường hợp thất bại trả cùng một thông báo để không lộ tài khoản có tồn tại hay không.
    */
-  async forgotPasswordVerifyTotp(dto: ForgotPasswordVerifyTotpDto) {
-    const rawIdentifier = dto.identifier.trim();
-    let acc: Account | null = null;
+  async forgotPasswordVerifyTotp(dto: ForgotPasswordVerifyTotpDto, clientIp?: string) {
+    const identifier = this.normalizeIdentifier(dto.identifier);
+    const identifierKey = `recover:totp:id:${identifier.key}`;
+    const ipEntry = clientIp
+      ? {
+          key: `recover:totp:ip:${clientIp}`,
+          maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS,
+        }
+      : null;
+    // Mã chỉ có 6 số: phải giới hạn số lần thử trước khi kiểm tra
+    await this.reserveRecoveryAttempt([
+      { key: identifierKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
+      ...(ipEntry ? [ipEntry] : []),
+    ]);
 
-    if (rawIdentifier.includes('@')) {
-      acc = await this.prisma.account.findUnique({
-        where: { email: rawIdentifier.toLowerCase() },
-      });
-    } else {
-      const phone = normalizeVnPhone(rawIdentifier);
-      if (phone) {
-        acc = await this.prisma.account.findUnique({ where: { phone } });
-      }
-    }
-
-    if (!acc || acc.status !== 'ACTIVE' || acc.authType !== 'LOCAL') {
-      throw new BadRequestException('Thông tin tài khoản hoặc mã xác thực không chính xác');
-    }
+    const acc = await this.findRecoverableAccount(identifier.where);
+    if (!acc) throw new BadRequestException(RECOVERY_FAILED_MESSAGE);
 
     const totp = await this.prisma.totpCredential.findUnique({
       where: { accountId: acc.id },
     });
+    if (!totp || !totp.verified) throw new BadRequestException(RECOVERY_FAILED_MESSAGE);
 
-    if (!totp || !totp.verified) {
-      throw new BadRequestException(
-        'Tài khoản này chưa kích hoạt Google Authenticator. Vui lòng liên hệ Trưởng họ hoặc Kỹ thuật viên để được hỗ trợ.',
-      );
-    }
+    // Giới hạn thêm theo tài khoản, vì cùng một tài khoản có thể nhập bằng SĐT hoặc email
+    const accountKey = `recover:totp:acc:${acc.id}`;
+    await this.reserveRecoveryAttempt([
+      { key: accountKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
+    ]);
 
     const rawSecret = decryptTotpSecret(totp.secretEncrypted, this.totpEncryptionKey);
     const { valid, timeStep } = verifyTotp(rawSecret, dto.code, totp.lastTimeStep);
-
-    if (!valid) {
-      throw new BadRequestException('Thông tin tài khoản hoặc mã xác thực không chính xác');
-    }
+    if (!valid) throw new BadRequestException(RECOVERY_FAILED_MESSAGE);
 
     // Cập nhật bước thời gian để chống replay attack
     await this.prisma.totpCredential.update({
       where: { id: totp.id },
       data: { lastTimeStep: timeStep },
     });
-
-    // Sinh token khôi phục ngẫu nhiên (32 bytes hex)
-    const resetToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
-
-    // Vô hiệu hóa các yêu cầu reset cũ chưa dùng của tài khoản này
-    await this.prisma.passwordResetRequest.updateMany({
-      where: { accountId: acc.id, usedAt: null },
-      data: { usedAt: new Date() },
-    });
-
-    // Tạo phiên đặt lại mật khẩu mới, hạn 15 phút
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-    await this.prisma.passwordResetRequest.create({
-      data: {
-        accountId: acc.id,
-        tokenHash,
-        expiresAt,
-        usedAt: null,
-      },
-    });
+    await this.loginRateLimit.reset([identifierKey, accountKey]);
+    if (ipEntry) {
+      await this.loginRateLimit.releaseAttempt([ipEntry]);
+    }
 
     return {
-      resetToken,
-      expiresInMinutes: 15,
-      message: 'Xác thực Google Authenticator thành công. Vui lòng đặt mật khẩu mới với token này trong vòng 15 phút.',
+      resetToken: await this.createPasswordResetToken(acc.id),
+      expiresInMinutes: RESET_TOKEN_TTL_MINUTES,
+      message: `Xác thực Google Authenticator thành công. Vui lòng đặt mật khẩu mới với token này trong vòng ${RESET_TOKEN_TTL_MINUTES} phút.`,
+    };
+  }
+
+  /**
+   * UC-03: Quên mật khẩu - gửi liên kết đặt lại mật khẩu dùng một lần qua email của tài khoản.
+   * Tra cứu tài khoản và gửi email chạy nền, nên nội dung và thời gian phản hồi như nhau dù tài khoản
+   * có tồn tại hay không. Email gửi thẳng qua SMTP, không qua hàng đợi, để CSDL chỉ giữ hash của token.
+   */
+  async forgotPasswordRequestEmail(dto: ForgotPasswordRequestEmailDto, clientIp?: string) {
+    if (!this.mail?.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'Máy chủ chưa cấu hình gửi email. Vui lòng khôi phục bằng Google Authenticator.',
+      );
+    }
+    const identifier = this.normalizeIdentifier(dto.identifier);
+    await this.reserveRecoveryAttempt([
+      { key: `recover:mail:id:${identifier.key}`, maxAttempts: 3 },
+      ...(clientIp ? [{ key: `recover:mail:ip:${clientIp}`, maxAttempts: 10 }] : []),
+    ]);
+
+    const work = this.sendPasswordResetEmail(identifier.where)
+      .catch((err: unknown) => {
+        const code = (err as { code?: unknown } | null)?.code;
+        this.logger.warn(
+          `Không gửi được email khôi phục mật khẩu (code=${typeof code === 'string' ? code : 'UNKNOWN'})`,
+        );
+      })
+      .finally(() => this.pendingRecoveryEmails.delete(work));
+    this.pendingRecoveryEmails.add(work);
+
+    return {
+      success: true,
+      expiresInMinutes: RESET_TOKEN_TTL_MINUTES,
+      message: `Nếu tài khoản tồn tại và có email, liên kết đặt lại mật khẩu đã được gửi. Liên kết có hiệu lực trong ${RESET_TOKEN_TTL_MINUTES} phút.`,
     };
   }
 
@@ -953,7 +990,7 @@ export class AuthService {
    * UC-03 / CSDL v1.2 §6.2: Đặt lại mật khẩu mới bằng resetToken hợp lệ.
    */
   async resetPassword(dto: ResetPasswordDto) {
-    const tokenHash = crypto.createHash('sha256').update(dto.resetToken.trim()).digest('hex');
+    const tokenHash = this.hashResetToken(dto.resetToken.trim());
 
     const resetReq = await this.prisma.passwordResetRequest.findUnique({
       where: { tokenHash },
@@ -961,7 +998,7 @@ export class AuthService {
     });
 
     if (!resetReq || resetReq.usedAt || resetReq.expiresAt < new Date()) {
-      throw new BadRequestException('Mã khôi phục không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện lại.');
+      throw this.invalidResetToken();
     }
 
     if (resetReq.account.status !== 'ACTIVE') {
@@ -970,20 +1007,168 @@ export class AuthService {
 
     const newPasswordHash = await hash(dto.newPassword);
 
-    await this.prisma.$transaction([
-      this.prisma.account.update({
-        where: { id: resetReq.accountId },
-        data: { passwordHash: newPasswordHash },
-      }),
-      this.prisma.passwordResetRequest.update({
-        where: { id: resetReq.id },
+    await this.prisma.$transaction(async (tx) => {
+      // Giành token trước: hai request dùng cùng token thì chỉ một request đổi được mật khẩu
+      const claimed = await tx.passwordResetRequest.updateMany({
+        where: { id: resetReq.id, usedAt: null, expiresAt: { gt: new Date() } },
         data: { usedAt: new Date() },
-      }),
+      });
+      if (claimed.count !== 1) throw this.invalidResetToken();
+      await this.replacePasswordInTx(tx, resetReq.accountId, newPasswordHash);
+    });
+
+    // Người quên mật khẩu thường đã bị chặn vì nhập sai nhiều lần: mở lại để đăng nhập được ngay
+    const { id, phone, email } = resetReq.account;
+    await this.loginRateLimit.reset([
+      `acc:${id}`,
+      `id:${phone}`,
+      ...(email ? [`id:${email.toLowerCase()}`] : []),
     ]);
 
     return {
       success: true,
-      message: 'Đặt lại mật khẩu mới thành công! Bạn có thể dùng mật khẩu mới để đăng nhập.',
+      message:
+        'Đặt lại mật khẩu mới thành công! Mọi thiết bị đã được đăng xuất, hãy đăng nhập bằng mật khẩu mới.',
     };
+  }
+
+  private invalidResetToken(): BadRequestException {
+    return new BadRequestException(
+      'Mã khôi phục không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện lại.',
+    );
+  }
+
+  /** Đổi mật khẩu, kết thúc mọi phiên đã cấp và hủy các liên kết/mã khôi phục chưa dùng. */
+  private async replacePasswordInTx(
+    tx: Prisma.TransactionClient,
+    accountId: string,
+    passwordHash: string,
+  ) {
+    await tx.passwordResetRequest.updateMany({
+      where: { accountId, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    return tx.account.update({
+      where: { id: accountId },
+      data: { passwordHash, sessionVersion: { increment: 1 } },
+      select: { id: true, sessionVersion: true },
+    });
+  }
+
+  private normalizeIdentifier(raw: string): {
+    key: string;
+    where: Prisma.AccountWhereUniqueInput | null;
+  } {
+    const value = raw.trim().toLowerCase();
+    if (value.includes('@')) return { key: value, where: { email: value } };
+    const phone = normalizeVnPhone(value);
+    return phone ? { key: phone, where: { phone } } : { key: value, where: null };
+  }
+
+  /** Chỉ tài khoản nội bộ đang hoạt động mới có mật khẩu để khôi phục. */
+  private async findRecoverableAccount(
+    where: Prisma.AccountWhereUniqueInput | null,
+  ): Promise<Account | null> {
+    if (!where) return null;
+    const acc = await this.prisma.account.findUnique({ where });
+    return acc && acc.status === 'ACTIVE' && acc.authType === AuthType.LOCAL ? acc : null;
+  }
+
+  private async reserveRecoveryAttempt(entries: RateLimitEntry[]): Promise<void> {
+    try {
+      await this.loginRateLimit.reserveAttempt(entries);
+    } catch (e) {
+      if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        throw new HttpException(
+          'Bạn đã thử khôi phục mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      throw e;
+    }
+  }
+
+  private hashResetToken(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  /** Tạo token khôi phục dùng một lần; yêu cầu cũ chưa dùng của tài khoản hết hiệu lực. */
+  private async createPasswordResetToken(accountId: string): Promise<string> {
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    await this.prisma.$transaction([
+      this.prisma.passwordResetRequest.updateMany({
+        where: { accountId, usedAt: null },
+        data: { usedAt: new Date() },
+      }),
+      this.prisma.passwordResetRequest.create({
+        data: {
+          accountId,
+          tokenHash: this.hashResetToken(resetToken),
+          expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 60 * 1000),
+        },
+      }),
+    ]);
+    return resetToken;
+  }
+
+  private async sendPasswordResetEmail(
+    where: Prisma.AccountWhereUniqueInput | null,
+  ): Promise<void> {
+    const acc = await this.findRecoverableAccount(where);
+    if (!acc?.email) return;
+    // Cùng một hộp thư không nhận quá 3 email dù yêu cầu bằng SĐT hay email
+    try {
+      await this.loginRateLimit.reserveAttempt([
+        { key: `recover:mail:acc:${acc.id}`, maxAttempts: 3 },
+      ]);
+    } catch (err) {
+      if (err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        return;
+      }
+      throw err;
+    }
+
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    const created = await this.prisma.passwordResetRequest.create({
+      data: {
+        accountId: acc.id,
+        tokenHash: this.hashResetToken(resetToken),
+        expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 1000 * 60),
+      },
+      select: { id: true, createdAt: true },
+    });
+    // Token nằm sau dấu # nên trình duyệt không gửi lên máy chủ và không lọt vào log truy cập
+    const link = `${this.webOrigin()}/forgot-password#token=${resetToken}`;
+    try {
+      await this.mail!.send({
+        to: acc.email,
+        subject: '[Gia Phả Số] Đặt lại mật khẩu',
+        text: [
+          `Xin chào ${acc.displayName ?? 'bạn'},`,
+          `Mở liên kết sau để đặt mật khẩu mới. Liên kết dùng một lần và có hiệu lực trong ${RESET_TOKEN_TTL_MINUTES} phút:`,
+          link,
+          'Nếu bạn không yêu cầu, hãy bỏ qua email này. Mật khẩu của bạn không thay đổi.',
+        ].join('\n\n'),
+        messageId: `<password-reset-${crypto.randomUUID()}@giapha.local>`,
+      });
+    } catch (err) {
+      await this.prisma.passwordResetRequest
+        .updateMany({
+          where: { id: created.id, usedAt: null },
+          data: { usedAt: new Date() },
+        })
+        .catch(() => undefined);
+      throw err;
+    }
+    // Chỉ hủy yêu cầu tạo trước: hai email gửi chồng nhau mà hủy lẫn nhau thì không liên kết nào dùng được
+    await this.prisma.passwordResetRequest.updateMany({
+      where: { accountId: acc.id, usedAt: null, createdAt: { lt: created.createdAt } },
+      data: { usedAt: new Date() },
+    });
+  }
+
+  private webOrigin(): string {
+    const raw = this.config.get<string>('WEB_ORIGIN')?.trim() || 'http://localhost:5173';
+    return raw.replace(/\/+$/, '');
   }
 }

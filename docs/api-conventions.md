@@ -70,4 +70,5 @@ FE-1 (Huỳnh Gia Khang) dùng endpoint này để khởi tạo App Shell và ph
 }
 ```
 * **Người dùng mới đăng ký**: `profileId: null, clanId: null` ➔ Điều hướng sang màn hình Onboarding (Xin gia nhập UC-04 hoặc Khởi tạo họ UC-07).
+* **Phiên bị kết thúc**: đăng xuất, đổi hoặc đặt lại mật khẩu làm token cũ nhận `401`. `POST /api/auth/change-password` trả `accessToken` mới, client phải dùng token này cho phiên hiện tại.
 * **Thành viên đã liên kết**: `profileId !== null` ➔ Mở quyền truy cập Cây phả hệ, Bảng tin, Quỹ nội bộ.
