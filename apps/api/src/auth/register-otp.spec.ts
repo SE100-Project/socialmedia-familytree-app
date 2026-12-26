@@ -226,7 +226,7 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
 
     await expect(statusOf(service.requestRegisterOtp(dto2, ip2))).resolves.toBe(200);
     await expect(statusOf(service.requestRegisterOtp(dto2, ip2))).resolves.toBe(429);
-    expect(mail.send).toHaveBeenCalledTimes(11);
+    expect(mail.send).toHaveBeenCalledTimes(12);
   });
 
   it('RESEND_API_KEY chỉ chứa khoảng trắng được bỏ qua và fallback đúng sang SMTP / 503', async () => {
