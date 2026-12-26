@@ -16,7 +16,7 @@ ARG VITE_ENABLE_INVITATIONS=true
 RUN VITE_USE_MOCK=false VITE_ENABLE_INVITATIONS="$VITE_ENABLE_INVITATIONS" pnpm --filter web build
 
 # Bản nginx chạy bằng người dùng thường, cổng 8080
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine3.24@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine3.24@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
 # Địa chỉ API nhìn từ container này; đổi khi chạy bằng -e API_UPSTREAM=...
 ENV API_UPSTREAM=http://api:3000 \
   NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
