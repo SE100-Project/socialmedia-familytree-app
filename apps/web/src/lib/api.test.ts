@@ -117,4 +117,48 @@ describe('api() core stability', () => {
         err instanceof ApiError && err.status === 408 && err.code === 'REQUEST_TIMEOUT',
     );
   });
+
+  it('vẫn áp dụng timeout khi phần thân phản hồi bị treo sau khi nhận header và nhắc kiểm tra cho POST', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: () => new Promise<string>(() => {}),
+      json: () => new Promise<unknown>(() => {}),
+    } as unknown as Response);
+
+    await expect(
+      api('/posts', { method: 'POST', body: JSON.stringify({ content: 'x' }), timeoutMs: 30 }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.status === 408 &&
+        err.code === 'REQUEST_TIMEOUT' &&
+        err.message.includes('kiểm tra trước khi gửi lại'),
+    );
+  });
+
+  it('401 tự xóa token cục bộ KHÔNG phát sự kiện LOGOUT sang tab khác', async () => {
+    const channelSpy = vi.fn();
+    const otherTab =
+      typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('giapha-auth-sync') : null;
+    if (otherTab) {
+      otherTab.onmessage = (ev) => channelSpy(ev.data);
+    }
+
+    setToken('stale-tab-jwt');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(api('/auth/me')).rejects.toMatchObject({ status: 401 });
+    expect(getToken()).toBeNull();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(channelSpy).not.toHaveBeenCalled();
+
+    otherTab?.close();
+  });
 });

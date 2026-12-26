@@ -88,7 +88,6 @@ export const authApi = {
     api<AuthActionResponse & { accessToken: string }>('/auth/change-password', {
       method: 'POST',
       body: JSON.stringify(payload),
-      skipAuthReset: true,
     }),
 
   setupTotp: () =>

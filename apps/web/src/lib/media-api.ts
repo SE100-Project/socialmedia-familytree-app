@@ -167,7 +167,7 @@ export class UploadAbortedError extends Error {
   }
 }
 
-const DEFAULT_UPLOAD_TIMEOUT_MS = 120_000;
+const DEFAULT_UPLOAD_INACTIVITY_TIMEOUT_MS = 45_000;
 const DEFAULT_IMAGE_UPLOAD_TIMEOUT_MS = 60_000;
 
 function putFileWithProgress(
@@ -175,7 +175,7 @@ function putFileWithProgress(
   file: File,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
-  timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
+  inactivityTimeoutMs = DEFAULT_UPLOAD_INACTIVITY_TIMEOUT_MS,
 ): Promise<void> {
   if (signal?.aborted) {
     return Promise.reject(new UploadAbortedError());
@@ -186,12 +186,14 @@ function putFileWithProgress(
     let timedOut = false;
     const onCallerAbort = () => controller.abort(signal?.reason);
     signal?.addEventListener('abort', onCallerAbort, { once: true });
+    // Fetch không có tiến độ upload từng gói nên dùng hạn mức theo dung lượng (tối thiểu inactivityTimeoutMs, ~200 KB/s)
+    const fetchTimeoutMs = Math.max(inactivityTimeoutMs, Math.ceil((file.size / 200_000) * 1000));
     const timer =
-      timeoutMs > 0 && Number.isFinite(timeoutMs)
+      fetchTimeoutMs > 0 && Number.isFinite(fetchTimeoutMs)
         ? globalThis.setTimeout(() => {
             timedOut = true;
             controller.abort();
-          }, timeoutMs)
+          }, fetchTimeoutMs)
         : null;
 
     return fetch(url, {
@@ -223,20 +225,39 @@ function putFileWithProgress(
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let inactivityTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let timedOut = false;
+
+    const clearInactivityTimer = () => {
+      if (inactivityTimer !== null) {
+        globalThis.clearTimeout(inactivityTimer);
+        inactivityTimer = null;
+      }
+    };
+    const resetInactivityTimer = () => {
+      clearInactivityTimer();
+      if (inactivityTimeoutMs > 0 && Number.isFinite(inactivityTimeoutMs)) {
+        inactivityTimer = globalThis.setTimeout(() => {
+          timedOut = true;
+          xhr.abort();
+        }, inactivityTimeoutMs);
+      }
+    };
+
     const onAbort = () => {
+      clearInactivityTimer();
       xhr.abort();
     };
     const cleanup = () => {
+      clearInactivityTimer();
       signal?.removeEventListener('abort', onAbort);
     };
     signal?.addEventListener('abort', onAbort, { once: true });
 
     xhr.open('PUT', url, true);
-    if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
-      xhr.timeout = timeoutMs;
-    }
     xhr.setRequestHeader('Content-Type', file.type);
     xhr.upload.onprogress = (event) => {
+      resetInactivityTimer();
       if (event.lengthComputable && event.total > 0) {
         const pct = Math.min(99, Math.max(0, Math.round((event.loaded / event.total) * 100)));
         onProgress?.(pct);
@@ -255,14 +276,17 @@ function putFileWithProgress(
       cleanup();
       reject(new Error('Lỗi kết nối khi tải tệp lên kho lưu trữ. Vui lòng thử lại.'));
     };
-    xhr.ontimeout = () => {
-      cleanup();
-      reject(new Error('Tải tệp lên quá thời gian chờ. Vui lòng kiểm tra kết nối mạng và thử lại.'));
-    };
     xhr.onabort = () => {
       cleanup();
-      reject(new UploadAbortedError());
+      if (timedOut) {
+        reject(
+          new Error('Kết nối tải tệp bị gián đoạn quá lâu. Vui lòng kiểm tra mạng và thử lại.'),
+        );
+      } else {
+        reject(new UploadAbortedError());
+      }
     };
+    resetInactivityTimer();
     xhr.send(file);
   });
 }
