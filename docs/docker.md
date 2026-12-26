@@ -67,6 +67,39 @@ PostgreSQL lưu dữ liệu trong volume `pgdata`; lệnh `down` giữ nguyên v
 docker compose --env-file .env.docker down -v
 ```
 
+Khi `pnpm-lock.yaml` đổi, cập nhật thư viện trong container đang chạy (thư viện nằm trong volume nên build lại image là chưa đủ):
+
+```powershell
+docker compose --env-file .env.docker exec -e CI=true api pnpm install --frozen-lockfile
+```
+
 ## Ghi chú về migration
 
 Project đã thiết lập thư mục migration Prisma tại `apps/api/prisma/migrations`. Cấu hình khởi động API sử dụng `prisma migrate deploy` để tự động cập nhật schema và các ràng buộc bảo mật (Google OIDC, TOTP, case-insensitive email). Khi có thay đổi schema mới, hãy tạo migration bằng `pnpm --filter api exec prisma migrate dev --name <ten_migration>`.
+
+## Image cho máy chủ thật
+
+`docker-compose.yml` chỉ dành cho máy phát triển. Máy chủ thật dùng ba image, đều không chạy bằng quyền root, build từ thư mục gốc:
+
+```powershell
+docker build -f apps/api/Dockerfile --target migrate -t giapha-migrate .
+docker build -f apps/api/Dockerfile -t giapha-api .
+docker build -f apps/web/Dockerfile -t giapha-web .
+```
+
+| Image | Việc | Cổng | Biến môi trường |
+|---|---|---|---|
+| `giapha-migrate` | Áp dụng migration rồi thoát; chạy trước mỗi lần cập nhật API | — | `DATABASE_URL` |
+| `giapha-api` | API NestJS | 3000 | Như `.env.example`; thiếu biến bắt buộc thì không khởi động và ghi rõ lý do vào log |
+| `giapha-web` | nginx phục vụ giao diện, chuyển `/api` sang API | 8080 | `API_UPSTREAM` (mặc định `http://api:3000`) |
+
+- Đặt HTTPS ở lớp phía trước `giapha-web`. Không mở cổng 3000 của API ra ngoài.
+- `TRUST_PROXY` của API là số lớp proxy phía trước: `1` nếu chỉ có `giapha-web`, `2` nếu còn một proxy HTTPS phía trước nữa. Đặt sai thì giới hạn đăng nhập theo IP tính nhầm người.
+- Biến `VITE_*` được gắn cứng lúc build web, ví dụ `--build-arg VITE_ENABLE_INVITATIONS=false`.
+- Không chạy `prisma db seed` trên máy chủ thật: lệnh này xóa dữ liệu.
+
+Kiểm tra ba image với PostgreSQL tạm (CI cũng chạy lệnh này, trên Windows chạy trong Git Bash):
+
+```bash
+bash docker/smoke-test.sh giapha-api giapha-migrate giapha-web
+```
