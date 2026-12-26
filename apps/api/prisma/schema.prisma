@@ -239,6 +239,8 @@ model Account {
   googleSub    String?       @unique
   status       AccountStatus @default(ACTIVE)
   createdAt    DateTime      @default(now())
+  /// Tăng khi đổi/đặt lại mật khẩu; access token mang số phiên cũ hết hiệu lực ngay.
+  sessionVersion Int         @default(0)
   /// Thông tin cá nhân người dùng tự khai khi đăng ký (cùng displayName), độc lập với hồ sơ phả hệ
   /// MemberProfile. Người duyệt dùng để đối chiếu/điền sẵn hồ sơ khi duyệt gia nhập.
   gender        Gender?

@@ -13,6 +13,8 @@ notepad .env.docker
 
 File mẫu dùng credential dành cho máy cá nhân. Đổi `POSTGRES_PASSWORD` và `JWT_ACCESS_SECRET` nếu dùng trên máy dùng chung. Không commit `.env.docker`.
 
+Đặt `CLAN_SETUP_CODE` nếu muốn chỉ người có mã mới khởi tạo được dòng họ đầu tiên. Bản triển khai thật (`NODE_ENV=production`) bắt buộc phải đặt, nếu không thì không ai khởi tạo được ([ADR-0011](./adr/0011-clan-setup-and-password-recovery.md)).
+
 Khởi động các container:
 
 ```powershell

@@ -4,6 +4,30 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-26] - Mã khởi tạo dòng họ & Khôi phục mật khẩu (UC-03, UC-07)
+
+### CSDL
+
+- Migration `20261226090000_account_session_version`: thêm `Account.sessionVersion`.
+
+### API & Nghiệp vụ
+
+- Khởi tạo dòng họ cần mã `CLAN_SETUP_CODE` đặt ở máy chủ. Môi trường production chưa đặt mã thì không ai khởi tạo được; máy phát triển để trống thì như cũ.
+- Thêm `POST /api/auth/forgot-password/request-email`: gửi liên kết đặt lại mật khẩu dùng một lần qua email, không lộ tài khoản có tồn tại hay không.
+- Đổi hoặc đặt lại mật khẩu đăng xuất mọi thiết bị khác; `change-password` trả `accessToken` mới cho phiên hiện tại.
+- Khôi phục bằng Google Authenticator giới hạn 5 lần sai trong 15 phút và không còn báo tài khoản nào chưa kích hoạt.
+- Production không còn chấp nhận token Google giả lập dùng khi phát triển.
+
+### Giao diện
+
+- Trang quên mật khẩu cho chọn email hoặc Google Authenticator; biểu mẫu khởi tạo dòng họ hỏi mã khi máy chủ yêu cầu.
+
+### Tài liệu
+
+- Thêm [ADR-0011](docs/adr/0011-clan-setup-and-password-recovery.md) (*Đề xuất — chờ nhóm xác nhận*).
+
+---
+
 ## [2026-12-26] - Gỡ kẹt duyệt yêu cầu của Trưởng họ (UC-13, UC-31)
 
 ### API & Nghiệp vụ

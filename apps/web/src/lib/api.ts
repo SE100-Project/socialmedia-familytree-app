@@ -6,7 +6,12 @@ try {
   /* sessionStorage có thể bị chặn */
 }
 
-const authListeners = new Set<() => void>();
+/** `sameAccount`: chỉ thay token của tài khoản đang đăng nhập, dữ liệu đã tải vẫn đúng. */
+export interface AuthChange {
+  sameAccount: boolean;
+}
+
+const authListeners = new Set<(change: AuthChange) => void>();
 
 export class ApiError extends Error {
   status: number;
@@ -24,7 +29,7 @@ export function getToken(): string | null {
   return token;
 }
 
-export function setToken(t: string | null) {
+function storeToken(t: string | null, change: AuthChange) {
   token = t;
   try {
     if (t) sessionStorage.setItem('accessToken', t);
@@ -32,10 +37,19 @@ export function setToken(t: string | null) {
   } catch {
     /* bỏ qua */
   }
-  authListeners.forEach((listener) => listener());
+  authListeners.forEach((listener) => listener(change));
 }
 
-export function onAuthChange(listener: () => void) {
+export function setToken(t: string | null) {
+  storeToken(t, { sameAccount: false });
+}
+
+/** Thay token của cùng một tài khoản (vd sau khi đổi mật khẩu): giữ nguyên dữ liệu và trang đang mở. */
+export function replaceToken(t: string) {
+  storeToken(t, { sameAccount: true });
+}
+
+export function onAuthChange(listener: (change: AuthChange) => void) {
   authListeners.add(listener);
   return () => authListeners.delete(listener);
 }

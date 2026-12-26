@@ -83,8 +83,9 @@ export const authApi = {
       },
     ),
 
+  /** Đổi mật khẩu đăng xuất mọi phiên đã cấp; `accessToken` mới thay cho phiên hiện tại. */
   changePassword: (payload: { oldPassword: string; newPassword: string }) =>
-    api<AuthActionResponse>('/auth/change-password', {
+    api<AuthActionResponse & { accessToken: string }>('/auth/change-password', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -102,6 +103,12 @@ export const authApi = {
 
   forgotPasswordVerifyTotp: (payload: { identifier: string; code: string }) =>
     api<ForgotPasswordVerifyTotpResponse>('/auth/forgot-password/verify-totp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  forgotPasswordRequestEmail: (payload: { identifier: string }) =>
+    api<AuthActionResponse & { expiresInMinutes: number }>('/auth/forgot-password/request-email', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

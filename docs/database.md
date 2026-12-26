@@ -33,7 +33,7 @@ Quy ước của schema `public`:
 | `Clan`                                                                 | `dong_ho`                    | Dòng họ; `clanCode` là mã gia phả dùng khi xin gia nhập                                                                                |
 | `Branch`                                                               | `chi`                        | Chi trong dòng họ; tên chi duy nhất trong dòng họ                                                                                      |
 | `MemberProfile`                                                        | `ho_so_thanh_vien`           | Người trên cây (có thể chưa có tài khoản, đã mất, xóa mềm); hỗ trợ ảnh chân dung `portraitMediaId` → `MediaAsset`                      |
-| `Account`                                                              | `tai_khoan`                  | Danh tính đăng nhập nội bộ (`LOCAL`) hoặc Google (`GOOGLE`); kèm thông tin tự khai `displayName`, `gender`, `birthDate`, `avatarMediaId` |
+| `Account`                                                              | `tai_khoan`                  | Danh tính đăng nhập nội bộ (`LOCAL`) hoặc Google (`GOOGLE`); kèm thông tin tự khai `displayName`, `gender`, `birthDate`, `avatarMediaId`; `sessionVersion` tăng khi đổi mật khẩu để đăng xuất các phiên cũ |
 | `TotpCredential`                                                       | `xac_thuc_totp`              | Bí mật TOTP (Google Authenticator) mã hóa AES-256-GCM, chống replay bằng `lastTimeStep`                                                |
 | `AccountProfileLink`                                                   | `tai_khoan_ho_so`            | Liên kết tài khoản ↔ hồ sơ theo dòng họ                                                                                                |
 | `RoleAssignment`                                                       | `vai_tro_phan_quyen`         | Vai trò quản trị (`CLAN_HEAD`, `BRANCH_HEAD`, `TECH_SUPPORT`) theo phạm vi và thời gian hiệu lực                                       |
@@ -102,7 +102,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 15 migration trên schema `public`
+### 4.1. Toàn bộ 18 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -123,6 +123,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 15 | `20261225100000_fund_and_campaign` | Mã, mục đích, `version` cho `Fund`; mục tiêu, đối tượng, `closedAt`, `version` cho `Campaign`; `adjustmentOfId`, `beneficiaryName` cho `FundTransaction`; các ràng buộc sổ quỹ ở mục 4.2 |
 | 16 | `20261225110000_contribution_and_voucher_media` | `MediaKind.DOCUMENT`; `ContributionRequest.transferContent`, `honorConsent`; `FinancialVoucher.mediaAssetId` (FK `RESTRICT`; duy nhất trong các biên lai đóng góp, và trong từng giao dịch quỹ) |
 | 17 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
+| 18 | `20261226090000_account_session_version` | Thêm `Account.sessionVersion` (mặc định 0) để vô hiệu các phiên cũ khi đổi/đặt lại mật khẩu |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
