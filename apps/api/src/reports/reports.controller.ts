@@ -29,6 +29,7 @@ function sendCsv(res: Response, file: ReportFile): string {
     'Content-Type': 'text/csv; charset=utf-8',
     'Content-Disposition': `attachment; filename="${file.fileName}"`,
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
   });
   return file.content;
 }

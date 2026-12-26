@@ -287,6 +287,38 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
       });
     });
 
+    it('kỳ một ngày lấy từ 00:00:00.000 đến 23:59:59.999 giờ Việt Nam', async () => {
+      const { id: fundId } = await prisma.fund.findFirstOrThrow({ where: { code: 'CHI-B' } });
+      for (const [occurredAt, amount] of [
+        ['2026-05-09T23:59:59.999+07:00', 1_000],
+        ['2026-05-10T00:00:00.000+07:00', 20_000],
+        ['2026-05-10T23:59:59.999+07:00', 300_000],
+        ['2026-05-11T00:00:00.000+07:00', 4_000_000],
+      ] as const) {
+        await prisma.fundTransaction.create({
+          data: {
+            fundId,
+            type: TransactionType.EXPENSE,
+            amount,
+            occurredAt: new Date(occurredAt),
+            description: 'Mốc đầu và cuối ngày',
+            beneficiaryName: 'Cửa hàng',
+            createdById: ids.headB,
+          },
+        });
+      }
+      const { body } = await get(
+        'headB',
+        `/reports/financial?fundId=${fundId}&from=2026-05-10&to=2026-05-10`,
+      );
+      expect(body.funds[0]).toMatchObject({
+        openingBalance: -1_000,
+        totalExpense: 320_000,
+        closingBalance: -321_000,
+        transactionCount: 2,
+      });
+    });
+
     it('không chọn quỹ thì trả riêng từng quỹ người xem quản lý', async () => {
       const codes = async (who: Who) =>
         (await get(who, `/reports/financial?${FEBRUARY}`)).body.funds.map(
@@ -316,6 +348,7 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toBe('text/csv; charset=utf-8');
       expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
       expect(res.headers.get('content-disposition')).toBe(
         'attachment; filename="bao-cao-tai-chinh_2026-02-01_2026-02-28.csv"',
       );
@@ -382,9 +415,10 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
         where: { id: { in: items.map((item) => item.transactionId) } },
       });
       expect(transactions).toHaveLength(5);
-      expect(
-        (await get('clanHead', `/reports/contributions/items?cursor=${randomUUID()}`)).status,
-      ).toBe(400);
+      for (const invalid of [randomUUID(), 'not-a-uuid']) {
+        const { status } = await get('clanHead', `/reports/contributions/items?cursor=${invalid}`);
+        expect({ invalid, status }).toEqual({ invalid, status: 400 });
+      }
     });
 
     it('lọc theo quỹ, đợt và người đóng góp', async () => {
@@ -477,6 +511,45 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
     expect(await visible('headB')).toEqual(Array(6).fill(false));
     expect(await visible('tech')).toEqual(Array(6).fill(false));
     expect((await get('tech', `/audit-logs/${logIds[0]}`)).status).toBe(403);
+  });
+
+  it('Trưởng chi của hai chi: báo cáo gộp cả hai quỹ, nhật ký xuất gộp chỉ Trưởng họ thấy', async () => {
+    const { clanId } = await prisma.fund.findUniqueOrThrow({ where: { id: fundA } });
+    const branch = await prisma.branch.create({ data: { clanId, name: 'Chi D' } });
+    const fund = await prisma.fund.create({
+      data: { clanId, branchId: branch.id, code: 'CHI-D', name: 'Quỹ CHI-D', scope: FundScope.BRANCH },
+    });
+    const role = await prisma.roleAssignment.create({
+      data: { accountId: ids.headA, clanId, branchId: branch.id, type: RoleType.BRANCH_HEAD },
+    });
+    try {
+      const { body } = await get('headA', `/reports/financial?${FEBRUARY}`);
+      expect(body.funds.map((row: { code: string }) => row.code)).toEqual(['CHI-A', 'CHI-D']);
+
+      const exportedLog = async (query: string) => {
+        const res = await request('headA', `/reports/financial/export?${FEBRUARY}${query}`);
+        expect(res.status).toBe(200);
+        return prisma.auditLog.findFirstOrThrow({
+          where: { action: 'EXPORT_FINANCIAL_REPORT', actorId: ids.headA },
+          orderBy: { at: 'desc' },
+        });
+      };
+      const sees = async (who: Who, logId: string) =>
+        (await get(who, '/audit-logs?limit=100')).body.items.some(
+          (item: { id: string }) => item.id === logId,
+        );
+      const combined = await exportedLog('');
+      expect(combined.after).toMatchObject({ clanId, branchId: null });
+      expect(await sees('clanHead', combined.id)).toBe(true);
+      expect(await sees('headA', combined.id)).toBe(false);
+      const single = await exportedLog(`&fundId=${fund.id}`);
+      expect(single.after).toMatchObject({ clanId, branchId: branch.id });
+      expect(await sees('headA', single.id)).toBe(true);
+    } finally {
+      await prisma.roleAssignment.delete({ where: { id: role.id } });
+      await prisma.fund.delete({ where: { id: fund.id } });
+      await prisma.branch.delete({ where: { id: branch.id } });
+    }
   });
 
   it('Trưởng chi của chi chưa có quỹ nhận báo cáo rỗng', async () => {

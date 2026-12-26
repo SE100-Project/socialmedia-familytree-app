@@ -27,8 +27,8 @@ Chỉ người quản lý quỹ gọi được: Trưởng họ với mọi quỹ
 
 ## 3. Tệp CSV
 
-UTF-8 có BOM để Excel đọc đúng tiếng Việt. Đầu tệp ghi bộ lọc, kỳ và thời điểm xuất. Ô chữ bắt đầu bằng `=`, `+`, `-`, `@` được thêm dấu nháy đơn để Excel không chạy như công thức.
+UTF-8 có BOM để Excel đọc đúng tiếng Việt. Đầu tệp ghi bộ lọc, kỳ và thời điểm xuất. Ô chữ bắt đầu bằng `=`, `+`, `-`, `@` (kể cả sau khoảng trắng) được thêm dấu nháy đơn để Excel không chạy như công thức.
 
 Gọi API cần header `Authorization`, nên giao diện tải bằng `fetch` rồi lưu `Blob`, không dùng thẻ liên kết trực tiếp. Lọc theo một người không có khoản nào trong phạm vi báo cáo thì đầu tệp chỉ ghi mã đã nhập, không ghi tên.
 
-Mỗi lần xuất ghi nhật ký `EXPORT_FINANCIAL_REPORT` hoặc `EXPORT_CONTRIBUTION_REPORT` kèm bộ lọc, `entityType` là `REPORT`. Trưởng họ xem được mọi bản ghi, Trưởng chi xem được bản ghi về quỹ chi mình; Kỹ thuật viên không xem được.
+Mỗi lần xuất ghi nhật ký `EXPORT_FINANCIAL_REPORT` hoặc `EXPORT_CONTRIBUTION_REPORT` kèm bộ lọc, `entityType` là `REPORT`. Trưởng họ xem được mọi bản ghi, Trưởng chi xem được bản ghi về quỹ chi mình; Kỹ thuật viên không xem được. Người làm Trưởng chi của nhiều chi mà xuất gộp mọi quỹ thì chỉ Trưởng họ xem được bản ghi đó.

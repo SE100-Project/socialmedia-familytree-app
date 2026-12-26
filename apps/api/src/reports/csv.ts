@@ -1,10 +1,10 @@
 export type CsvCell = string | number | null;
 
 /**
- * Ô bắt đầu bằng các ký tự này bị Excel hiểu là công thức; tên và nội dung do thành viên nhập
- * nên phải chặn (CSV injection). Số do hệ thống tính giữ nguyên để cộng được.
+ * Ô bắt đầu bằng các ký tự này, kể cả sau khoảng trắng, có thể bị phần mềm bảng tính hiểu là công thức;
+ * tên và nội dung do thành viên nhập nên phải chặn (CSV injection). Số do hệ thống tính giữ nguyên.
  */
-const FORMULA_START = /^[=+\-@\t\r]/;
+const FORMULA_START = /^\s*[=+\-@\t\r]/;
 
 function toCell(value: CsvCell): string {
   if (value === null) return '';
