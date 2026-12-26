@@ -4,6 +4,25 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-26] - Siết đăng ký, đăng nhập Google và khởi động máy chủ (PR 1A)
+
+### Cần làm sau khi kéo mã về
+
+- Thêm `NODE_ENV=development` và `REGISTER_OTP_DEV_PREVIEW=true` vào `apps/api/.env` (Docker: `.env.docker`), rồi chạy `pnpm install`. Thiếu `NODE_ENV` thì API không khởi động và báo rõ cách sửa; Docker Compose mặc định là `development`.
+
+### API & Nghiệp vụ
+
+- Mã xác minh đăng ký được gửi qua SMTP (hoặc Resend nếu có `RESEND_API_KEY`). Không gửi được thì trả `503`, không còn báo thành công. Mỗi email nhận tối đa 5 mã trong 15 phút.
+- Hệ thống chưa gửi được tin nhắn SMS, nên trên máy chủ thật người đăng ký phải nhập email; thiếu email trả `400`.
+- `devOtp` và mã trong log chỉ có khi `NODE_ENV` là `development`/`test` **và** `REGISTER_OTP_DEV_PREVIEW=true`.
+- `challengeToken` không còn cho phép dò ra mã xác minh ở phía người dùng.
+- `POST /api/auth/register` (tạo tài khoản không qua mã) chỉ mở ở `development`/`test`, nơi khác trả `403`.
+- `POST /api/auth/google` xác minh token bằng `google-auth-library`: đúng `GOOGLE_CLIENT_ID`, email đã xác minh. Chưa đặt `GOOGLE_CLIENT_ID` thì trả `503`. Mỗi IP có tối đa 20 lượt thất bại trong 15 phút.
+- API kiểm tra biến môi trường khi khởi động; production bắt buộc có `WEB_ORIGIN` và `JWT_ACCESS_SECRET` ngẫu nhiên từ 32 ký tự.
+- Khi tắt máy chủ (`docker stop`, Ctrl+C), API chờ email khôi phục đang gửi, đóng kênh thông báo và kết nối CSDL.
+
+---
+
 ## [2026-12-26] - Báo cáo tài chính và đóng góp (B1-16 / UC-34, UC-35)
 
 ### API & Nghiệp vụ

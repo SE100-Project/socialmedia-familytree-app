@@ -295,10 +295,10 @@ describe('AuthService Integration Test', () => {
           process.env.NODE_ENV = env;
         }
         await expect(service.googleLogin({ idToken: mockGoogleToken })).rejects.toThrow(
-          'Google ID Token không hợp lệ',
+          'Máy chủ chưa bật đăng nhập bằng Google',
         );
       }
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       if (previous === undefined) {
         delete process.env.NODE_ENV;

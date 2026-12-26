@@ -81,6 +81,9 @@ services:
       - -c
       - pnpm --filter api exec prisma migrate deploy && pnpm dev:api
     environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      REGISTER_OTP_DEV_PREVIEW: ${REGISTER_OTP_DEV_PREVIEW:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       DATABASE_URL: postgresql://${POSTGRES_USER:-giapha}:${POSTGRES_PASSWORD:-giapha}@db:5432/${POSTGRES_DB:-giapha}?schema=public
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-development-secret-change-me}
       JWT_ACCESS_TTL: 15m

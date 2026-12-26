@@ -28,7 +28,9 @@ import { MailTransport } from '../notifications/mail.transport';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
 import { generateAccountCode } from '../common/account-code';
+import { isDevOrTestEnv } from '../common/runtime-env';
 import { AccessTokenPayload } from './access-token';
+import { GoogleTokenVerifier } from './google-token-verifier.service';
 import { LoginRateLimitService, RateLimitEntry } from './login-rate-limit.service';
 import { TokenRevocationService } from './token-revocation.service';
 import {
@@ -65,6 +67,9 @@ interface RegisterOtpPayload {
 }
 
 const RESET_TOKEN_TTL_MINUTES = 15;
+const REGISTER_OTP_TTL_MINUTES = 5;
+/** Người đăng ký đang chờ trên màn hình nên không đợi hết 60 giây mặc định của SMTP. */
+const REGISTER_OTP_SEND_TIMEOUT_MS = 15_000;
 const RECOVERY_FAILED_MESSAGE =
   'Thông tin tài khoản hoặc mã xác thực không chính xác. Nếu chưa kích hoạt Google Authenticator, hãy nhận liên kết qua email.';
 
@@ -74,6 +79,7 @@ export class AuthService implements OnModuleDestroy {
   private readonly totpEncryptionKey: string;
   private readonly tokenRevocation: TokenRevocationService;
   private readonly loginRateLimit: LoginRateLimitService;
+  private readonly googleTokens: GoogleTokenVerifier;
   /** Email khôi phục đang gửi nền, chờ xong trước khi tắt ứng dụng. */
   private readonly pendingRecoveryEmails = new Set<Promise<void>>();
 
@@ -85,12 +91,14 @@ export class AuthService implements OnModuleDestroy {
     @Optional() loginRateLimit?: LoginRateLimitService,
     @Optional() @Inject(forwardRef(() => MediaService)) private readonly media?: MediaService,
     @Optional() private readonly mail?: MailTransport,
+    @Optional() googleTokens?: GoogleTokenVerifier,
   ) {
     this.totpEncryptionKey =
       this.config.get<string>('TOTP_ENCRYPTION_KEY') ??
       this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
     this.tokenRevocation = tokenRevocation ?? new TokenRevocationService(prisma);
     this.loginRateLimit = loginRateLimit ?? new LoginRateLimitService(prisma);
+    this.googleTokens = googleTokens ?? new GoogleTokenVerifier(config);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -121,8 +129,14 @@ export class AuthService implements OnModuleDestroy {
     return { displayName, gender: dto.gender ?? null, birthDate };
   }
 
-  /** UC-01. Tạo tài khoản; chưa liên kết gia phả => trạng thái "Người đăng ký". */
+  /**
+   * UC-01. Tạo tài khoản ngay, không qua mã xác minh; chưa liên kết gia phả => trạng thái "Người đăng ký".
+   * Chỉ mở khi phát triển hoặc kiểm thử, nếu không thì bước xác minh OTP bị bỏ qua dễ dàng.
+   */
   async register(dto: RegisterDto, clientIp?: string) {
+    if (!isDevOrTestEnv()) {
+      throw new ForbiddenException('Đăng ký cần xác minh mã 6 số. Vui lòng dùng trang đăng ký.');
+    }
     const validated = await this.validateRegisterInput(dto, clientIp);
     const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
     return this.createLocalAccount({
@@ -132,15 +146,18 @@ export class AuthService implements OnModuleDestroy {
   }
 
   /**
-   * Bước 1 đăng ký có xác minh OTP 6 số: kiểm tra hợp lệ + trùng lặp, phát hành challengeToken (TTL 5 phút).
-   * - Nếu có email và cấu hình RESEND_API_KEY, gửi email thật qua Resend.
-   * - Ở môi trường phát triển / đồ án (không phải production hoặc bật REGISTER_OTP_DEV_PREVIEW), log & trả `devOtp`.
+   * Bước 1 đăng ký có xác minh OTP 6 số: kiểm tra hợp lệ + trùng lặp, gửi mã, phát hành challengeToken (TTL 5 phút).
+   * - Mã gửi qua email (Resend nếu có RESEND_API_KEY, ngược lại SMTP). Chưa có kênh gửi tới số điện thoại.
+   * - Không gửi được thì báo lỗi, không phát hành challengeToken cho một mã mà người dùng không nhận được.
+   * - Chỉ log và trả `devOtp` khi NODE_ENV là development/test VÀ REGISTER_OTP_DEV_PREVIEW=true.
    */
   async requestRegisterOtp(dto: RegisterDto, clientIp?: string) {
     const { phone, email, displayName, gender, birthDate } = await this.validateRegisterInput(
       dto,
       clientIp,
     );
+    const devPreview = this.isRegisterOtpPreviewEnabled();
+    if (!devPreview) this.assertRegisterOtpDeliverable(email);
 
     const existing = await this.prisma.account.findFirst({
       where: {
@@ -151,6 +168,8 @@ export class AuthService implements OnModuleDestroy {
     if (existing) {
       throw new ConflictException('Số điện thoại hoặc email đã được đăng ký');
     }
+
+    if (email) await this.reserveRegisterOtpEmail(email);
 
     const passwordHash = await hash(dto.password);
     const otp = String(crypto.randomInt(100000, 1000000));
@@ -169,28 +188,37 @@ export class AuthService implements OnModuleDestroy {
         passwordHash,
         otpHash,
       } satisfies RegisterOtpPayload,
-      { expiresIn: '5m' },
+      { expiresIn: `${REGISTER_OTP_TTL_MINUTES}m` },
     );
 
     const channel = email ? 'EMAIL' : 'PHONE';
     const maskedTarget = email ? this.maskEmail(email) : this.maskPhone(phone);
 
-    if (email && process.env.RESEND_API_KEY) {
-      await this.sendEmailOtpViaResend(email, otp, displayName).catch((err: unknown) => {
-        this.logger.warn(`Không thể gửi email OTP qua Resend: ${String(err)}`);
-      });
-    } else {
+    if (devPreview) {
       this.logger.log(`[RegisterOTP] ${maskedTarget} (${channel}) -> ${otp}`);
     }
-
-    const devPreview =
-      process.env.REGISTER_OTP_DEV_PREVIEW === 'true' || process.env.NODE_ENV !== 'production';
+    if (email && this.hasRegisterOtpEmailChannel()) {
+      try {
+        await this.sendRegisterOtpEmail(email, otp, displayName);
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code;
+        this.logger.warn(
+          `Không gửi được mã xác minh đăng ký (code=${typeof code === 'string' ? code : 'UNKNOWN'})`,
+        );
+        // Bản xem thử đã có `devOtp` nên vẫn đăng ký được khi máy cá nhân chưa bật Mailpit
+        if (!devPreview) {
+          throw new ServiceUnavailableException(
+            'Chưa gửi được mã xác minh. Vui lòng thử lại sau ít phút.',
+          );
+        }
+      }
+    }
 
     return {
       challengeToken,
       channel,
       maskedTarget,
-      expiresInSeconds: 300,
+      expiresInSeconds: REGISTER_OTP_TTL_MINUTES * 60,
       resendAfterSeconds: 60,
       ...(devPreview ? { devOtp: otp } : {}),
     };
@@ -318,8 +346,51 @@ export class AuthService implements OnModuleDestroy {
     throw new ConflictException('Không tạo được mã tài khoản, thử lại');
   }
 
+  /**
+   * challengeToken nằm ở phía client và đọc được, nên mã phải băm kèm khóa của máy chủ.
+   * Băm SHA-256 không khóa thì chỉ cần thử 900.000 mã trên máy mình là tìm ra mã, không cần nhận email.
+   */
   private hashRegisterOtp(challengeId: string, otp: string): string {
-    return crypto.createHash('sha256').update(`${challengeId}:${otp}`).digest('hex');
+    return crypto
+      .createHmac('sha256', this.config.getOrThrow<string>('JWT_ACCESS_SECRET'))
+      .update(`register-otp:${challengeId}:${otp}`)
+      .digest('hex');
+  }
+
+  private isRegisterOtpPreviewEnabled(): boolean {
+    return isDevOrTestEnv() && process.env.REGISTER_OTP_DEV_PREVIEW === 'true';
+  }
+
+  private hasRegisterOtpEmailChannel(): boolean {
+    return !!process.env.RESEND_API_KEY || !!this.mail?.isConfigured();
+  }
+
+  private assertRegisterOtpDeliverable(email: string | null): void {
+    if (!this.hasRegisterOtpEmailChannel()) {
+      throw new ServiceUnavailableException(
+        'Máy chủ chưa cấu hình gửi mã xác minh nên chưa nhận đăng ký mới.',
+      );
+    }
+    if (!email) {
+      throw new BadRequestException(
+        'Hệ thống chưa gửi được mã qua tin nhắn. Vui lòng nhập email để nhận mã xác minh.',
+      );
+    }
+  }
+
+  /** Mỗi hộp thư nhận tối đa 5 mã trong 15 phút, dù yêu cầu đến từ nhiều IP. */
+  private async reserveRegisterOtpEmail(email: string): Promise<void> {
+    try {
+      await this.loginRateLimit.reserveAttempt([{ key: `reg:mail:${email}`, maxAttempts: 5 }]);
+    } catch (e) {
+      if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        throw new HttpException(
+          'Email này đã được gửi mã quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      throw e;
+    }
   }
 
   private maskPhone(phone: string): string {
@@ -334,23 +405,45 @@ export class AuthService implements OnModuleDestroy {
     return `${prefix}***@${domain}`;
   }
 
-  private async sendEmailOtpViaResend(email: string, otp: string, displayName: string | null) {
+  private async sendRegisterOtpEmail(
+    email: string,
+    otp: string,
+    displayName: string | null,
+  ): Promise<void> {
+    const subject = `[Gia Phả Số] Mã xác minh đăng ký: ${otp}`;
+    const text = `Xin chào ${displayName ?? 'bạn'},\n\nMã xác minh đăng ký tài khoản Gia Phả Số của bạn là: ${otp}\nMã có hiệu lực trong ${REGISTER_OTP_TTL_MINUTES} phút.`;
+
     const apiKey = process.env.RESEND_API_KEY;
-    if (!apiKey) return;
-    const from = process.env.EMAIL_FROM ?? 'Gia Pha So <onboarding@resend.dev>';
-    await fetch('https://api.resend.com/emails', {
+    if (!apiKey) {
+      await this.mail!.send(
+        {
+          to: email,
+          subject,
+          text,
+          messageId: `<register-otp-${crypto.randomUUID()}@giapha.local>`,
+        },
+        { timeoutMs: REGISTER_OTP_SEND_TIMEOUT_MS },
+      );
+      return;
+    }
+
+    const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from,
+        from: process.env.EMAIL_FROM ?? 'Gia Pha So <onboarding@resend.dev>',
         to: [email],
-        subject: `[Gia Phả Số] Mã xác minh đăng ký: ${otp}`,
-        text: `Xin chào ${displayName ?? 'bạn'},\n\nMã xác minh đăng ký tài khoản Gia Phả Số của bạn là: ${otp}\nMã có hiệu lực trong 5 phút.`,
+        subject,
+        text,
       }),
+      signal: AbortSignal.timeout(REGISTER_OTP_SEND_TIMEOUT_MS),
     });
+    if (!res.ok) {
+      throw Object.assign(new Error('Resend từ chối gửi email'), { code: `RESEND_${res.status}` });
+    }
   }
 
   private toRateLimitKey(rawKey: string): string {
@@ -475,46 +568,38 @@ export class AuthService implements OnModuleDestroy {
 
   /**
    * CSDL v1.2 §6.2: Xác thực qua Google Sign-In (OpenID Connect với claim google_sub).
+   * Mỗi IP có hạn mức lượt thất bại; lượt thành công hoặc lỗi do máy chủ được trả lại.
    */
-  async googleLogin(dto: GoogleLoginDto) {
-    let payload: { sub: string; email?: string } | null = null;
-
-    // Hỗ trợ mock token chỉ khi NODE_ENV được khai báo tường minh là test hoặc development
-    const allowMockGoogle =
-      process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
-    if (allowMockGoogle && dto.idToken.startsWith('mock_google_id_token_')) {
-      const parts = dto.idToken.split('_');
-      payload = {
-        sub: parts[4] || 'mock-google-sub-12345',
-        email: parts[5] || 'googleuser@gmail.com',
-      };
-    } else {
-      try {
-        const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${dto.idToken}`);
-        if (!res.ok) {
-          throw new UnauthorizedException('Google ID Token không hợp lệ hoặc đã hết hạn');
-        }
-        const data = (await res.json()) as { sub: string; email?: string; aud?: string };
-        const configuredClientId = this.config.get<string>('GOOGLE_CLIENT_ID');
-        if (configuredClientId && data.aud && data.aud !== configuredClientId) {
-          throw new UnauthorizedException('Token không thuộc về ứng dụng này (Client ID không khớp)');
-        }
-        payload = {
-          sub: data.sub,
-          email: data.email,
-        };
-      } catch (err) {
-        if (err instanceof UnauthorizedException) throw err;
-        throw new UnauthorizedException('Không thể kết nối xác thực với Google OAuth');
+  async googleLogin(dto: GoogleLoginDto, clientIp?: string) {
+    const ipEntries: RateLimitEntry[] = clientIp
+      ? [{ key: `google:ip:${clientIp}`, maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS }]
+      : [];
+    try {
+      await this.loginRateLimit.reserveAttempt(ipEntries);
+    } catch (e) {
+      if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        throw new HttpException(
+          'Đăng nhập bằng Google thất bại quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
       }
+      throw e;
     }
 
-    if (!payload || !payload.sub) {
-      throw new UnauthorizedException('Không tìm thấy định danh sub trong token Google');
+    try {
+      const result = await this.signInWithGoogle(dto);
+      await this.loginRateLimit.releaseAttempt(ipEntries);
+      return result;
+    } catch (e) {
+      if (!(e instanceof HttpException) || e instanceof ServiceUnavailableException) {
+        await this.loginRateLimit.releaseAttempt(ipEntries).catch(() => undefined);
+      }
+      throw e;
     }
+  }
 
-    const googleSub = payload.sub;
-    const googleEmail = payload.email?.toLowerCase();
+  private async signInWithGoogle(dto: GoogleLoginDto) {
+    const { sub: googleSub, email: googleEmail } = await this.googleTokens.verify(dto.idToken);
 
     // 1. Kiểm tra tài khoản đã liên kết googleSub này chưa
     let acc = await this.prisma.account.findUnique({

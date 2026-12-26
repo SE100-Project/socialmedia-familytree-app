@@ -24,9 +24,12 @@ export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Post('register')
-  @ApiOperation({ summary: 'UC-01. Đăng ký tài khoản mới bằng số điện thoại' })
+  @ApiOperation({
+    summary: 'UC-01. Đăng ký không qua mã xác minh (chỉ mở khi NODE_ENV là development hoặc test)',
+  })
   @ApiResponse({ status: 201, description: 'Tạo tài khoản thành công, trả về id, accountCode, displayName, phone' })
   @ApiResponse({ status: 400, description: 'Số điện thoại hoặc dữ liệu đầu vào không hợp lệ' })
+  @ApiResponse({ status: 403, description: 'Máy chủ thật: phải đăng ký qua mã xác minh' })
   @ApiResponse({ status: 409, description: 'Số điện thoại hoặc email đã được đăng ký' })
   @ApiResponse({ status: 429, description: 'Vượt quá giới hạn số lần đăng ký từ cùng một IP' })
   register(@Body() dto: RegisterDto, @Req() req?: Request) {
@@ -35,9 +38,12 @@ export class AuthController {
 
   @Post('register/request-otp')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Bước 1 đăng ký: gửi mã xác minh 6 số tới Email/SĐT' })
+  @ApiOperation({ summary: 'Bước 1 đăng ký: gửi mã xác minh 6 số tới email' })
   @ApiResponse({ status: 200, description: 'Trả về challengeToken và thông tin đích đã che' })
+  @ApiResponse({ status: 400, description: 'Dữ liệu không hợp lệ hoặc thiếu email để nhận mã' })
   @ApiResponse({ status: 409, description: 'Số điện thoại hoặc email đã được đăng ký' })
+  @ApiResponse({ status: 429, description: 'Vượt quá số lần gửi mã từ một IP hoặc tới một email' })
+  @ApiResponse({ status: 503, description: 'Máy chủ chưa có kênh gửi mã hoặc gửi không thành công' })
   requestRegisterOtp(@Body() dto: RegisterDto, @Req() req?: Request) {
     return this.auth.requestRegisterOtp(dto, this.extractClientIp(req));
   }
@@ -84,8 +90,11 @@ export class AuthController {
   @Post('google')
   @HttpCode(200)
   @ApiOperation({ summary: 'CSDL v1.2 §6.2: Đăng nhập / Đăng ký qua Google Sign-In' })
-  googleLogin(@Body() dto: GoogleLoginDto) {
-    return this.auth.googleLogin(dto);
+  @ApiResponse({ status: 401, description: 'Token không hợp lệ, sai ứng dụng hoặc email chưa xác minh' })
+  @ApiResponse({ status: 429, description: 'Quá nhiều lượt thất bại từ cùng một IP (20 lần / 15 phút)' })
+  @ApiResponse({ status: 503, description: 'Máy chủ chưa đặt GOOGLE_CLIENT_ID hoặc không gọi được Google' })
+  googleLogin(@Body() dto: GoogleLoginDto, @Req() req?: Request) {
+    return this.auth.googleLogin(dto, this.extractClientIp(req));
   }
 
   @Get('me')

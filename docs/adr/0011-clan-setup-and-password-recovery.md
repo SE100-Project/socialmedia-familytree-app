@@ -38,7 +38,7 @@ Quy tắc:
 - Mỗi tài khoản nhận tối đa 3 email trong 15 phút.
 - Khôi phục bằng Google Authenticator nay cũng giới hạn 5 lần sai trong 15 phút. Mã chỉ có 6 số, trước đây thử bao nhiêu lần cũng được.
 
-**Hạn chế:** email khai báo khi gọi thẳng `POST /api/auth/register` chưa được xác minh (biểu mẫu đăng ký có xác minh OTP). Nhập nhầm email của người khác thì chủ email đó nhận được liên kết đặt lại mật khẩu.
+**Hạn chế:** tài khoản tạo thẳng qua `POST /api/auth/register` có email chưa được xác minh; nếu email đó là của người khác thì chủ email nhận được liên kết đặt lại mật khẩu. Đường này nay chỉ mở ở `development`/`test`; đăng ký trên máy chủ thật luôn qua mã xác minh. Tài khoản đã tạo trước đó không được kiểm tra lại.
 
 ## 3. Đăng xuất thiết bị khác khi đổi mật khẩu
 
