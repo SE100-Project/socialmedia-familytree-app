@@ -1,0 +1,50 @@
+# API_UPSTREAM và NGINX_LOCAL_RESOLVERS được điền lúc container khởi động
+server {
+  listen 8080;
+  root /usr/share/nginx/html;
+  server_tokens off;
+
+  # Ảnh và video tải thẳng lên kho lưu trữ, nên yêu cầu gửi qua đây luôn nhỏ
+  client_max_body_size 1m;
+
+  add_header X-Content-Type-Options nosniff always;
+  add_header X-Frame-Options DENY always;
+  add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+  gzip on;
+  gzip_vary on;
+  gzip_proxied any;
+  gzip_min_length 1024;
+  gzip_types text/css application/javascript application/json image/svg+xml;
+
+  location = /healthz {
+    access_log off;
+    default_type text/plain;
+    return 200 "ok\n";
+  }
+
+  location /api/ {
+    # Địa chỉ nằm trong biến để nginx tra lại DNS khi container API được tạo lại
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+    set $api_upstream ${API_UPSTREAM};
+    proxy_pass $api_upstream;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    # API đọc IP người dùng từ đây khi TRUST_PROXY tin nginx này
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # Kênh thông báo thời gian thực: API tự tắt bộ đệm bằng X-Accel-Buffering và gửi ping mỗi 25 giây
+    proxy_read_timeout 60s;
+  }
+
+  # Tên file có mã băm nên giữ lâu được; thiếu file thì báo 404 thay vì trả trang chủ
+  location /assets/ {
+    expires 1y;
+    try_files $uri =404;
+  }
+
+  location / {
+    expires -1;
+    try_files $uri /index.html;
+  }
+}

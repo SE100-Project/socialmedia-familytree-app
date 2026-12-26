@@ -1,0 +1,3 @@
+# Script chạy trong bash/container hỏng nếu có CRLF, kể cả khi tải mã về trên Windows
+*.sh text eol=lf
+*.template text eol=lf
