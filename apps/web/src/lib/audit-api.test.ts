@@ -57,6 +57,7 @@ describe('audit-api & sanitizeUiMessage', () => {
     expect(clanValues).toContain('CREATE_SUPPORT_TICKET');
     expect(clanValues).not.toContain('SUPPORT_TICKET_CREATED');
     for (const action of [...clanValues, ...techValues]) {
+      expect(formatActionLabel(action)).not.toBe('Cập nhật dữ liệu');
       expect(formatActionLabel(action)).not.toBe(action);
     }
   });

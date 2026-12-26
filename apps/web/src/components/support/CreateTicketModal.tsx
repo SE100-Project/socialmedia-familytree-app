@@ -69,7 +69,7 @@ export function CreateTicketModal({
 
   const profilesQuery = useQuery({
     queryKey: ['profiles', 'support-ticket-picker'],
-    queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
+    queryFn: () => genealogyApi.listAllProfiles(),
     enabled: isOpen && hasProfile && !manualUuidMode,
     staleTime: 60_000,
   });
@@ -81,11 +81,20 @@ export function CreateTicketModal({
     staleTime: 60_000,
   });
 
-  const profiles = useMemo(() => profilesQuery.data?.items ?? [], [profilesQuery.data]);
+  const profiles = useMemo(() => profilesQuery.data ?? [], [profilesQuery.data]);
   const branchNameById = useMemo(
     () => new Map((branchesQuery.data?.items ?? []).map((b) => [b.id, b.name])),
     [branchesQuery.data],
   );
+
+  useEffect(() => {
+    if (!isOpen || manualUuidMode || !hasProfile || !profilesQuery.isSuccess) return;
+    const trimmed = targetProfileId.trim();
+    if (!trimmed) return;
+    if (!profiles.some((p) => p.id === trimmed)) {
+      setTargetProfileId('');
+    }
+  }, [isOpen, manualUuidMode, hasProfile, profilesQuery.isSuccess, profiles, targetProfileId]);
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -223,9 +232,7 @@ export function CreateTicketModal({
               hint={
                 profilesQuery.isError
                   ? 'Không tải được danh sách hồ sơ. Bạn có thể chuyển sang nhập mã hồ sơ.'
-                  : profilesQuery.data?.nextCursor
-                    ? 'Danh sách hiển thị 100 hồ sơ đầu tiên. Nếu chưa thấy hồ sơ cần chọn, hãy chuyển sang "Nhập mã hồ sơ thủ công".'
-                    : 'Chọn đúng hồ sơ cần Kỹ thuật viên kiểm tra hoặc sửa dữ liệu.'
+                  : 'Chọn đúng hồ sơ cần Kỹ thuật viên kiểm tra hoặc sửa dữ liệu.'
               }
               onChange={(val) => {
                 setTargetProfileId(val);
@@ -268,7 +275,18 @@ export function CreateTicketModal({
               type="button"
               className="tx-history-link"
               style={{ alignSelf: 'flex-start' }}
-              onClick={() => setManualUuidMode((prev) => !prev)}
+              onClick={() => {
+                setManualUuidMode((prev) => {
+                  const next = !prev;
+                  if (!next && profilesQuery.isSuccess) {
+                    const trimmed = targetProfileId.trim();
+                    if (trimmed && !profiles.some((p) => p.id === trimmed)) {
+                      setTargetProfileId('');
+                    }
+                  }
+                  return next;
+                });
+              }}
             >
               {manualUuidMode ? 'Chọn từ danh sách hồ sơ' : 'Nhập mã hồ sơ thủ công'}
             </button>

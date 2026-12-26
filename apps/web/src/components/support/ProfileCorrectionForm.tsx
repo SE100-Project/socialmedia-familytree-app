@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../lib/api';
 import { formatIsoDateVi, getTodayVietnamDateKey } from '../../lib/funds-api';
 import type { CalendarType } from '../../lib/genealogy-api';
@@ -24,6 +24,7 @@ interface ProfileCorrectionFormProps {
   onSuccess: (updated: SupportTicketView) => void;
   onConflict: () => void;
   onCancel: () => void;
+  onPendingChange?: (pending: boolean) => void;
 }
 
 function focusFirst(ids: Array<string | false | undefined | null>) {
@@ -38,6 +39,7 @@ export function ProfileCorrectionForm({
   onSuccess,
   onConflict,
   onCancel,
+  onPendingChange,
 }: ProfileCorrectionFormProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -118,18 +120,27 @@ export function ProfileCorrectionForm({
     onSuccess: (updated) => {
       toast.show('success', 'Đã cập nhật hồ sơ Đã mất theo phiếu hỗ trợ và ghi nhật ký.');
       void queryClient.invalidateQueries({ queryKey: SUPPORT_QUERY_KEYS.all });
+      void queryClient.invalidateQueries({ queryKey: ['family-tree'] });
+      void queryClient.invalidateQueries({ queryKey: ['profiles'] });
+      void queryClient.invalidateQueries({ queryKey: ['profile-detail'] });
       onSuccess(updated);
     },
     onError: (err) => {
       if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
+      const msg =
+        err instanceof ApiError ? err.message : 'Không thể cập nhật hồ sơ. Vui lòng thử lại.';
+      setSubmitError(msg);
       if (err instanceof ApiError) {
-        setSubmitError(err.message);
-        setIsConflict(err.status === 409);
-      } else {
-        setSubmitError('Không thể cập nhật hồ sơ. Vui lòng thử lại.');
+        setIsConflict(err.status === 409 || err.status === 403 || err.status === 404);
       }
+      toast.show('error', msg);
     },
   });
+
+  useEffect(() => {
+    onPendingChange?.(mutation.isPending);
+    return () => onPendingChange?.(false);
+  }, [mutation.isPending, onPendingChange]);
 
   function handleBlur(field: keyof ProfileCorrectionFormErrors) {
     const check = validateProfileCorrectionForm(
@@ -168,7 +179,7 @@ export function ProfileCorrectionForm({
             lưu để tránh ghi đè dữ liệu.
           </span>
           <div className="funds-error-actions">
-            <Button variant="secondary" size="sm" onClick={onConflict}>
+            <Button type="button" variant="secondary" size="sm" onClick={onConflict}>
               Tải lại phiếu
             </Button>
           </div>
@@ -326,7 +337,13 @@ export function ProfileCorrectionForm({
       </FormField>
 
       <div className="funds-modal-footer">
-        <Button variant="secondary" size="sm" disabled={mutation.isPending} onClick={onCancel}>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={mutation.isPending}
+          onClick={onCancel}
+        >
           Quay lại
         </Button>
         <Button variant="primary" size="sm" type="submit" isLoading={mutation.isPending}>

@@ -112,18 +112,26 @@ export function MeProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
   const loggingOutRef = useRef(false);
+  const userRef = useRef<Me | null>(null);
 
   const fetchMe = useCallback(async () => {
     if (!isMockMode() && !getToken()) {
+      userRef.current = null;
       setUser(null);
       setLoading(false);
       return;
     }
-    setLoading(true);
+    // Chỉ bật loading toàn trang khi chưa có phiên người dùng (tải lần đầu hoặc sau đổi tài khoản).
+    // Làm mới nền (refreshMe) không unmount trang hiện tại để giữ trạng thái kết quả vừa thao tác.
+    if (!userRef.current) {
+      setLoading(true);
+    }
     try {
       const me = await api<Me>('/auth/me');
+      userRef.current = me;
       setUser(me);
     } catch {
+      userRef.current = null;
       setUser(null);
     } finally {
       setLoading(false);
@@ -132,6 +140,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const unsubscribe = onAuthChange(() => {
+      userRef.current = null;
       queryClient.clear();
       clearTreeFallbackCache();
       void fetchMe();
@@ -169,6 +178,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
       setToken(null);
       queryClient.clear();
       clearTreeFallbackCache();
+      userRef.current = null;
       setUser(null);
       loggingOutRef.current = false;
       setLoggingOut(false);

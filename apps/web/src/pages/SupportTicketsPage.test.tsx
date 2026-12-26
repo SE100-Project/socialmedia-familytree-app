@@ -4,7 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { CreateTicketModal } from '../components/support/CreateTicketModal';
 import { ProfileCorrectionForm } from '../components/support/ProfileCorrectionForm';
+import { TicketDetailModal } from '../components/support/TicketDetailModal';
 import { ToastProvider } from '../components/ui';
 import type { Me } from '../lib/me';
 import { SupportTicketsPage } from './SupportTicketsPage';
@@ -324,5 +326,211 @@ describe('SupportTicketsPage (UC-39)', () => {
       note: 'Theo bia mộ',
       expectedUpdatedAt: initialUpdatedAt,
     });
+  });
+
+  it('TicketDetailModal hiển thị mã hồ sơ kèm nút sao chép, hiện Tải lại phiếu khi 403 và giữ form khi refetch lỗi', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const targetId = '550e8400-e29b-41d4-a716-446655440777';
+    let detailCalls = 0;
+    const baseTicket = {
+      id: 't-detail',
+      category: 'PROFILE_DATA',
+      title: 'Cập nhật ngày mất',
+      description: 'Cần sửa ngày mất',
+      reason: 'Hồ sơ đã mất',
+      status: 'IN_PROGRESS',
+      requesterName: 'Nguyễn Văn B',
+      targetProfileId: targetId,
+      targetProfileName: 'Cụ Nguyễn Tổ',
+      createdAt: '2026-12-10T08:00:00.000Z',
+      updatedAt: '2026-12-10T09:00:00.000Z',
+      entries: [],
+      availableActions: ['profile-correction', 'accept', 'resolve'],
+      correctableProfile: {
+        id: targetId,
+        status: 'DECEASED',
+        fullName: 'Cụ Nguyễn Tổ',
+        birthDate: '1910-01-01',
+        deathDate: '1985-08-15',
+        deathCalendar: 'LUNAR',
+        updatedAt: '2026-12-01T08:00:00.000Z',
+      },
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/support-tickets/t-detail/accept') && init?.method === 'POST') {
+        return jsonResponse({ message: 'Phiếu đã đổi trạng thái' }, 403);
+      }
+      if (url.includes('/support-tickets/t-detail')) {
+        detailCalls += 1;
+        if (detailCalls === 2) {
+          return jsonResponse({ message: 'Mất kết nối tạm thời' }, 500);
+        }
+        return jsonResponse(baseTicket);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter>
+            <TicketDetailModal ticketId="t-detail" onClose={vi.fn()} />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(targetId)).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sao chép mã hồ sơ liên quan' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(targetId));
+
+    // Lỗi 403 hiển thị nút Tải lại phiếu (IN_PROGRESS + accept là chế độ Tiếp quản xử lý)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tiếp quản xử lý' }));
+    expect(await within(dialog).findByRole('button', { name: 'Tải lại phiếu' })).toBeTruthy();
+
+    // Mở form sửa hồ sơ Đã mất và kiểm tra các nút phụ đều có type="button"
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sửa hồ sơ Đã mất' }));
+    const noteInput = await within(dialog).findByLabelText(/Căn cứ chỉnh sửa/);
+    fireEvent.change(noteInput, { target: { value: 'Đang nhập dở' } });
+    expect(within(dialog).getByRole('button', { name: 'Quay lại' }).getAttribute('type')).toBe(
+      'button',
+    );
+
+    // Refetch lỗi: giữ nguyên form và dữ liệu đang nhập, hiện cảnh báo không phá hủy
+    await queryClient.refetchQueries({ queryKey: ['support-tickets', 'detail', 't-detail'] });
+    expect(
+      await within(dialog).findByText(/Không thể làm mới thông tin phiếu lúc này/),
+    ).toBeTruthy();
+    expect((within(dialog).getByLabelText(/Căn cứ chỉnh sửa/) as HTMLTextAreaElement).value).toBe(
+      'Đang nhập dở',
+    );
+
+    // Khi correctableProfile trở thành null -> tự quay về mode view
+    queryClient.setQueryData(['support-tickets', 'detail', 't-detail'], {
+      ...baseTicket,
+      correctableProfile: null,
+    });
+    expect(await within(dialog).findByText('Chi tiết phiếu hỗ trợ')).toBeTruthy();
+    expect(within(dialog).queryByLabelText(/Căn cứ chỉnh sửa/)).toBeNull();
+  });
+
+  it('nút Tải lại phiếu trong form ghi chú TicketDetailModal có type="button"', async () => {
+    const ticket = {
+      id: 't-note',
+      category: 'SYSTEM_ERROR',
+      title: 'Lỗi nhỏ',
+      description: 'Mô tả',
+      reason: 'Lý do',
+      status: 'IN_PROGRESS',
+      requesterName: 'Nguyễn Văn B',
+      targetProfileId: null,
+      targetProfileName: null,
+      createdAt: '2026-12-10T08:00:00.000Z',
+      updatedAt: '2026-12-10T09:00:00.000Z',
+      entries: [],
+      availableActions: ['resolve'],
+      correctableProfile: null,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/support-tickets/t-note/resolve') && init?.method === 'POST') {
+        return jsonResponse({ message: 'Phiếu đã đổi trạng thái' }, 403);
+      }
+      if (url.includes('/support-tickets/t-note')) return jsonResponse(ticket);
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter>
+            <TicketDetailModal ticketId="t-note" onClose={vi.fn()} />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Hoàn tất xử lý' }));
+    fireEvent.change(within(dialog).getByLabelText(/Kết quả xử lý/), {
+      target: { value: 'Đã kiểm tra xong' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận hoàn tất' }));
+    const reloadBtn = await within(dialog).findByRole('button', { name: 'Tải lại phiếu' });
+    expect(reloadBtn.getAttribute('type')).toBe('button');
+  });
+
+  it('CreateTicketModal xóa mã hồ sơ ẩn không có trong danh sách khi quay lại chọn từ danh sách', async () => {
+    const validId = '550e8400-e29b-41d4-a716-446655440010';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/profiles')) {
+        return jsonResponse({
+          items: [
+            {
+              id: validId,
+              clanId: 'clan-1',
+              branchId: null,
+              fullName: 'Nguyễn Hợp Lệ',
+              gender: 'MALE',
+              status: 'DECEASED',
+              generation: 1,
+              birthDate: null,
+              deathDate: '1980-01-01',
+              deathCalendar: 'SOLAR',
+              bio: null,
+              updatedAt: '2026-12-01T00:00:00.000Z',
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter>
+            <CreateTicketModal isOpen={true} hasProfile={true} onClose={vi.fn()} />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Nhập mã hồ sơ thủ công' }));
+    fireEvent.change(within(dialog).getByLabelText(/Mã hồ sơ cần hỗ trợ/), {
+      target: { value: '550e8400-e29b-41d4-a716-446655440999' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Chọn từ danh sách hồ sơ' }));
+
+    fireEvent.change(within(dialog).getByLabelText(/Tiêu đề/), {
+      target: { value: 'Sửa dữ liệu hồ sơ' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Mô tả lỗi/), {
+      target: { value: 'Cần sửa ngày mất' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Lý do cần Kỹ thuật viên/), {
+      target: { value: 'Hồ sơ đã mất' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi phiếu hỗ trợ' }));
+
+    expect(
+      await within(dialog).findByText('Vui lòng chọn hồ sơ cần sửa.'),
+    ).toBeTruthy();
   });
 });

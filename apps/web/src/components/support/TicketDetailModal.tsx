@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
+  Copy,
   History,
   MessageSquarePlus,
   Play,
@@ -95,6 +96,7 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
   const [noteError, setNoteError] = useState('');
   const [actionError, setActionError] = useState('');
   const [isConflict, setIsConflict] = useState(false);
+  const [correctingPending, setCorrectingPending] = useState(false);
 
   useEffect(() => {
     setMode('view');
@@ -102,6 +104,7 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
     setNoteError('');
     setActionError('');
     setIsConflict(false);
+    setCorrectingPending(false);
   }, [ticketId]);
 
   const detailQuery = useQuery({
@@ -111,6 +114,21 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
   });
 
   const ticket: SupportTicketView | undefined = detailQuery.data;
+
+  useEffect(() => {
+    if (mode === 'correct' && ticket && !ticket.correctableProfile) {
+      setMode('view');
+    }
+  }, [mode, ticket]);
+
+  async function copyTargetProfileId(profileId: string) {
+    try {
+      await navigator.clipboard.writeText(profileId);
+      toast.show('success', 'Đã sao chép mã hồ sơ.');
+    } catch {
+      toast.show('info', `Mã hồ sơ: ${profileId}`);
+    }
+  }
 
   const refreshTicket = () => {
     void queryClient.invalidateQueries({ queryKey: SUPPORT_QUERY_KEYS.all });
@@ -142,7 +160,9 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
     },
     onError: (err) => {
       setActionError(err instanceof ApiError ? err.message : 'Không thể thực hiện thao tác.');
-      setIsConflict(err instanceof ApiError && err.status === 409);
+      setIsConflict(
+        err instanceof ApiError && (err.status === 409 || err.status === 403 || err.status === 404),
+      );
     },
   });
 
@@ -174,11 +194,13 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
     onError: (err) => {
       if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
       setActionError(err instanceof ApiError ? err.message : 'Không thể cập nhật phiếu hỗ trợ.');
-      setIsConflict(err instanceof ApiError && err.status === 409);
+      setIsConflict(
+        err instanceof ApiError && (err.status === 409 || err.status === 403 || err.status === 404),
+      );
     },
   });
 
-  const busy = simpleMutation.isPending || noteMutation.isPending;
+  const busy = simpleMutation.isPending || noteMutation.isPending || correctingPending;
 
   function openNoteMode(action: NoteAction) {
     setActiveNoteAction(action);
@@ -364,7 +386,7 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
           <span className="fund-skeleton-bar fund-skeleton-bar--title" aria-hidden="true" />
           <span className="fund-skeleton-bar fund-skeleton-bar--long" aria-hidden="true" />
         </div>
-      ) : detailQuery.isError || !ticket ? (
+      ) : !ticket ? (
         (() => {
           const isNotFound =
             detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
@@ -381,17 +403,43 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
                   : 'Phiếu không tồn tại hoặc nằm ngoài phạm vi bạn được xem.'}
               </p>
               {!isNotFound && (
-                <Button variant="secondary" size="sm" onClick={() => void detailQuery.refetch()}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void detailQuery.refetch()}
+                >
                   Thử lại
                 </Button>
               )}
             </div>
           );
         })()
-      ) : mode === 'correct' && ticket.correctableProfile ? (
+      ) : (
+        <>
+          {detailQuery.isError && (
+            <div className="funds-warning-box" role="status" style={{ marginBottom: 12 }}>
+              <span>
+                Không thể làm mới thông tin phiếu lúc này. Dữ liệu đang hiển thị là bản đã tải trước
+                đó.
+              </span>
+              <div className="funds-error-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void detailQuery.refetch()}
+                >
+                  Thử lại
+                </Button>
+              </div>
+            </div>
+          )}
+          {mode === 'correct' && ticket.correctableProfile ? (
         <ProfileCorrectionForm
           ticketId={ticket.id}
           profile={ticket.correctableProfile}
+          onPendingChange={setCorrectingPending}
           onSuccess={(updated) => {
             queryClient.setQueryData(SUPPORT_QUERY_KEYS.detail(updated.id), updated);
             setMode('view');
@@ -406,7 +454,7 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
               <span>{actionError}</span>
               {isConflict && (
                 <div className="funds-error-actions">
-                  <Button variant="secondary" size="sm" onClick={refreshTicket}>
+                  <Button type="button" variant="secondary" size="sm" onClick={refreshTicket}>
                     Tải lại phiếu
                   </Button>
                 </div>
@@ -490,10 +538,27 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
                 <dt>Người gửi</dt>
                 <dd>{ticket.requesterName}</dd>
               </div>
-              {ticket.targetProfileName && (
+              {(ticket.targetProfileName || ticket.targetProfileId) && (
                 <div>
                   <dt>Hồ sơ liên quan</dt>
-                  <dd>{ticket.targetProfileName}</dd>
+                  <dd className="stack-xs">
+                    {ticket.targetProfileName && <span>{ticket.targetProfileName}</span>}
+                    {ticket.targetProfileId && (
+                      <span className="row-wrap" style={{ gap: 6, alignItems: 'center' }}>
+                        <span className="tx-code">{ticket.targetProfileId}</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-label="Sao chép mã hồ sơ liên quan"
+                          onClick={() => void copyTargetProfileId(ticket.targetProfileId!)}
+                        >
+                          <Copy size={13} aria-hidden="true" />
+                          <span>Sao chép</span>
+                        </Button>
+                      </span>
+                    )}
+                  </dd>
                 </div>
               )}
               <div>
@@ -554,6 +619,8 @@ export function TicketDetailModal({ ticketId, onClose }: TicketDetailModalProps)
             )}
           </section>
         </div>
+          )}
+        </>
       )}
     </Modal>
   );

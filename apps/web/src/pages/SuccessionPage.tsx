@@ -68,6 +68,7 @@ export function SuccessionPage() {
   const [deathDate, setDeathDate] = useState('');
   const [deathCalendar, setDeathCalendar] = useState<CalendarType | ''>('');
   const [burialPlace, setBurialPlace] = useState('');
+  const [confirmIncumbentDeceased, setConfirmIncumbentDeceased] = useState(false);
   const [errors, setErrors] = useState<TransferClanHeadFormErrors>({});
   const [submitError, setSubmitError] = useState('');
   const [isConflict, setIsConflict] = useState(false);
@@ -88,7 +89,7 @@ export function SuccessionPage() {
   const profilesQuery = useQuery({
     queryKey: ['profiles', 'succession-picker', selectedClanId],
     enabled: canUseProfilePicker,
-    queryFn: () => genealogyApi.listProfiles({ status: 'ALIVE', limit: 100 }),
+    queryFn: () => genealogyApi.listAllProfiles({ status: 'ALIVE' }),
     staleTime: 60_000,
   });
 
@@ -100,7 +101,7 @@ export function SuccessionPage() {
   });
 
   const aliveProfiles = useMemo(
-    () => (profilesQuery.data?.items ?? []).filter((p) => p.status === 'ALIVE'),
+    () => (profilesQuery.data ?? []).filter((p) => p.status === 'ALIVE'),
     [profilesQuery.data],
   );
   const branchNameById = useMemo(
@@ -119,7 +120,23 @@ export function SuccessionPage() {
   }, [context?.clanId, context?.clanName]);
   const prevHead = context?.previousClanHead ?? null;
   const isFallback = Boolean(context?.requiresFallback);
-  const needDeathRecord = Boolean(isFallback && prevHead?.status === 'ALIVE');
+  const isIncumbentAlive = Boolean(
+    prevHead && prevHead.roleValidTo === null && prevHead.status === 'ALIVE',
+  );
+  const needDeathRecord = Boolean(
+    isFallback && prevHead?.status === 'ALIVE' && (!isIncumbentAlive || confirmIncumbentDeceased),
+  );
+  const incumbentBlocksSubmit = Boolean(isFallback && isIncumbentAlive && !confirmIncumbentDeceased);
+
+  useEffect(() => {
+    if (!canUseProfilePicker || !profilesQuery.isSuccess) return;
+    const trimmed = successorProfileId.trim();
+    if (!trimmed) return;
+    const found = aliveProfiles.some((p) => p.id === trimmed && p.id !== prevHead?.profileId);
+    if (!found) {
+      setSuccessorProfileId('');
+    }
+  }, [canUseProfilePicker, profilesQuery.isSuccess, aliveProfiles, prevHead?.profileId, successorProfileId]);
 
   const blockedReason = useMemo(() => {
     if (!context) return null;
@@ -130,10 +147,13 @@ export function SuccessionPage() {
       return 'Không tìm thấy hồ sơ liên kết với Trưởng họ tiền nhiệm; không thể xác minh tình trạng qua đời.';
     }
     if (!isFallback && prevHead.status !== 'DECEASED' && prevHead.status !== 'REMOVED') {
+      if (isIncumbentAlive) {
+        return 'Trưởng họ đương nhiệm vẫn đang tại vị và còn sống; hiện chưa cần thực hiện kế nhiệm.';
+      }
       return 'Trưởng họ tiền nhiệm chưa được ghi nhận qua đời. Vui lòng hoàn tất ghi nhận qua đời trước khi chuyển quyền Trưởng họ.';
     }
     return null;
-  }, [context, prevHead, isFallback]);
+  }, [context, prevHead, isFallback, isIncumbentAlive]);
 
   const uniqueBranchHeads = useMemo(() => {
     const seen = new Set<string>();
@@ -145,6 +165,15 @@ export function SuccessionPage() {
     }
     return list;
   }, [context]);
+
+  const activeBranchIdSet = useMemo(
+    () => new Set(uniqueBranchHeads.map((bh) => bh.branchId)),
+    [uniqueBranchHeads],
+  );
+  const filteredAgreedBranchIds = useMemo(
+    () => Array.from(new Set(agreedBranchIds)).filter((id) => activeBranchIdSet.has(id)),
+    [agreedBranchIds, activeBranchIdSet],
+  );
 
   const transferMutation = useMutation({
     mutationFn: async () => {
@@ -164,7 +193,7 @@ export function SuccessionPage() {
           }
         : {
             successorProfileId: successorProfileId.trim(),
-            agreedBranchIds: Array.from(new Set(agreedBranchIds)),
+            agreedBranchIds: filteredAgreedBranchIds,
             ...(evidenceNote.trim() ? { evidenceNote: evidenceNote.trim() } : {}),
           };
       return successionApi.transferClanHead(selectedClanId, payload);
@@ -178,18 +207,22 @@ export function SuccessionPage() {
       setDeathDate('');
       setDeathCalendar('');
       setBurialPlace('');
+      setConfirmIncumbentDeceased(false);
       setErrors({});
       setSubmitError('');
       setIsConflict(false);
       toast.show('success', 'Đã hoàn tất chuyển giao quyền Trưởng họ.');
       void queryClient.invalidateQueries({ queryKey: SUCCESSION_QUERY_KEYS.all });
+      void queryClient.invalidateQueries({ queryKey: ['family-tree'] });
+      void queryClient.invalidateQueries({ queryKey: ['profiles'] });
+      void queryClient.invalidateQueries({ queryKey: ['profile-detail'] });
       void refreshMe();
     },
     onError: (err) => {
       setConfirmOpen(false);
       if (err instanceof ApiError) {
         setSubmitError(err.message);
-        setIsConflict(err.status === 409);
+        setIsConflict(err.status === 409 || err.status === 400);
       } else {
         setSubmitError('Không thể thực hiện chuyển giao quyền Trưởng họ. Vui lòng thử lại.');
       }
@@ -210,7 +243,7 @@ export function SuccessionPage() {
     const check = validateTransferClanHeadForm(
       {
         successorProfileId,
-        agreedBranchIds,
+        agreedBranchIds: filteredAgreedBranchIds,
         evidenceNote,
         deathDate,
         deathCalendar,
@@ -224,14 +257,14 @@ export function SuccessionPage() {
 
   function handleOpenConfirm(event: FormEvent) {
     event.preventDefault();
-    if (!context || blockedReason) return;
+    if (!context || blockedReason || incumbentBlocksSubmit) return;
     setErrors({});
     setSubmitError('');
     setIsConflict(false);
     const check = validateTransferClanHeadForm(
       {
         successorProfileId,
-        agreedBranchIds,
+        agreedBranchIds: filteredAgreedBranchIds,
         evidenceNote,
         deathDate,
         deathCalendar,
@@ -258,6 +291,7 @@ export function SuccessionPage() {
     setSubmitError('');
     setIsConflict(false);
     setAgreedBranchIds([]);
+    setConfirmIncumbentDeceased(false);
     void contextQuery.refetch();
   }
 
@@ -274,11 +308,7 @@ export function SuccessionPage() {
     );
   }
 
-  const agreedCount = context
-    ? agreedBranchIds.filter((id) =>
-        context.activeBranchHeads.some((bh) => bh.branchId === id),
-      ).length
-    : 0;
+  const agreedCount = filteredAgreedBranchIds.length;
   const consensusMet = Boolean(context && agreedCount >= context.requiredAgreements);
   const todayKey = getTodayVietnamDateKey();
   const prevStatusMeta = prevHead?.status ? PROFILE_STATUS_LABELS[prevHead.status] : null;
@@ -321,6 +351,7 @@ export function SuccessionPage() {
                 setDeathDate('');
                 setDeathCalendar('');
                 setBurialPlace('');
+                setConfirmIncumbentDeceased(false);
                 setErrors({});
                 setSubmitError('');
                 setIsConflict(false);
@@ -399,7 +430,14 @@ export function SuccessionPage() {
         </div>
       ) : (
         <>
-          <section className="card stack-sm" aria-label="Thông tin Trưởng họ tiền nhiệm">
+          <section
+            className="card stack-sm"
+            aria-label={
+              isIncumbentAlive
+                ? 'Thông tin Trưởng họ đương nhiệm'
+                : 'Thông tin Trưởng họ tiền nhiệm'
+            }
+          >
             <div className="contrib-card-top">
               <div>
                 <div className="fund-card-badges">
@@ -414,7 +452,8 @@ export function SuccessionPage() {
                   )}
                 </div>
                 <h2 className="contrib-card-title">
-                  Trưởng họ tiền nhiệm: {prevHead?.fullName ?? 'Chưa có thông tin'}
+                  {isIncumbentAlive ? 'Trưởng họ đương nhiệm' : 'Trưởng họ tiền nhiệm'}:{' '}
+                  {prevHead?.fullName ?? 'Chưa có thông tin'}
                 </h2>
                 <p className="contrib-card-meta">
                   {prevHead?.profileId ? (
@@ -493,8 +532,8 @@ export function SuccessionPage() {
                   excludeId={prevHead?.profileId ?? undefined}
                   error={errors.successorProfileId}
                   hint={
-                    profilesQuery.data?.nextCursor
-                      ? 'Danh sách hiển thị 100 hồ sơ đầu tiên. Nếu chưa thấy người cần chọn, hãy chuyển sang "Nhập mã hồ sơ thủ công".'
+                    profilesQuery.isError
+                      ? 'Không tải được danh sách hồ sơ. Bạn có thể chuyển sang nhập mã hồ sơ.'
                       : 'Người kế nhiệm phải còn sống và có tài khoản đang hoạt động trong dòng họ.'
                   }
                   onChange={(val) => {
@@ -537,7 +576,23 @@ export function SuccessionPage() {
                   type="button"
                   className="tx-history-link"
                   style={{ alignSelf: 'flex-start' }}
-                  onClick={() => setManualUuidMode((prev) => !prev)}
+                  onClick={() => {
+                    setManualUuidMode((prev) => {
+                      const next = !prev;
+                      if (!next && profilesQuery.isSuccess) {
+                        const trimmed = successorProfileId.trim();
+                        if (
+                          trimmed &&
+                          !aliveProfiles.some(
+                            (p) => p.id === trimmed && p.id !== prevHead?.profileId,
+                          )
+                        ) {
+                          setSuccessorProfileId('');
+                        }
+                      }
+                      return next;
+                    });
+                  }}
                 >
                   {manualUuidMode ? 'Chọn từ danh sách hồ sơ' : 'Nhập mã hồ sơ thủ công'}
                 </button>
@@ -554,14 +609,54 @@ export function SuccessionPage() {
                   </span>
                 </div>
 
+                {isIncumbentAlive && (
+                  <div className="stack-sm">
+                    <div className="funds-notice-banner" role="note">
+                      <Info size={16} aria-hidden="true" className="funds-notice-icon" />
+                      <span>
+                        Trưởng họ đương nhiệm hiện vẫn còn sống, chưa cần kế nhiệm. Chỉ bật tùy
+                        chọn bên dưới nếu Trưởng họ thực tế đã qua đời nhưng chưa được ghi nhận.
+                      </span>
+                    </div>
+                    <label
+                      className={`funds-checkbox-row${confirmIncumbentDeceased ? ' is-selected' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={confirmIncumbentDeceased}
+                        onChange={(e) => {
+                          setConfirmIncumbentDeceased(e.target.checked);
+                          if (!e.target.checked) {
+                            setDeathDate('');
+                            setDeathCalendar('');
+                            setBurialPlace('');
+                            setErrors((prev) => ({
+                              ...prev,
+                              deathDate: undefined,
+                              deathCalendar: undefined,
+                              burialPlace: undefined,
+                            }));
+                          }
+                        }}
+                      />
+                      <span>
+                        Xác nhận Trưởng họ đương nhiệm thực tế đã qua đời (chưa cập nhật trên hệ
+                        thống)
+                      </span>
+                    </label>
+                  </div>
+                )}
+
                 {needDeathRecord && (
                   <div className="stack-sm succession-death-box">
                     <h3 className="funds-subsection-title">
-                      Ghi nhận qua đời Trưởng họ tiền nhiệm
+                      {isIncumbentAlive
+                        ? 'Ghi nhận qua đời Trưởng họ đương nhiệm'
+                        : 'Ghi nhận qua đời Trưởng họ tiền nhiệm'}
                     </h3>
                     <p className="muted-text">
-                      Do Trưởng họ tiền nhiệm đang ở trạng thái Còn sống, hệ thống sẽ ghi nhận qua
-                      đời trong cùng giao dịch chuyển quyền.
+                      Do hồ sơ Trưởng họ đang ở trạng thái Còn sống, hệ thống sẽ ghi nhận qua đời
+                      và khóa tài khoản trong cùng giao dịch chuyển quyền.
                     </p>
                     <div className="funds-form-row">
                       <FormField
@@ -731,7 +826,9 @@ export function SuccessionPage() {
               <Button
                 variant="primary"
                 type="submit"
-                disabled={Boolean(blockedReason) || (!isFallback && !consensusMet)}
+                disabled={
+                  Boolean(blockedReason) || incumbentBlocksSubmit || (!isFallback && !consensusMet)
+                }
               >
                 <Crown size={15} aria-hidden="true" />
                 <span>Tiếp tục xác nhận chuyển quyền</span>
@@ -778,7 +875,7 @@ export function SuccessionPage() {
               <dd>{context?.clanName}</dd>
             </div>
             <div>
-              <dt>Trưởng họ tiền nhiệm</dt>
+              <dt>{isIncumbentAlive ? 'Trưởng họ đương nhiệm' : 'Trưởng họ tiền nhiệm'}</dt>
               <dd>{prevHead?.fullName ?? '—'}</dd>
             </div>
             <div>

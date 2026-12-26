@@ -4961,7 +4961,7 @@ tr:has(.row-select.is-selected) {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   font-size: 0.86rem;
   color: var(--text-secondary);
   cursor: pointer;
@@ -4969,7 +4969,7 @@ tr:has(.row-select.is-selected) {
 
 .funds-checkbox-row input[type='checkbox'] {
   margin-top: 2px;
-  accent-color: var(--brand);
+  accent-color: var(--brand-primary);
 }
 
 .contrib-toolbar {
@@ -4984,7 +4984,7 @@ tr:has(.row-select.is-selected) {
   display: inline-flex;
   padding: 4px;
   border-radius: var(--radius-md);
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
   gap: 4px;
 }
@@ -5010,13 +5010,13 @@ tr:has(.row-select.is-selected) {
 .voucher-upload-trigger:focus-visible,
 .tx-history-link:focus-visible,
 .tx-copy-btn:focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
 }
 
 .voucher-reuse-chip:has(input:focus-visible),
 .funds-checkbox-row:has(input:focus-visible) {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
 }
 
@@ -5059,13 +5059,13 @@ tr:has(.row-select.is-selected) {
 }
 
 .tx-copy-btn:hover {
-  color: var(--brand-dark);
-  border-color: var(--brand);
+  color: var(--brand-primary-hover);
+  border-color: var(--brand-primary);
 }
 
 .contrib-segment-btn.is-active {
   background: var(--surface);
-  color: var(--brand-dark);
+  color: var(--brand-primary-hover);
   box-shadow: var(--shadow-sm);
 }
 
@@ -5104,7 +5104,7 @@ tr:has(.row-select.is-selected) {
 .contrib-card-amount {
   font-size: 1.05rem;
   font-weight: 700;
-  color: var(--brand-dark);
+  color: var(--brand-primary-hover);
   white-space: nowrap;
 }
 
@@ -5148,7 +5148,7 @@ tr:has(.row-select.is-selected) {
   padding: 10px 14px;
   border: 1.5px dashed var(--border-strong, var(--border));
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   color: var(--text-primary);
   font-size: 0.88rem;
   font-weight: 600;
@@ -5156,8 +5156,8 @@ tr:has(.row-select.is-selected) {
 }
 
 .voucher-upload-trigger:hover:not(:disabled) {
-  border-color: var(--brand);
-  color: var(--brand-dark);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary-hover);
 }
 
 .voucher-upload-trigger.has-error {
@@ -5212,8 +5212,8 @@ tr:has(.row-select.is-selected) {
   width: 32px;
   height: 32px;
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
-  color: var(--brand-dark);
+  background: var(--bg-subtle);
+  color: var(--brand-primary-hover);
   flex-shrink: 0;
 }
 
@@ -5260,21 +5260,21 @@ tr:has(.row-select.is-selected) {
   width: 100%;
   height: 4px;
   border-radius: 999px;
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   overflow: hidden;
   margin-top: 2px;
 }
 
 .voucher-progress-fill {
   height: 100%;
-  background: var(--brand);
+  background: var(--brand-primary);
   transition: width 150ms ease;
 }
 
 .voucher-reuse-box {
   padding: 10px;
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
   margin-bottom: 6px;
 }
@@ -5306,9 +5306,9 @@ tr:has(.row-select.is-selected) {
 }
 
 .voucher-reuse-chip.is-selected {
-  border-color: var(--brand);
+  border-color: var(--brand-primary);
   background: var(--brand-soft, #e8f5ee);
-  color: var(--brand-dark);
+  color: var(--brand-primary-hover);
 }
 
 .voucher-preview-frame {
@@ -5318,7 +5318,7 @@ tr:has(.row-select.is-selected) {
   max-height: 70vh;
   overflow: auto;
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   padding: 8px;
 }
 
@@ -5353,7 +5353,7 @@ tr:has(.row-select.is-selected) {
   height: 32px;
   border-radius: 999px;
   background: var(--brand-soft, #e8f5ee);
-  color: var(--brand-dark);
+  color: var(--brand-primary-hover);
   flex-shrink: 0;
 }
 
@@ -5394,7 +5394,7 @@ tr:has(.row-select.is-selected) {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5403,7 +5403,7 @@ tr:has(.row-select.is-selected) {
 .tx-detail-amount {
   font-size: 1.35rem;
   font-weight: 800;
-  color: var(--brand-dark);
+  color: var(--brand-primary-hover);
 }
 
 .tx-detail-desc {
@@ -5458,7 +5458,7 @@ tr:has(.row-select.is-selected) {
 }
 
 .tx-history-step.is-active {
-  border-color: var(--brand);
+  border-color: var(--brand-primary);
   background: var(--brand-soft, #f3faf6);
 }
 
@@ -5490,7 +5490,7 @@ tr:has(.row-select.is-selected) {
 .tx-history-link {
   border: 0;
   background: transparent;
-  color: var(--brand-dark);
+  color: var(--brand-primary-hover);
   font-weight: 600;
   font-size: 0.78rem;
   text-decoration: underline;
@@ -5538,7 +5538,7 @@ tr:has(.row-select.is-selected) {
 .support-diff-box {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   padding: 10px 12px;
   overflow-x: auto;
 }
@@ -5570,11 +5570,11 @@ tr:has(.row-select.is-selected) {
 
 .support-diff-after {
   font-weight: 700;
-  color: var(--brand-dark);
+  color: var(--brand-primary-hover);
 }
 
 .succession-result-card {
-  border-color: var(--brand);
+  border-color: var(--brand-primary);
   background: var(--brand-soft, #f3faf6);
   display: flex;
   flex-direction: column;
@@ -5587,7 +5587,7 @@ tr:has(.row-select.is-selected) {
   gap: 6px;
   padding: 6px 12px;
   border-radius: 999px;
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
   font-size: 0.84rem;
   font-weight: 600;
@@ -5602,13 +5602,13 @@ tr:has(.row-select.is-selected) {
 }
 
 .succession-branch-list .funds-checkbox-row.is-selected {
-  border-color: var(--brand);
+  border-color: var(--brand-primary);
   background: var(--brand-soft, #f3faf6);
   color: var(--text-primary);
 }
 
 .succession-branch-list .funds-checkbox-row:focus-within {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
 }
 
@@ -5616,7 +5616,7 @@ tr:has(.row-select.is-selected) {
   width: 100%;
   height: 8px;
   border-radius: 999px;
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
   overflow: hidden;
 }
@@ -5629,7 +5629,7 @@ tr:has(.row-select.is-selected) {
 }
 
 .succession-progress-fill.is-met {
-  background: var(--brand);
+  background: var(--brand-primary);
 }
 
 .support-modal-footer {
@@ -5663,7 +5663,7 @@ tr:has(.row-select.is-selected) {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: var(--bg-subtle);
 }
 
 @media (max-width: 640px) {
