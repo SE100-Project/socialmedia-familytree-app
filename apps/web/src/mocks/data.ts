@@ -1,6 +1,11 @@
 import type { Me } from '../lib/me';
 import type { Clan, JoinRequestRecord, MemberProfile, Relationship } from '../lib/genealogy-api';
-import type { CampaignView, FundView } from '../lib/funds-api';
+import type {
+  CampaignView,
+  ContributionView,
+  FundTransactionView,
+  FundView,
+} from '../lib/funds-api';
 import type { NotificationItem } from '../lib/notifications-api';
 import type { VisibilityScope } from '../lib/profile-detail-api';
 
@@ -41,6 +46,18 @@ export interface MockCampaignRecord extends Omit<CampaignView, 'canManage'> {
   clanId: string;
 }
 
+export interface MockContributionRecord extends Omit<ContributionView, 'canReview'> {
+  clanId: string;
+  branchId: string | null;
+  requesterId: string;
+  approverId: string | null;
+}
+
+export interface MockFundTransactionRecord extends FundTransactionView {
+  clanId: string;
+  reason?: string | null;
+}
+
 export const DEMO_CLAN_ID = '11111111-1111-4111-8111-111111111111';
 export const DEMO_BRANCH_TRUONG_ID = '22222222-2222-4222-8222-222222222201';
 export const DEMO_BRANCH_THU_ID = '22222222-2222-4222-8222-222222222202';
@@ -56,6 +73,8 @@ export function createInitialMockState(): {
   notifications: MockNotificationRecord[];
   funds: MockFundRecord[];
   campaigns: MockCampaignRecord[];
+  contributions: MockContributionRecord[];
+  fundTransactions: MockFundTransactionRecord[];
 } {
   const now = '2026-10-25T08:00:00.000Z';
 
@@ -718,6 +737,164 @@ export function createInitialMockState(): {
     },
   ];
 
+  const fundTransactions: MockFundTransactionRecord[] = [
+    {
+      id: '99999999-9999-4999-8999-999999990001',
+      clanId: DEMO_CLAN_ID,
+      fundId: funds[0].id,
+      fundName: funds[0].name,
+      branchId: null,
+      type: 'INCOME',
+      currency: 'VND',
+      amount: 1000000,
+      occurredDate: '2026-12-10',
+      description: 'Đóng góp cho đợt "Vận động khuyến học năm 2027"',
+      beneficiaryName: null,
+      contributionRequestId: '99999999-9999-4999-8999-999999991002',
+      reversesId: null,
+      reversedById: null,
+      adjustmentOfId: null,
+      adjustedById: null,
+      isReversed: false,
+      isReversal: false,
+      createdById: 'acc-truong-ho',
+      createdByName: profiles[4].fullName ?? 'Trưởng họ',
+      createdAt: '2026-12-10T09:30:00.000Z',
+      vouchers: [],
+    },
+    {
+      id: '99999999-9999-4999-8999-999999990002',
+      clanId: DEMO_CLAN_ID,
+      fundId: funds[0].id,
+      fundName: funds[0].name,
+      branchId: null,
+      type: 'EXPENSE',
+      currency: 'VND',
+      amount: 500000,
+      occurredDate: '2026-12-12',
+      description: 'Mua vở khen thưởng học sinh giỏi năm học 2026',
+      beneficiaryName: 'Nhà sách Fahasa',
+      contributionRequestId: null,
+      reversesId: null,
+      reversedById: null,
+      adjustmentOfId: null,
+      adjustedById: null,
+      isReversed: false,
+      isReversal: false,
+      createdById: 'acc-truong-ho',
+      createdByName: profiles[4].fullName ?? 'Trưởng họ',
+      createdAt: '2026-12-12T10:15:00.000Z',
+      vouchers: [
+        {
+          mediaId: 'mock-voucher-demo-expense-1',
+          fileName: 'hoa-don-fahasa.png',
+          mimeType: 'image/png',
+          sizeBytes: 184320,
+        },
+      ],
+    },
+  ];
+
+  const contributions: MockContributionRecord[] = [
+    {
+      id: '99999999-9999-4999-8999-999999991001',
+      clanId: DEMO_CLAN_ID,
+      branchId: null,
+      requesterId: 'acc-thanh-vien',
+      approverId: null,
+      campaignId: campaigns[0].id,
+      campaignName: campaigns[0].name,
+      fundId: funds[0].id,
+      fundName: funds[0].name,
+      contributorName: profiles[6].fullName ?? 'Thành viên',
+      currency: 'VND',
+      amount: 500000,
+      transferredDate: '2026-12-15',
+      transferContent: 'Thanh vien ung ho khuyen hoc 2027',
+      honorConsent: true,
+      status: 'PENDING',
+      createdAt: '2026-12-15T08:30:00.000Z',
+      receipts: [
+        {
+          mediaId: 'mock-voucher-demo-receipt-1',
+          fileName: 'bien-lai-chuyen-khoan.png',
+          mimeType: 'image/png',
+          sizeBytes: 142000,
+        },
+      ],
+      decision: null,
+      transactionId: null,
+    },
+    {
+      id: '99999999-9999-4999-8999-999999991002',
+      clanId: DEMO_CLAN_ID,
+      branchId: null,
+      requesterId: 'acc-truong-chi',
+      approverId: 'acc-truong-ho',
+      campaignId: campaigns[0].id,
+      campaignName: campaigns[0].name,
+      fundId: funds[0].id,
+      fundName: funds[0].name,
+      contributorName: profiles[5].fullName ?? 'Trưởng Chi Trưởng',
+      currency: 'VND',
+      amount: 1000000,
+      transferredDate: '2026-12-10',
+      transferContent: 'Truong Chi Truong ung ho khuyen hoc',
+      honorConsent: true,
+      status: 'APPROVED',
+      createdAt: '2026-12-10T08:00:00.000Z',
+      receipts: [
+        {
+          mediaId: 'mock-voucher-demo-receipt-2',
+          fileName: 'unc-1tr.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 215040,
+        },
+      ],
+      decision: {
+        approved: true,
+        reason: null,
+        decidedAt: '2026-12-10T09:30:00.000Z',
+        decidedByName: profiles[4].fullName ?? 'Trưởng họ',
+      },
+      transactionId: fundTransactions[0].id,
+    },
+    {
+      id: '99999999-9999-4999-8999-999999991003',
+      clanId: DEMO_CLAN_ID,
+      branchId: null,
+      requesterId: 'acc-thanh-vien',
+      approverId: 'acc-truong-ho',
+      campaignId: campaigns[0].id,
+      campaignName: campaigns[0].name,
+      fundId: funds[0].id,
+      fundName: funds[0].name,
+      contributorName: profiles[6].fullName ?? 'Thành viên',
+      currency: 'VND',
+      amount: 300000,
+      transferredDate: '2026-12-08',
+      transferContent: 'Ung ho quy khuyen hoc (nham tai khoan)',
+      honorConsent: false,
+      status: 'REJECTED',
+      createdAt: '2026-12-08T10:00:00.000Z',
+      receipts: [
+        {
+          mediaId: 'mock-voucher-demo-receipt-1',
+          fileName: 'bien-lai-mo.png',
+          mimeType: 'image/png',
+          sizeBytes: 98000,
+        },
+      ],
+      decision: {
+        approved: false,
+        reason: 'Không tìm thấy khoản tiền tương ứng trong sao kê.',
+        decidedAt: '2026-12-08T15:00:00.000Z',
+        decidedByName: profiles[4].fullName ?? 'Trưởng họ',
+      },
+      transactionId: null,
+    },
+  ];
+
   return {
     clan,
     branches,
@@ -729,5 +906,7 @@ export function createInitialMockState(): {
     notifications,
     funds,
     campaigns,
+    contributions,
+    fundTransactions,
   };
 }

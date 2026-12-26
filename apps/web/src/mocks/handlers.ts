@@ -21,11 +21,19 @@ import { clearMockMediaRegistry, getMockMediaMeta, getMockMediaUrl } from '../li
 import {
   getTodayVietnamDateKey,
   MAX_MONEY_AMOUNT,
+  validateAdjustExpenseForm,
   validateCampaignForm,
+  validateContributionForm,
+  validateExpenseForm,
   validateFundForm,
+  validateReverseForm,
   type CampaignStatus,
   type CampaignView,
+  type ContributionStatus,
+  type ContributionView,
   type FundScope,
+  type FundTransactionHistoryEntry,
+  type FundTransactionView,
   type FundView,
 } from '../lib/funds-api';
 import type { FeedPostMediaItem } from '../lib/feed-api';
@@ -85,6 +93,11 @@ const mockRegisterChallenges = new Map<
   }
 >();
 
+const mockExpenseIdempotency = new Map<
+  string,
+  { fingerprint: string; response: FundTransactionView }
+>();
+
 function seedDemoTotp() {
   mockTotpSecrets.set('acc-thanh-vien', { secret: 'JBSWY3DPEHPK3PXP', verified: true });
 }
@@ -98,6 +111,7 @@ export function resetMockDb(options?: { emptyClan?: boolean; lockedAccountId?: s
   joinRequestMeta.clear();
   invites.length = 0;
   mockTotpSecrets.clear();
+  mockExpenseIdempotency.clear();
   clearMockMediaRegistry();
   seedDemoTotp();
   const locked = db.accounts.find((a) => a.id === options?.lockedAccountId);
@@ -691,7 +705,14 @@ async function executeMockApi<T>(
   const mediaUrlMatch = pathname.match(/^\/media\/([^/]+)\/url$/);
   if (mediaUrlMatch && method === 'GET') {
     const mediaId = decodeURIComponent(mediaUrlMatch[1]);
-    const resolvedUrl = getMockMediaUrl(mediaId);
+    let resolvedUrl = getMockMediaUrl(mediaId);
+    if (!resolvedUrl && mediaId.startsWith('mock-voucher-demo-')) {
+      resolvedUrl =
+        'data:image/svg+xml;utf8,' +
+        encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360"><rect width="100%" height="100%" fill="#eef5f0"/><text x="50%" y="50%" font-family="sans-serif" font-size="20" fill="#175c43" text-anchor="middle">Chứng từ minh họa (${mediaId})</text></svg>`,
+        );
+    }
     if (!resolvedUrl) {
       throw new ApiError('Không tìm thấy tệp media', 404);
     }
@@ -800,12 +821,16 @@ async function executeMockApi<T>(
     return { updated } as T;
   }
 
-  // Funds & Campaigns (F1-14 / UC-28, UC-29)
+  // Funds, Campaigns, Contributions & Fund Transactions (F1-14, F1-15)
   const isFundRoute =
     pathname === '/funds' ||
     pathname.startsWith('/funds/') ||
     pathname === '/campaigns' ||
-    pathname.startsWith('/campaigns/');
+    pathname.startsWith('/campaigns/') ||
+    pathname === '/contributions' ||
+    pathname.startsWith('/contributions/') ||
+    pathname === '/fund-transactions' ||
+    pathname.startsWith('/fund-transactions/');
 
   if (isFundRoute) {
     if (!user.clanId || !user.profileId) {
@@ -1140,6 +1165,614 @@ async function executeMockApi<T>(
       found.status = 'CLOSED';
       found.version += 1;
       return toCampaignView(found) as T;
+    }
+
+    // --- Contributions ---
+    const isProxyEligible = (c: (typeof db.contributions)[number]) => {
+      if (c.branchId !== null || isHead || managedBranchIds.size === 0) return false;
+      const requester = db.accounts.find((a) => a.id === c.requesterId);
+      const reqIsHead = requester?.roles.some(
+        (r) => r.type === 'CLAN_HEAD' && r.clanId === user.clanId,
+      );
+      return Boolean(reqIsHead && c.requesterId !== user.id);
+    };
+
+    const toContributionView = (c: (typeof db.contributions)[number]): ContributionView => {
+      const {
+        clanId: _clanId,
+        branchId: _branchId,
+        requesterId,
+        approverId: _approverId,
+        ...rest
+      } = c;
+      const canReview =
+        c.status === 'PENDING' &&
+        requesterId !== user.id &&
+        (canManageBranch(c.branchId) || isProxyEligible(c));
+      return { ...rest, canReview };
+    };
+
+    if (pathname === '/contributions/honors' && method === 'GET') {
+      const campaignParam = url.searchParams.get('campaignId');
+      const filtered = db.contributions.filter(
+        (c) =>
+          c.clanId === user.clanId &&
+          c.status === 'APPROVED' &&
+          c.honorConsent &&
+          canViewBranch(c.branchId) &&
+          (!campaignParam || c.campaignId === campaignParam),
+      );
+      const page = paginate(filtered, url);
+      return {
+        items: page.items.map((c) => ({
+          contributionId: c.id,
+          contributorName: c.contributorName,
+          campaignId: c.campaignId,
+          campaignName: c.campaignName,
+          transferredDate: c.transferredDate,
+        })),
+        nextCursor: page.nextCursor,
+      } as T;
+    }
+
+    if (pathname === '/contributions' && method === 'GET') {
+      const scopeParam = url.searchParams.get('scope') ?? 'mine';
+      const statusParam = url.searchParams.get('status') as ContributionStatus | null;
+      const fundParam = url.searchParams.get('fundId');
+      const campaignParam = url.searchParams.get('campaignId');
+      if (scopeParam === 'managed' && !isHead && managedBranchIds.size === 0) {
+        throw new ApiError('Bạn không quản lý quỹ nào', 403);
+      }
+      const filtered = db.contributions
+        .filter((c) => {
+          if (c.clanId !== user.clanId) return false;
+          if (scopeParam === 'managed') {
+            return (
+              canManageBranch(c.branchId) ||
+              (c.status === 'PENDING' && isProxyEligible(c)) ||
+              c.approverId === user.id
+            );
+          }
+          return c.requesterId === user.id;
+        })
+        .filter((c) => !statusParam || c.status === statusParam)
+        .filter((c) => !fundParam || c.fundId === fundParam)
+        .filter((c) => !campaignParam || c.campaignId === campaignParam);
+      const page = paginate(filtered, url);
+      return { items: page.items.map(toContributionView), nextCursor: page.nextCursor } as T;
+    }
+
+    if (pathname === '/contributions' && method === 'POST') {
+      const body = parseBody<{
+        campaignId?: string;
+        amount?: number;
+        transferredDate?: string;
+        transferContent?: string;
+        receiptMediaIds?: string[];
+        honorConsent?: boolean;
+      }>(init);
+      const campaign = db.campaigns.find(
+        (c) => c.id === body.campaignId && c.clanId === user.clanId && canViewBranch(c.branchId),
+      );
+      if (!campaign) throw new ApiError('Không tìm thấy đợt huy động', 404);
+      if (campaign.closedAt) {
+        throw new ApiError('Đợt huy động đã đóng, không nhận thêm đóng góp', 409);
+      }
+      const check = validateContributionForm(
+        {
+          campaignId: body.campaignId ?? '',
+          amount: body.amount != null ? String(body.amount) : '',
+          transferredDate: body.transferredDate ?? '',
+          transferContent: body.transferContent ?? '',
+          receiptMediaIds: body.receiptMediaIds ?? [],
+        },
+        { campaignStartDate: campaign.startDate, campaignEndDate: campaign.endDate },
+      );
+      if (!check.valid) {
+        throw new ApiError(Object.values(check.errors)[0] ?? 'Dữ liệu đóng góp không hợp lệ', 400);
+      }
+      const created = {
+        id: `99999999-9999-4999-8999-${Date.now().toString().slice(-12).padStart(12, '0')}`,
+        clanId: user.clanId,
+        branchId: campaign.branchId,
+        requesterId: user.id,
+        approverId: null,
+        campaignId: campaign.id,
+        campaignName: campaign.name,
+        fundId: campaign.fundId,
+        fundName: campaign.fundName,
+        contributorName: user.displayName ?? user.email ?? 'Thành viên',
+        currency: 'VND' as const,
+        amount: check.parsedAmount,
+        transferredDate: body.transferredDate!.trim(),
+        transferContent: body.transferContent!.trim(),
+        honorConsent: Boolean(body.honorConsent),
+        status: 'PENDING' as const,
+        createdAt: new Date().toISOString(),
+        receipts: (body.receiptMediaIds ?? []).map((mediaId) => {
+          const meta = getMockMediaMeta(mediaId);
+          return {
+            mediaId,
+            fileName: meta?.fileName ?? 'bien-lai.png',
+            mimeType: meta?.mimeType ?? 'image/png',
+            sizeBytes: meta?.sizeBytes ?? 120000,
+          };
+        }),
+        decision: null,
+        transactionId: null,
+      };
+      db.contributions.unshift(created);
+      return toContributionView(created) as T;
+    }
+
+    const contribApproveMatch = pathname.match(/^\/contributions\/([^/]+)\/approve$/);
+    if (contribApproveMatch && method === 'POST') {
+      const id = decodeURIComponent(contribApproveMatch[1]);
+      const found = db.contributions.find((c) => c.id === id && c.clanId === user.clanId);
+      if (!found) throw new ApiError('Không tìm thấy yêu cầu đóng góp', 404);
+      if (!canManageBranch(found.branchId) && !isProxyEligible(found)) {
+        throw new ApiError('Bạn không có quyền xử lý yêu cầu này', 403);
+      }
+      if (found.requesterId === user.id) {
+        throw new ApiError('Bạn không được tự xử lý yêu cầu đóng góp của chính mình', 403);
+      }
+      if (found.status !== 'PENDING') {
+        throw new ApiError('Yêu cầu đóng góp đã được xử lý trước đó', 409);
+      }
+      const fund = db.funds.find((f) => f.id === found.fundId);
+      const campaign = db.campaigns.find((c) => c.id === found.campaignId);
+      const txId = `99999999-9999-4999-8998-${Date.now().toString().slice(-12).padStart(12, '0')}`;
+      const incomeTx = {
+        id: txId,
+        clanId: user.clanId,
+        fundId: found.fundId,
+        fundName: found.fundName,
+        branchId: found.branchId,
+        type: 'INCOME' as const,
+        currency: 'VND' as const,
+        amount: found.amount,
+        occurredDate: found.transferredDate,
+        description: `Đóng góp cho đợt "${found.campaignName}"`,
+        beneficiaryName: null,
+        contributionRequestId: found.id,
+        reversesId: null,
+        reversedById: null,
+        adjustmentOfId: null,
+        adjustedById: null,
+        isReversed: false,
+        isReversal: false,
+        createdById: user.id,
+        createdByName: user.displayName ?? user.email ?? 'Quản lý',
+        createdAt: new Date().toISOString(),
+        vouchers: [],
+      };
+      db.fundTransactions.unshift(incomeTx);
+      if (fund) {
+        fund.totalIncome += found.amount;
+        fund.balance += found.amount;
+        fund.version += 1;
+      }
+      if (campaign) {
+        campaign.raisedAmount += found.amount;
+        campaign.contributionCount += 1;
+        campaign.version += 1;
+      }
+      found.status = 'APPROVED';
+      found.approverId = user.id;
+      found.transactionId = txId;
+      found.decision = {
+        approved: true,
+        reason: null,
+        decidedAt: new Date().toISOString(),
+        decidedByName: user.displayName ?? user.email ?? 'Quản lý',
+      };
+      return toContributionView(found) as T;
+    }
+
+    const contribRejectMatch = pathname.match(/^\/contributions\/([^/]+)\/reject$/);
+    if (contribRejectMatch && method === 'POST') {
+      const id = decodeURIComponent(contribRejectMatch[1]);
+      const found = db.contributions.find((c) => c.id === id && c.clanId === user.clanId);
+      if (!found) throw new ApiError('Không tìm thấy yêu cầu đóng góp', 404);
+      if (!canManageBranch(found.branchId) && !isProxyEligible(found)) {
+        throw new ApiError('Bạn không có quyền xử lý yêu cầu này', 403);
+      }
+      if (found.requesterId === user.id) {
+        throw new ApiError('Bạn không được tự xử lý yêu cầu đóng góp của chính mình', 403);
+      }
+      if (found.status !== 'PENDING') {
+        throw new ApiError('Yêu cầu đóng góp đã được xử lý trước đó', 409);
+      }
+      const body = parseBody<{ reason?: string }>(init);
+      if (!body.reason?.trim()) {
+        throw new ApiError('Vui lòng nhập lý do từ chối', 400);
+      }
+      found.status = 'REJECTED';
+      found.approverId = user.id;
+      found.decision = {
+        approved: false,
+        reason: body.reason.trim(),
+        decidedAt: new Date().toISOString(),
+        decidedByName: user.displayName ?? user.email ?? 'Quản lý',
+      };
+      return toContributionView(found) as T;
+    }
+
+    const contribConsentMatch = pathname.match(/^\/contributions\/([^/]+)\/honor-consent$/);
+    if (contribConsentMatch && method === 'PATCH') {
+      const id = decodeURIComponent(contribConsentMatch[1]);
+      const found = db.contributions.find(
+        (c) => c.id === id && c.clanId === user.clanId && c.requesterId === user.id,
+      );
+      if (!found) throw new ApiError('Không tìm thấy yêu cầu đóng góp', 404);
+      if (found.status === 'REJECTED') {
+        throw new ApiError('Yêu cầu đã bị từ chối, không đổi được lựa chọn hiện tên', 409);
+      }
+      const body = parseBody<{ honorConsent?: boolean }>(init);
+      found.honorConsent = Boolean(body.honorConsent);
+      return toContributionView(found) as T;
+    }
+
+    const contribByIdMatch = pathname.match(/^\/contributions\/([^/]+)$/);
+    if (contribByIdMatch && method === 'GET') {
+      const id = decodeURIComponent(contribByIdMatch[1]);
+      const found = db.contributions.find((c) => c.id === id && c.clanId === user.clanId);
+      if (!found) throw new ApiError('Không tìm thấy yêu cầu đóng góp', 404);
+      const allowed =
+        found.requesterId === user.id ||
+        canManageBranch(found.branchId) ||
+        (found.status === 'PENDING' && isProxyEligible(found)) ||
+        found.approverId === user.id;
+      if (!allowed) throw new ApiError('Không tìm thấy yêu cầu đóng góp', 404);
+      return toContributionView(found) as T;
+    }
+
+    // --- Fund Transactions (Expense, Reverse, Adjust) ---
+    const toTxView = (t: (typeof db.fundTransactions)[number]): FundTransactionView => {
+      const { clanId: _clanId, reason: _reason, ...rest } = t;
+      return rest;
+    };
+
+    if (pathname === '/fund-transactions/expenses' && method === 'POST') {
+      const body = parseBody<{
+        fundId?: string;
+        amount?: number;
+        occurredDate?: string;
+        beneficiaryName?: string;
+        description?: string;
+        voucherMediaIds?: string[];
+        idempotencyKey?: string;
+      }>(init);
+      const headerKey = new Headers(init?.headers).get('idempotency-key')?.trim() || null;
+      const bodyKey = body.idempotencyKey?.trim() || null;
+      if (headerKey && bodyKey && headerKey !== bodyKey) {
+        throw new ApiError('idempotencyKey trong body không khớp header Idempotency-Key', 400);
+      }
+      const effectiveKey = headerKey ?? bodyKey;
+      const idempCacheKey = effectiveKey ? `${user.id}:${effectiveKey}` : null;
+      const payloadFingerprint = JSON.stringify({
+        fundId: body.fundId ?? '',
+        amount: body.amount ?? 0,
+        occurredDate: body.occurredDate?.trim() ?? '',
+        beneficiaryName: body.beneficiaryName?.trim() ?? '',
+        description: body.description?.trim() ?? '',
+        voucherMediaIds: [...(body.voucherMediaIds ?? [])].sort(),
+      });
+      if (idempCacheKey) {
+        const existing = mockExpenseIdempotency.get(idempCacheKey);
+        if (existing) {
+          if (existing.fingerprint !== payloadFingerprint) {
+            throw new ApiError(
+              'Khóa chống gửi lặp đã được dùng cho một giao dịch chi khác',
+              409,
+            );
+          }
+          return existing.response as T;
+        }
+      }
+      const fund = db.funds.find((f) => f.id === body.fundId && f.clanId === user.clanId);
+      if (!fund) throw new ApiError('Không tìm thấy quỹ', 404);
+      if (!canManageBranch(fund.branchId)) {
+        throw new ApiError('Bạn không có quyền quản lý quỹ này', 403);
+      }
+      const check = validateExpenseForm({
+        fundId: body.fundId ?? '',
+        amount: body.amount != null ? String(body.amount) : '',
+        occurredDate: body.occurredDate ?? '',
+        beneficiaryName: body.beneficiaryName ?? '',
+        description: body.description ?? '',
+        voucherMediaIds: body.voucherMediaIds ?? [],
+      });
+      if (!check.valid) {
+        throw new ApiError(Object.values(check.errors)[0] ?? 'Dữ liệu khoản chi không hợp lệ', 400);
+      }
+      if (fund.balance < check.parsedAmount) {
+        throw new ApiError('Số dư quỹ không đủ để ghi nhận khoản chi này', 409);
+      }
+      fund.totalExpense += check.parsedAmount;
+      fund.balance -= check.parsedAmount;
+      fund.version += 1;
+      const created = {
+        id: `99999999-9999-4999-8997-${Date.now().toString().slice(-12).padStart(12, '0')}`,
+        clanId: user.clanId,
+        fundId: fund.id,
+        fundName: fund.name,
+        branchId: fund.branchId,
+        type: 'EXPENSE' as const,
+        currency: 'VND' as const,
+        amount: check.parsedAmount,
+        occurredDate: body.occurredDate!.trim(),
+        description: body.description!.trim(),
+        beneficiaryName: body.beneficiaryName!.trim(),
+        contributionRequestId: null,
+        reversesId: null,
+        reversedById: null,
+        adjustmentOfId: null,
+        adjustedById: null,
+        isReversed: false,
+        isReversal: false,
+        createdById: user.id,
+        createdByName: user.displayName ?? user.email ?? 'Quản lý',
+        createdAt: new Date().toISOString(),
+        vouchers: (body.voucherMediaIds ?? []).map((mediaId) => {
+          const meta = getMockMediaMeta(mediaId);
+          return {
+            mediaId,
+            fileName: meta?.fileName ?? 'chung-tu.png',
+            mimeType: meta?.mimeType ?? 'image/png',
+            sizeBytes: meta?.sizeBytes ?? 120000,
+          };
+        }),
+      };
+      db.fundTransactions.unshift(created);
+      const response: FundTransactionView = { ...toTxView(created), balanceAfter: fund.balance };
+      if (idempCacheKey) {
+        mockExpenseIdempotency.set(idempCacheKey, { fingerprint: payloadFingerprint, response });
+      }
+      return response as T;
+    }
+
+    const txHistoryMatch = pathname.match(/^\/fund-transactions\/([^/]+)\/history$/);
+    if (txHistoryMatch && method === 'GET') {
+      const id = decodeURIComponent(txHistoryMatch[1]);
+      const start = db.fundTransactions.find(
+        (t) => t.id === id && t.clanId === user.clanId && canViewBranch(t.branchId),
+      );
+      if (!start) throw new ApiError('Không tìm thấy giao dịch quỹ', 404);
+      let root = start;
+      while (root.adjustmentOfId || root.reversesId) {
+        const parent = db.fundTransactions.find(
+          (t) => t.id === (root.adjustmentOfId ?? root.reversesId),
+        );
+        if (!parent) break;
+        root = parent;
+      }
+      const entries: FundTransactionHistoryEntry[] = [];
+      let current: (typeof db.fundTransactions)[number] | undefined = root;
+      const seen = new Set<string>();
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id);
+        entries.push({
+          transaction: toTxView(current),
+          stepType: current.id === root.id ? 'ORIGINAL' : 'REPLACEMENT',
+          reason: current.reason ?? null,
+          actorName: current.createdByName,
+        });
+        if (current.reversedById) {
+          const rev = db.fundTransactions.find((t) => t.id === current!.reversedById);
+          if (rev && !seen.has(rev.id)) {
+            seen.add(rev.id);
+            entries.push({
+              transaction: toTxView(rev),
+              stepType: 'REVERSAL',
+              reason: rev.reason ?? null,
+              actorName: rev.createdByName,
+            });
+          }
+        }
+        current = current.adjustedById
+          ? db.fundTransactions.find((t) => t.id === current!.adjustedById)
+          : undefined;
+      }
+      const lastActive = [...entries]
+        .reverse()
+        .find((e) => e.stepType !== 'REVERSAL' && !e.transaction.isReversed);
+      return {
+        rootTransactionId: root.id,
+        currentTransactionId: lastActive?.transaction.id ?? null,
+        entries,
+      } as T;
+    }
+
+    const txReverseMatch = pathname.match(/^\/fund-transactions\/([^/]+)\/reverse$/);
+    if (txReverseMatch && method === 'POST') {
+      const id = decodeURIComponent(txReverseMatch[1]);
+      const original = db.fundTransactions.find((t) => t.id === id && t.clanId === user.clanId);
+      if (!original) throw new ApiError('Không tìm thấy giao dịch quỹ', 404);
+      if (!canManageBranch(original.branchId)) {
+        throw new ApiError('Bạn không có quyền quản lý quỹ này', 403);
+      }
+      if (original.isReversal) {
+        throw new ApiError('Không được lập bút toán đảo cho một bút toán đảo', 400);
+      }
+      if (original.isReversed) {
+        throw new ApiError('Giao dịch này đã được đảo trước đó', 409);
+      }
+      const body = parseBody<{ reason?: string; voucherMediaIds?: string[] }>(init);
+      const check = validateReverseForm({
+        reason: body.reason ?? '',
+        voucherMediaIds: body.voucherMediaIds ?? [],
+      });
+      if (!check.valid) {
+        throw new ApiError(Object.values(check.errors)[0] ?? 'Lý do không hợp lệ', 400);
+      }
+      const fund = db.funds.find((f) => f.id === original.fundId)!;
+      if (original.type === 'INCOME' && fund.balance < original.amount) {
+        throw new ApiError('Không thể đảo khoản thu vì sẽ làm số dư quỹ bị âm', 409);
+      }
+      const reversalType = original.type === 'INCOME' ? 'EXPENSE' : 'INCOME';
+      if (original.type === 'INCOME') {
+        fund.balance -= original.amount;
+        fund.totalExpense += original.amount;
+      } else {
+        fund.balance += original.amount;
+        fund.totalIncome += original.amount;
+      }
+      const revId = `99999999-9999-4999-8996-${Date.now().toString().slice(-12).padStart(12, '0')}`;
+      const reversal = {
+        id: revId,
+        clanId: user.clanId,
+        fundId: original.fundId,
+        fundName: original.fundName,
+        branchId: original.branchId,
+        type: reversalType as 'INCOME' | 'EXPENSE',
+        currency: 'VND' as const,
+        amount: original.amount,
+        occurredDate: getTodayVietnamDateKey(),
+        description: `Đảo giao dịch #${original.id.slice(0, 8)}: ${body.reason!.trim()}`,
+        beneficiaryName: null,
+        contributionRequestId: null,
+        reversesId: original.id,
+        reversedById: null,
+        adjustmentOfId: null,
+        adjustedById: null,
+        isReversed: false,
+        isReversal: true,
+        createdById: user.id,
+        createdByName: user.displayName ?? user.email ?? 'Quản lý',
+        createdAt: new Date().toISOString(),
+        vouchers: [],
+        reason: body.reason!.trim(),
+      };
+      original.isReversed = true;
+      original.reversedById = revId;
+      db.fundTransactions.unshift(reversal);
+      return { ...toTxView(reversal), balanceAfter: fund.balance } as T;
+    }
+
+    const txAdjustMatch = pathname.match(/^\/fund-transactions\/([^/]+)\/adjust$/);
+    if (txAdjustMatch && method === 'POST') {
+      const id = decodeURIComponent(txAdjustMatch[1]);
+      const original = db.fundTransactions.find((t) => t.id === id && t.clanId === user.clanId);
+      if (!original) throw new ApiError('Không tìm thấy giao dịch quỹ', 404);
+      if (!canManageBranch(original.branchId)) {
+        throw new ApiError('Bạn không có quyền quản lý quỹ này', 403);
+      }
+      if (original.type !== 'EXPENSE' || original.isReversal) {
+        throw new ApiError('Chỉ hỗ trợ điều chỉnh một bước cho khoản chi', 400);
+      }
+      if (original.isReversed || original.adjustedById) {
+        throw new ApiError('Khoản chi này đã được đảo hoặc điều chỉnh trước đó', 409);
+      }
+      const body = parseBody<{
+        reason?: string;
+        amount?: number;
+        occurredDate?: string;
+        beneficiaryName?: string;
+        description?: string;
+        voucherMediaIds?: string[];
+      }>(init);
+      const check = validateAdjustExpenseForm({
+        reason: body.reason ?? '',
+        amount: body.amount != null ? String(body.amount) : '',
+        occurredDate: body.occurredDate ?? '',
+        beneficiaryName: body.beneficiaryName ?? '',
+        description: body.description ?? '',
+        voucherMediaIds: body.voucherMediaIds ?? [],
+      });
+      if (!check.valid) {
+        throw new ApiError(Object.values(check.errors)[0] ?? 'Dữ liệu điều chỉnh không hợp lệ', 400);
+      }
+      const fund = db.funds.find((f) => f.id === original.fundId)!;
+      const nextBalance = fund.balance + original.amount - check.parsedAmount;
+      if (nextBalance < 0) {
+        throw new ApiError('Số dư quỹ không đủ sau khi điều chỉnh khoản chi', 409);
+      }
+      fund.balance = nextBalance;
+      fund.totalExpense = fund.totalExpense - original.amount + check.parsedAmount;
+      const ts = Date.now().toString().slice(-11).padStart(11, '0');
+      const revId = `99999999-9999-4999-8995-1${ts}`;
+      const repId = `99999999-9999-4999-8995-2${ts}`;
+      const reversal = {
+        id: revId,
+        clanId: user.clanId,
+        fundId: original.fundId,
+        fundName: original.fundName,
+        branchId: original.branchId,
+        type: 'INCOME' as const,
+        currency: 'VND' as const,
+        amount: original.amount,
+        occurredDate: getTodayVietnamDateKey(),
+        description: `Đảo khoản chi #${original.id.slice(0, 8)} để điều chỉnh: ${body.reason!.trim()}`,
+        beneficiaryName: null,
+        contributionRequestId: null,
+        reversesId: original.id,
+        reversedById: null,
+        adjustmentOfId: null,
+        adjustedById: null,
+        isReversed: false,
+        isReversal: true,
+        createdById: user.id,
+        createdByName: user.displayName ?? user.email ?? 'Quản lý',
+        createdAt: new Date().toISOString(),
+        vouchers: [],
+        reason: body.reason!.trim(),
+      };
+      const replacement = {
+        id: repId,
+        clanId: user.clanId,
+        fundId: original.fundId,
+        fundName: original.fundName,
+        branchId: original.branchId,
+        type: 'EXPENSE' as const,
+        currency: 'VND' as const,
+        amount: check.parsedAmount,
+        occurredDate: body.occurredDate!.trim(),
+        description: body.description!.trim(),
+        beneficiaryName: body.beneficiaryName!.trim(),
+        contributionRequestId: null,
+        reversesId: null,
+        reversedById: null,
+        adjustmentOfId: original.id,
+        adjustedById: null,
+        isReversed: false,
+        isReversal: false,
+        createdById: user.id,
+        createdByName: user.displayName ?? user.email ?? 'Quản lý',
+        createdAt: new Date().toISOString(),
+        vouchers: (body.voucherMediaIds ?? []).map((mediaId) => {
+          const reused = original.vouchers.find((v) => v.mediaId === mediaId);
+          if (reused) return reused;
+          const meta = getMockMediaMeta(mediaId);
+          return {
+            mediaId,
+            fileName: meta?.fileName ?? 'chung-tu.png',
+            mimeType: meta?.mimeType ?? 'image/png',
+            sizeBytes: meta?.sizeBytes ?? 120000,
+          };
+        }),
+        reason: body.reason!.trim(),
+      };
+      original.isReversed = true;
+      original.reversedById = revId;
+      original.adjustedById = repId;
+      db.fundTransactions.unshift(replacement, reversal);
+      return {
+        originalTransactionId: original.id,
+        reversalTransaction: { ...toTxView(reversal), balanceAfter: nextBalance },
+        replacementTransaction: { ...toTxView(replacement), balanceAfter: nextBalance },
+        fundBalance: nextBalance,
+      } as T;
+    }
+
+    const txByIdMatch = pathname.match(/^\/fund-transactions\/([^/]+)$/);
+    if (txByIdMatch && method === 'GET') {
+      const id = decodeURIComponent(txByIdMatch[1]);
+      const found = db.fundTransactions.find(
+        (t) => t.id === id && t.clanId === user.clanId && canViewBranch(t.branchId),
+      );
+      if (!found) throw new ApiError('Không tìm thấy giao dịch quỹ', 404);
+      return toTxView(found) as T;
     }
   }
 
@@ -2913,6 +3546,9 @@ async function executeMockApi<T>(
         throw new ApiError('Không tìm thấy tệp media đính kèm', 404);
       }
       const kind = meta?.kind ?? 'IMAGE';
+      if (kind === 'DOCUMENT') {
+        throw new ApiError('Bài viết chỉ hỗ trợ đính kèm ảnh hoặc video', 400);
+      }
       if (kind === 'VIDEO') {
         videoCount++;
         if (videoCount > 1) {

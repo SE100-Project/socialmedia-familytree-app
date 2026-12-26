@@ -144,10 +144,33 @@ describe('notifications-api helpers', () => {
 
     expect(
       resolveNotificationTarget(
-        { type: 'CONTRIBUTION_CREATED', refType: 'CONTRIBUTION_REQUEST' },
+        { type: 'CONTRIBUTION_CREATED', refType: 'CONTRIBUTION_REQUEST', refId: 'c-123' },
         clanHead,
       ),
-    ).toEqual({ to: '/funds?tab=campaigns', label: 'Xem quỹ và huy động' });
+    ).toEqual({
+      to: '/funds?tab=contributions&scope=managed&contributionId=c-123',
+      label: 'Đối chiếu đóng góp',
+    });
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'CONTRIBUTION_CREATED', refType: 'CONTRIBUTION_REQUEST', refId: 'c-123' },
+        baseMember,
+      ),
+    ).toEqual({
+      to: '/funds?tab=contributions&scope=mine&contributionId=c-123',
+      label: 'Xem đóng góp',
+    });
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'CONTRIBUTION_APPROVED', refType: 'CONTRIBUTION_REQUEST', refId: 'c-123' },
+        baseMember,
+      ),
+    ).toEqual({
+      to: '/funds?tab=contributions&scope=mine&contributionId=c-123',
+      label: 'Xem kết quả đóng góp',
+    });
 
     expect(
       resolveNotificationTarget(
