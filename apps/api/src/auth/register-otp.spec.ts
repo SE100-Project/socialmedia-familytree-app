@@ -95,6 +95,7 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
       where: {
         OR: [
           { key: { startsWith: `reg:mail:dangky.${run}.` } },
+          { key: { startsWith: `reg:ip:${run}` } },
           { key: { startsWith: `google:ip:${run}` } },
         ],
       },
@@ -189,6 +190,57 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
     for (let i = 0; i < 5; i++) await service.requestRegisterOtp(dto);
     await expect(statusOf(service.requestRegisterOtp(dto))).resolves.toBe(429);
     expect(mail.send).toHaveBeenCalledTimes(5);
+  });
+
+  it('chưa có kênh gửi (503) không đốt lượt reg:ip', async () => {
+    const ip = `${run}-no-channel`;
+    mail.isConfigured.mockReturnValue(false);
+    for (let i = 0; i < 11; i++) {
+      await expect(statusOf(service.requestRegisterOtp(newMember(), ip))).resolves.toBe(503);
+    }
+
+    mail.isConfigured.mockReturnValue(true);
+    await expect(statusOf(service.requestRegisterOtp(newMember(), ip))).resolves.toBe(200);
+  });
+
+  it('gửi SMTP lỗi (503) nhả lại lượt reg:mail và reg:ip', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const ip = `${run}-smtp-retry`;
+    const dto = newMember();
+
+    mail.send.mockRejectedValue(new Error('SMTP tạm ngưng'));
+    for (let i = 0; i < 5; i++) {
+      await expect(statusOf(service.requestRegisterOtp(dto, ip))).resolves.toBe(503);
+    }
+
+    mail.send.mockResolvedValue(undefined);
+    await expect(statusOf(service.requestRegisterOtp(dto, ip))).resolves.toBe(200);
+
+    const dto2 = newMember();
+    const ip2 = `${run}-smtp-quota`;
+    for (let i = 0; i < 4; i++) {
+      await expect(statusOf(service.requestRegisterOtp(dto2, ip2))).resolves.toBe(200);
+    }
+    mail.send.mockRejectedValueOnce(new Error('SMTP lỗi lần 5'));
+    await expect(statusOf(service.requestRegisterOtp(dto2, ip2))).resolves.toBe(503);
+
+    await expect(statusOf(service.requestRegisterOtp(dto2, ip2))).resolves.toBe(200);
+    await expect(statusOf(service.requestRegisterOtp(dto2, ip2))).resolves.toBe(429);
+    expect(mail.send).toHaveBeenCalledTimes(12);
+  });
+
+  it('RESEND_API_KEY chỉ chứa khoảng trắng được bỏ qua và fallback đúng sang SMTP / 503', async () => {
+    setEnv({ NODE_ENV: 'production', RESEND_API_KEY: '   ' });
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+
+    mail.isConfigured.mockReturnValue(true);
+    await expect(statusOf(service.requestRegisterOtp(newMember()))).resolves.toBe(200);
+    expect(mail.send).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    mail.isConfigured.mockReturnValue(false);
+    await expect(statusOf(service.requestRegisterOtp(newMember()))).resolves.toBe(503);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('đăng ký không qua mã bị chặn ngoài môi trường phát triển và kiểm thử', async () => {

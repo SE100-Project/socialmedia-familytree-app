@@ -1,0 +1,43 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const API_DIR = resolve(__dirname, '../..');
+const SEED_PATH = resolve(API_DIR, 'prisma/seed.ts');
+
+describe('prisma/seed.ts hardening (PR 2A / P1)', () => {
+  it.each(['production', 'PRODUCTION', '  production  '])(
+    'từ chối chạy khi NODE_ENV=%p trước khi kết nối CSDL',
+    (nodeEnv) => {
+      const result = spawnSync(
+        process.execPath,
+        ['--experimental-strip-types', SEED_PATH],
+        {
+          cwd: API_DIR,
+          env: {
+            ...process.env,
+            NODE_ENV: nodeEnv,
+            DATABASE_URL: 'postgresql://invalid:invalid@127.0.0.1:1/nonexistent',
+          },
+          encoding: 'utf8',
+          timeout: 15_000,
+        },
+      );
+
+      expect(result.error).toBeUndefined();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(
+        'Từ chối chạy prisma/seed.ts trên môi trường production',
+      );
+    },
+  );
+
+  it('đọc TOTP_ENCRYPTION_KEY, không fallback JWT_ACCESS_SECRET và không hardcode secret RFC mẫu', () => {
+    const source = readFileSync(SEED_PATH, 'utf8');
+
+    expect(source).toContain('TOTP_ENCRYPTION_KEY');
+    expect(source).toContain('generateTotpSecret');
+    expect(source).not.toContain('process.env.JWT_ACCESS_SECRET');
+    expect(source).not.toContain('JBSWY3DPEHPK3PXP');
+  });
+});

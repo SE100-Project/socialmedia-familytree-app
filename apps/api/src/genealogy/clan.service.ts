@@ -15,6 +15,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { LoginRateLimitService } from '../auth/login-rate-limit.service';
 import { PolicyService } from '../auth/policy.service';
+import { isDevOrTestEnv } from '../common/runtime-env';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateClanDto, CreatorRelationToAncestor } from './dto';
 import {
@@ -341,9 +342,13 @@ export class ClanService {
     return this.config?.get<string>('CLAN_SETUP_CODE')?.trim() || null;
   }
 
-  /** Production bắt buộc có mã; thiếu mã thì khóa khởi tạo thay vì mở cho bất kỳ ai. */
+  /**
+   * Fail-closed: mọi môi trường ngoài `development`/`test` (kể cả khi chưa đặt `NODE_ENV`
+   * hoặc đặt giá trị khác như `staging`) đều bắt buộc có `CLAN_SETUP_CODE`, tránh mở quyền
+   * khởi tạo dòng họ khi quên cấu hình biến môi trường.
+   */
   private isSetupCodeMissing(): boolean {
-    return process.env.NODE_ENV === 'production' && this.setupCode() === null;
+    return !isDevOrTestEnv() && this.setupCode() === null;
   }
 
   /**
