@@ -1,13 +1,23 @@
 import { isDevOrTestEnv } from './runtime-env';
+import { DEV_TOTP_ENCRYPTION_KEY } from './totp';
+import { parseWebOrigins } from './web-origins';
 
 const MIN_SECRET_LENGTH = 32;
 
-/** Chuỗi mẫu nằm công khai trong kho mã, không được dùng để ký token trên máy chủ thật. */
+/** Chuỗi mẫu nằm công khai trong kho mã, không được dùng làm khóa trên máy chủ thật. */
 const SAMPLE_SECRETS = new Set([
   'doi-chuoi-nay-thanh-chuoi-ngau-nhien-dai',
   'local-development-secret-change-me',
   'ci-test-secret-change-me',
+  DEV_TOTP_ENCRYPTION_KEY,
 ]);
+
+/** Thiếu đơn vị thì thư viện hiểu là mili giây: "900" làm token hết hạn sau chưa đầy một giây. */
+const DURATION = /^[1-9]\d*\s?(s|m|h|d)$/;
+
+function isStrongSecret(value: string): boolean {
+  return value.length >= MIN_SECRET_LENGTH && !SAMPLE_SECRETS.has(value);
+}
 
 function read(env: Record<string, unknown>, key: string): string {
   const raw = env[key];
@@ -53,18 +63,33 @@ export function validateEnv(env: Record<string, unknown>): Record<string, unknow
     errors.push('PORT phải là số nguyên từ 1 đến 65535.');
   }
 
-  const webOrigin = read(env, 'WEB_ORIGIN');
-  if (webOrigin && !isUrlWithProtocol(webOrigin, ['http:', 'https:'])) {
-    errors.push('WEB_ORIGIN phải là địa chỉ http:// hoặc https://.');
+  const accessTtl = read(env, 'JWT_ACCESS_TTL');
+  if (accessTtl && !DURATION.test(accessTtl)) {
+    errors.push('JWT_ACCESS_TTL phải có đơn vị s, m, h hoặc d, ví dụ 15m.');
+  }
+
+  const webOrigins = parseWebOrigins(read(env, 'WEB_ORIGIN'));
+  if (webOrigins.some((origin) => !isUrlWithProtocol(origin, ['http:', 'https:']))) {
+    errors.push(
+      'WEB_ORIGIN phải là địa chỉ http:// hoặc https://; nhiều địa chỉ thì cách nhau bằng dấu phẩy.',
+    );
   }
 
   if (nodeEnv && !isDevOrTestEnv(nodeEnv)) {
-    if (jwtSecret && (jwtSecret.length < MIN_SECRET_LENGTH || SAMPLE_SECRETS.has(jwtSecret))) {
+    if (jwtSecret && !isStrongSecret(jwtSecret)) {
       errors.push(
         `JWT_ACCESS_SECRET phải là chuỗi ngẫu nhiên từ ${MIN_SECRET_LENGTH} ký tự, không dùng lại chuỗi mẫu.`,
       );
     }
-    if (!webOrigin) {
+    const totpKey = read(env, 'TOTP_ENCRYPTION_KEY');
+    if (!totpKey) {
+      errors.push('TOTP_ENCRYPTION_KEY chưa được đặt (mã hóa khóa Google Authenticator).');
+    } else if (!isStrongSecret(totpKey) || totpKey === jwtSecret) {
+      errors.push(
+        `TOTP_ENCRYPTION_KEY phải là chuỗi ngẫu nhiên từ ${MIN_SECRET_LENGTH} ký tự, khác JWT_ACCESS_SECRET.`,
+      );
+    }
+    if (webOrigins.length === 0) {
       errors.push('WEB_ORIGIN chưa được đặt (dùng cho CORS và liên kết trong email).');
     }
   }

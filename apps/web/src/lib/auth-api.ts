@@ -90,9 +90,10 @@ export const authApi = {
       body: JSON.stringify(payload),
     }),
 
-  setupTotp: () =>
+  setupTotp: (payload: { currentPassword: string }) =>
     api<TotpSetupResponse>('/auth/totp/setup', {
       method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   verifyTotpSetup: (code: string) =>
