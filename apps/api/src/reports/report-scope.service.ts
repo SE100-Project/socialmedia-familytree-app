@@ -5,8 +5,16 @@ import { FundAccessService } from '../funds/fund-access.service';
 import { parseStrictIsoDate } from '../genealogy/genealogy.helpers';
 import { PrismaService } from '../prisma/prisma.service';
 
+/**
+ * Loại thực thể của nhật ký xuất báo cáo. Không dùng `CLAN`: Kỹ thuật viên đọc được nhật ký `CLAN`
+ * nhưng không được xem dữ liệu quỹ (UC-40, NFR-01).
+ */
+export const REPORT_AUDIT_ENTITY_TYPE = 'REPORT';
+
 export interface FundReportScope {
   clanId: string;
+  /** Chi sở hữu mọi quỹ trong báo cáo, để Trưởng chi tra được nhật ký; `null` khi gồm quỹ toàn họ. */
+  branchId: string | null;
   /** Các quỹ được đưa vào báo cáo, luôn nằm trong quyền quản lý của người xem. */
   funds: Prisma.FundWhereInput;
 }
@@ -63,7 +71,8 @@ export class ReportScopeService {
       if (filter.fundId && filter.fundId !== campaign!.fund.id) {
         throw new BadRequestException('Đợt huy động không thuộc quỹ đã chọn');
       }
-      return { clanId, funds: { id: campaign!.fund.id } };
+      const { id, branchId } = campaign!.fund;
+      return { clanId, branchId, funds: { id } };
     }
 
     if (filter.fundId) {
@@ -72,7 +81,7 @@ export class ReportScopeService {
         select: { id: true, clanId: true, branchId: true },
       });
       await this.access.assertCanOperate(user, viewer, fund, action);
-      return { clanId, funds: { id: filter.fundId } };
+      return { clanId, branchId: fund!.branchId, funds: { id: filter.fundId } };
     }
 
     const managed = this.access.managedWhere(user, viewer);
@@ -80,6 +89,7 @@ export class ReportScopeService {
       await this.access.assertCanManage(user, { clanId, branchId: null }, action);
       throw new NotFoundException('Không tìm thấy quỹ');
     }
-    return { clanId, funds: managed };
+    const branchIds = viewer.isClanHead ? [] : this.access.managedBranchIds(user, clanId);
+    return { clanId, branchId: branchIds.length === 1 ? branchIds[0] : null, funds: managed };
   }
 }

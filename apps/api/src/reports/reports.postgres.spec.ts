@@ -427,6 +427,74 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
       });
       expect(log.after).toMatchObject({ campaignId: clanCampaign, contributionCount: 4 });
     });
+
+    it('xuất CSV lọc theo người: không lộ tên người không góp vào quỹ mình quản lý', async () => {
+      const header = async (who: Who, contributor: Who) => {
+        const url = `/reports/contributions/export?contributorId=${ids[contributor]}`;
+        const res = await request(who, url);
+        expect(res.status).toBe(200);
+        const text = await res.text();
+        const line = text.split('\r\n').find((row) => row.startsWith('Người đóng góp,'));
+        return { text, line };
+      };
+      expect((await header('headA', 'memberA')).line).toBe('Người đóng góp,An');
+      expect((await header('clanHead', 'memberB')).line).toBe('Người đóng góp,Bình');
+      expect((await header('clanHead', 'removed')).line).toBe('Người đóng góp,Khuyết danh');
+
+      const outside = await header('headA', 'memberB');
+      expect(outside.line).toBe(`Người đóng góp,Không có khoản phù hợp (mã ${ids.memberB})`);
+      expect(outside.text).not.toContain('Bình');
+      expect(outside.text).toContain('Tổng cộng,,,0,0');
+    });
+  });
+
+  it('nhật ký xuất báo cáo: Trưởng họ thấy hết, Trưởng chi thấy của chi mình, Kỹ thuật viên không thấy', async () => {
+    const exports: Array<[Who, string]> = [
+      ['headA', `/reports/financial/export?${FEBRUARY}`],
+      ['clanHead', `/reports/financial/export?${FEBRUARY}&fundId=${fundA}`],
+      ['clanHead', `/reports/financial/export?${FEBRUARY}`],
+      ['headA', '/reports/contributions/export'],
+      ['clanHead', `/reports/contributions/export?campaignId=${campaignA}`],
+      ['clanHead', '/reports/contributions/export'],
+    ];
+    const before = new Set((await prisma.auditLog.findMany()).map((row) => row.id));
+    const logIds: string[] = [];
+    for (const [who, url] of exports) {
+      expect((await request(who, url)).status).toBe(200);
+      const added = (await prisma.auditLog.findMany()).filter((row) => !before.has(row.id));
+      expect(added).toHaveLength(1);
+      before.add(added[0].id);
+      logIds.push(added[0].id);
+    }
+    const visible = async (who: Who) => {
+      const { status, body } = await get(who, '/audit-logs?limit=100');
+      expect(status).toBe(200);
+      const seen = new Set(body.items.map((item: { id: string }) => item.id));
+      return logIds.map((id) => seen.has(id));
+    };
+    expect(await visible('clanHead')).toEqual([true, true, true, true, true, true]);
+    expect(await visible('headA')).toEqual([true, true, false, true, true, false]);
+    expect(await visible('headB')).toEqual(Array(6).fill(false));
+    expect(await visible('tech')).toEqual(Array(6).fill(false));
+    expect((await get('tech', `/audit-logs/${logIds[0]}`)).status).toBe(403);
+  });
+
+  it('Trưởng chi của chi chưa có quỹ nhận báo cáo rỗng', async () => {
+    const { clanId } = await prisma.fund.findUniqueOrThrow({ where: { id: fundA } });
+    const branch = await prisma.branch.create({ data: { clanId, name: 'Chi C' } });
+    const role = await prisma.roleAssignment.create({
+      data: { accountId: ids.memberB, clanId, branchId: branch.id, type: RoleType.BRANCH_HEAD },
+    });
+    try {
+      const financial = await get('memberB', `/reports/financial?${FEBRUARY}`);
+      expect(financial).toMatchObject({ status: 200, body: { funds: [] } });
+      const contributions = await get('memberB', '/reports/contributions');
+      expect(contributions.body).toMatchObject({ totalAmount: 0, contributors: [] });
+      expect((await request('memberB', '/reports/contributions/export')).status).toBe(200);
+    } finally {
+      await prisma.roleAssignment.delete({ where: { id: role.id } });
+      await prisma.branch.delete({ where: { id: branch.id } });
+    }
   });
 
   it('chỉ người quản lý quỹ xem được báo cáo; quỹ không xem được trả 404', async () => {

@@ -7,7 +7,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { toCsv } from './csv';
 import { FinancialReportDto, FinancialReportQueryDto } from './dto';
 import { formatDateKey, formatTimestamp, ReportFile } from './report-file';
-import { parseReportPeriod, ReportScopeService } from './report-scope.service';
+import {
+  parseReportPeriod,
+  REPORT_AUDIT_ENTITY_TYPE,
+  ReportScopeService,
+} from './report-scope.service';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -25,13 +29,24 @@ export class FinancialReportService {
   }
 
   async exportCsv(user: AuthUser, query: FinancialReportQueryDto): Promise<ReportFile> {
-    const { clanId, report } = await this.build(user, query, 'EXPORT_FINANCIAL_REPORT');
+    const { clanId, branchId, report } = await this.build(
+      user,
+      query,
+      'EXPORT_FINANCIAL_REPORT',
+    );
     await this.audit.log({
       actorId: user.id,
       action: 'EXPORT_FINANCIAL_REPORT',
-      entityType: 'CLAN',
+      entityType: REPORT_AUDIT_ENTITY_TYPE,
       entityId: clanId,
-      after: { fundId: query.fundId ?? null, from: query.from, to: query.to, format: 'csv' },
+      after: {
+        clanId,
+        branchId,
+        fundId: query.fundId ?? null,
+        from: query.from,
+        to: query.to,
+        format: 'csv',
+      },
     });
     const content = toCsv([
       ['Báo cáo tài chính theo quỹ'],
@@ -70,27 +85,27 @@ export class FinancialReportService {
 
   private async build(user: AuthUser, query: FinancialReportQueryDto, action: string) {
     const { start, end } = parseReportPeriod(query.from, query.to);
-    const { clanId, funds: where } = await this.scope.resolveFunds(user, query, action);
+    const { clanId, branchId, funds: where } = await this.scope.resolveFunds(user, query, action);
 
     // Đọc cùng một ảnh chụp dữ liệu: giao dịch ghi giữa hai truy vấn sẽ làm lệch số dư đầu và cuối kỳ
-    const { funds, before, during } = await this.prisma.$transaction(
+    const { funds, before, during, reversals } = await this.prisma.$transaction(
       async (tx) => {
         const funds = await tx.fund.findMany({
           where,
           include: { branch: { select: { name: true } } },
           orderBy: [{ scope: 'asc' }, { code: 'asc' }],
         });
-        const fundId = { in: funds.map((fund) => fund.id) };
-        const before = await tx.fundTransaction.groupBy({
-          by: ['fundId', 'type'],
-          where: { fundId, occurredAt: { lt: start } },
-          _sum: { amount: true },
-        });
-        const during = await tx.fundTransaction.findMany({
-          where: { fundId, occurredAt: { gte: start, lte: end } },
-          select: { fundId: true, type: true, amount: true, reversesId: true },
-        });
-        return { funds, before, during };
+        const fundIds = funds.map((fund) => fund.id);
+        const inPeriod = { gte: start, lte: end };
+        return {
+          funds,
+          before: await this.sumByFund(tx, fundIds, { occurredAt: { lt: start } }),
+          during: await this.sumByFund(tx, fundIds, { occurredAt: inPeriod }),
+          reversals: await this.sumByFund(tx, fundIds, {
+            occurredAt: inPeriod,
+            reversesId: { not: null },
+          }),
+        };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -101,19 +116,12 @@ export class FinancialReportService {
       generatedAt: new Date().toISOString(),
       currency: 'VND',
       funds: funds.map((fund) => {
-        const beforeSum = (type: TransactionType) =>
-          before.find((row) => row.fundId === fund.id && row.type === type)?._sum.amount ?? ZERO;
-        const rows = during.filter((row) => row.fundId === fund.id);
-        const sum = (type: TransactionType, onlyReversals = false) =>
-          rows
-            .filter((row) => row.type === type && (!onlyReversals || row.reversesId !== null))
-            .reduce((total, row) => total.plus(row.amount), ZERO);
-
+        const { INCOME, EXPENSE } = TransactionType;
         const opening = fund.openingBalance
-          .plus(beforeSum(TransactionType.INCOME))
-          .minus(beforeSum(TransactionType.EXPENSE));
-        const income = sum(TransactionType.INCOME);
-        const expense = sum(TransactionType.EXPENSE);
+          .plus(before(fund.id, INCOME).amount)
+          .minus(before(fund.id, EXPENSE).amount);
+        const income = during(fund.id, INCOME);
+        const expense = during(fund.id, EXPENSE);
         return {
           fundId: fund.id,
           code: fund.code,
@@ -121,15 +129,36 @@ export class FinancialReportService {
           scope: fund.scope,
           branchName: fund.branch?.name ?? null,
           openingBalance: toMoneyNumber(opening),
-          totalIncome: toMoneyNumber(income),
-          incomeFromReversals: toMoneyNumber(sum(TransactionType.INCOME, true)),
-          totalExpense: toMoneyNumber(expense),
-          expenseFromReversals: toMoneyNumber(sum(TransactionType.EXPENSE, true)),
-          closingBalance: toMoneyNumber(opening.plus(income).minus(expense)),
-          transactionCount: rows.length,
+          totalIncome: toMoneyNumber(income.amount),
+          incomeFromReversals: toMoneyNumber(reversals(fund.id, INCOME).amount),
+          totalExpense: toMoneyNumber(expense.amount),
+          expenseFromReversals: toMoneyNumber(reversals(fund.id, EXPENSE).amount),
+          closingBalance: toMoneyNumber(opening.plus(income.amount).minus(expense.amount)),
+          transactionCount: income.count + expense.count,
         };
       }),
     };
-    return { clanId, report };
+    return { clanId, branchId, report };
+  }
+
+  /** Cộng giao dịch theo quỹ và loại ngay ở CSDL; quỹ không có giao dịch nào trả về 0. */
+  private async sumByFund(
+    tx: Prisma.TransactionClient,
+    fundIds: string[],
+    where: Prisma.FundTransactionWhereInput,
+  ) {
+    const rows =
+      fundIds.length === 0
+        ? []
+        : await tx.fundTransaction.groupBy({
+            by: ['fundId', 'type'],
+            where: { ...where, fundId: { in: fundIds } },
+            _sum: { amount: true },
+            _count: { _all: true },
+          });
+    return (fundId: string, type: TransactionType) => {
+      const row = rows.find((item) => item.fundId === fundId && item.type === type);
+      return { amount: row?._sum.amount ?? ZERO, count: row?._count._all ?? 0 };
+    };
   }
 }

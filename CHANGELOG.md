@@ -10,7 +10,7 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 - `GET /api/reports/financial`: số dư đầu kỳ, tổng thu, tổng chi, số dư cuối kỳ của từng quỹ; phần do bút toán đảo được tách riêng.
 - `GET /api/reports/contributions` và `/items`: tổng đóng góp theo từng cá nhân và từng khoản để đối chiếu; chỉ tính khoản đã xác nhận, chưa bị đảo.
-- Cả hai xuất được CSV qua `/export`, có ghi nhật ký. Chỉ người quản lý quỹ xem và xuất được.
+- Cả hai xuất được CSV qua `/export`, có ghi nhật ký (`entityType: 'REPORT'`; Trưởng chi xem được nhật ký của quỹ chi mình, Kỹ thuật viên không xem được). Chỉ người quản lý quỹ xem và xuất được.
 - Chưa hỗ trợ nhóm theo hộ gia đình (`400`).
 
 ### Tài liệu

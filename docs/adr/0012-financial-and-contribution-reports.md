@@ -12,7 +12,7 @@ FR-40 và FR-41 để ngỏ bốn điểm: ai được xuất, định dạng t�
 
 **Người quản lý quỹ:** Trưởng họ với mọi quỹ, Trưởng chi với quỹ chi mình. UC-34 và UC-35 chỉ nêu hai vai trò này. Ai xem được thì xuất được.
 
-Báo cáo đóng góp có tên và số tiền từng người, kể cả người không đồng ý hiện tên trong danh sách ghi nhận. Người quản lý vốn đã thấy thông tin này khi đối chiếu biên lai, nên báo cáo không mở thêm quyền. Thành viên thường nhận `403`. Mỗi lần xuất tệp đều ghi nhật ký.
+Báo cáo đóng góp có tên và số tiền từng người, kể cả người không đồng ý hiện tên trong danh sách ghi nhận. Người quản lý vốn đã thấy thông tin này khi đối chiếu biên lai, nên báo cáo không mở thêm quyền. Thành viên thường nhận `403`. Mỗi lần xuất tệp đều ghi nhật ký; Kỹ thuật viên không xem được nhật ký này.
 
 ## 2. Định dạng tệp
 

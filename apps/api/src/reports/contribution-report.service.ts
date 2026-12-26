@@ -15,7 +15,12 @@ import {
   ContributionReportQueryDto,
 } from './dto';
 import { formatDateKey, formatTimestamp, ReportFile } from './report-file';
-import { parseReportPeriod, ReportScopeService } from './report-scope.service';
+import {
+  FundReportScope,
+  parseReportPeriod,
+  REPORT_AUDIT_ENTITY_TYPE,
+  ReportScopeService,
+} from './report-scope.service';
 
 type Db = Prisma.TransactionClient;
 
@@ -94,13 +99,24 @@ export class ContributionReportService {
     });
     const page = rows.slice(0, limit);
     return {
-      items: await this.toItems(this.prisma, clanId, page),
+      items: this.toItems(
+        page,
+        await this.loadContributors(
+          this.prisma,
+          clanId,
+          page.map((row) => row.requesterId),
+        ),
+      ),
       nextCursor: rows.length > limit ? page[page.length - 1].id : null,
     };
   }
 
   async exportCsv(user: AuthUser, query: ContributionReportQueryDto): Promise<ReportFile> {
-    const { clanId, where } = await this.buildWhere(user, query, 'EXPORT_CONTRIBUTION_REPORT');
+    const { clanId, branchId, where } = await this.buildWhere(
+      user,
+      query,
+      'EXPORT_CONTRIBUTION_REPORT',
+    );
     // Tổng và chi tiết phải lấy từ cùng một ảnh chụp dữ liệu để khớp nhau trong tệp
     const { report, items, fund, campaign } = await this.prisma.$transaction(
       async (tx) => {
@@ -109,9 +125,14 @@ export class ContributionReportService {
           include: ITEM_INCLUDE,
           orderBy: ITEM_ORDER,
         });
+        const people = await this.loadContributors(
+          tx,
+          clanId,
+          rows.map((row) => row.requesterId),
+        );
         return {
-          report: await this.summarize(tx, clanId, where),
-          items: await this.toItems(tx, clanId, rows),
+          report: await this.summarize(tx, clanId, where, people),
+          items: this.toItems(rows, people),
           fund: query.fundId
             ? await tx.fund.findUnique({ where: { id: query.fundId }, select: { name: true } })
             : null,
@@ -128,9 +149,11 @@ export class ContributionReportService {
     await this.audit.log({
       actorId: user.id,
       action: 'EXPORT_CONTRIBUTION_REPORT',
-      entityType: 'CLAN',
+      entityType: REPORT_AUDIT_ENTITY_TYPE,
       entityId: clanId,
       after: {
+        clanId,
+        branchId,
         fundId: query.fundId ?? null,
         campaignId: query.campaignId ?? null,
         contributorId: query.contributorId ?? null,
@@ -141,16 +164,16 @@ export class ContributionReportService {
       },
     });
 
-    const contributor = query.contributorId
-      ? ((await this.loadContributors(this.prisma, clanId, [query.contributorId])).get(
-          query.contributorId,
-        ) ?? UNKNOWN_CONTRIBUTOR)
-      : null;
+    // Chỉ lấy tên từ chính kết quả: tra hồ sơ theo mã sẽ lộ tên người không góp vào quỹ mình quản lý
+    const contributorLabel = query.contributorId
+      ? (report.contributors[0]?.contributorName ??
+        `Không có khoản phù hợp (mã ${query.contributorId})`)
+      : 'Tất cả';
     const rows: CsvCell[][] = [
       ['Báo cáo đóng góp theo cá nhân'],
       ['Quỹ', fund?.name ?? campaign?.fund.name ?? 'Tất cả quỹ được quản lý'],
       ['Đợt huy động', campaign?.name ?? 'Tất cả'],
-      ['Người đóng góp', contributor?.name ?? 'Tất cả'],
+      ['Người đóng góp', contributorLabel],
       ['Từ ngày', query.from ? formatDateKey(query.from) : 'Không giới hạn'],
       ['Đến ngày', query.to ? formatDateKey(query.to) : 'Không giới hạn'],
       ['Thời điểm xuất', formatTimestamp(report.generatedAt)],
@@ -189,11 +212,12 @@ export class ContributionReportService {
     user: AuthUser,
     query: ContributionReportQueryDto,
     action: string,
-  ): Promise<{ clanId: string; where: Prisma.ContributionRequestWhereInput }> {
+  ): Promise<Omit<FundReportScope, 'funds'> & { where: Prisma.ContributionRequestWhereInput }> {
     const { start, end } = parseReportPeriod(query.from, query.to);
-    const { clanId, funds } = await this.scope.resolveFunds(user, query, action);
+    const { clanId, branchId, funds } = await this.scope.resolveFunds(user, query, action);
     return {
       clanId,
+      branchId,
       where: {
         status: RequestStatus.APPROVED,
         campaignId: query.campaignId,
@@ -209,6 +233,7 @@ export class ContributionReportService {
     db: Db,
     clanId: string,
     where: Prisma.ContributionRequestWhereInput,
+    loadedPeople?: Map<string, Contributor>,
   ): Promise<ContributionReportDto> {
     const groups = await db.contributionRequest.groupBy({
       by: ['requesterId'],
@@ -216,11 +241,13 @@ export class ContributionReportService {
       _sum: { amount: true },
       _count: { _all: true },
     });
-    const people = await this.loadContributors(
-      db,
-      clanId,
-      groups.map((group) => group.requesterId),
-    );
+    const people =
+      loadedPeople ??
+      (await this.loadContributors(
+        db,
+        clanId,
+        groups.map((group) => group.requesterId),
+      ));
     const contributors = groups
       .map((group) => {
         const person = people.get(group.requesterId) ?? UNKNOWN_CONTRIBUTOR;
@@ -253,16 +280,10 @@ export class ContributionReportService {
     };
   }
 
-  private async toItems(
-    db: Db,
-    clanId: string,
+  private toItems(
     rows: Array<Prisma.ContributionRequestGetPayload<{ include: typeof ITEM_INCLUDE }>>,
-  ): Promise<ContributionReportItemDto[]> {
-    const people = await this.loadContributors(
-      db,
-      clanId,
-      rows.map((row) => row.requesterId),
-    );
+    people: Map<string, Contributor>,
+  ): ContributionReportItemDto[] {
     return rows.map((row) => ({
       contributionId: row.id,
       transactionId: row.transaction!.id,
@@ -283,6 +304,7 @@ export class ContributionReportService {
     clanId: string,
     accountIds: string[],
   ): Promise<Map<string, Contributor>> {
+    if (accountIds.length === 0) return new Map();
     const where = { clanId, accountId: { in: [...new Set(accountIds)] } };
     const links = await db.accountProfileLink.findMany({
       where,
