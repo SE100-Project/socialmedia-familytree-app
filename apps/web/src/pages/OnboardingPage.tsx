@@ -188,6 +188,8 @@ export function OnboardingPage() {
   const requiresSetupCode = initStatusQuery.data?.requiresSetupCode === true;
   const initBlockedReason =
     initStatusQuery.data?.canInitialize === false ? initStatusQuery.data.reason : null;
+  const initStatusPending = initStatusQuery.isLoading;
+  const initStatusError = initStatusQuery.isError;
   const [ancestorName, setAncestorName] = useState('');
   const [ancestorGender, setAncestorGender] = useState<Gender>('MALE');
   const [ancestorStatus, setAncestorStatus] = useState<'DECEASED' | 'ALIVE'>('DECEASED');
@@ -435,6 +437,7 @@ export function OnboardingPage() {
 
   async function onInitClan(e: FormEvent) {
     e.preventDefault();
+    if (initStatusPending || initStatusError || Boolean(initBlockedReason)) return;
     setCreateError('');
 
     const nextErrors: CreateClanErrors = {};
@@ -999,6 +1002,20 @@ export function OnboardingPage() {
                 </div>
               )}
 
+              {initStatusError && (
+                <div role="alert" className="alert alert-error row-wrap">
+                  <span>Không thể kiểm tra điều kiện khởi tạo dòng họ. Vui lòng thử lại.</span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void initStatusQuery.refetch()}
+                  >
+                    Thử lại
+                  </Button>
+                </div>
+              )}
+
               <form onSubmit={onInitClan} noValidate className="stack-md">
                 <div className="card stack-md">
                   <h3 className="subsection-title">1. Thông tin dòng họ</h3>
@@ -1432,7 +1449,7 @@ export function OnboardingPage() {
                   <Button
                     type="submit"
                     isLoading={createSubmitting}
-                    disabled={Boolean(initBlockedReason)}
+                    disabled={Boolean(initBlockedReason) || initStatusPending || initStatusError}
                   >
                     <TreePine size={16} aria-hidden="true" />
                     Khởi tạo dòng họ

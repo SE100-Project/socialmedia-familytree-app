@@ -260,11 +260,32 @@ describePg('Khôi phục mật khẩu, phiên đăng nhập và mã khởi tạo
     }
   });
 
-  it('gửi email lỗi thì phản hồi không đổi; chưa cấu hình SMTP thì báo 503', async () => {
+  it('gửi email lỗi thì phản hồi không đổi và không hủy liên kết cũ; chưa cấu hình SMTP thì báo 503', async () => {
     const acc = await account();
+    expect((await requestEmail(acc.phone)).status).toBe(200);
+    const firstToken = await mailedToken(1);
+
     mail.send.mockRejectedValueOnce(new Error('SMTP hỏng'));
     expect((await requestEmail(acc.phone)).status).toBe(200);
-    await mailedToken();
+    await mailedToken(2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const stored = await prisma.passwordResetRequest.findMany({
+      where: { accountId: acc.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(stored).toHaveLength(2);
+    expect(stored[0].usedAt).toBeNull();
+    expect(stored[1].usedAt).not.toBeNull();
+    expect(
+      (
+        await call('POST', '/auth/reset-password', {
+          resetToken: firstToken,
+          newPassword: NEW_PASSWORD,
+        })
+      ).status,
+    ).toBe(200);
+
     mail.isConfigured.mockReturnValue(false);
     expect((await requestEmail(acc.phone)).status).toBe(503);
   });

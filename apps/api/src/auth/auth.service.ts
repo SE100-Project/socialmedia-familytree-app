@@ -479,11 +479,12 @@ export class AuthService implements OnModuleDestroy {
   async googleLogin(dto: GoogleLoginDto) {
     let payload: { sub: string; email?: string } | null = null;
 
-    // Hỗ trợ mock token cho môi trường test/dev local; production luôn xác thực với Google
-    if (
-      process.env.NODE_ENV !== 'production' &&
-      dto.idToken.startsWith('mock_google_id_token_')
-    ) {
+    // Hỗ trợ mock token cho môi trường test/dev local; production/staging luôn xác thực với Google
+    const allowMockGoogle =
+      process.env.NODE_ENV === 'test' ||
+      process.env.NODE_ENV === 'development' ||
+      (!process.env.NODE_ENV && !process.env.GOOGLE_CLIENT_ID);
+    if (allowMockGoogle && dto.idToken.startsWith('mock_google_id_token_')) {
       const parts = dto.idToken.split('_');
       payload = {
         sub: parts[4] || 'mock-google-sub-12345',
@@ -906,17 +907,16 @@ export class AuthService implements OnModuleDestroy {
   async forgotPasswordVerifyTotp(dto: ForgotPasswordVerifyTotpDto, clientIp?: string) {
     const identifier = this.normalizeIdentifier(dto.identifier);
     const identifierKey = `recover:totp:id:${identifier.key}`;
+    const ipEntry = clientIp
+      ? {
+          key: `recover:totp:ip:${clientIp}`,
+          maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS,
+        }
+      : null;
     // Mã chỉ có 6 số: phải giới hạn số lần thử trước khi kiểm tra
     await this.reserveRecoveryAttempt([
       { key: identifierKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
-      ...(clientIp
-        ? [
-            {
-              key: `recover:totp:ip:${clientIp}`,
-              maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS,
-            },
-          ]
-        : []),
+      ...(ipEntry ? [ipEntry] : []),
     ]);
 
     const acc = await this.findRecoverableAccount(identifier.where);
@@ -943,6 +943,9 @@ export class AuthService implements OnModuleDestroy {
       data: { lastTimeStep: timeStep },
     });
     await this.loginRateLimit.reset([identifierKey, accountKey]);
+    if (ipEntry) {
+      await this.loginRateLimit.releaseAttempt([ipEntry]);
+    }
 
     return {
       resetToken: await this.createPasswordResetToken(acc.id),
@@ -1116,23 +1119,52 @@ export class AuthService implements OnModuleDestroy {
     const acc = await this.findRecoverableAccount(where);
     if (!acc?.email) return;
     // Cùng một hộp thư không nhận quá 3 email dù yêu cầu bằng SĐT hay email
-    await this.loginRateLimit.reserveAttempt([
-      { key: `recover:mail:acc:${acc.id}`, maxAttempts: 3 },
-    ]);
+    try {
+      await this.loginRateLimit.reserveAttempt([
+        { key: `recover:mail:acc:${acc.id}`, maxAttempts: 3 },
+      ]);
+    } catch (err) {
+      if (err instanceof HttpException && err.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        return;
+      }
+      throw err;
+    }
 
-    const resetToken = await this.createPasswordResetToken(acc.id);
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    const created = await this.prisma.passwordResetRequest.create({
+      data: {
+        accountId: acc.id,
+        tokenHash: this.hashResetToken(resetToken),
+        expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 1000 * 60),
+      },
+      select: { id: true },
+    });
     // Token nằm sau dấu # nên trình duyệt không gửi lên máy chủ và không lọt vào log truy cập
     const link = `${this.webOrigin()}/forgot-password#token=${resetToken}`;
-    await this.mail!.send({
-      to: acc.email,
-      subject: '[Gia Phả Số] Đặt lại mật khẩu',
-      text: [
-        `Xin chào ${acc.displayName ?? 'bạn'},`,
-        `Mở liên kết sau để đặt mật khẩu mới. Liên kết dùng một lần và có hiệu lực trong ${RESET_TOKEN_TTL_MINUTES} phút:`,
-        link,
-        'Nếu bạn không yêu cầu, hãy bỏ qua email này. Mật khẩu của bạn không thay đổi.',
-      ].join('\n\n'),
-      messageId: `<password-reset-${crypto.randomUUID()}@giapha.local>`,
+    try {
+      await this.mail!.send({
+        to: acc.email,
+        subject: '[Gia Phả Số] Đặt lại mật khẩu',
+        text: [
+          `Xin chào ${acc.displayName ?? 'bạn'},`,
+          `Mở liên kết sau để đặt mật khẩu mới. Liên kết dùng một lần và có hiệu lực trong ${RESET_TOKEN_TTL_MINUTES} phút:`,
+          link,
+          'Nếu bạn không yêu cầu, hãy bỏ qua email này. Mật khẩu của bạn không thay đổi.',
+        ].join('\n\n'),
+        messageId: `<password-reset-${crypto.randomUUID()}@giapha.local>`,
+      });
+    } catch (err) {
+      await this.prisma.passwordResetRequest
+        .updateMany({
+          where: { id: created.id, usedAt: null },
+          data: { usedAt: new Date() },
+        })
+        .catch(() => undefined);
+      throw err;
+    }
+    await this.prisma.passwordResetRequest.updateMany({
+      where: { accountId: acc.id, usedAt: null, id: { not: created.id } },
+      data: { usedAt: new Date() },
     });
   }
 

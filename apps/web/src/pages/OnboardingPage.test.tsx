@@ -579,6 +579,105 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     expect(clanBodies[0].setupCode).toBe('ma-khoi-tao-123');
   });
 
+  it('vô hiệu hóa nút khởi tạo khi init-status đang tải và không gửi POST /api/clans', async () => {
+    const clanBodies: Array<Record<string, unknown>> = [];
+    let resolveInitStatus!: (value: Response) => void;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.endsWith('/api/clans/init-status')) {
+        return new Promise<Response>((resolve) => {
+          resolveInitStatus = resolve;
+        });
+      }
+      if (url.endsWith('/api/clans') && init?.method === 'POST') {
+        clanBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      }
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Khởi tạo dòng họ mới'),
+    );
+    await act(async () => {
+      initBtn!.click();
+    });
+    await flushUi();
+
+    const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
+    const form = container.querySelector('form') as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+    expect(clanBodies).toHaveLength(0);
+
+    await act(async () => {
+      resolveInitStatus(
+        jsonResponse({
+          initialized: false,
+          canInitialize: true,
+          requiresSetupCode: false,
+          reason: null,
+        }),
+      );
+    });
+    await flushUi();
+    expect(submitBtn.disabled).toBe(false);
+  });
+
+  it('hiện lỗi và nút Thử lại khi init-status trả 500; thử lại thành công mở khóa form', async () => {
+    let initStatusAttempts = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.endsWith('/api/clans/init-status')) {
+        initStatusAttempts += 1;
+        if (initStatusAttempts === 1) {
+          return jsonResponse({ message: 'Lỗi máy chủ' }, 500);
+        }
+        return jsonResponse({
+          initialized: false,
+          canInitialize: true,
+          requiresSetupCode: true,
+          reason: null,
+        });
+      }
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Khởi tạo dòng họ mới'),
+    );
+    await act(async () => {
+      initBtn!.click();
+    });
+    await flushUi();
+
+    const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
+    expect(container.textContent).toContain(
+      'Không thể kiểm tra điều kiện khởi tạo dòng họ. Vui lòng thử lại.',
+    );
+
+    const retryBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Thử lại',
+    );
+    expect(retryBtn).toBeTruthy();
+    await act(async () => {
+      retryBtn!.click();
+    });
+    await flushUi();
+
+    expect(container.querySelector('#init-setup-code')).not.toBeNull();
+    expect(submitBtn.disabled).toBe(false);
+  });
+
   it('form khởi tạo dòng họ với UNKNOWN cho phép bỏ trống generation và không gửi intermediates', async () => {
     const clanBodies: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {

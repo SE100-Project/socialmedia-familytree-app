@@ -43,7 +43,7 @@ export function ForgotPasswordPage() {
   const location = useLocation();
   const navigate = useNavigate();
   // Liên kết trong email có dạng /forgot-password#token=...
-  const [linkToken] = useState(() => readTokenFromHash(location.hash));
+  const [linkToken, setLinkToken] = useState(() => readTokenFromHash(location.hash));
   const [step, setStep] = useState<'verify' | 'sent' | 'reset' | 'done'>(
     linkToken ? 'reset' : 'verify',
   );
@@ -61,9 +61,18 @@ export function ForgotPasswordPage() {
   const [successMsg, setSuccessMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Bỏ token khỏi thanh địa chỉ và lịch sử ngay sau khi đọc
+  // Đọc token mới (nếu mở link khi đang ở sẵn trang này) rồi bỏ khỏi thanh địa chỉ và lịch sử
   useEffect(() => {
-    if (location.hash) navigate(location.pathname, { replace: true });
+    if (!location.hash) return;
+    const hashToken = readTokenFromHash(location.hash);
+    if (hashToken) {
+      setLinkToken(hashToken);
+      setResetToken(hashToken);
+      setStep('reset');
+      setError('');
+      setResetErrors({});
+    }
+    navigate(location.pathname, { replace: true });
   }, [location.hash, location.pathname, navigate]);
 
   const identifierRef = useRef<HTMLInputElement>(null);

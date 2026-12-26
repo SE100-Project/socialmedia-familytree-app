@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { App } from '../App';
 import { authApi } from '../lib/auth-api';
 import { ApiError, getToken, onAuthChange, setToken } from '../lib/api';
@@ -126,6 +126,49 @@ it('khôi phục qua email: gửi yêu cầu rồi đặt mật khẩu bằng li
   fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
   await screen.findByText('Đăng nhập với mật khẩu mới');
   expect(reset).toHaveBeenCalledWith({ resetToken: 'abc123', newPassword: 'Example@123' });
+});
+
+it('mở liên kết #token=... khi đang ở sẵn /forgot-password vẫn chuyển sang bước đặt lại mật khẩu', async () => {
+  vi.spyOn(authApi, 'forgotPasswordRequestEmail').mockResolvedValue({
+    success: true,
+    expiresInMinutes: 15,
+    message: 'Nếu tài khoản tồn tại, liên kết đã được gửi.',
+  });
+  const reset = vi
+    .spyOn(authApi, 'resetPassword')
+    .mockResolvedValue({ success: true, message: 'Thành công' });
+  function OpenSameTabLink() {
+    const navigate = useNavigate();
+    return (
+      <button type="button" onClick={() => navigate('/forgot-password#token=same-tab-token')}>
+        Mở liên kết email
+      </button>
+    );
+  }
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/forgot-password']}>
+        <App />
+        <OpenSameTabLink />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  fill('forgot-identifier', '0901000003');
+  click('Gửi liên kết đặt lại');
+  await screen.findByText('Nếu tài khoản tồn tại, liên kết đã được gửi.');
+
+  click('Mở liên kết email');
+  await screen.findByText('Vui lòng đặt mật khẩu mới. Liên kết chỉ dùng được một lần.');
+  fill('reset-new-password', 'Example@123');
+  fill('reset-confirm-password', 'Example@123');
+  fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
+  await screen.findByText('Đăng nhập với mật khẩu mới');
+  expect(reset).toHaveBeenCalledWith({
+    resetToken: 'same-tab-token',
+    newPassword: 'Example@123',
+  });
 });
 
 it('đổi mật khẩu xong dùng token mới cho phiên hiện tại và không tải lại trang', async () => {
