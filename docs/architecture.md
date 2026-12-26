@@ -18,7 +18,7 @@ Web (React)  ──REST/JSON──▶  Controller  ▶  Service (nghiệp vụ, 
 | `media` (tải lên & quản lý ảnh/video nội bộ) | NFR-08 (dùng chung) | đã có nền tảng media/ảnh (`MediaAsset`, avatar, chân dung, đính kèm — PR #44, #45) |
 | `events` + `notifications` + `event-reminders` | UC-25, 26, 27 (+ UC-15 sinh giỗ) | đã có `events` (quản lý sự kiện, lịch âm/dương Việt Nam, sinh giỗ tự động UC-15), `notifications` (UC-27 / FR-48: thông báo trong app + email outbox — xem `docs/notifications.md`) và `event-reminders` (nhắc sự kiện/lịch giỗ mốc T-7/T-1, đối chiếu hủy/đổi ngày, kiểm tra trước khi gửi email và che tên BR-13) |
 | `funds` | UC-28–33 | đã có quỹ, đợt huy động, đóng góp và khoản chi/đảo/điều chỉnh (UC-28–32) — xem [funds.md](./funds.md); chưa có sổ thu chi tổng hợp (UC-33) |
-| `reports` | UC-34, 35, 36 | chưa |
+| `reports` | UC-34, 35, 36 | đã có báo cáo tài chính theo quỹ và đóng góp theo cá nhân, xuất CSV (UC-34, 35) — xem [reports.md](./reports.md); chưa có báo cáo nhân khẩu (UC-36) và nhóm theo hộ gia đình |
 | `audit` + `support` | UC-39, 40 | đã có `AuditService` ghi nhật ký chỉ-thêm và API tra cứu nhật ký (`AuditQueryService`, UC-40 — PR #23); `support`: phiếu hỗ trợ và sửa hồ sơ Đã mất theo phiếu (UC-39) — xem [support.md](./support.md) |
 
 Thứ tự gợi ý (theo mức ưu tiên "Bắt buộc" ở P2_05): **auth → genealogy + join + tree + audit → feed + events/notifications → funds + reports**.
