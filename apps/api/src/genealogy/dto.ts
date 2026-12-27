@@ -864,3 +864,14 @@ export class TransferClanHeadDto {
   @MaxLength(300, { message: 'burialPlace không được vượt quá 300 ký tự' })
   burialPlace?: string;
 }
+
+export class ClanStatsDto {
+  @ApiProperty() clanId: string;
+  @ApiProperty() totalProfiles: number;
+  @ApiProperty() aliveCount: number;
+  @ApiProperty() deceasedCount: number;
+  @ApiProperty() removedCount: number;
+  @ApiProperty() branchCount: number;
+  @ApiProperty() relationshipCount: number;
+  @ApiProperty() maxGeneration: number;
+}

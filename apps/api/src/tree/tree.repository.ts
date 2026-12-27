@@ -18,6 +18,16 @@ export const MAX_TREE_DEPTH = 100;
  */
 const ANCESTOR_SAFETY_DEPTH = 1000;
 
+export interface UnplacedProfileRow {
+  id: string;
+  fullName: string;
+  gender: Gender;
+  generation: number | null;
+  branchId: string | null;
+  branchName: string | null;
+  hasAccount: boolean;
+}
+
 interface TreeRow {
   id: string;
   fullName: string;
@@ -361,6 +371,140 @@ export class TreeRepository implements TreeAncestorChecker {
     `);
 
     return new Set(rows.map((row) => row.id));
+  }
+
+  /**
+   * Đếm số hồ sơ chờ xếp vị trí (không `REMOVED` và không đi tới được `rootId`) bằng `NOT EXISTS`
+   * trên Recursive CTE thay cho `id NOT IN (...)` để tránh phình bind parameter ở dòng họ lớn.
+   * Giữ nút `REMOVED` làm cầu nối bên trong CTE theo BR-13.
+   */
+  async countUnplacedProfiles(
+    clanId: string,
+    rootId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const normalizedClanId = this.assertId(clanId, 'clanId');
+    const normalizedRootId = this.assertId(rootId, 'rootId');
+    const db = tx ?? this.prisma;
+
+    const rows = await db.$queryRaw<Array<{ count: number }>>(Prisma.sql`
+      WITH RECURSIVE connected AS (
+        SELECT m."id" AS id
+        FROM "MemberProfile" m
+        WHERE m."id" = ${normalizedRootId}
+          AND m."clanId" = ${normalizedClanId}
+
+        UNION
+
+        SELECT next_m."id" AS id
+        FROM connected c
+        INNER JOIN "Relationship" r
+          ON r."active" = true
+         AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
+         AND (r."fromId" = c.id OR r."toId" = c.id)
+        INNER JOIN "MemberProfile" next_m
+          ON next_m."id" = CASE WHEN r."fromId" = c.id THEN r."toId" ELSE r."fromId" END
+         AND next_m."clanId" = ${normalizedClanId}
+      )
+      SELECT COUNT(*)::int AS count
+      FROM "MemberProfile" m
+      WHERE m."clanId" = ${normalizedClanId}
+        AND m."status" <> 'REMOVED'::"MemberStatus"
+        AND NOT EXISTS (SELECT 1 FROM connected c WHERE c.id = m."id")
+    `);
+
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /**
+   * Lấy danh sách hồ sơ chờ xếp vị trí phân trang cursor bằng `NOT EXISTS` trên Recursive CTE
+   * thay cho `id NOT IN (...)`. `AccountProfileLink.profileId` có ràng buộc `@unique` nên `LEFT JOIN`
+   * không làm nhân bản dòng. Trả tối đa `limit + 1` dòng để service xác định `nextCursor`.
+   */
+  async listUnplacedProfiles(
+    params: {
+      clanId: string;
+      rootId: string;
+      managedBranchIds: string[] | null;
+      cursor: { id: string; createdAt: Date } | null;
+      limit: number;
+    },
+    tx?: Prisma.TransactionClient,
+  ): Promise<UnplacedProfileRow[]> {
+    const normalizedClanId = this.assertId(params.clanId, 'clanId');
+    const normalizedRootId = this.assertId(params.rootId, 'rootId');
+    if (params.managedBranchIds !== null && params.managedBranchIds.length === 0) {
+      return [];
+    }
+    const db = tx ?? this.prisma;
+    const safeLimit = params.limit + 1;
+    const branchFilter =
+      params.managedBranchIds !== null
+        ? Prisma.sql`AND m."branchId" = ANY(${params.managedBranchIds}::text[])`
+        : Prisma.empty;
+    const cursorFilter =
+      params.cursor !== null
+        ? Prisma.sql`AND (m."createdAt" < ${params.cursor.createdAt} OR (m."createdAt" = ${params.cursor.createdAt} AND m."id" < ${params.cursor.id}))`
+        : Prisma.empty;
+
+    const rows = await db.$queryRaw<
+      Array<{
+        id: string;
+        fullName: string;
+        gender: string;
+        generation: number | null;
+        branchId: string | null;
+        branchName: string | null;
+        hasAccount: boolean;
+      }>
+    >(Prisma.sql`
+      WITH RECURSIVE connected AS (
+        SELECT m."id" AS id
+        FROM "MemberProfile" m
+        WHERE m."id" = ${normalizedRootId}
+          AND m."clanId" = ${normalizedClanId}
+
+        UNION
+
+        SELECT next_m."id" AS id
+        FROM connected c
+        INNER JOIN "Relationship" r
+          ON r."active" = true
+         AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
+         AND (r."fromId" = c.id OR r."toId" = c.id)
+        INNER JOIN "MemberProfile" next_m
+          ON next_m."id" = CASE WHEN r."fromId" = c.id THEN r."toId" ELSE r."fromId" END
+         AND next_m."clanId" = ${normalizedClanId}
+      )
+      SELECT
+        m."id" AS id,
+        m."fullName" AS "fullName",
+        m."gender"::text AS gender,
+        m."generation" AS generation,
+        m."branchId" AS "branchId",
+        b."name" AS "branchName",
+        (m."accountId" IS NOT NULL OR apl."id" IS NOT NULL) AS "hasAccount"
+      FROM "MemberProfile" m
+      LEFT JOIN "Branch" b ON b."id" = m."branchId"
+      LEFT JOIN "AccountProfileLink" apl ON apl."profileId" = m."id"
+      WHERE m."clanId" = ${normalizedClanId}
+        AND m."status" <> 'REMOVED'::"MemberStatus"
+        AND NOT EXISTS (SELECT 1 FROM connected c WHERE c.id = m."id")
+        ${branchFilter}
+        ${cursorFilter}
+      ORDER BY m."createdAt" DESC, m."id" DESC
+      LIMIT ${safeLimit}
+    `);
+
+    return rows.map((row) => ({
+      id: row.id,
+      fullName: row.fullName,
+      gender: row.gender as Gender,
+      generation: row.generation,
+      branchId: row.branchId,
+      branchName: row.branchName,
+      hasAccount: Boolean(row.hasAccount),
+    }));
   }
 
   /**

@@ -18,6 +18,7 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { BranchService } from './branch.service';
 import { ClanService } from './clan.service';
 import {
+  ClanStatsDto,
   CreateBranchDto,
   CreateClanDto,
   FindDuplicateProfilesQueryDto,
@@ -69,6 +70,13 @@ export class ClansController {
   @ApiOperation({ summary: 'Get the current clan of the authenticated linked member' })
   getCurrentClan(@CurrentUser() user: AuthUser) {
     return this.clanService.getCurrentClan(user);
+  }
+
+  @Get('current/stats')
+  @ApiOperation({ summary: 'Thống kê tổng hợp nhẹ của dòng họ hiện tại (PR 3B)' })
+  @ApiResponse({ status: 200, type: ClanStatsDto })
+  getCurrentClanStats(@CurrentUser() user: AuthUser) {
+    return this.clanService.getCurrentClanStats(user);
   }
 
   @Get(':clanId/succession-context')

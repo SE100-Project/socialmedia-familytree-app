@@ -17,7 +17,7 @@ import { LoginRateLimitService } from '../auth/login-rate-limit.service';
 import { PolicyService } from '../auth/policy.service';
 import { isDevOrTestEnv } from '../common/runtime-env';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateClanDto, CreatorRelationToAncestor } from './dto';
+import { ClanStatsDto, CreateClanDto, CreatorRelationToAncestor } from './dto';
 import {
   acquireTxAdvisoryLock,
   AUDIT_ENTITY_TYPES,
@@ -336,6 +336,46 @@ export class ClanService {
       throw new NotFoundException('Không tìm thấy thông tin dòng họ');
     }
     return clan;
+  }
+
+  /**
+   * Thống kê tổng hợp nhẹ cho dòng họ hiện tại (PR 3B), thay thế việc tải danh sách hồ sơ ở FE.
+   */
+  async getCurrentClanStats(user: AuthUser): Promise<ClanStatsDto> {
+    const clanId = resolveMemberClanId(this.policy, user);
+    const [statusGroups, maxGenAgg, branchCount, relationshipCount] = await Promise.all([
+      this.prisma.memberProfile.groupBy({
+        by: ['status'],
+        where: { clanId },
+        _count: { _all: true },
+      }),
+      this.prisma.memberProfile.aggregate({
+        where: { clanId },
+        _max: { generation: true },
+      }),
+      this.prisma.branch.count({ where: { clanId } }),
+      this.prisma.relationship.count({
+        where: { active: true, from: { clanId }, to: { clanId } },
+      }),
+    ]);
+
+    const countByStatus = new Map<MemberStatus, number>(
+      statusGroups.map((row) => [row.status, row._count._all]),
+    );
+    const aliveCount = countByStatus.get(MemberStatus.ALIVE) ?? 0;
+    const deceasedCount = countByStatus.get(MemberStatus.DECEASED) ?? 0;
+    const removedCount = countByStatus.get(MemberStatus.REMOVED) ?? 0;
+
+    return {
+      clanId,
+      totalProfiles: aliveCount + deceasedCount + removedCount,
+      aliveCount,
+      deceasedCount,
+      removedCount,
+      branchCount,
+      relationshipCount,
+      maxGeneration: maxGenAgg._max.generation ?? 0,
+    };
   }
 
   private setupCode(): string | null {

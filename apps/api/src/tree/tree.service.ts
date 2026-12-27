@@ -507,46 +507,47 @@ export class TreeService {
 
     // 4. Nạp chi tiết hồ sơ, cạnh PARENT_CHILD nội bộ (không query trùng SPOUSE đã tải ở bước 1 & 3),
     //    số con trực tiếp từ thành viên huyết thống/hộ gốc, và tập hồ sơ đã có vị trí so với gốc dòng họ.
-    const [scopedProfiles, scopedParentChildRels, outgoingChildRels, connectedIds] =
-      await Promise.all([
-        this.prisma.memberProfile.findMany({
-          where: { clanId, id: { in: scopedIds } },
-          select: PROFILE_SELECT,
-          orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-        }),
-        this.prisma.relationship.findMany({
-          where: {
-            active: true,
-            type: RelationType.PARENT_CHILD,
-            fromId: { in: scopedIds },
-            toId: { in: scopedIds },
-            from: { clanId },
-            to: { clanId },
-          },
-          select: { type: true, fromId: true, toId: true },
-        }),
-        this.prisma.relationship.findMany({
-          where: {
-            active: true,
-            type: RelationType.PARENT_CHILD,
-            fromId: { in: bloodlineIds },
-            to: { clanId },
-          },
-          select: { fromId: true, toId: true },
-        }),
-        effectiveClanRootId
-          ? this.treeRepo.getConnectedProfileIds(clanId, effectiveClanRootId)
-          : Promise.resolve(new Set<string>()),
-      ]);
-
-    const connectedIdArray = Array.from(connectedIds);
-    const unconnectedCount = await this.prisma.memberProfile.count({
-      where: {
-        clanId,
-        status: { not: MemberStatus.REMOVED },
-        ...(connectedIdArray.length > 0 ? { id: { notIn: connectedIdArray } } : {}),
-      },
-    });
+    const [
+      scopedProfiles,
+      scopedParentChildRels,
+      outgoingChildRels,
+      connectedIds,
+      unconnectedCount,
+    ] = await Promise.all([
+      this.prisma.memberProfile.findMany({
+        where: { clanId, id: { in: scopedIds } },
+        select: PROFILE_SELECT,
+        orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.relationship.findMany({
+        where: {
+          active: true,
+          type: RelationType.PARENT_CHILD,
+          fromId: { in: scopedIds },
+          toId: { in: scopedIds },
+          from: { clanId },
+          to: { clanId },
+        },
+        select: { type: true, fromId: true, toId: true },
+      }),
+      this.prisma.relationship.findMany({
+        where: {
+          active: true,
+          type: RelationType.PARENT_CHILD,
+          fromId: { in: bloodlineIds },
+          to: { clanId },
+        },
+        select: { fromId: true, toId: true },
+      }),
+      effectiveClanRootId
+        ? this.treeRepo.getConnectedProfileIds(clanId, effectiveClanRootId)
+        : Promise.resolve(new Set<string>()),
+      effectiveClanRootId
+        ? this.treeRepo.countUnplacedProfiles(clanId, effectiveClanRootId)
+        : this.prisma.memberProfile.count({
+            where: { clanId, status: { not: MemberStatus.REMOVED } },
+          }),
+    ]);
 
     const profileById = new Map<string, ProfileRow>(scopedProfiles.map((p) => [p.id, p]));
     if (!profileById.has(rootProfile.id)) {
@@ -777,39 +778,13 @@ export class TreeService {
       throw new BadRequestException('Con trỏ phân trang không hợp lệ');
     }
 
-    const connectedIds = await this.treeRepo.getConnectedProfileIds(clanId, clanRootId);
-    const connectedIdArray = Array.from(connectedIds);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
-
-    const where: Prisma.MemberProfileWhereInput = {
+    const rows = await this.treeRepo.listUnplacedProfiles({
       clanId,
-      status: { not: MemberStatus.REMOVED },
-      ...(connectedIdArray.length > 0 ? { id: { notIn: connectedIdArray } } : {}),
-      ...(!isClanHead ? { branchId: { in: managedBranchIds } } : {}),
-      ...(cursorRow
-        ? {
-            OR: [
-              { createdAt: { lt: cursorRow.createdAt } },
-              { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } },
-            ],
-          }
-        : {}),
-    };
-
-    const rows = await this.prisma.memberProfile.findMany({
-      where,
-      select: {
-        id: true,
-        fullName: true,
-        gender: true,
-        generation: true,
-        branchId: true,
-        accountId: true,
-        branch: { select: { name: true } },
-        accountProfileLink: { select: { id: true } },
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
+      rootId: clanRootId,
+      managedBranchIds: isClanHead ? null : managedBranchIds,
+      cursor: cursorRow,
+      limit,
     });
 
     const hasMore = rows.length > limit;
@@ -822,8 +797,8 @@ export class TreeService {
       gender: row.gender,
       generation: row.generation,
       branchId: row.branchId,
-      branchName: row.branch?.name ?? null,
-      hasAccount: row.accountId !== null || row.accountProfileLink !== null,
+      branchName: row.branchName,
+      hasAccount: row.hasAccount,
     }));
 
     return { items, nextCursor };
