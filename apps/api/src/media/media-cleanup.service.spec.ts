@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   Gender,
   MediaKind,
   MediaStatus,
   MemberStatus,
+  PrismaClient,
   ProfileRequestType,
   RequestStatus,
 } from '@prisma/client';
 import { AuditModule } from '../audit/audit.module';
+import { AuditService } from '../audit/audit.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaCleanupService } from './media-cleanup.service';
@@ -507,6 +509,53 @@ describe('MediaCleanupService Integration Test (B1-13)', () => {
       expect(queue.slice(0, 2).map((row) => row.id)).toEqual(ids.slice(3));
       failingKeys.clear();
     });
+  });
+
+  it('phiên CSDL ở múi giờ Việt Nam vẫn dọn đúng mốc 24 giờ', async () => {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('options', '-c TimeZone=Asia/Ho_Chi_Minh');
+    const tzPrisma = new PrismaClient({ datasourceUrl: url.toString() });
+    const tzCleanup = new MediaCleanupService(
+      tzPrisma as unknown as PrismaService,
+      mockStorage as unknown as StorageClient,
+      new ConfigService(),
+      new AuditService(tzPrisma as unknown as PrismaService),
+    );
+    const createPending = async (name: string, ageHours: number) => {
+      const asset = await prisma.mediaAsset.create({
+        data: {
+          clanId,
+          uploaderId: accountId,
+          kind: MediaKind.IMAGE,
+          status: MediaStatus.PENDING,
+          storageKey: `${testKeyPrefix}/tz-${name}.jpg`,
+          fileName: `tz-${name}.jpg`,
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+          createdAt: new Date(Date.now() - ageHours * 60 * 60 * 1000),
+        },
+      });
+      createdMediaIds.push(asset.id);
+      return asset.id;
+    };
+
+    try {
+      const [zone] = await tzPrisma.$queryRaw<Array<{ TimeZone: string }>>`SHOW TIME ZONE`;
+      expect(zone.TimeZone).toBe('Asia/Ho_Chi_Minh');
+      // Lệch 7 giờ thì tệp 20 giờ tuổi đã bị coi là quá hạn
+      const recentId = await createPending('moi', 20);
+      const oldId = await createPending('cu', 25);
+
+      await tzCleanup.cleanupOrphans();
+
+      const recent = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: recentId } });
+      const old = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: oldId } });
+      expect(recent.status).toBe(MediaStatus.PENDING);
+      expect(old.status).toBe(MediaStatus.DELETED);
+      expect(Math.abs(old.updatedAt.getTime() - Date.now())).toBeLessThan(60_000);
+    } finally {
+      await tzPrisma.$disconnect();
+    }
   });
 
   it('tuần tự hóa giữa lockMediaForAttach (FOR SHARE) và cleanupOrphans (FOR UPDATE SKIP LOCKED)', async () => {

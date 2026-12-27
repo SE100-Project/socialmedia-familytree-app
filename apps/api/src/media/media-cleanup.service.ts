@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { MediaStatus } from '@prisma/client';
+import { MediaStatus, Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { runAsLeader } from '../common/leader-lock';
 import { PrismaService } from '../prisma/prisma.service';
@@ -24,6 +24,11 @@ interface CandidateIdRow {
 export interface MediaCleanupResult {
   pendingExpired: number;
   unreferenced: number;
+}
+
+/** Cột TIMESTAMP(3) lưu giờ UTC; truyền thẳng `Date` thì PostgreSQL đổi theo múi giờ của phiên (ADR-0013). */
+function toUtcTimestampSql(date: Date): Prisma.Sql {
+  return Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
 }
 
 @Injectable()
@@ -159,7 +164,7 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
       SELECT m."id"
       FROM "MediaAsset" m
       WHERE m."status" = ${status}::"MediaStatus"
-        AND m."createdAt" < ${cutoff}
+        AND m."createdAt" < ${toUtcTimestampSql(cutoff)}
         AND ${unreferencedMediaSql()}
       ORDER BY m."createdAt" ASC
       LIMIT ${MEDIA_CLEANUP_BATCH}
@@ -189,7 +194,7 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
         FROM "MediaAsset" m
         WHERE m."id" = ANY(${candidateIds}::text[])
           AND m."status" = ${expectedStatus}::"MediaStatus"
-          AND m."createdAt" < ${cutoff}
+          AND m."createdAt" < ${toUtcTimestampSql(cutoff)}
         ORDER BY m."id" ASC
         FOR UPDATE SKIP LOCKED
       `;
@@ -201,10 +206,10 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
 
       const deletedRows = await tx.$queryRaw<CandidateIdRow[]>`
         UPDATE "MediaAsset" m
-        SET "status" = 'DELETED'::"MediaStatus", "updatedAt" = now()
+        SET "status" = 'DELETED'::"MediaStatus", "updatedAt" = now() AT TIME ZONE 'UTC'
         WHERE m."id" = ANY(${lockedIds}::text[])
           AND m."status" = ${expectedStatus}::"MediaStatus"
-          AND m."createdAt" < ${cutoff}
+          AND m."createdAt" < ${toUtcTimestampSql(cutoff)}
           AND ${unreferencedMediaSql()}
         RETURNING m."id"
       `;
