@@ -128,6 +128,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 20 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
 | 21 | `20261226090000_account_session_version` | Thêm `Account.sessionVersion` (mặc định 0) để vô hiệu các phiên cũ khi đổi/đặt lại mật khẩu |
 | 22 | `20261227100000_add_missing_fk_indexes` | Bổ sung 19 FK index còn thiếu (đã đồng bộ kèm drift index và `MemberProfile.branch` `onDelete: Restrict` vào `schema.prisma`) |
+| 23 | `20261227160000_media_storage_purge` | Thêm `MediaAsset.storagePurgedAt` để xóa lại tệp còn sót trên kho lưu trữ; index `(status, createdAt)` và `(status, storagePurgedAt, updatedAt)` |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 

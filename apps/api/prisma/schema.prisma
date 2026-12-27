@@ -544,6 +544,8 @@ model MediaAsset {
   durationSec  Int?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
+  /// Thời điểm đã xóa xong tệp khỏi kho lưu trữ. Dòng DELETED còn NULL sẽ được lượt dọn xóa lại.
+  storagePurgedAt DateTime?
 
   clan            Clan?          @relation(fields: [clanId], references: [id], onDelete: SetNull)
   uploader        Account        @relation("MediaUploader", fields: [uploaderId], references: [id], onDelete: Restrict)
@@ -554,6 +556,8 @@ model MediaAsset {
 
   @@index([clanId, createdAt])
   @@index([uploaderId, status])
+  @@index([status, createdAt])
+  @@index([status, storagePurgedAt, updatedAt])
 }
 
 /// 3.17 Bảng binh_luan

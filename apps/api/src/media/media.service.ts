@@ -3,6 +3,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -14,6 +16,7 @@ import {
   MediaKind,
   MediaStatus,
   MemberStatus,
+  Prisma,
   RoleType,
   VisibilityScope,
 } from '@prisma/client';
@@ -25,6 +28,7 @@ import {
   DEFAULT_PRIVACY_SCOPES,
   isProfileOwner,
 } from '../genealogy/profile-privacy.mapper';
+import { acquireTxAdvisoryLock } from '../genealogy/genealogy.helpers';
 import { ClanHeadContributionProxy, ContributionScopeRef } from '../funds/clan-head-contribution';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -38,13 +42,26 @@ import {
   PresignUploadDto,
 } from './dto';
 import { pendingProfileRequestMediaWhere } from './media-lock';
+import { purgeMediaObjects, UPLOAD_URL_TTL_SECONDS } from './media-purge';
 import { StorageClient } from './storage.client';
 
 const VOUCHER_FUND_SELECT = { clanId: true, branchId: true } as const;
 type VoucherFund = { clanId: string; branchId: string | null };
 
-const UPLOAD_URL_TTL_SECONDS = 300; // 5 phút
 const DOWNLOAD_URL_TTL_SECONDS = 1800; // 30 phút
+
+/**
+ * Hạn mức tệp đã xin tải lên nhưng chưa hoàn tất của một tài khoản trong 24 giờ (sau đó lượt dọn xóa).
+ * Đủ rộng để mạng yếu thử lại nhiều lần, nhưng không cho đổ rác vô hạn vào kho lưu trữ.
+ */
+export const PENDING_UPLOAD_WINDOW_HOURS = 24;
+export const MAX_PENDING_UPLOADS = 100;
+export const MAX_PENDING_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
+
+/** Ảnh nén nhẹ vẫn có thể bung ra rất lớn trong bộ nhớ, nên giới hạn theo số điểm ảnh. */
+export const MAX_IMAGE_PIXELS = 40_000_000;
+/** `error`: từ chối ảnh hỏng hoặc bị cắt cụt, nhưng bỏ qua các cảnh báo nhỏ hay gặp ở ảnh điện thoại. */
+const SHARP_INPUT_OPTIONS = { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'error' } as const;
 
 const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -149,18 +166,23 @@ export class MediaService {
       expiresInSeconds: UPLOAD_URL_TTL_SECONDS,
     });
 
-    const asset = await this.prisma.mediaAsset.create({
-      data: {
-        id,
-        clanId: user.clanId ?? null,
-        uploaderId: user.id,
-        kind,
-        status: MediaStatus.PENDING,
-        storageKey,
-        fileName: dto.fileName,
-        mimeType: dto.mimeType,
-        sizeBytes: dto.sizeBytes,
-      },
+    const asset = await this.prisma.$transaction(async (tx) => {
+      // Khóa theo tài khoản để nhiều yêu cầu gửi cùng lúc không cùng lọt qua hạn mức
+      await acquireTxAdvisoryLock(tx, 'media_upload_quota', user.id);
+      await this.assertPendingUploadQuota(tx, user.id, dto.sizeBytes);
+      return tx.mediaAsset.create({
+        data: {
+          id,
+          clanId: user.clanId ?? null,
+          uploaderId: user.id,
+          kind,
+          status: MediaStatus.PENDING,
+          storageKey,
+          fileName: dto.fileName,
+          mimeType: dto.mimeType,
+          sizeBytes: dto.sizeBytes,
+        },
+      });
     });
 
     return {
@@ -171,6 +193,28 @@ export class MediaService {
       expiresInSeconds: UPLOAD_URL_TTL_SECONDS,
       maxBytes,
     };
+  }
+
+  private async assertPendingUploadQuota(
+    tx: Prisma.TransactionClient,
+    uploaderId: string,
+    sizeBytes: number,
+  ): Promise<void> {
+    const since = new Date(Date.now() - PENDING_UPLOAD_WINDOW_HOURS * 60 * 60 * 1000);
+    const pending = await tx.mediaAsset.aggregate({
+      where: { uploaderId, status: MediaStatus.PENDING, createdAt: { gte: since } },
+      _count: { _all: true },
+      _sum: { sizeBytes: true },
+    });
+    if (
+      pending._count._all >= MAX_PENDING_UPLOADS ||
+      (pending._sum.sizeBytes ?? 0) + sizeBytes > MAX_PENDING_UPLOAD_BYTES
+    ) {
+      throw new HttpException(
+        'Bạn có quá nhiều tệp đang tải lên dở dang. Vui lòng thử lại sau.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   async completeUpload(
@@ -200,8 +244,10 @@ export class MediaService {
     const actualSize = head.contentLength ?? asset.sizeBytes;
     const maxBytes = MAX_BYTES[asset.kind];
     if (actualSize <= 0 || actualSize > maxBytes) {
-      await this.storage.deleteObject(asset.storageKey);
-      throw new BadRequestException('Dung lượng tệp thực tế không hợp lệ hoặc vượt quá giới hạn');
+      return this.rejectUpload(
+        asset,
+        'Dung lượng tệp thực tế không hợp lệ hoặc vượt quá giới hạn',
+      );
     }
 
     let width = dto.width ?? null;
@@ -210,31 +256,55 @@ export class MediaService {
 
     if (asset.kind === MediaKind.IMAGE) {
       const processed = await this.verifyAndGenerateImageThumbnail(
-        asset.storageKey,
+        asset,
         dto.purpose ?? 'POST_MEDIA',
       );
       width = processed.width ?? width;
       height = processed.height ?? height;
       thumbnailKey = processed.thumbnailKey;
     } else if (asset.kind === MediaKind.VIDEO) {
-      await this.verifyVideoSignature(asset.storageKey, asset.mimeType, actualSize);
+      await this.verifyVideoSignature(asset, actualSize);
     } else {
-      await this.verifyPdfSignature(asset.storageKey, actualSize);
+      await this.verifyPdfSignature(asset, actualSize);
     }
 
-    const updated = await this.prisma.mediaAsset.update({
-      where: { id: asset.id },
-      data: {
-        status: MediaStatus.READY,
-        sizeBytes: actualSize,
-        width,
-        height,
-        durationSec: asset.kind === MediaKind.VIDEO ? (dto.durationSec ?? null) : null,
-        thumbnailKey,
-      },
-    });
+    let updated: MediaAsset;
+    try {
+      updated = await this.prisma.mediaAsset.update({
+        // Chỉ nhận dòng còn PENDING: tệp có thể vừa bị xóa trong lúc đang kiểm tra nội dung
+        where: { id: asset.id, status: MediaStatus.PENDING },
+        data: {
+          status: MediaStatus.READY,
+          sizeBytes: actualSize,
+          width,
+          height,
+          durationSec: asset.kind === MediaKind.VIDEO ? (dto.durationSec ?? null) : null,
+          thumbnailKey,
+        },
+      });
+    } catch (err) {
+      if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2025') throw err;
+      const current = await this.prisma.mediaAsset.findUnique({ where: { id: asset.id } });
+      // Hai yêu cầu xác nhận cùng lúc: yêu cầu kia đã xong thì trả kết quả của nó
+      if (current?.status === MediaStatus.READY) return this.toMediaAssetView(current);
+      if (thumbnailKey) await this.storage.deleteObject(thumbnailKey);
+      throw new NotFoundException('Không tìm thấy tệp media');
+    }
 
     return this.toMediaAssetView(updated);
+  }
+
+  /**
+   * Tệp sai nội dung: chuyển DELETED trước rồi mới xóa khỏi kho, để dòng không nằm lại PENDING
+   * và lượt dọn còn biết mà xóa lại nếu kho đang lỗi.
+   */
+  private async rejectUpload(asset: MediaAsset, message: string): Promise<never> {
+    const { count } = await this.prisma.mediaAsset.updateMany({
+      where: { id: asset.id, status: MediaStatus.PENDING },
+      data: { status: MediaStatus.DELETED },
+    });
+    if (count > 0) await purgeMediaObjects(this.prisma, this.storage, asset);
+    throw new BadRequestException(message);
   }
 
   /**
@@ -358,8 +428,11 @@ export class MediaService {
         throw new ForbiddenException('Bạn không có quyền xem chứng từ này');
       }
     } else if (asset.clanId) {
-      // Kiểm soát phạm vi truy cập theo dòng họ (nội bộ gia tộc, không công khai)
-      if (user.clanId !== asset.clanId && asset.uploaderId !== user.id) {
+      // Kiểm soát phạm vi truy cập theo dòng họ (nội bộ gia tộc, không công khai).
+      // Một tài khoản có thể có hồ sơ ở nhiều họ, `user.clanId` chỉ là họ chính.
+      const isInClan =
+        user.clanId === asset.clanId || user.profileLinks.some((l) => l.clanId === asset.clanId);
+      if (!isInClan && asset.uploaderId !== user.id) {
         throw new ForbiddenException('Bạn không có quyền truy cập tệp thuộc dòng họ khác');
       }
     } else if (asset.uploaderId !== user.id) {
@@ -508,9 +581,10 @@ export class MediaService {
           status: MediaStatus;
           storageKey: string;
           thumbnailKey: string | null;
+          createdAt: Date;
         }>
       >`
-        SELECT "id", "uploaderId", "status", "storageKey", "thumbnailKey"
+        SELECT "id", "uploaderId", "status", "storageKey", "thumbnailKey", "createdAt"
         FROM "MediaAsset"
         WHERE "id" = ${mediaId}
         FOR UPDATE
@@ -566,10 +640,7 @@ export class MediaService {
       return asset;
     });
 
-    await this.storage.deleteObject(deletedAsset.storageKey);
-    if (deletedAsset.thumbnailKey) {
-      await this.storage.deleteObject(deletedAsset.thumbnailKey);
-    }
+    await purgeMediaObjects(this.prisma, this.storage, deletedAsset);
 
     return { success: true, message: 'Đã xóa tệp media' };
   }
@@ -636,30 +707,39 @@ export class MediaService {
   }
 
   private async verifyAndGenerateImageThumbnail(
-    storageKey: string,
+    asset: MediaAsset,
     purpose: MediaPurpose,
   ): Promise<{ width: number | null; height: number | null; thumbnailKey: string | null }> {
+    const { storageKey } = asset;
     const sourceBuffer = await this.storage.getObjectBuffer(storageKey);
 
     let meta: Metadata;
     try {
-      meta = await sharp(sourceBuffer).metadata();
+      // Chỉ đọc phần đầu tệp, chưa bung điểm ảnh, nên bỏ giới hạn để báo đúng lý do ở dưới
+      meta = await sharp(sourceBuffer, { ...SHARP_INPUT_OPTIONS, limitInputPixels: false }).metadata();
     } catch {
-      await this.storage.deleteObject(storageKey);
-      throw new BadRequestException('Tệp tải lên không phải là ảnh hợp lệ');
+      return this.rejectUpload(asset, 'Tệp tải lên không phải là ảnh hợp lệ');
     }
 
     if (!meta.format || !['jpeg', 'png', 'webp'].includes(meta.format)) {
-      await this.storage.deleteObject(storageKey);
-      throw new BadRequestException(
+      return this.rejectUpload(
+        asset,
         'Nội dung tệp không đúng định dạng ảnh được hỗ trợ (JPEG, PNG, WebP)',
       );
     }
 
+    if ((meta.width ?? 0) * (meta.height ?? 0) > MAX_IMAGE_PIXELS) {
+      return this.rejectUpload(
+        asset,
+        `Ảnh có độ phân giải quá lớn (tối đa ${MAX_IMAGE_PIXELS / 1_000_000} triệu điểm ảnh). Vui lòng thu nhỏ ảnh rồi tải lại.`,
+      );
+    }
+
+    let thumbBuffer: Buffer;
     try {
       const isSquare = purpose === 'AVATAR' || purpose === 'PORTRAIT';
-      const image = sharp(sourceBuffer).rotate();
-      const thumbBuffer = isSquare
+      const image = sharp(sourceBuffer, SHARP_INPUT_OPTIONS).rotate();
+      thumbBuffer = isSquare
         ? await image
             .resize(256, 256, { fit: 'cover', position: 'attention' })
             .webp({ quality: 82 })
@@ -668,7 +748,12 @@ export class MediaService {
             .resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
             .webp({ quality: 82 })
             .toBuffer();
+    } catch (err) {
+      this.logger.warn(`Không đọc được nội dung ảnh ${storageKey}: ${(err as Error).message}`);
+      return this.rejectUpload(asset, 'Ảnh bị hỏng hoặc tải lên chưa đủ. Vui lòng tải lại ảnh khác.');
+    }
 
+    try {
       const thumbnailKey = storageKey.replace(/\.[^.]+$/, '.thumb.webp');
       await this.storage.putObjectBuffer(thumbnailKey, thumbBuffer, 'image/webp');
 
@@ -679,7 +764,7 @@ export class MediaService {
       };
     } catch (err) {
       this.logger.warn(
-        `Không tạo được thumbnail cho ${storageKey} (vẫn giữ ảnh gốc hợp lệ): ${(err as Error).message}`,
+        `Không lưu được thumbnail của ${storageKey} (vẫn giữ ảnh gốc hợp lệ): ${(err as Error).message}`,
       );
       return {
         width: meta.width ?? null,
@@ -689,24 +774,20 @@ export class MediaService {
     }
   }
 
-  private async verifyPdfSignature(storageKey: string, actualSize: number): Promise<void> {
+  private async verifyPdfSignature(asset: MediaAsset, actualSize: number): Promise<void> {
     const header =
-      actualSize >= 5 ? await this.storage.getObjectRange(storageKey, 0, 4) : Buffer.alloc(0);
+      actualSize >= 5 ? await this.storage.getObjectRange(asset.storageKey, 0, 4) : Buffer.alloc(0);
     if (header.toString('latin1') !== '%PDF-') {
-      await this.storage.deleteObject(storageKey);
-      throw new BadRequestException('Nội dung tệp không đúng định dạng PDF');
+      await this.rejectUpload(asset, 'Nội dung tệp không đúng định dạng PDF');
     }
   }
 
-  private async verifyVideoSignature(
-    storageKey: string,
-    mimeType: string,
-    actualSize: number,
-  ): Promise<void> {
+  private async verifyVideoSignature(asset: MediaAsset, actualSize: number): Promise<void> {
+    const { storageKey, mimeType } = asset;
     const minBytes = mimeType === 'video/mp4' ? 8 : mimeType === 'video/webm' ? 4 : null;
     if (minBytes === null || actualSize < minBytes) {
-      await this.storage.deleteObject(storageKey);
-      throw new BadRequestException(
+      return this.rejectUpload(
+        asset,
         'Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)',
       );
     }
@@ -727,8 +808,8 @@ export class MediaService {
     }
 
     if (!isValid) {
-      await this.storage.deleteObject(storageKey);
-      throw new BadRequestException(
+      await this.rejectUpload(
+        asset,
         'Nội dung tệp không đúng định dạng video được hỗ trợ (MP4, WebM)',
       );
     }

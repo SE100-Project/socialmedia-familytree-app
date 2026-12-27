@@ -2,23 +2,23 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { ConfigService } from '@nestjs/config';
 import { MediaStatus } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
+import { runAsLeader } from '../common/leader-lock';
 import { PrismaService } from '../prisma/prisma.service';
 import { unreferencedMediaSql } from './media-lock';
+import { purgeMediaObjects, uploadClosedBefore } from './media-purge';
 import { StorageClient } from './storage.client';
 
 export const MEDIA_ORPHAN_GRACE_HOURS = 24;
 export const MEDIA_CLEANUP_BATCH = 100;
+/** Đủ cho cả hai nhóm vừa đánh dấu trong một lượt và phần còn sót của lượt trước. */
+export const MEDIA_PURGE_BATCH = 300;
+/** Lỗi liên tiếp chừng này lần thì coi như kho đang hỏng, để lượt sau làm tiếp. */
+const MAX_CONSECUTIVE_PURGE_FAILURES = 3;
 
 const DEFAULT_CLEANUP_INTERVAL_MINUTES = 60;
 
 interface CandidateIdRow {
   id: string;
-}
-
-interface DeletedMediaAssetRow {
-  id: string;
-  storageKey: string;
-  thumbnailKey: string | null;
 }
 
 export interface MediaCleanupResult {
@@ -84,15 +84,8 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
     );
     const deletedReady = await this.markOrphansDeleted(readyCandidates, MediaStatus.READY, cutoff);
 
-    const deletedAssets = [...deletedPending, ...deletedReady];
     const pendingExpired = deletedPending.length;
     const unreferenced = deletedReady.length;
-    const deletedIds: string[] = [];
-
-    for (const asset of deletedAssets) {
-      deletedIds.push(asset.id);
-      await this.safeDeleteAssetObjects(asset);
-    }
 
     if (pendingExpired + unreferenced > 0) {
       await this.audit.log({
@@ -103,12 +96,53 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
         after: {
           pendingExpired,
           unreferenced,
-          ids: deletedIds,
+          ids: [...deletedPending, ...deletedReady],
         },
       });
     }
 
+    await this.purgeDeletedObjects(now);
+
     return { pendingExpired, unreferenced };
+  }
+
+  /**
+   * Xóa khỏi kho lưu trữ mọi tệp DELETED chưa xóa xong: vừa đánh dấu ở lượt này, lần trước kho bị lỗi,
+   * hoặc bị xóa khi URL tải lên còn hạn. Tệp xóa hỏng được đẩy xuống cuối hàng để không chặn tệp khác.
+   */
+  async purgeDeletedObjects(now = new Date()): Promise<number> {
+    const assets = await this.prisma.mediaAsset.findMany({
+      where: {
+        status: MediaStatus.DELETED,
+        storagePurgedAt: null,
+        createdAt: { lt: uploadClosedBefore(now) },
+      },
+      orderBy: { updatedAt: 'asc' },
+      take: MEDIA_PURGE_BATCH,
+      select: { id: true, storageKey: true, thumbnailKey: true, createdAt: true },
+    });
+
+    let purged = 0;
+    let consecutiveFailures = 0;
+    for (const asset of assets) {
+      if (await purgeMediaObjects(this.prisma, this.storage, asset, now)) {
+        purged += 1;
+        consecutiveFailures = 0;
+        continue;
+      }
+      await this.prisma.mediaAsset.updateMany({
+        where: { id: asset.id },
+        data: { updatedAt: new Date() },
+      });
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= MAX_CONSECUTIVE_PURGE_FAILURES) {
+        this.logger.warn(
+          `Kho lưu trữ đang lỗi, còn ${assets.length - purged} tệp chờ xóa ở lượt sau`,
+        );
+        break;
+      }
+    }
+    return purged;
   }
 
   /**
@@ -144,7 +178,7 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
     candidateIds: string[],
     expectedStatus: MediaStatus,
     cutoff: Date,
-  ): Promise<DeletedMediaAssetRow[]> {
+  ): Promise<string[]> {
     if (candidateIds.length === 0) {
       return [];
     }
@@ -165,15 +199,16 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
         return [];
       }
 
-      return tx.$queryRaw<DeletedMediaAssetRow[]>`
+      const deletedRows = await tx.$queryRaw<CandidateIdRow[]>`
         UPDATE "MediaAsset" m
         SET "status" = 'DELETED'::"MediaStatus", "updatedAt" = now()
         WHERE m."id" = ANY(${lockedIds}::text[])
           AND m."status" = ${expectedStatus}::"MediaStatus"
           AND m."createdAt" < ${cutoff}
           AND ${unreferencedMediaSql()}
-        RETURNING m."id", m."storageKey", m."thumbnailKey"
+        RETURNING m."id"
       `;
+      return deletedRows.map((row) => row.id);
     });
   }
 
@@ -185,36 +220,16 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
 
     this.isRunning = true;
     try {
-      const result = await this.cleanupOrphans();
-      if (result.pendingExpired > 0 || result.unreferenced > 0) {
+      const run = await runAsLeader(this.prisma, 'media_cleanup', () => this.cleanupOrphans());
+      if (run && (run.result.pendingExpired > 0 || run.result.unreferenced > 0)) {
         this.logger.log(
-          `Đã dọn tệp media mồ côi: ${result.pendingExpired} PENDING hết hạn, ${result.unreferenced} READY không còn tham chiếu`,
+          `Đã dọn tệp media mồ côi: ${run.result.pendingExpired} PENDING hết hạn, ${run.result.unreferenced} READY không còn tham chiếu`,
         );
       }
     } catch (err) {
       this.logger.warn(`Lỗi khi chạy lịch dọn tệp media mồ côi: ${(err as Error).message}`);
     } finally {
       this.isRunning = false;
-    }
-  }
-
-  private async safeDeleteAssetObjects(asset: {
-    storageKey: string;
-    thumbnailKey: string | null;
-  }): Promise<void> {
-    await this.safeDeleteObject(asset.storageKey);
-    if (asset.thumbnailKey) {
-      await this.safeDeleteObject(asset.thumbnailKey);
-    }
-  }
-
-  private async safeDeleteObject(key: string): Promise<void> {
-    try {
-      await this.storage.deleteObject(key);
-    } catch (err) {
-      this.logger.warn(
-        `Không xóa được object ${key} trong lượt dọn tệp mồ côi: ${(err as Error).message}`,
-      );
     }
   }
 }

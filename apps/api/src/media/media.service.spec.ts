@@ -1,7 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -9,6 +11,7 @@ import {
   MediaKind,
   MediaStatus,
   MemberStatus,
+  Prisma,
   RequestStatus,
   RoleType,
   VisibilityScope,
@@ -17,7 +20,7 @@ import sharp from 'sharp';
 import { AuthUser } from '../auth/auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { MAX_IMAGE_BYTES } from './dto';
-import { MediaService } from './media.service';
+import { MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS, MediaService } from './media.service';
 import { StorageClient } from './storage.client';
 
 function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
@@ -43,6 +46,8 @@ describe('MediaService', () => {
       create: jest.Mock;
       findUnique: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
+      aggregate: jest.Mock;
     };
     memberProfile: {
       findUnique: jest.Mock;
@@ -70,6 +75,8 @@ describe('MediaService', () => {
         create: jest.fn(),
         findUnique: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        aggregate: jest.fn().mockResolvedValue({ _count: { _all: 0 }, _sum: { sizeBytes: null } }),
       },
       memberProfile: {
         findUnique: jest.fn().mockResolvedValue({ branchId: 'branch-a' }),
@@ -95,7 +102,7 @@ describe('MediaService', () => {
       getObjectBuffer: jest.fn(),
       getObjectRange: jest.fn(),
       putObjectBuffer: jest.fn().mockResolvedValue(undefined),
-      deleteObject: jest.fn().mockResolvedValue(undefined),
+      deleteObject: jest.fn().mockResolvedValue(true),
     };
     service = new MediaService(
       prisma as unknown as PrismaService,
@@ -148,6 +155,166 @@ describe('MediaService', () => {
           purpose: 'POST_MEDIA',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it.each([
+      ['đủ số tệp', { _count: { _all: MAX_PENDING_UPLOADS }, _sum: { sizeBytes: 10 } }],
+      [
+        'tệp mới làm vượt tổng dung lượng',
+        { _count: { _all: 1 }, _sum: { sizeBytes: MAX_PENDING_UPLOAD_BYTES - 1023 } },
+      ],
+    ])('chặn 429 khi tệp dở dang đã %s', async (_name, pending) => {
+      prisma.mediaAsset.aggregate.mockResolvedValue(pending);
+
+      const error = await service
+        .presignUpload(makeUser(), {
+          fileName: 'a.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+        })
+        .catch((err: HttpException) => err);
+
+      expect((error as HttpException).getStatus()).toBe(429);
+      expect(prisma.mediaAsset.create).not.toHaveBeenCalled();
+    });
+
+    it('vẫn nhận tệp khi vừa chạm đúng hạn mức dung lượng', async () => {
+      prisma.mediaAsset.aggregate.mockResolvedValue({
+        _count: { _all: MAX_PENDING_UPLOADS - 1 },
+        _sum: { sizeBytes: MAX_PENDING_UPLOAD_BYTES - 1024 },
+      });
+      prisma.mediaAsset.create.mockImplementation(({ data }) => Promise.resolve(data));
+
+      await expect(
+        service.presignUpload(makeUser(), {
+          fileName: 'a.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+        }),
+      ).resolves.toMatchObject({ kind: MediaKind.IMAGE });
+    });
+  });
+
+  describe('completeUpload: tệp hỏng và thao tác cùng lúc', () => {
+    const pending = (overrides: Record<string, unknown> = {}) => ({
+      id: 'media-x',
+      clanId: 'clan-1',
+      uploaderId: 'acc-1',
+      kind: MediaKind.IMAGE,
+      status: MediaStatus.PENDING,
+      storageKey: 'clans/clan-1/2026-12/media-x.jpg',
+      thumbnailKey: null,
+      fileName: 'x.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 1000,
+      width: null,
+      height: null,
+      durationSec: null,
+      createdAt: new Date(),
+      ...overrides,
+    });
+
+    const makeImage = (width: number, height: number) =>
+      sharp({ create: { width, height, channels: 3, background: '#a03010' } });
+
+    const upload = (body: Buffer, overrides: Record<string, unknown> = {}) => {
+      prisma.mediaAsset.findUnique.mockResolvedValue(pending(overrides));
+      storage.headObject.mockResolvedValue({ contentLength: body.byteLength, contentType: null });
+      storage.getObjectBuffer.mockResolvedValue(body);
+    };
+
+    const expectRejected = () => {
+      expect(prisma.mediaAsset.updateMany).toHaveBeenCalledWith({
+        where: { id: 'media-x', status: MediaStatus.PENDING },
+        data: { status: MediaStatus.DELETED },
+      });
+      expect(storage.deleteObject).toHaveBeenCalledWith('clans/clan-1/2026-12/media-x.jpg');
+      expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+      expect(storage.putObjectBuffer).not.toHaveBeenCalled();
+    };
+
+    it('từ chối ảnh nhẹ nhưng quá nhiều điểm ảnh, đánh dấu DELETED', async () => {
+      // 6400 x 6400 = 40,96 triệu điểm ảnh, một màu nên tệp chỉ vài trăm KB
+      const body = await makeImage(6400, 6400).png({ compressionLevel: 9 }).toBuffer();
+      expect(body.byteLength).toBeLessThan(MAX_IMAGE_BYTES);
+      upload(body);
+
+      await expect(service.completeUpload(makeUser(), 'media-x')).rejects.toThrow(
+        /độ phân giải quá lớn \(tối đa 40 triệu điểm ảnh\)/,
+      );
+      expectRejected();
+    });
+
+    it('từ chối ảnh bị cắt cụt, đánh dấu DELETED', async () => {
+      const full = await sharp(randomBytes(400 * 400 * 3), {
+        raw: { width: 400, height: 400, channels: 3 },
+      })
+        .jpeg()
+        .toBuffer();
+      upload(full.subarray(0, Math.floor(full.byteLength / 2)));
+
+      await expect(service.completeUpload(makeUser(), 'media-x')).rejects.toThrow(
+        /Ảnh bị hỏng hoặc tải lên chưa đủ/,
+      );
+      expectRejected();
+    });
+
+    it('từ chối tệp giả PDF, đánh dấu DELETED', async () => {
+      upload(Buffer.from('khong phai pdf'), { kind: MediaKind.DOCUMENT });
+      storage.getObjectRange.mockResolvedValue(Buffer.from('khong'));
+
+      await expect(service.completeUpload(makeUser(), 'media-x')).rejects.toThrow(/PDF/);
+      expectRejected();
+    });
+
+    it('kho không lưu được thumbnail thì vẫn giữ ảnh gốc', async () => {
+      upload(await makeImage(40, 40).jpeg().toBuffer());
+      storage.putObjectBuffer.mockRejectedValue(new Error('S3 lỗi'));
+      prisma.mediaAsset.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...pending(), ...data }),
+      );
+
+      const res = await service.completeUpload(makeUser(), 'media-x');
+
+      expect(res.status).toBe(MediaStatus.READY);
+      expect(res.thumbnailUrl).toBeNull();
+      expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    describe('dòng không còn PENDING lúc ghi kết quả', () => {
+      beforeEach(async () => {
+        upload(await makeImage(40, 40).jpeg().toBuffer());
+        prisma.mediaAsset.update.mockRejectedValue(
+          new Prisma.PrismaClientKnownRequestError('not found', {
+            code: 'P2025',
+            clientVersion: 'test',
+          }),
+        );
+      });
+
+      it('yêu cầu xác nhận khác đã xong thì trả kết quả đó', async () => {
+        prisma.mediaAsset.findUnique
+          .mockResolvedValueOnce(pending())
+          .mockResolvedValueOnce(pending({ status: MediaStatus.READY }));
+
+        const res = await service.completeUpload(makeUser(), 'media-x');
+
+        expect(res.status).toBe(MediaStatus.READY);
+        expect(storage.deleteObject).not.toHaveBeenCalled();
+      });
+
+      it('tệp vừa bị xóa thì trả 404 và dọn thumbnail vừa tạo', async () => {
+        prisma.mediaAsset.findUnique
+          .mockResolvedValueOnce(pending())
+          .mockResolvedValueOnce(pending({ status: MediaStatus.DELETED }));
+
+        await expect(service.completeUpload(makeUser(), 'media-x')).rejects.toThrow(
+          NotFoundException,
+        );
+        expect(storage.deleteObject).toHaveBeenCalledWith(
+          'clans/clan-1/2026-12/media-x.thumb.webp',
+        );
+      });
     });
   });
 
@@ -478,6 +645,28 @@ describe('MediaService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
+    it('cho thành viên có hồ sơ ở họ đó xem tệp dù đó không phải họ chính', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'media-other-clan',
+        clanId: 'clan-2',
+        uploaderId: 'acc-2',
+        kind: MediaKind.IMAGE,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-2/2026-12/a.jpg',
+        thumbnailKey: null,
+        mimeType: 'image/jpeg',
+      });
+      const linkedTo = (clanId: string) =>
+        makeUser({ clanId: 'clan-1', profileLinks: [{ clanId, profileId: 'prof-2' }] });
+
+      await expect(
+        service.getSignedDownloadUrl(linkedTo('clan-2'), 'media-other-clan'),
+      ).resolves.toMatchObject({ mimeType: 'image/jpeg' });
+      await expect(
+        service.getSignedDownloadUrl(linkedTo('clan-3'), 'media-other-clan'),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
     it('chặn trả URL ảnh cho hồ sơ đã xóa mềm REMOVED (BR-13)', async () => {
       prisma.mediaAsset.findUnique.mockResolvedValue({
         id: 'media-4',
@@ -783,6 +972,7 @@ describe('MediaService', () => {
           status: MediaStatus.READY,
           storageKey: 'clans/clan-1/2026-12/media-6.jpg',
           thumbnailKey: 'clans/clan-1/2026-12/media-6.thumb.webp',
+          createdAt: new Date(Date.now() - 60 * 60 * 1000),
         },
       ]);
       prisma.mediaAsset.findUnique.mockResolvedValue({

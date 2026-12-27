@@ -16,6 +16,7 @@ import {
   Prisma,
   RoleType,
 } from '@prisma/client';
+import { runAsLeader } from '../common/leader-lock';
 import {
   EVENT_SCHEDULE_PROVIDER,
   EventScheduleProvider,
@@ -1006,7 +1007,9 @@ export class EventReminderService
 
     this.isRunning = true;
     try {
-      const summary = await this.runOnce(new Date());
+      const run = await runAsLeader(this.prisma, 'event_reminder', () => this.runOnce(new Date()));
+      if (!run) return;
+      const summary = run.result;
       if (
         summary.remindersCreated > 0 ||
         summary.reconciledCancelled > 0 ||
