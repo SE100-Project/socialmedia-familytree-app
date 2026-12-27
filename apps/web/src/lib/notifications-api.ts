@@ -369,6 +369,38 @@ export function resolveNotificationTarget(
   }
 }
 
+/**
+ * Xác định các query key cần làm mới khi người dùng bấm mở một thông báo,
+ * đảm bảo không hiển thị dữ liệu cũ do `staleTime` mặc định.
+ */
+export function getNotificationInvalidationKeys(targetPath: string): readonly (readonly unknown[])[] {
+  const pathname = targetPath.split('?')[0]?.split('#')[0] ?? targetPath;
+  switch (pathname) {
+    case '/join-requests':
+      return [['join-requests']];
+    case '/update-requests':
+      return [['profile-update-requests']];
+    case '/support':
+      return [['support-tickets']];
+    case '/funds':
+      return [['funds']];
+    case '/profiles':
+      return [['profiles'], ['profile-detail']];
+    case '/relationships':
+      return [['relationships']];
+    case '/tree':
+      return [['family-tree'], ['tree-unplaced']];
+    case '/branches':
+      return [['branches']];
+    case '/tech/succession':
+      return [['succession']];
+    case '/':
+      return [['feed']];
+    default:
+      return [];
+  }
+}
+
 export function formatNotificationDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;

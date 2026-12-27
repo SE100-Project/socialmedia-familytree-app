@@ -102,6 +102,7 @@ export function SupportTicketsPage() {
         limit: 20,
       }),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    refetchOnMount: 'always',
   });
 
   const items = useMemo(

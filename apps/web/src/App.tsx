@@ -21,7 +21,7 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { FormEvent, lazy, Suspense, type ReactNode, useState } from 'react';
+import { FormEvent, Suspense, type ReactNode, useEffect, useState } from 'react';
 import {
   Link,
   NavLink,
@@ -45,6 +45,7 @@ import {
 } from './components/ui';
 import { useOptionalToast } from './components/ui/Toast';
 import { getInitials } from './lib/text';
+import { lazyRoute, resetFailedLazyRoutes } from './lib/lazy-route';
 import { isMockMode } from './lib/api';
 import {
   canViewAuditLogs,
@@ -58,63 +59,63 @@ import {
   useMe,
   type Me,
 } from './lib/me';
-const AccountSecurityPage = lazy(() =>
+const AccountSecurityPage = lazyRoute(() =>
   import('./pages/AccountSecurityPage').then((m) => ({ default: m.AccountSecurityPage })),
 );
-const AuditLogsPage = lazy(() =>
+const AuditLogsPage = lazyRoute(() =>
   import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })),
 );
-const ForgotPasswordPage = lazy(() =>
+const ForgotPasswordPage = lazyRoute(() =>
   import('./pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })),
 );
-const BranchesPage = lazy(() =>
+const BranchesPage = lazyRoute(() =>
   import('./pages/genealogy/BranchesPage').then((m) => ({ default: m.BranchesPage })),
 );
-const FamilyTreePage = lazy(() =>
+const FamilyTreePage = lazyRoute(() =>
   import('./pages/genealogy/FamilyTreePage').then((m) => ({ default: m.FamilyTreePage })),
 );
-const ProfilesPage = lazy(() =>
+const ProfilesPage = lazyRoute(() =>
   import('./pages/genealogy/ProfilesPage').then((m) => ({ default: m.ProfilesPage })),
 );
-const RelationshipsPage = lazy(() =>
+const RelationshipsPage = lazyRoute(() =>
   import('./pages/genealogy/RelationshipsPage').then((m) => ({ default: m.RelationshipsPage })),
 );
-const UpdateRequestsPage = lazy(() =>
+const UpdateRequestsPage = lazyRoute(() =>
   import('./pages/genealogy/UpdateRequestsPage').then((m) => ({ default: m.UpdateRequestsPage })),
 );
-const FundsPage = lazy(() =>
+const FundsPage = lazyRoute(() =>
   import('./pages/FundsPage').then((m) => ({ default: m.FundsPage })),
 );
-const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
-const JoinRequestsPage = lazy(() =>
+const HomePage = lazyRoute(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const JoinRequestsPage = lazyRoute(() =>
   import('./pages/JoinRequestsPage').then((m) => ({ default: m.JoinRequestsPage })),
 );
-const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
-const NotFoundPage = lazy(() =>
+const LoginPage = lazyRoute(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const NotFoundPage = lazyRoute(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
-const NotificationsPage = lazy(() =>
+const NotificationsPage = lazyRoute(() =>
   import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })),
 );
-const OnboardingPage = lazy(() =>
+const OnboardingPage = lazyRoute(() =>
   import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
 );
-const RegisterPage = lazy(() =>
+const RegisterPage = lazyRoute(() =>
   import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })),
 );
-const SuccessionPage = lazy(() =>
+const SuccessionPage = lazyRoute(() =>
   import('./pages/SuccessionPage').then((m) => ({ default: m.SuccessionPage })),
 );
-const SupportTicketsPage = lazy(() =>
+const SupportTicketsPage = lazyRoute(() =>
   import('./pages/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage })),
 );
-const TechDashboardPage = lazy(() =>
+const TechDashboardPage = lazyRoute(() =>
   import('./pages/TechDashboardPage').then((m) => ({ default: m.TechDashboardPage })),
 );
 
 // Chỉ tải trang xem trước UI Kit ở môi trường phát triển để không đóng gói `mocks/data.ts` vào bản production.
 const UiKitPreviewPage = import.meta.env.DEV
-  ? lazy(() => import('./pages/UiKitPreviewPage').then((m) => ({ default: m.UiKitPreviewPage })))
+  ? lazyRoute(() => import('./pages/UiKitPreviewPage').then((m) => ({ default: m.UiKitPreviewPage })))
   : null;
 
 type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
@@ -141,8 +142,16 @@ const ONBOARDING_NAV_ITEMS: NavItem[] = [
 
 function RouteErrorBoundary({ title, children }: { title: string; children: ReactNode }) {
   const location = useLocation();
+  useEffect(() => {
+    resetFailedLazyRoutes();
+  }, [location.pathname]);
   return (
-    <ErrorBoundary variant="section" resetKey={location.pathname} title={title}>
+    <ErrorBoundary
+      variant="section"
+      resetKey={location.pathname}
+      onReset={resetFailedLazyRoutes}
+      title={title}
+    >
       {children}
     </ErrorBoundary>
   );
@@ -426,9 +435,11 @@ function AppShell() {
       </header>
 
       <main className="app-main">
-        <Suspense fallback={<Spinner fullPage />}>
-          <Outlet />
-        </Suspense>
+        <RouteErrorBoundary title="Không thể hiển thị trang này">
+          <Suspense fallback={<Spinner fullPage />}>
+            <Outlet />
+          </Suspense>
+        </RouteErrorBoundary>
       </main>
 
       <nav className="app-mobile-nav" aria-label="Điều hướng di động">

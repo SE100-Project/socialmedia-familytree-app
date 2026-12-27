@@ -314,6 +314,7 @@ export function UpdateRequestsPage() {
         status: statusFilter || undefined,
         limit: 30,
       }),
+    refetchOnMount: 'always',
   });
 
   const detailQuery = useQuery({

@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 export type ModalProps = {
@@ -6,10 +6,11 @@ export type ModalProps = {
   onClose: () => void;
   title: string;
   footer?: ReactNode;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 };
 
-export function Modal({ isOpen, onClose, title, footer, children }: ModalProps) {
+export function Modal({ isOpen, onClose, title, footer, initialFocusRef, children }: ModalProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLElement | null>(null);
 
@@ -17,6 +18,7 @@ export function Modal({ isOpen, onClose, title, footer, children }: ModalProps) 
     isOpen,
     containerRef: panelRef,
     onEscape: onClose,
+    initialFocusRef,
     lockScroll: true,
   });
 

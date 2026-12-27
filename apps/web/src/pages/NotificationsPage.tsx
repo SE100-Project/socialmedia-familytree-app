@@ -15,6 +15,7 @@ import {
   formatNotificationDateTime,
   formatNotificationRelativeTime,
   getNotificationCategory,
+  getNotificationInvalidationKeys,
   groupNotificationsByTime,
   NOTIFICATION_QUERY_KEYS,
   notificationsApi,
@@ -140,6 +141,10 @@ export function NotificationsPage() {
       await refreshMe();
     }
     if (target) {
+      const keys = getNotificationInvalidationKeys(target.to);
+      for (const queryKey of keys) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
       navigate(target.to);
     }
   }

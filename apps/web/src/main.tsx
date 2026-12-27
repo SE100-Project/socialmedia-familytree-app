@@ -5,6 +5,9 @@ import { BrowserRouter } from 'react-router-dom';
 import './styles/global.css';
 import { App } from './App';
 import { ErrorBoundary } from './components/ui';
+import { registerChunkPreloadRecovery } from './lib/lazy-route';
+
+registerChunkPreloadRecovery();
 
 const queryClient = new QueryClient({
   defaultOptions: {

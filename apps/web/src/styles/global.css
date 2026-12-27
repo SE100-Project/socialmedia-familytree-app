@@ -28,7 +28,7 @@
   --danger: #c81e1e;
   --danger-hover: #991b1b;
   --danger-soft: #fef2f2;
-  --info: #1877f2;
+  --info: #155ec2;
   --info-soft: #e7f3ff;
   --warning: #b45309;
   --warning-soft: #fef3c7;
@@ -63,6 +63,10 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+html {
+  scrollbar-gutter: stable;
 }
 
 html,
