@@ -3,7 +3,7 @@
  * Chạy một lần để lấy hash, rồi dán vào docs/archive/seed_dev.sql.
  *
  * Cách dùng:
- *   node scripts/gen_seed_hashes.cjs
+ *   SEED_DEV_PASSWORD="<mat-khau-dev>" node scripts/gen_seed_hashes.cjs
  *
  * Yêu cầu: @node-rs/argon2 đã được cài (dependencies của apps/api).
  */
@@ -21,10 +21,10 @@ try {
   argon2 = apiRequire('@node-rs/argon2');
 }
 
-const PASSWORDS = [
-  { label: 'TK-001 truongho@giapha.vn', password: 'Dev@123456' },
-  { label: 'TK-002 truongchi@giapha.vn', password: 'Dev@123456' },
-  { label: 'TK-003 thanhvien@giapha.vn', password: 'Dev@123456' },
+const SEED_ACCOUNTS = [
+  'TK-001 truongho@giapha.vn',
+  'TK-002 truongchi@giapha.vn',
+  'TK-003 thanhvien@giapha.vn',
 ];
 
 const OPTIONS = {
@@ -35,9 +35,15 @@ const OPTIONS = {
 };
 
 async function main() {
-  console.log('Sinh hash argon2id cho seed dev (mật khẩu: Dev@123456)\n');
-  for (const { label, password } of PASSWORDS) {
-    const hash = await argon2.hash(password, OPTIONS);
+  const devSecret = process.env.SEED_DEV_PASSWORD;
+  if (!devSecret) {
+    console.error('Vui lòng đặt biến môi trường SEED_DEV_PASSWORD trước khi chạy script.');
+    process.exit(1);
+  }
+
+  console.log('Sinh hash argon2id cho seed dev\n');
+  for (const label of SEED_ACCOUNTS) {
+    const hash = await argon2.hash(devSecret, OPTIONS);
     console.log(`-- ${label}`);
     console.log(`'${hash}'`);
     console.log();
