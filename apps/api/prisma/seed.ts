@@ -14,12 +14,38 @@ const {
   VisibilityScope,
 } = prismaPkg;
 import { hash } from '@node-rs/argon2';
-import { base32Decode, encryptTotpSecret } from '../src/common/totp.ts';
+import {
+  base32Decode,
+  DEV_TOTP_ENCRYPTION_KEY,
+  encryptTotpSecret,
+} from '../src/common/totp.ts';
 
 if (process.env.NODE_ENV?.trim().toLowerCase() === 'production') {
   throw new Error(
     'Từ chối chạy prisma/seed.ts trên môi trường production (NODE_ENV=production) vì script sẽ xóa sạch toàn bộ dữ liệu trong CSDL.',
   );
+}
+
+function validateSeedTotpSecret(secret: string): void {
+  let decoded: Buffer;
+  try {
+    decoded = base32Decode(secret);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `SEED_TOTP_SECRET không đúng định dạng Base32 (${detail}). Hủy chạy seed trước khi thay đổi dữ liệu trong CSDL.`,
+    );
+  }
+  if (decoded.length === 0) {
+    throw new Error(
+      'SEED_TOTP_SECRET không hợp lệ (dữ liệu giải mã Base32 rỗng). Hủy chạy seed trước khi thay đổi dữ liệu trong CSDL.',
+    );
+  }
+}
+
+const seedTotpSecret = process.env.SEED_TOTP_SECRET?.trim() || null;
+if (seedTotpSecret) {
+  validateSeedTotpSecret(seedTotpSecret);
 }
 
 const prisma = new PrismaClient();
@@ -182,13 +208,11 @@ async function main() {
   });
 
   // 6. Cấu hình TOTP mẫu cho Trưởng họ và Thành viên (chỉ tạo khi đặt SEED_TOTP_SECRET)
-  const seedTotpSecret = process.env.SEED_TOTP_SECRET?.trim();
   if (!seedTotpSecret) {
     console.log(
       '6. Bỏ qua tạo TOTP mẫu (chưa đặt SEED_TOTP_SECRET; xem .env.example nếu cần thử nghiệm Google Authenticator).',
     );
   } else {
-    base32Decode(seedTotpSecret);
     console.log('6. Tạo cấu hình TOTP mẫu...');
     const configuredTotpKey = process.env.TOTP_ENCRYPTION_KEY?.trim();
     if (!configuredTotpKey) {
@@ -196,7 +220,7 @@ async function main() {
         '   [Cảnh báo] Chưa đặt TOTP_ENCRYPTION_KEY; dùng khóa tạm riêng cho môi trường dev (không dùng JWT_ACCESS_SECRET). Đặt cùng giá trị TOTP_ENCRYPTION_KEY trong apps/api/.env để API giải mã được TOTP mẫu.',
       );
     }
-    const totpEncryptionKey = configuredTotpKey || 'local-dev-totp-encryption-key-change-me';
+    const totpEncryptionKey = configuredTotpKey || DEV_TOTP_ENCRYPTION_KEY;
 
     await prisma.totpCredential.createMany({
       data: [
