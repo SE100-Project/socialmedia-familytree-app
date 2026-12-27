@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  Crown,
   Database,
   Eye,
   KeyRound,
+  LifeBuoy,
   Lock,
   RefreshCw,
   Server,
@@ -17,7 +19,7 @@ import {
   UserCog,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Modal, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/api';
@@ -46,7 +48,7 @@ export function TechDashboardPage() {
   const [checkHistory, setCheckHistory] = useState<HealthCheckSample[]>([]);
 
   const healthQuery = useQuery({
-    queryKey: ['tech', 'health'],
+    queryKey: ['health', 'tech'],
     queryFn: async () => {
       const start = performance.now();
       const res = await api<{ status: string }>('/health');
@@ -56,14 +58,24 @@ export function TechDashboardPage() {
         minute: '2-digit',
         second: '2-digit',
       });
-      setCheckHistory((prev) => [
-        { id: `${Date.now()}-${Math.random()}`, checkedAt, ok: res.status === 'ok', latencyMs },
-        ...prev.slice(0, 4),
-      ]);
       return { ok: res.status === 'ok', latencyMs, checkedAt };
     },
     refetchOnWindowFocus: false,
   });
+
+  useEffect(() => {
+    const sample = healthQuery.data;
+    if (!sample || healthQuery.dataUpdatedAt === 0) return;
+    setCheckHistory((prev) => [
+      {
+        id: `${healthQuery.dataUpdatedAt}`,
+        checkedAt: sample.checkedAt,
+        ok: sample.ok,
+        latencyMs: sample.latencyMs,
+      },
+      ...prev.filter((item) => item.id !== `${healthQuery.dataUpdatedAt}`).slice(0, 4),
+    ]);
+  }, [healthQuery.data, healthQuery.dataUpdatedAt]);
 
   const recentLogsQuery = useQuery({
     queryKey: ['audit-logs', 'tech-overview'],
@@ -132,6 +144,14 @@ export function TechDashboardPage() {
             <RefreshCw size={16} aria-hidden="true" />
             Kiểm tra hệ thống
           </Button>
+          <Link to="/support?scope=technical" className="ui-btn ui-btn--secondary ui-btn--md">
+            <LifeBuoy size={16} aria-hidden="true" />
+            Phiếu hỗ trợ
+          </Link>
+          <Link to="/tech/succession" className="ui-btn ui-btn--secondary ui-btn--md">
+            <Crown size={16} aria-hidden="true" />
+            Kế nhiệm Trưởng họ
+          </Link>
           <Link to="/audit-logs" className="ui-btn ui-btn--primary ui-btn--md">
             <ClipboardList size={16} aria-hidden="true" />
             Mở nhật ký hệ thống

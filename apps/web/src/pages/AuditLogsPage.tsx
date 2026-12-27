@@ -23,7 +23,7 @@ import {
   TECH_ENTITY_OPTIONS,
   type AuditLogItem,
 } from '../lib/audit-api';
-import { genealogyApi } from '../lib/genealogy-api';
+import { fetchAllBranches } from '../lib/genealogy-api';
 import { canViewAuditLogs, formatRoleLabel, isPureTechSupport, useMe } from '../lib/me';
 
 export function AuditLogsPage() {
@@ -35,12 +35,8 @@ export function AuditLogsPage() {
   const entityOptions = pureTech ? TECH_ENTITY_OPTIONS : CLAN_ENTITY_OPTIONS;
   const actionOptions = pureTech ? TECH_ACTION_OPTIONS : CLAN_ACTION_OPTIONS;
 
-  const initialEntity = useMemo(() => {
-    const raw = (searchParams.get('entityType') ?? '').trim().toUpperCase();
-    return entityOptions.some((opt) => opt.value === raw) ? raw : '';
-  }, [entityOptions, searchParams]);
-
-  const [entityType, setEntityType] = useState(initialEntity);
+  const rawEntity = (searchParams.get('entityType') ?? '').trim().toUpperCase();
+  const entityType = entityOptions.some((opt) => opt.value === rawEntity) ? rawEntity : '';
   const [action, setAction] = useState('');
   const [branchId, setBranchId] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -50,8 +46,8 @@ export function AuditLogsPage() {
   const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate);
 
   const branchesQuery = useQuery({
-    queryKey: ['branches'],
-    queryFn: () => genealogyApi.listBranches(50),
+    queryKey: ['branches', 'all'],
+    queryFn: () => fetchAllBranches(),
     enabled: allowed && !pureTech,
   });
 
@@ -91,14 +87,20 @@ export function AuditLogsPage() {
   const diffRows = activeLog ? buildAuditDiffRows(activeLog.before, activeLog.after) : [];
 
   function onResetFilters() {
-    setEntityType('');
     setAction('');
     setBranchId('');
     setFromDate('');
     setToDate('');
     setSelectedId(null);
     if (searchParams.toString()) {
-      setSearchParams({});
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('entityType');
+          return next;
+        },
+        { replace: true },
+      );
     }
   }
 
@@ -168,7 +170,16 @@ export function AuditLogsPage() {
               className="select-input"
               value={entityType}
               onChange={(e) => {
-                setEntityType(e.target.value);
+                const nextEntity = e.target.value;
+                setSearchParams(
+                  (prev) => {
+                    const next = new URLSearchParams(prev);
+                    if (nextEntity) next.set('entityType', nextEntity);
+                    else next.delete('entityType');
+                    return next;
+                  },
+                  { replace: true },
+                );
                 setSelectedId(null);
               }}
             >
@@ -210,7 +221,7 @@ export function AuditLogsPage() {
                 }}
               >
                 <option value="">Tất cả chi phái trong phạm vi</option>
-                {(branchesQuery.data?.items ?? []).map((b) => (
+                {(branchesQuery.data ?? []).map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
                   </option>

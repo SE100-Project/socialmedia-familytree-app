@@ -1,0 +1,46 @@
+# Mỗi tháng tối đa vài PR gộp. Bản nâng cấp lớn (major) vẫn mở PR riêng để xem kỹ.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories: [/apps/api, /apps/web, /docker]
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      docker:
+        patterns: ['*']
+    ignore:
+      # Đổi phiên bản lớn của Node phải sửa cùng .nvmrc và CI
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      compose:
+        patterns: ['*']
+    ignore:
+      # Bản PostgreSQL lớn hơn không đọc được volume dữ liệu cũ
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']

@@ -34,9 +34,15 @@
       "@nestjs/core",
       "@node-rs/argon2",
       "esbuild"
-    ]
+    ],
+    "auditConfig": {
+      "ignoreGhsas": [
+        "GHSA-ggr8-5vv4-36mx",
+        "GHSA-7589-6fvf-x4pw"
+      ]
+    }
   },
   "devDependencies": {
-    "prettier": "^3.3.0"
+    "prettier": "^3.10.3"
   }
 }

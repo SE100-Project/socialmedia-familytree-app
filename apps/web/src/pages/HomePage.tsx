@@ -70,13 +70,7 @@ import {
   isClanHead,
   useMe,
 } from '../lib/me';
-import {
-  activeStories,
-  createInitialStories,
-  formatRelativeTime,
-  REACTION_LABELS,
-  type FamilyStory,
-} from '../mocks/social';
+import { formatRelativeTime, REACTION_LABELS, type FamilyStory } from '../lib/feed-format';
 
 const SCOPE_META: Record<FeedPostScope, { label: string; icon: typeof Users }> = {
   TOAN_HO: { label: 'Toàn gia tộc', icon: Users },
@@ -174,7 +168,20 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
   const canReviewJoinRequests = isClanHead(user) || getManagedBranchIds(user).length > 0;
   const showAuditLink = canViewAuditLogs(user);
 
-  const [stories] = useState<FamilyStory[]>(() => createInitialStories());
+  const [stories, setStories] = useState<FamilyStory[]>([]);
+
+  useEffect(() => {
+    if (import.meta.env.VITE_USE_MOCK !== 'true') return;
+    let cancelled = false;
+    void import('../mocks/social').then(({ activeStories, createInitialStories }) => {
+      if (!cancelled) {
+        setStories(activeStories(createInitialStories(), Date.now()));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [composerText, setComposerText] = useState('');
   const [composerScope, setComposerScope] = useState<FeedPostScope>('TOAN_HO');
   const [composerCategory, setComposerCategory] = useState<FeedPostCategory>('KY_NIEM_GIA_DINH');
@@ -445,7 +452,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
     }
     return authorDisplay.slice(0, 2).toUpperCase();
   })();
-  const visibleStories = useMemo(() => activeStories(stories, Date.now()), [stories]);
+  const visibleStories = stories;
 
   const loadedPosts: FeedPostView[] = useMemo(
     () => feedQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -797,8 +804,8 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
           </Link>
         </div>
 
-        {/* Stories 24h Strip (Demo highlights) */}
-        {isMockMode() && visibleStories.length > 0 && (
+        {/* Stories 24h Strip (Demo highlights — chỉ tải ở chế độ mock) */}
+        {import.meta.env.VITE_USE_MOCK === 'true' && visibleStories.length > 0 && (
           <div className="stories-strip" aria-label="Khoảnh khắc gia đình trong 24 giờ">
             {visibleStories.map((story) => (
               <button

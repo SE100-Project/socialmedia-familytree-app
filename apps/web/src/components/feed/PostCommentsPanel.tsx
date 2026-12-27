@@ -22,7 +22,7 @@ import {
 } from '../../lib/feed-api';
 import type { PaginatedResult } from '../../lib/genealogy-api';
 import { ApiError } from '../../lib/api';
-import { formatRelativeTime, REACTION_LABELS } from '../../mocks/social';
+import { formatRelativeTime, REACTION_LABELS } from '../../lib/feed-format';
 import { Avatar, Button, useToast } from '../ui';
 
 const REACTION_ICONS: Record<FeedReactionKind, typeof Heart> = {

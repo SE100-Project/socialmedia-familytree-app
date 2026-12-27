@@ -1,4 +1,4 @@
-// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 32 model trên schema public.
+// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 35 model trên schema public.
 // Quy ước: tên model/field tiếng Anh, chú thích tiếng Việt; ánh xạ khái niệm với Báo cáo CSDL xem docs/database.md.
 // Partial unique index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
 
@@ -211,7 +211,7 @@ model MemberProfile {
 
   clan                   Clan                @relation(fields: [clanId], references: [id])
   rootOfClan             Clan?               @relation("ClanRoot")
-  branch                 Branch?             @relation(fields: [branchId], references: [id])
+  branch                 Branch?             @relation(fields: [branchId], references: [id], onDelete: Restrict)
   account                Account?            @relation(fields: [accountId], references: [id])
   portraitMedia          MediaAsset?         @relation("ProfilePortrait", fields: [portraitMediaId], references: [id], onDelete: SetNull)
   privacy                PrivacySetting?
@@ -317,6 +317,7 @@ model RoleAssignment {
 
   @@index([accountId, validTo])
   @@index([branchId, type, validTo])
+  @@index([clanId, validTo])
 }
 
 /// 3.7 Bảng quan_he_pha_he
@@ -394,6 +395,10 @@ model Invitation {
 
   sender Account @relation("InvitationSender", fields: [senderId], references: [id])
   target Account @relation("InvitationTarget", fields: [targetId], references: [id])
+
+  @@index([senderId])
+  @@index([targetProfileId, status, createdAt(sort: Desc), id(sort: Desc)], map: "Invitation_targetProfileId_status_createdAt_idx")
+  @@index([targetId, status, createdAt(sort: Desc), id(sort: Desc)], map: "Invitation_targetId_status_createdAt_idx")
 }
 
 /// 3.11 Bảng yeu_cau_cap_nhat_pha_he
@@ -414,6 +419,9 @@ model ProfileUpdateRequest {
   messages RequestMessage[]
 
   @@index([branchId, status])
+  @@index([clanId, status])
+  @@index([requesterId])
+  @@index([subjectId])
 }
 
 /// 3.12 Bảng trao_doi_yeu_cau
@@ -428,6 +436,7 @@ model RequestMessage {
   author  Account              @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
   @@index([requestId, createdAt])
+  @@index([accountId])
 }
 
 /// 3.13 Bảng quyet_dinh_duyet
@@ -444,6 +453,8 @@ model ApprovalDecision {
   joinRequest          JoinRequest?          @relation(fields: [joinRequestId], references: [id])
   profileUpdateRequest ProfileUpdateRequest? @relation(fields: [profileUpdateRequestId], references: [id])
   contributionRequest  ContributionRequest?  @relation(fields: [contributionRequestId], references: [id])
+
+  @@index([approverId])
 }
 
 /// 3.14 Bảng nhat_ky_thay_doi
@@ -486,8 +497,8 @@ model Post {
   reactions   Reaction[]
   attachments Attachment[]
 
-  @@index([clanId, branchId, createdAt])
   @@index([clanId, status, pinned, createdAt, id])
+  @@index([authorId])
 }
 
 /// 3.16 Bảng tep_dinh_kem
@@ -512,6 +523,8 @@ model Attachment {
 
   @@index([mediaAssetId])
   @@index([postId, sortOrder, createdAt])
+  @@index([contributionRequestId])
+  @@index([fundTransactionId])
 }
 
 /// Lưu trữ tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) với kiểm soát quyền theo dòng họ
@@ -553,7 +566,7 @@ model Comment {
   content         String
   status          ContentStatus @default(PUBLISHED)
   createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  updatedAt       DateTime      @default(now()) @updatedAt
 
   post      Post              @relation(fields: [postId], references: [id])
   author    Account           @relation(fields: [authorId], references: [id])
@@ -564,6 +577,7 @@ model Comment {
   @@index([postId, status, createdAt, id])
   @@index([postId, parentCommentId, status, createdAt, id])
   @@index([parentCommentId, status, createdAt, id])
+  @@index([authorId])
 }
 
 /// Cảm xúc trên bình luận (B3-14 / UC-21 mở rộng)
@@ -579,6 +593,7 @@ model CommentReaction {
 
   @@unique([commentId, accountId])
   @@index([commentId, kind])
+  @@index([accountId])
 }
 
 /// 3.18 Bảng cam_xuc
@@ -593,6 +608,7 @@ model Reaction {
   account Account @relation(fields: [accountId], references: [id])
 
   @@unique([postId, accountId])
+  @@index([accountId])
 }
 
 /// 3.19 Bảng su_kien
@@ -615,6 +631,7 @@ model Event {
 
   @@unique([clanId, sourceProfileId])
   @@index([clanId, solarDate])
+  @@index([branchId])
 }
 
 /// 3.20 Bảng thong_bao
@@ -641,7 +658,6 @@ model Notification {
   account Account @relation(fields: [accountId], references: [id])
 
   @@index([accountId, read])
-  @@index([channel, sentAt])
 }
 
 // ───────── NHÓM 4: KẾ NHIỆM VÀ TÀI CHÍNH (8 BẢNG) ─────────
@@ -663,6 +679,8 @@ model ElectionSession {
   votes             ElectionVote[]
 
   @@index([clanId, status])
+  @@index([selectedCandidateId])
+  @@index([confirmedById])
 }
 
 /// 3.22 Bảng phieu_bau_truong_ho
@@ -685,6 +703,10 @@ model ElectionVote {
 
   @@unique([sessionId, branchId])
   @@index([sessionId])
+  @@index([clanId])
+  @@index([voterAccountId])
+  @@index([candidateProfileId])
+  @@index([branchId])
 }
 
 /// 3.23 Bảng yeu_cau_khoi_phuc_mat_khau
@@ -771,6 +793,9 @@ model ContributionRequest {
   transaction       FundTransaction?
   attachments       Attachment[]
   financialVouchers FinancialVoucher[]
+
+  @@index([campaignId, status])
+  @@index([requesterId])
 }
 
 /// 3.27 Bảng giao_dich_quy
@@ -801,6 +826,7 @@ model FundTransaction {
   financialVouchers   FinancialVoucher[]
 
   @@index([fundId, occurredAt])
+  @@index([createdById])
 }
 
 /// 3.28 Bảng chung_tu
@@ -881,6 +907,10 @@ model SupportTicket {
 
   @@index([clanId, status, createdAt])
   @@index([requesterId, createdAt])
+  @@index([branchId])
+  @@index([assigneeId])
+  @@index([confirmedById])
+  @@index([targetProfileId])
 }
 
 /// Diễn biến của phiếu, chỉ thêm. Giá trị trước/sau của dữ liệu nằm ở AuditLog.
@@ -896,6 +926,7 @@ model SupportTicketEntry {
   actor  Account       @relation(fields: [actorId], references: [id])
 
   @@index([ticketId, createdAt])
+  @@index([actorId])
 }
 
 // ───────── BẢO MẬT PHIÊN & CHỐNG BRUTE-FORCE CHIA SẺ (FR-02 / NFR-02) ─────────

@@ -16,6 +16,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { formatMemberName, loadMemberNamesByClan } from '../common/member-names';
 import { PaginatedResult } from '../common/pagination.dto';
 import { resolveMemberClanId, toUtcDateKey } from '../genealogy/genealogy.helpers';
 import { ANONYMOUS_PROFILE_NAME } from '../genealogy/profile-privacy.mapper';
@@ -579,28 +580,10 @@ export class SupportService {
       row.requesterId,
       ...row.entries.map((entry) => entry.actorId),
     ]);
-    const where = {
-      accountId: { in: Array.from(new Set(accountIds)) },
-      clanId: { in: Array.from(new Set(rows.map((row) => row.clanId))) },
-    };
-    const profileFields = { fullName: true, status: true } as const;
-    // Dữ liệu cũ chỉ liên kết qua `MemberProfile.accountId` (ADR-0002)
-    const [links, ownProfiles, abandoned] = await Promise.all([
-      this.prisma.accountProfileLink.findMany({
-        where,
-        select: { accountId: true, clanId: true, profile: { select: profileFields } },
-      }),
-      this.prisma.memberProfile.findMany({
-        where,
-        select: { accountId: true, clanId: true, ...profileFields },
-      }),
+    const clanIds = rows.map((row) => row.clanId);
+    const [names, abandoned] = await Promise.all([
+      loadMemberNamesByClan(this.prisma, clanIds, accountIds),
       this.abandonedIds(rows),
-    ]);
-    const nameOf = (profile: { fullName: string; status: MemberStatus }) =>
-      profile.status === MemberStatus.REMOVED ? ANONYMOUS_PROFILE_NAME : profile.fullName;
-    const names = new Map([
-      ...ownProfiles.map((own) => [`${own.clanId}:${own.accountId}`, nameOf(own)] as const),
-      ...links.map((link) => [`${link.clanId}:${link.accountId}`, nameOf(link.profile)] as const),
     ]);
 
     return rows.map((row) => {
@@ -615,7 +598,7 @@ export class SupportService {
         status: row.status,
         requesterName: names.get(`${row.clanId}:${row.requesterId}`) ?? ANONYMOUS_PROFILE_NAME,
         targetProfileId: row.targetProfileId,
-        targetProfileName: profile && nameOf(profile),
+        targetProfileName: profile && formatMemberName(profile),
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
         entries: row.entries.map((entry) => {

@@ -25,6 +25,7 @@ import {
   ProfileViewerContext,
 } from '../genealogy/profile-privacy.mapper';
 import { MediaService } from '../media/media.service';
+import { ANONYMOUS_MEMBER_NAME } from '../common/member-names';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_INITIAL_TREE_DEPTH,
@@ -41,7 +42,7 @@ import {
   UnplacedProfilesResponseDto,
   ViewerPlacementStatus,
 } from './dto';
-import { ANONYMOUS_MEMBER_NAME, TreeRepository } from './tree.repository';
+import { TreeRepository } from './tree.repository';
 
 export {
   TreeBranchChildrenResponseDto,
@@ -262,10 +263,7 @@ export class TreeService {
         const viewerProfile = await this.prisma.memberProfile.findFirst({
           where: {
             clanId,
-            OR: [
-              { accountId: user.id },
-              { accountProfileLink: { is: { accountId: user.id } } },
-            ],
+            OR: [{ accountId: user.id }, { accountProfileLink: { is: { accountId: user.id } } }],
           },
           select: { branchId: true },
         });
@@ -746,7 +744,9 @@ export class TreeService {
     query: GetUnplacedProfilesQueryDto,
   ): Promise<UnplacedProfilesResponseDto> {
     if (this.policy.isTechSupport(user)) {
-      throw new ForbiddenException('Kỹ thuật viên không có quyền xem danh sách hồ sơ chờ xếp vị trí');
+      throw new ForbiddenException(
+        'Kỹ thuật viên không có quyền xem danh sách hồ sơ chờ xếp vị trí',
+      );
     }
 
     const clanId = this.resolveMemberClanId(user);

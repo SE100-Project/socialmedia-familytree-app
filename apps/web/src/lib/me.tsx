@@ -10,7 +10,16 @@ import {
   type ReactNode,
 } from 'react';
 import { useOptionalToast } from '../components/ui/Toast';
-import { ApiError, api, getToken, isMockMode, onAuthChange, setToken } from './api';
+import {
+  ApiError,
+  api,
+  broadcastLogout,
+  getToken,
+  isMockMode,
+  onAuthChange,
+  onCrossTabLogout,
+  setToken,
+} from './api';
 import { clearTreeFallbackCache } from './tree-api';
 
 export type RoleType = 'CLAN_HEAD' | 'BRANCH_HEAD' | 'TECH_SUPPORT';
@@ -89,6 +98,12 @@ export function formatRoleLabel(user: Me | null): string {
   return user.profileId ? 'Thành viên' : 'Tài khoản mới';
 }
 
+export function getDefaultRouteForUser(user: Me): string {
+  if (user.profileId) return '/';
+  if (isTechSupport(user)) return '/tech';
+  return '/onboarding';
+}
+
 type MeContextValue = {
   user: Me | null;
   loading: boolean;
@@ -112,18 +127,26 @@ export function MeProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
   const loggingOutRef = useRef(false);
+  const userRef = useRef<Me | null>(null);
 
   const fetchMe = useCallback(async () => {
     if (!isMockMode() && !getToken()) {
+      userRef.current = null;
       setUser(null);
       setLoading(false);
       return;
     }
-    setLoading(true);
+    // Chỉ bật loading toàn trang khi chưa có phiên người dùng (tải lần đầu hoặc sau đổi tài khoản).
+    // Làm mới nền (refreshMe) không unmount trang hiện tại để giữ trạng thái kết quả vừa thao tác.
+    if (!userRef.current) {
+      setLoading(true);
+    }
     try {
       const me = await api<Me>('/auth/me');
+      userRef.current = me;
       setUser(me);
     } catch {
+      userRef.current = null;
       setUser(null);
     } finally {
       setLoading(false);
@@ -131,15 +154,25 @@ export function MeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthChange(({ sameAccount }) => {
+    const unsubscribeAuth = onAuthChange(({ sameAccount }) => {
       if (sameAccount) return;
+      userRef.current = null;
       queryClient.clear();
       clearTreeFallbackCache();
       void fetchMe();
     });
+    const unsubscribeCrossTab = onCrossTabLogout((targetAccountId) => {
+      if (!getToken()) return;
+      const currentAccountId = userRef.current?.id ?? null;
+      if (targetAccountId && currentAccountId && targetAccountId !== currentAccountId) {
+        return;
+      }
+      setToken(null);
+    });
     void fetchMe();
     return () => {
-      unsubscribe();
+      unsubscribeAuth();
+      unsubscribeCrossTab();
     };
   }, [fetchMe, queryClient]);
 
@@ -149,6 +182,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
     setLoggingOut(true);
 
     const currentToken = getToken();
+    const currentAccountId = userRef.current?.id ?? null;
     let serverRevokeFailed = false;
 
     try {
@@ -168,8 +202,10 @@ export function MeProvider({ children }: { children: ReactNode }) {
     } finally {
       // Luôn xóa token trước rồi mới dọn cache/trạng thái local để tránh refetch lại bằng token cũ.
       setToken(null);
+      broadcastLogout(currentAccountId);
       queryClient.clear();
       clearTreeFallbackCache();
+      userRef.current = null;
       setUser(null);
       loggingOutRef.current = false;
       setLoggingOut(false);

@@ -1,4 +1,4 @@
-import { FileEdit, Flower2, Trash2, Upload } from 'lucide-react';
+import { Copy, FileEdit, Flower2, Trash2, Upload } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -41,6 +41,15 @@ export function ProfilesPage() {
     const next = new URLSearchParams(searchParams);
     next.delete('focus');
     setSearchParams(next, { replace: true });
+  }
+
+  async function copyProfileId(profileId: string) {
+    try {
+      await navigator.clipboard.writeText(profileId);
+      toast.show('success', 'Đã sao chép mã hồ sơ.');
+    } catch {
+      toast.show('info', `Mã hồ sơ: ${profileId}`);
+    }
   }
 
   function openFocusDrawer(id: string) {
@@ -632,6 +641,17 @@ export function ProfilesPage() {
                     <div className="tree-node-meta">(Tên cũ: {p.fullName})</div>
                   )}
                   {p.bio && p.status !== 'REMOVED' && <div className="tree-node-meta">{p.bio}</div>}
+                  <div className="tree-node-meta" style={{ marginTop: 2 }}>
+                    <button
+                      type="button"
+                      className="tx-history-link"
+                      aria-label={`Sao chép mã hồ sơ ${p.status === 'REMOVED' ? 'Khuyết danh' : p.fullName}`}
+                      title={`Mã hồ sơ: ${p.id}`}
+                      onClick={() => void copyProfileId(p.id)}
+                    >
+                      <Copy size={12} aria-hidden="true" /> <span>Sao chép mã hồ sơ</span>
+                    </button>
+                  </div>
                 </div>
               ),
             },

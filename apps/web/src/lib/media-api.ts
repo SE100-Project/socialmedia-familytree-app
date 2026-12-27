@@ -167,36 +167,89 @@ export class UploadAbortedError extends Error {
   }
 }
 
+const DEFAULT_UPLOAD_INACTIVITY_TIMEOUT_MS = 45_000;
+const DEFAULT_IMAGE_UPLOAD_TIMEOUT_MS = 60_000;
+
 function putFileWithProgress(
   url: string,
   file: File,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
+  inactivityTimeoutMs = DEFAULT_UPLOAD_INACTIVITY_TIMEOUT_MS,
 ): Promise<void> {
   if (signal?.aborted) {
     return Promise.reject(new UploadAbortedError());
   }
 
   if (typeof XMLHttpRequest === 'undefined') {
+    const controller = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', onCallerAbort, { once: true });
+    // Fetch không có tiến độ upload từng gói nên dùng hạn mức theo dung lượng (tối thiểu inactivityTimeoutMs, ~200 KB/s)
+    const fetchTimeoutMs = Math.max(inactivityTimeoutMs, Math.ceil((file.size / 200_000) * 1000));
+    const timer =
+      fetchTimeoutMs > 0 && Number.isFinite(fetchTimeoutMs)
+        ? globalThis.setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, fetchTimeoutMs)
+        : null;
+
     return fetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': file.type },
       body: file,
-      signal,
-    }).then((res) => {
-      if (!res.ok) {
-        throw new Error('Không thể tải tệp lên kho lưu trữ. Vui lòng thử lại.');
-      }
-      onProgress?.(100);
-    });
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error('Không thể tải tệp lên kho lưu trữ. Vui lòng thử lại.');
+        }
+        onProgress?.(100);
+      })
+      .catch((err) => {
+        if (timedOut) {
+          throw new Error('Tải tệp lên quá thời gian chờ. Vui lòng kiểm tra kết nối mạng và thử lại.');
+        }
+        if (signal?.aborted) {
+          throw new UploadAbortedError();
+        }
+        throw err;
+      })
+      .finally(() => {
+        if (timer !== null) globalThis.clearTimeout(timer);
+        signal?.removeEventListener('abort', onCallerAbort);
+      });
   }
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let inactivityTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let timedOut = false;
+
+    const clearInactivityTimer = () => {
+      if (inactivityTimer !== null) {
+        globalThis.clearTimeout(inactivityTimer);
+        inactivityTimer = null;
+      }
+    };
+    const resetInactivityTimer = () => {
+      clearInactivityTimer();
+      if (inactivityTimeoutMs > 0 && Number.isFinite(inactivityTimeoutMs)) {
+        inactivityTimer = globalThis.setTimeout(() => {
+          timedOut = true;
+          xhr.abort();
+        }, inactivityTimeoutMs);
+      }
+    };
+
     const onAbort = () => {
+      clearInactivityTimer();
       xhr.abort();
     };
     const cleanup = () => {
+      clearInactivityTimer();
       signal?.removeEventListener('abort', onAbort);
     };
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -204,6 +257,7 @@ function putFileWithProgress(
     xhr.open('PUT', url, true);
     xhr.setRequestHeader('Content-Type', file.type);
     xhr.upload.onprogress = (event) => {
+      resetInactivityTimer();
       if (event.lengthComputable && event.total > 0) {
         const pct = Math.min(99, Math.max(0, Math.round((event.loaded / event.total) * 100)));
         onProgress?.(pct);
@@ -224,8 +278,15 @@ function putFileWithProgress(
     };
     xhr.onabort = () => {
       cleanup();
-      reject(new UploadAbortedError());
+      if (timedOut) {
+        reject(
+          new Error('Kết nối tải tệp bị gián đoạn quá lâu. Vui lòng kiểm tra mạng và thử lại.'),
+        );
+      } else {
+        reject(new UploadAbortedError());
+      }
     };
+    resetInactivityTimer();
     xhr.send(file);
   });
 }
@@ -311,11 +372,29 @@ export const mediaApi = {
       purpose,
     });
 
-    const putRes = await fetch(presigned.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': file.type },
-      body: file,
-    });
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = globalThis.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, DEFAULT_IMAGE_UPLOAD_TIMEOUT_MS);
+
+    let putRes: Response;
+    try {
+      putRes = await fetch(presigned.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type },
+        body: file,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (timedOut) {
+        throw new Error('Tải ảnh lên quá thời gian chờ. Vui lòng kiểm tra kết nối mạng và thử lại.');
+      }
+      throw err;
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
     if (!putRes.ok) {
       throw new Error('Không thể tải ảnh lên kho lưu trữ. Vui lòng thử lại.');
     }

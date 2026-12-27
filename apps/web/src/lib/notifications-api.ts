@@ -267,13 +267,45 @@ export function resolveNotificationTarget(
       return hasProfile
         ? { to: '/update-requests?tab=mine', label: 'Xem đề nghị của tôi' }
         : null;
-    case 'SUPPORT_TICKET_CREATED':
+    case 'SUPPORT_TICKET_CREATED': {
+      const idQuery = item.refId ? `&ticketId=${encodeURIComponent(item.refId)}` : '';
+      if (hasProfile && canReview) {
+        return { to: `/support?scope=managed${idQuery}`, label: 'Xác nhận phiếu hỗ trợ' };
+      }
+      if (techSupport) {
+        return { to: `/support?scope=technical${idQuery}`, label: 'Mở phiếu hỗ trợ' };
+      }
+      return hasProfile
+        ? { to: `/support?scope=mine${idQuery}`, label: 'Xem phiếu hỗ trợ' }
+        : null;
+    }
     case 'SUPPORT_TICKET_CONFIRMED':
+    case 'SUPPORT_TICKET_SUPPLEMENTED': {
+      const idQuery = item.refId ? `&ticketId=${encodeURIComponent(item.refId)}` : '';
+      if (techSupport) {
+        return { to: `/support?scope=technical${idQuery}`, label: 'Xử lý phiếu hỗ trợ' };
+      }
+      return hasProfile
+        ? { to: `/support?scope=mine${idQuery}`, label: 'Xem phiếu hỗ trợ' }
+        : null;
+    }
     case 'SUPPORT_TICKET_NEEDS_FURTHER':
-    case 'SUPPORT_TICKET_SUPPLEMENTED':
     case 'SUPPORT_TICKET_RESOLVED':
-    case 'SUPPORT_TICKET_REJECTED':
-      return techSupport ? { to: '/tech', label: 'Mở trung tâm vận hành' } : null;
+    case 'SUPPORT_TICKET_REJECTED': {
+      const idQuery = item.refId ? `&ticketId=${encodeURIComponent(item.refId)}` : '';
+      if (hasProfile) {
+        return { to: `/support?scope=mine${idQuery}`, label: 'Xem phiếu hỗ trợ' };
+      }
+      return techSupport
+        ? { to: `/support?scope=technical${idQuery}`, label: 'Xem phiếu hỗ trợ' }
+        : null;
+    }
+    case 'CLAN_HEAD_TRANSFERRED':
+      return hasProfile
+        ? { to: '/', label: 'Cập nhật quyền mới', shouldRefreshMe: true }
+        : techSupport
+          ? { to: '/tech/succession', label: 'Xem kế nhiệm Trưởng họ', shouldRefreshMe: true }
+          : null;
     case 'CONTRIBUTION_CREATED': {
       if (!hasProfile) return null;
       const scope = canReview ? 'managed' : 'mine';
@@ -304,8 +336,24 @@ export function resolveNotificationTarget(
     case 'POST_SHARED':
       return hasProfile ? { to: '/', label: 'Xem bảng tin' } : null;
     default:
-      if (item.refType === 'SUPPORT_TICKET' && techSupport) {
-        return { to: '/tech', label: 'Mở trung tâm vận hành' };
+      if (item.refType === 'SUPPORT_TICKET') {
+        const idQuery = item.refId ? `&ticketId=${encodeURIComponent(item.refId)}` : '';
+        if (techSupport) {
+          return { to: `/support?scope=technical${idQuery}`, label: 'Mở phiếu hỗ trợ' };
+        }
+        if (hasProfile) {
+          return {
+            to: `/support?scope=${canReview ? 'managed' : 'mine'}${idQuery}`,
+            label: 'Xem phiếu hỗ trợ',
+          };
+        }
+      }
+      if (item.refType === 'ROLE_ASSIGNMENT' && (hasProfile || techSupport)) {
+        return {
+          to: hasProfile ? '/' : '/tech',
+          label: 'Cập nhật vai trò',
+          shouldRefreshMe: true,
+        };
       }
       if (item.refType === 'CONTRIBUTION_REQUEST' && hasProfile) {
         const idQuery = item.refId ? `&contributionId=${encodeURIComponent(item.refId)}` : '';

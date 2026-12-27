@@ -1,4 +1,5 @@
 import { validateEnv } from './env.validation';
+import { isDevOrTestEnv } from './runtime-env';
 import { DEV_TOTP_ENCRYPTION_KEY } from './totp';
 
 const base = {
@@ -90,4 +91,20 @@ describe('validateEnv: kiểm tra biến môi trường khi khởi động', () 
   it('NODE_ENV lạ được kiểm như máy chủ thật', () => {
     expect(() => validateEnv({ ...base, NODE_ENV: 'staging' })).toThrow('WEB_ORIGIN chưa được đặt');
   });
+});
+
+describe('isDevOrTestEnv', () => {
+  it.each(['development', '  development  ', 'test', ' test '])(
+    'chấp nhận %p sau khi cắt khoảng trắng',
+    (nodeEnv) => {
+      expect(isDevOrTestEnv(nodeEnv)).toBe(true);
+    },
+  );
+
+  it.each(['production', '  production  ', 'staging', '', '   ', undefined, 'DEVELOPMENT'])(
+    'từ chối %p',
+    (nodeEnv) => {
+      expect(isDevOrTestEnv(nodeEnv)).toBe(false);
+    },
+  );
 });

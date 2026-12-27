@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Contrast,
   Copy,
+  Crown,
   Database,
   Eye,
   FileEdit,
@@ -12,6 +13,7 @@ import {
   HelpCircle,
   Home,
   Languages,
+  LifeBuoy,
   Link2,
   LogOut,
   Monitor,
@@ -29,8 +31,17 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { FormEvent, useEffect, useState } from 'react';
-import { Link, NavLink, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { FormEvent, lazy, Suspense, type ReactNode, useEffect, useState } from 'react';
+import {
+  Link,
+  NavLink,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import { NotificationBell } from './components/notifications/NotificationBell';
 import {
   Avatar,
@@ -38,6 +49,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  ErrorBoundary,
   Spinner,
   ToastProvider,
 } from './components/ui';
@@ -47,6 +59,7 @@ import { isMockMode } from './lib/api';
 import {
   canViewAuditLogs,
   formatRoleLabel,
+  getDefaultRouteForUser,
   getManagedBranchIds,
   isClanHead,
   isPureTechSupport,
@@ -67,12 +80,19 @@ import { FundsPage } from './pages/FundsPage';
 import { HomePage } from './pages/HomePage';
 import { JoinRequestsPage } from './pages/JoinRequestsPage';
 import { LoginPage } from './pages/LoginPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RegisterPage } from './pages/RegisterPage';
+import { SuccessionPage } from './pages/SuccessionPage';
+import { SupportTicketsPage } from './pages/SupportTicketsPage';
 import { TechDashboardPage } from './pages/TechDashboardPage';
-import { UiKitPreviewPage } from './pages/UiKitPreviewPage';
+
+// Chỉ tải trang xem trước UI Kit ở môi trường phát triển để không đóng gói `mocks/data.ts` vào bản production.
+const UiKitPreviewPage = import.meta.env.DEV
+  ? lazy(() => import('./pages/UiKitPreviewPage').then((m) => ({ default: m.UiKitPreviewPage })))
+  : null;
 
 type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
 
@@ -87,6 +107,8 @@ const REVIEW_NAV_ITEM: NavItem = { to: '/join-requests', label: 'Duyệt', icon:
 
 const TECH_NAV_ITEMS: NavItem[] = [
   { to: '/tech', label: 'Tổng quan', end: true, icon: Activity },
+  { to: '/support?scope=technical', label: 'Phiếu hỗ trợ', icon: LifeBuoy },
+  { to: '/tech/succession', label: 'Kế nhiệm', icon: Crown },
   { to: '/audit-logs', label: 'Nhật ký hệ thống', icon: ClipboardList },
 ];
 
@@ -94,10 +116,13 @@ const ONBOARDING_NAV_ITEMS: NavItem[] = [
   { to: '/onboarding', label: 'Tham gia dòng họ', end: true, icon: UserPlus },
 ];
 
-function getDefaultRouteForUser(user: Me): string {
-  if (user.profileId) return '/';
-  if (isTechSupport(user)) return '/tech';
-  return '/onboarding';
+function RouteErrorBoundary({ title, children }: { title: string; children: ReactNode }) {
+  const location = useLocation();
+  return (
+    <ErrorBoundary variant="section" resetKey={location.pathname} title={title}>
+      {children}
+    </ErrorBoundary>
+  );
 }
 
 function AccountMenuContent({
@@ -292,11 +317,19 @@ function AccountMenuContent({
               <DropdownMenuItem to="/funds" icon={<Wallet size={16} />}>
                 Quỹ dòng họ
               </DropdownMenuItem>
+              <DropdownMenuItem to="/support" icon={<LifeBuoy size={16} />}>
+                Hỗ trợ kỹ thuật
+              </DropdownMenuItem>
             </>
           )}
           {canReview && (
             <DropdownMenuItem to="/join-requests" icon={<UserCheck size={16} />}>
               Quản lý gia nhập
+            </DropdownMenuItem>
+          )}
+          {isTechSupport(user) && (
+            <DropdownMenuItem to="/tech/succession" icon={<Crown size={16} />}>
+              Kế nhiệm Trưởng họ
             </DropdownMenuItem>
           )}
           {showAudit && (
@@ -664,6 +697,13 @@ function AuditGuard() {
   return <AppShell />;
 }
 
+function SupportGuard() {
+  const { user, loading } = useMe();
+  if (loading) return <Spinner fullPage />;
+  if (!user) return <Navigate to="/login" replace />;
+  return <AppShell />;
+}
+
 function GuestGuard({ children }: { children: React.ReactElement }) {
   const { user, loading } = useMe();
   if (loading) return <Spinner fullPage />;
@@ -702,12 +742,25 @@ export function App() {
               </GuestGuard>
             }
           />
-          <Route path="/ui-kit" element={<UiKitPreviewPage />} />
+          {import.meta.env.DEV && UiKitPreviewPage && (
+            <Route
+              path="/ui-kit"
+              element={
+                <Suspense fallback={<Spinner fullPage />}>
+                  <UiKitPreviewPage />
+                </Suspense>
+              }
+            />
+          )}
           <Route element={<OnboardingGuard />}>
             <Route path="/onboarding" element={<OnboardingPage />} />
           </Route>
           <Route element={<TechGuard />}>
             <Route path="/tech" element={<TechDashboardPage />} />
+            <Route path="/tech/succession" element={<SuccessionPage />} />
+          </Route>
+          <Route element={<SupportGuard />}>
+            <Route path="/support" element={<SupportTicketsPage />} />
           </Route>
           <Route element={<AuditGuard />}>
             <Route path="/audit-logs" element={<AuditLogsPage />} />
@@ -717,18 +770,39 @@ export function App() {
             <Route path="/notifications" element={<NotificationsPage />} />
           </Route>
           <Route element={<MemberGuard />}>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/tree" element={<FamilyTreePage />} />
+            <Route
+              path="/"
+              element={
+                <RouteErrorBoundary title="Không thể hiển thị bảng tin">
+                  <HomePage />
+                </RouteErrorBoundary>
+              }
+            />
+            <Route
+              path="/tree"
+              element={
+                <RouteErrorBoundary title="Không thể hiển thị cây gia phả">
+                  <FamilyTreePage />
+                </RouteErrorBoundary>
+              }
+            />
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/profiles" element={<ProfilesPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/profile/:profileId" element={<ProfilePage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
-            <Route path="/funds" element={<FundsPage />} />
+            <Route
+              path="/funds"
+              element={
+                <RouteErrorBoundary title="Không thể hiển thị quỹ dòng họ">
+                  <FundsPage />
+                </RouteErrorBoundary>
+              }
+            />
             <Route path="/update-requests" element={<UpdateRequestsPage />} />
             <Route path="/join-requests" element={<JoinRequestsPage />} />
           </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </MeProvider>
     </ToastProvider>

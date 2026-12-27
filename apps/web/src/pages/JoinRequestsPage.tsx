@@ -15,17 +15,15 @@ import {
   tabPanelProps,
   useToast,
 } from '../components/ui';
-import { api } from '../lib/api';
 import {
   computeExpectedGeneration,
+  fetchAllBranches,
   genealogyApi,
   PLACEMENT_RELATION_LABELS,
-  type BranchView,
   type Gender,
   type JoinPlacementPayload,
   type JoinRequestInboxItem,
   type MemberProfile,
-  type PaginatedResult,
   type PlacementMode,
   type PlacementRelation,
   type RequestStatus,
@@ -113,30 +111,6 @@ function matchScore(request: JoinRequestInboxItem, profile: MemberProfile): numb
   return score;
 }
 
-async function listAllBranches(): Promise<BranchView[]> {
-  const all: BranchView[] = [];
-  const seenIds = new Set<string>();
-  const seenCursors = new Set<string>();
-  let cursor: string | undefined;
-
-  for (let page = 0; page < 200; page++) {
-    const qs = new URLSearchParams();
-    qs.set('limit', '100');
-    if (cursor) qs.set('cursor', cursor);
-    const res = await api<PaginatedResult<BranchView>>(`/branches?${qs.toString()}`);
-    for (const item of res.items ?? []) {
-      if (!seenIds.has(item.id)) {
-        seenIds.add(item.id);
-        all.push(item);
-      }
-    }
-    if (!res.nextCursor || seenCursors.has(res.nextCursor)) break;
-    seenCursors.add(res.nextCursor);
-    cursor = res.nextCursor;
-  }
-  return all;
-}
-
 export function JoinRequestsPage() {
   const { user } = useMe();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -146,20 +120,9 @@ export function JoinRequestsPage() {
   const managedBranchIds = useMemo(() => getManagedBranchIds(user), [user]);
   const canReview = clanHead || managedBranchIds.length > 0;
   const tabParam = searchParams.get('tab');
-  const [tab, setTab] = useState<PageTab>(() =>
-    tabParam === 'invite' && invitationsEnabled ? 'invite' : 'requests',
-  );
-
-  useEffect(() => {
-    if (tabParam === 'invite' && invitationsEnabled) {
-      setTab('invite');
-    } else if (tabParam === 'requests') {
-      setTab('requests');
-    }
-  }, [tabParam]);
+  const tab: PageTab = tabParam === 'invite' && invitationsEnabled ? 'invite' : 'requests';
 
   function handleTabChange(next: PageTab) {
-    setTab(next);
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('tab', next);
     setSearchParams(nextParams, { replace: true });
@@ -196,7 +159,7 @@ export function JoinRequestsPage() {
   });
   const branchesQuery = useQuery({
     queryKey: ['branches', 'all'],
-    queryFn: listAllBranches,
+    queryFn: () => fetchAllBranches(),
     enabled: canReview,
   });
 

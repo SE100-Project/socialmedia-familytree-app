@@ -4,6 +4,32 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-27] - Docker cho máy chủ thật và kiểm tra tự động (PR 1D)
+
+### Docker
+
+- Thêm image cho máy chủ thật: `apps/api/Dockerfile` (API và image chạy migration) và `apps/web/Dockerfile` (nginx). Cài đúng theo lockfile, không chạy bằng quyền root. Cách dùng: [docs/docker.md](docs/docker.md#image-cho-máy-chủ-thật).
+- `docker-compose.yml`: ghim phiên bản Mailpit, MinIO; API chờ tạo xong kho ảnh; thêm kiểm tra tình trạng cho `web`; nhận thêm `WEB_ORIGIN`, `RESEND_API_KEY`, `MEDIA_CLEANUP_INTERVAL_MINUTES`.
+- `docker/Dockerfile.dev` cài theo lockfile; sửa mã nguồn không còn phải cài lại thư viện khi build.
+
+### CI
+
+- Build và chạy thử các image khi file Docker, lockfile hoặc migration thay đổi.
+- CodeQL trên mọi PR; quét lỗ hổng thư viện khi thư viện đổi và mỗi thứ Hai; Dependabot mỗi tháng.
+- GitHub Actions được ghim theo mã commit.
+
+---
+
+## [2026-12-26] - Chốt chặn `CLAN_SETUP_CODE` và `prisma/seed.ts` (PR 2A)
+
+### API & Nghiệp vụ
+
+- `CLAN_SETUP_CODE` chuyển sang fail-closed cho mọi môi trường ngoài `development`/`test` (dùng chung `isDevOrTestEnv()`).
+- `prisma/seed.ts` chặn chạy khi `NODE_ENV=production`, đọc `TOTP_ENCRYPTION_KEY` (không fallback `JWT_ACCESS_SECRET`), bỏ hardcode secret RFC mẫu và chỉ tạo TOTP mẫu khi đặt `SEED_TOTP_SECRET` (khai báo trong `.env.example`).
+- Đăng ký OTP: trả `503` sớm trước rate-limit khi thiếu kênh gửi; khi gửi lỗi `503`, chỉ hoàn lượt theo email (`reg:mail`) và giữ nguyên giới hạn theo IP (`reg:ip`); cắt khoảng trắng (`trim`) các biến môi trường `NODE_ENV`, `RESEND_API_KEY`, `EMAIL_FROM`, `REGISTER_OTP_DEV_PREVIEW`.
+
+---
+
 ## [2026-12-26] - Siết xác thực và lớp HTTP của API (PR 1B)
 
 ### Cần làm trước khi triển khai

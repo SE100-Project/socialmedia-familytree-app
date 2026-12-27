@@ -130,17 +130,42 @@ describe('notifications-api helpers', () => {
 
     expect(
       resolveNotificationTarget(
-        { type: 'SUPPORT_TICKET_CREATED', refType: 'SUPPORT_TICKET' },
+        { type: 'SUPPORT_TICKET_CREATED', refType: 'SUPPORT_TICKET', refId: 't-1' },
         techSupport,
       ),
-    ).toEqual({ to: '/tech', label: 'Mở trung tâm vận hành' });
+    ).toEqual({ to: '/support?scope=technical&ticketId=t-1', label: 'Mở phiếu hỗ trợ' });
 
     expect(
       resolveNotificationTarget(
-        { type: 'SUPPORT_TICKET_RESOLVED', refType: 'SUPPORT_TICKET' },
+        { type: 'SUPPORT_TICKET_CREATED', refType: 'SUPPORT_TICKET', refId: 't-1' },
+        branchHead,
+      ),
+    ).toEqual({ to: '/support?scope=managed&ticketId=t-1', label: 'Xác nhận phiếu hỗ trợ' });
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'SUPPORT_TICKET_RESOLVED', refType: 'SUPPORT_TICKET', refId: 't-1' },
         baseMember,
       ),
-    ).toBeNull();
+    ).toEqual({ to: '/support?scope=mine&ticketId=t-1', label: 'Xem phiếu hỗ trợ' });
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'CLAN_HEAD_TRANSFERRED', refType: 'ROLE_ASSIGNMENT', refId: 'r-1' },
+        branchHead,
+      ),
+    ).toEqual({ to: '/', label: 'Cập nhật quyền mới', shouldRefreshMe: true });
+
+    expect(
+      resolveNotificationTarget(
+        { type: 'CLAN_HEAD_TRANSFERRED', refType: 'ROLE_ASSIGNMENT', refId: 'r-1' },
+        techSupport,
+      ),
+    ).toEqual({
+      to: '/tech/succession',
+      label: 'Xem kế nhiệm Trưởng họ',
+      shouldRefreshMe: true,
+    });
 
     expect(
       resolveNotificationTarget(

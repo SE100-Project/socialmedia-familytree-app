@@ -11,7 +11,6 @@ import {
   MediaAsset,
   MediaKind,
   MediaStatus,
-  MemberStatus,
   Prisma,
   RequestStatus,
   TransactionType,
@@ -19,6 +18,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { findProxyReviewerIds } from '../auth/clan-head-proxy';
+import { loadMemberNames } from '../common/member-names';
 import { PaginatedResult } from '../common/pagination.dto';
 import {
   getTodayVietnamDateKey,
@@ -330,7 +330,8 @@ export class ContributionService {
       take: limit + 1,
     });
     const page = rows.slice(0, limit);
-    const names = await this.loadNames(
+    const names = await loadMemberNames(
+      this.prisma,
       viewer.clanId,
       page.map((row) => row.requesterId),
     );
@@ -564,32 +565,13 @@ export class ContributionService {
     return this.prisma.contributionRequest.findUnique({ where: { id }, include: WITH_DETAILS });
   }
 
-  /** Tên theo hồ sơ trong dòng họ; hồ sơ đã gỡ hiện "Khuyết danh" (BR-13). */
-  private async loadNames(clanId: string, accountIds: string[]): Promise<Map<string, string>> {
-    const where = { clanId, accountId: { in: Array.from(new Set(accountIds)) } };
-    const profileFields = { fullName: true, status: true } as const;
-    // Dữ liệu cũ chỉ liên kết qua `MemberProfile.accountId` (ADR-0002)
-    const [links, ownProfiles] = await Promise.all([
-      this.prisma.accountProfileLink.findMany({
-        where,
-        select: { accountId: true, profile: { select: profileFields } },
-      }),
-      this.prisma.memberProfile.findMany({ where, select: { accountId: true, ...profileFields } }),
-    ]);
-    const nameOf = (profile: { fullName: string; status: MemberStatus }) =>
-      profile.status === MemberStatus.REMOVED ? ANONYMOUS_PROFILE_NAME : profile.fullName;
-    return new Map([
-      ...ownProfiles.map((own) => [own.accountId!, nameOf(own)] as const),
-      ...links.map((link) => [link.accountId, nameOf(link.profile)] as const),
-    ]);
-  }
-
   private async toViews(
     user: AuthUser,
     clanId: string,
     rows: ContributionRow[],
   ): Promise<ContributionViewDto[]> {
-    const names = await this.loadNames(
+    const names = await loadMemberNames(
+      this.prisma,
       clanId,
       rows.flatMap((row) => [row.requesterId, ...(row.decision ? [row.decision.approverId] : [])]),
     );

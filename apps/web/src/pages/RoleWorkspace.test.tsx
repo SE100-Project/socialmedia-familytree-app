@@ -93,6 +93,35 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
     expect(container.textContent).not.toMatch(/UC-\d+|BR-\d+|NFR-\d+|TECH_SUPPORT|TOTP/);
   });
 
+  it('mở /tech khi cache ["health"] đang có dữ liệu trang chủ vẫn hiển thị đúng và không ghi lịch sử Lỗi giả', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/health')) return jsonResponse({ status: 'ok' });
+      if (url.includes('/api/audit-logs')) return jsonResponse({ items: [], nextCursor: null });
+      return jsonResponse({});
+    });
+
+    session.user = techUser;
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // Giả lập cache từ HomePage.tsx:471 dùng chung key ['health'] với shape { status }
+    queryClient.setQueryData(['health'], { status: 'ok' });
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/tech']}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText('Hoạt động ổn định');
+    expect(container.textContent).not.toContain('undefined');
+    expect(container.textContent).not.toContain('Lỗi');
+    expect(container.textContent).toMatch(/Phản hồi \d+ mili-giây/);
+  });
+
   it('hiển thị màn hình chào mừng cho người dùng mới: mã tài khoản, 1 hành động chính, hướng dẫn nhận lời mời, không lộ mã UC', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

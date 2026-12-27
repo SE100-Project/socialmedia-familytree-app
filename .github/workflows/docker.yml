@@ -1,0 +1,64 @@
+name: Docker
+
+# Chỉ chạy khi thay đổi có thể làm hỏng image: file Docker, lockfile, cấu hình build hoặc migration
+on:
+  push:
+    branches: [main, develop]
+    paths: &paths
+      - '**/Dockerfile*'
+      - 'docker/**'
+      - 'docker-compose*.yml'
+      - '.dockerignore'
+      - '.env.docker.example'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'apps/*/package.json'
+      - 'apps/*/tsconfig*.json'
+      - 'apps/api/nest-cli.json'
+      - 'apps/api/prisma/**'
+      - 'apps/api/src/main.ts'
+      - 'apps/api/src/common/env.validation.ts'
+      - 'apps/web/vite.config.ts'
+      - 'apps/web/nginx.conf.template'
+      - '.github/workflows/docker.yml'
+  pull_request:
+    branches: [main, develop]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  images:
+    name: Build và chạy thử image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate docker-compose.yml
+        run: docker compose --env-file .env.docker.example config --quiet
+
+      - name: Build API image
+        run: docker build -f apps/api/Dockerfile -t giapha-api .
+
+      - name: Build migration image
+        run: docker build -f apps/api/Dockerfile --target migrate -t giapha-migrate .
+
+      - name: Build web image
+        run: docker build -f apps/web/Dockerfile -t giapha-web .
+
+      - name: Build development image
+        run: docker build -f docker/Dockerfile.dev -t giapha-dev .
+
+      - name: Smoke test production images
+        run: bash docker/smoke-test.sh giapha-api giapha-migrate giapha-web

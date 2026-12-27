@@ -128,7 +128,14 @@ export function ContributionsSection({
         'success',
         `Đã xác nhận đóng góp ${formatVnd(updated.amount)} và ghi nhận khoản thu vào sổ quỹ.`,
       );
-      void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionsRoot() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionDetail(updated.id) }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.campaignsRoot() }),
+        queryClient.invalidateQueries({ queryKey: ['funds', 'honors'] }),
+      ]);
       setReviewError('');
       setReviewConflict(false);
       setRejectOpen(false);
@@ -147,9 +154,12 @@ export function ContributionsSection({
   const rejectMutation = useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
       fundsApi.rejectContribution(id, reason),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       toast.show('success', 'Đã từ chối yêu cầu đóng góp.');
-      void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionsRoot() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionDetail(variables.id) }),
+      ]);
       setRejectOpen(false);
       setRejectReason('');
       setRejectError('');
@@ -177,7 +187,11 @@ export function ContributionsSection({
           ? 'Đã bật hiển thị tên trong danh sách ghi nhận đóng góp.'
           : 'Đã ẩn tên khỏi danh sách ghi nhận đóng góp.',
       );
-      void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionsRoot() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionDetail(updated.id) }),
+        queryClient.invalidateQueries({ queryKey: ['funds', 'honors'] }),
+      ]);
     },
     onError: (err) => {
       toast.show(
@@ -607,7 +621,20 @@ export function ContributionsSection({
                       variant="secondary"
                       size="sm"
                       onClick={() => {
-                        void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
+                        void Promise.all([
+                          queryClient.invalidateQueries({
+                            queryKey: FUND_QUERY_KEYS.contributionsRoot(),
+                          }),
+                          queryClient.invalidateQueries({
+                            queryKey: FUND_QUERY_KEYS.contributionDetail(activeItem.id),
+                          }),
+                          queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
+                          queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+                          queryClient.invalidateQueries({
+                            queryKey: FUND_QUERY_KEYS.campaignsRoot(),
+                          }),
+                          queryClient.invalidateQueries({ queryKey: ['funds', 'honors'] }),
+                        ]);
                         closeDetailModal();
                       }}
                     >

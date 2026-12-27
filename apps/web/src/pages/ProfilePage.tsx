@@ -33,7 +33,7 @@ import {
   type VisibilityScope,
 } from '../lib/profile-detail-api';
 import { getInitials } from '../lib/text';
-import { formatRelativeTime } from '../mocks/social';
+import { formatRelativeTime } from '../lib/feed-format';
 import '../styles/profile-page.css';
 
 type ProfileTab = 'about' | 'posts' | 'relatives';

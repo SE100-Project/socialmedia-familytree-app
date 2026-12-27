@@ -27,6 +27,7 @@ import {
   PlacementRelation,
   syncProfileGenerationBeforePlacementInTx,
 } from '../genealogy/genealogy.helpers';
+import { ANONYMOUS_MEMBER_NAME } from '../common/member-names';
 import { ProfileService } from '../genealogy/profile.service';
 import { RelationshipService } from '../genealogy/relationship.service';
 import { NotificationService } from '../notifications/notification.service';
@@ -35,7 +36,7 @@ import {
   NOTIFICATION_REF_TYPES,
   NOTIFICATION_TYPES,
 } from '../notifications/notification.types';
-import { ANONYMOUS_MEMBER_NAME, TreeRepository } from '../tree/tree.repository';
+import { TreeRepository } from '../tree/tree.repository';
 import {
   ApproveJoinRequestDto,
   CreateJoinRequestDto,
@@ -685,11 +686,7 @@ export class JoinService {
    * Theo mẫu `escalateRequest` của yêu cầu phả hệ: cập nhật có điều kiện `PENDING`,
    * ghi `AuditLog` (`ESCALATE_JOIN_REQUEST`), và gửi thông báo `JOIN_REQUEST_ESCALATED` cho Trưởng họ.
    */
-  async escalateJoinRequest(
-    reviewer: AuthUser,
-    requestId: string,
-    dto: EscalateJoinRequestDto,
-  ) {
+  async escalateJoinRequest(reviewer: AuthUser, requestId: string, dto: EscalateJoinRequestDto) {
     if (this.policy.isTechSupport(reviewer)) {
       throw new ForbiddenException('Kỹ thuật viên không có quyền chuyển cấp yêu cầu gia nhập');
     }
@@ -1357,9 +1354,7 @@ export class JoinService {
     });
 
     return new Set(
-      activeBranchHeads
-        .filter((r) => Boolean(r.branchId))
-        .map((r) => `${r.clanId}:${r.branchId}`),
+      activeBranchHeads.filter((r) => Boolean(r.branchId)).map((r) => `${r.clanId}:${r.branchId}`),
     );
   }
 

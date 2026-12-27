@@ -219,9 +219,28 @@ export function TransactionDetailModal({
     },
     onSuccess: (reversal) => {
       toast.show('success', 'Đã lập bút toán đảo thành công. Lịch sử giao dịch được giữ nguyên.');
-      void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
-      setMode('view');
       const originalId = reversal.reversesId ?? tx?.id;
+      const isIncome = tx?.type === 'INCOME';
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+        ...(isIncome
+          ? [
+              queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.campaignsRoot() }),
+              queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionsRoot() }),
+              queryClient.invalidateQueries({ queryKey: ['funds', 'honors'] }),
+            ]
+          : []),
+        ...(originalId
+          ? [
+              queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.transaction(originalId) }),
+              queryClient.invalidateQueries({
+                queryKey: FUND_QUERY_KEYS.transactionHistory(originalId),
+              }),
+            ]
+          : []),
+      ]);
+      setMode('view');
       if (originalId) onTransactionReversed?.(originalId);
       onSelectTransaction?.(reversal);
     },
@@ -269,7 +288,22 @@ export function TransactionDetailModal({
         'success',
         `Đã điều chỉnh khoản chi. Số dư quỹ hiện tại: ${formatVnd(result.fundBalance)}.`,
       );
-      void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+        queryClient.invalidateQueries({
+          queryKey: FUND_QUERY_KEYS.transaction(result.originalTransactionId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: FUND_QUERY_KEYS.transactionHistory(result.originalTransactionId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: FUND_QUERY_KEYS.transaction(result.replacementTransaction.id),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: FUND_QUERY_KEYS.transactionHistory(result.replacementTransaction.id),
+        }),
+      ]);
       setMode('view');
       onTransactionReversed?.(result.originalTransactionId);
       onRememberTransaction?.(result.reversalTransaction);
