@@ -338,7 +338,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
   const [composerMedia, setComposerMedia] = useState<ComposerMediaDraft[]>([]);
   const [composerMediaNotice, setComposerMediaNotice] = useState<string | null>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
-  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const [loadMoreSentinel, setLoadMoreSentinel] = useState<HTMLDivElement | null>(null);
   const composerMediaRef = useRef<ComposerMediaDraft[]>([]);
   const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
   const mediaErrorRetryCountsRef = useRef<Map<string, number>>(new Map());
@@ -493,6 +493,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
         }
       }
       setComposerText('');
+      setComposerCategory('KY_NIEM_GIA_DINH');
       setComposerMedia([]);
       setComposerMediaNotice(null);
       // Nếu đang đứng ở tab lọc khác phạm vi bài vừa đăng (ví dụ đang ở tab "Chi của tôi" nhưng đăng "Toàn gia tộc"),
@@ -584,9 +585,11 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
 
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = feedQuery;
 
-  // Cuộn vô hạn tự động (F2-04): tải trang kế tiếp khi người dùng cuộn gần cuối danh sách
+  // Cuộn vô hạn tự động (F2-04): tải trang kế tiếp khi người dùng cuộn gần cuối danh sách.
+  // Dùng callback ref (`loadMoreSentinel`) để observer luôn gắn đúng cả khi `feedQuery` tải xong trước `clan`/`profiles`.
   useEffect(() => {
     if (
+      !loadMoreSentinel ||
       scopeFilter === 'SAVED' ||
       !hasNextPage ||
       isFetchingNextPage ||
@@ -595,8 +598,6 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
     ) {
       return;
     }
-    const sentinel = loadMoreSentinelRef.current;
-    if (!sentinel) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
@@ -605,9 +606,16 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
       },
       { rootMargin: '240px 0px' },
     );
-    observer.observe(sentinel);
+    observer.observe(loadMoreSentinel);
     return () => observer.disconnect();
-  }, [scopeFilter, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+  }, [
+    loadMoreSentinel,
+    scopeFilter,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  ]);
 
   function startMediaUpload(localId: string, file: File) {
     const prevController = uploadControllersRef.current.get(localId);
@@ -1059,22 +1067,23 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                           {durationLabel ?? 'Video'}
                         </span>
                       )}
-                      {item.status === 'uploading' && (
-                        <span
-                          className="composer-media-badge"
-                          style={{ left: 'auto', right: 6 }}
-                        >
-                          {item.progress}%
-                        </span>
-                      )}
                     </div>
 
                     {item.status === 'uploading' && (
-                      <div className="composer-media-progress" role="progressbar" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
+                      <div className="composer-media-progress-row">
                         <div
-                          className="composer-media-progress-bar"
-                          style={{ width: `${item.progress}%` }}
-                        />
+                          className="composer-media-progress"
+                          role="progressbar"
+                          aria-valuenow={item.progress}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                        >
+                          <div
+                            className="composer-media-progress-bar"
+                            style={{ width: `${item.progress}%` }}
+                          />
+                        </div>
+                        <span className="composer-media-progress-pct">{item.progress}%</span>
                       </div>
                     )}
 
@@ -1216,7 +1225,12 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                 className={`feed-filter-pill${scopeFilter === key ? ' active' : ''}`}
                 onClick={() => {
                   setScopeFilter(key);
-                  if (key === 'TOAN_HO' || key === 'TRONG_CHI') {
+                  // Chỉ đồng bộ phạm vi soạn bài theo tab khi ô soạn còn trống để tránh đổi nhầm phạm vi bài đang viết dở
+                  if (
+                    (key === 'TOAN_HO' || key === 'TRONG_CHI') &&
+                    !composerText.trim() &&
+                    composerMedia.length === 0
+                  ) {
                     setComposerScope(key);
                   }
                 }}
@@ -1422,7 +1436,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
 
             {feedQuery.hasNextPage && scopeFilter !== 'SAVED' && (
               <div
-                ref={loadMoreSentinelRef}
+                ref={setLoadMoreSentinel}
                 className="stack-xs"
                 style={{ textAlign: 'center', alignItems: 'center' }}
               >

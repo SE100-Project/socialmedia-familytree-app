@@ -67,26 +67,83 @@ describe('PostContentRenderer (F2-14 & hợp đồng mở rộng F1-20)', () => 
     expect(onOpenLightbox.mock.calls[0][1]).toBe(2);
   });
 
-  it('hiển thị thẻ nhúng mặc định cho EVENT và cho phép FE-1 ghi đè renderer theo embedType', () => {
-    const post = makeBasePost({
+  it('hiển thị đúng payload thật của API (EVENT, FUNDRAISING, SHARE, available: false) và cho phép FE-1 ghi đè renderer', () => {
+    const eventPost = makeBasePost({
       embedType: 'EVENT',
       embedPayload: {
+        eventId: 'ev-1',
+        available: true,
+        cancelled: false,
         title: 'Giỗ tổ mùa xuân 2026',
         location: 'Nhà thờ họ Chi 1',
+        calendar: 'LUNAR',
+        originalDate: '15/01',
+        solarDate: '2026-03-03',
+        description: 'Kính mời các gia đình tham dự đầy đủ.',
       },
     });
 
     const { rerender } = render(
-      <PostContentRenderer post={post} onOpenLightbox={() => {}} />,
+      <PostContentRenderer post={eventPost} onOpenLightbox={() => {}} />,
     );
 
     expect(screen.getByText('Sự kiện gia tộc')).toBeTruthy();
     expect(screen.getByText('Giỗ tổ mùa xuân 2026')).toBeTruthy();
-    expect(screen.getByText('Nhà thờ họ Chi 1')).toBeTruthy();
+    expect(screen.getByText(/15\/01.*2026-03-03.*Nhà thờ họ Chi 1/)).toBeTruthy();
 
     rerender(
       <PostContentRenderer
-        post={post}
+        post={makeBasePost({
+          embedType: 'EVENT',
+          embedPayload: { eventId: 'ev-2', available: false, cancelled: true },
+        })}
+        onOpenLightbox={() => {}}
+      />,
+    );
+    expect(screen.getByText('Sự kiện đính kèm đã bị hủy.')).toBeTruthy();
+
+    rerender(
+      <PostContentRenderer
+        post={makeBasePost({
+          embedType: 'FUNDRAISING',
+          embedPayload: {
+            campaignId: 'camp-1',
+            available: true,
+            name: 'Quỹ khuyến học 2026',
+            purpose: 'Trao thưởng học sinh giỏi toàn họ',
+            fundName: 'Quỹ Khuyến học',
+            targetAmount: 20000000,
+          },
+        })}
+        onOpenLightbox={() => {}}
+      />,
+    );
+    expect(screen.getByText('Quỹ khuyến học 2026')).toBeTruthy();
+    expect(screen.getByText('Trao thưởng học sinh giỏi toàn họ')).toBeTruthy();
+
+    rerender(
+      <PostContentRenderer
+        post={makeBasePost({
+          embedType: 'SHARE',
+          embedPayload: {
+            targetType: 'POST',
+            targetPostId: 'post-origin',
+            available: true,
+            quote: 'Gửi cả chi cùng xem',
+            authorName: 'Nguyễn Phúc Bình',
+            content: 'Nội dung bài viết gốc cần chia sẻ',
+          },
+        })}
+        onOpenLightbox={() => {}}
+      />,
+    );
+    expect(screen.getByText('“Gửi cả chi cùng xem”')).toBeTruthy();
+    expect(screen.getByText('Nguyễn Phúc Bình')).toBeTruthy();
+    expect(screen.getByText('Nội dung bài viết gốc cần chia sẻ')).toBeTruthy();
+
+    rerender(
+      <PostContentRenderer
+        post={eventPost}
         onOpenLightbox={() => {}}
         embedRenderers={{
           EVENT: (p) => <div data-testid="custom-f1-20-card">Custom F1-20: {p.id}</div>,

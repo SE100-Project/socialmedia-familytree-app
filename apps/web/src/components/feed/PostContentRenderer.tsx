@@ -119,6 +119,19 @@ function readPayloadString(
   return null;
 }
 
+function readPayloadNumber(
+  payload: Record<string, unknown> | null | undefined,
+  key: string,
+): number | null {
+  if (!payload) return null;
+  const value = payload[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function formatVnd(amount: number): string {
+  return `${Math.round(amount).toLocaleString('vi-VN')} đ`;
+}
+
 function DefaultEmbedCard({
   embedType,
   post,
@@ -127,7 +140,11 @@ function DefaultEmbedCard({
   post: FeedPostView;
 }) {
   const payload = post.embedPayload;
-  const unavailable = payload?.unavailable === true || payload?.hidden === true;
+  const unavailable =
+    !payload ||
+    payload.available === false ||
+    payload.unavailable === true ||
+    payload.hidden === true;
 
   const metaByType: Record<
     Exclude<FeedPostEmbedType, 'NORMAL'>,
@@ -141,15 +158,106 @@ function DefaultEmbedCard({
 
   const meta = metaByType[embedType];
   const Icon = meta.icon;
-  const title = readPayloadString(payload, ['title', 'fullName', 'displayName', 'name']);
-  const subtitle = readPayloadString(payload, [
-    'dateLabel',
-    'location',
-    'quote',
-    'excerpt',
-    'content',
-    'description',
-  ]);
+
+  const renderBody = () => {
+    if (unavailable) {
+      const unavailableMsg =
+        embedType === 'EVENT' && payload?.cancelled === true
+          ? 'Sự kiện đính kèm đã bị hủy.'
+          : 'Nội dung đính kèm hiện không còn khả dụng hoặc đã ẩn.';
+      const quoteOnUnavailable =
+        embedType === 'SHARE' ? readPayloadString(payload, ['quote']) : null;
+      return (
+        <>
+          {quoteOnUnavailable && <p className="post-embed-card-quote">“{quoteOnUnavailable}”</p>}
+          <p className="post-embed-card-muted">{unavailableMsg}</p>
+        </>
+      );
+    }
+
+    if (embedType === 'MEMORIAL') {
+      const fullName = readPayloadString(payload, ['fullName', 'displayName']);
+      const branchName = readPayloadString(payload, ['branchName']);
+      const generation = readPayloadNumber(payload, 'generation');
+      const deathDate = readPayloadString(payload, ['deathDate']);
+      const deathCalendar = readPayloadString(payload, ['deathCalendar']);
+      const parts = [
+        generation != null ? `Đời ${generation}` : null,
+        branchName,
+        deathDate
+          ? `Ngày mất: ${deathDate}${deathCalendar === 'LUNAR' ? ' (Âm lịch)' : ''}`
+          : null,
+      ].filter(Boolean);
+      return (
+        <>
+          {fullName && <div className="post-embed-card-title">{fullName}</div>}
+          {parts.length > 0 && <p className="post-embed-card-desc">{parts.join(' · ')}</p>}
+        </>
+      );
+    }
+
+    if (embedType === 'EVENT') {
+      const title = readPayloadString(payload, ['title']);
+      const solarDate = readPayloadString(payload, ['solarDate']);
+      const originalDate = readPayloadString(payload, ['originalDate']);
+      const calendar = readPayloadString(payload, ['calendar']);
+      const location = readPayloadString(payload, ['location']);
+      const description = readPayloadString(payload, ['description']);
+      const dateText = solarDate
+        ? calendar === 'LUNAR' && originalDate
+          ? `${originalDate} (Âm lịch · Dương: ${solarDate})`
+          : solarDate
+        : originalDate;
+      const metaParts = [dateText, location].filter(Boolean);
+      return (
+        <>
+          {title && <div className="post-embed-card-title">{title}</div>}
+          {metaParts.length > 0 && (
+            <p className="post-embed-card-meta">{metaParts.join(' · ')}</p>
+          )}
+          {description && <p className="post-embed-card-desc">{description}</p>}
+        </>
+      );
+    }
+
+    if (embedType === 'FUNDRAISING') {
+      const name = readPayloadString(payload, ['name', 'title']);
+      const purpose = readPayloadString(payload, ['purpose', 'description']);
+      const fundName = readPayloadString(payload, ['fundName']);
+      const targetAmount = readPayloadNumber(payload, 'targetAmount');
+      const metaParts = [
+        fundName,
+        targetAmount != null && targetAmount > 0 ? `Mục tiêu: ${formatVnd(targetAmount)}` : null,
+      ].filter(Boolean);
+      return (
+        <>
+          {name && <div className="post-embed-card-title">{name}</div>}
+          {metaParts.length > 0 && (
+            <p className="post-embed-card-meta">{metaParts.join(' · ')}</p>
+          )}
+          {purpose && <p className="post-embed-card-desc">{purpose}</p>}
+        </>
+      );
+    }
+
+    // SHARE (POST | PROFILE | EVENT | FUNDRAISING)
+    const quote = readPayloadString(payload, ['quote']);
+    const authorName = readPayloadString(payload, ['authorName']);
+    const title = readPayloadString(payload, ['title', 'name', 'fullName', 'displayName']);
+    const content = readPayloadString(payload, ['content', 'purpose', 'description']);
+    const metaParts = [authorName, readPayloadString(payload, ['branchName'])].filter(Boolean);
+
+    return (
+      <>
+        {quote && <p className="post-embed-card-quote">“{quote}”</p>}
+        {metaParts.length > 0 && (
+          <p className="post-embed-card-meta">{metaParts.join(' · ')}</p>
+        )}
+        {title && <div className="post-embed-card-title">{title}</div>}
+        {content && <p className="post-embed-card-desc">{content}</p>}
+      </>
+    );
+  };
 
   return (
     <div
@@ -160,14 +268,7 @@ function DefaultEmbedCard({
         <Icon size={15} aria-hidden="true" />
         <span>{meta.label}</span>
       </div>
-      {unavailable ? (
-        <p className="post-embed-card-muted">Nội dung đính kèm hiện không còn khả dụng hoặc đã ẩn.</p>
-      ) : (
-        <>
-          {title && <div className="post-embed-card-title">{title}</div>}
-          {subtitle && <p className="post-embed-card-desc">{subtitle}</p>}
-        </>
-      )}
+      {renderBody()}
     </div>
   );
 }
