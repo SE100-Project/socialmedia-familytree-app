@@ -283,8 +283,6 @@ const EVENT_REMINDER_SELECT = {
   sourceProfileId: true,
 } satisfies Prisma.EventSelect;
 
-type ReminderEventSnapshot = Prisma.EventGetPayload<{ select: typeof EVENT_REMINDER_SELECT }>;
-
 @Injectable()
 export class EventReminderService
   implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy
@@ -581,20 +579,12 @@ export class EventReminderService
           select: EVENT_REMINDER_SELECT,
         });
         if (!event || event.cancelled) {
-          return {
-            created: 0,
-            overflowRecipients: null as string[] | null,
-            event: null as ReminderEventSnapshot | null,
-          };
+          return { created: 0, overflowRecipients: null as string[] | null };
         }
 
         const matchedOccurrence = this.findOccurrenceOnDate(event, candidate.solarDate);
         if (!matchedOccurrence) {
-          return {
-            created: 0,
-            overflowRecipients: null as string[] | null,
-            event: null as ReminderEventSnapshot | null,
-          };
+          return { created: 0, overflowRecipients: null as string[] | null };
         }
 
         const recipients = await resolveEventRecipients(
@@ -604,18 +594,10 @@ export class EventReminderService
           now,
         );
         if (recipients.length === 0) {
-          return {
-            created: 0,
-            overflowRecipients: null as string[] | null,
-            event: null as ReminderEventSnapshot | null,
-          };
+          return { created: 0, overflowRecipients: null as string[] | null };
         }
         if (recipients.length > EVENT_REMINDER_MAX_RECIPIENTS_PER_TX) {
-          return {
-            created: 0,
-            overflowRecipients: recipients,
-            event,
-          };
+          return { created: 0, overflowRecipients: recipients };
         }
 
         const isSourceRemoved = await this.isSourceProfileRemoved(tx, event.sourceProfileId);
@@ -642,11 +624,7 @@ export class EventReminderService
           dedupeScope,
           email: !isSourceRemoved,
         });
-        return {
-          created: notified.created,
-          overflowRecipients: null as string[] | null,
-          event: null as ReminderEventSnapshot | null,
-        };
+        return { created: notified.created, overflowRecipients: null as string[] | null };
       }, EVENT_REMINDER_TX_OPTIONS);
 
       if (!txResult.overflowRecipients) {
@@ -658,7 +636,6 @@ export class EventReminderService
         offsetDays,
         txResult.overflowRecipients,
         now,
-        txResult.event ?? undefined,
       );
     }
 
@@ -677,25 +654,8 @@ export class EventReminderService
     offsetDays: EventReminderOffset,
     recipientIds: string[],
     now: Date,
-    preloadedEvent?: ReminderEventSnapshot,
   ): Promise<number> {
     if (recipientIds.length === 0) {
-      return 0;
-    }
-
-    // Dùng lại bản ghi đã đọc ở transaction trước (nếu có); chỉ truy vấn 1 lần trước vòng lặp chunk
-    const event =
-      preloadedEvent ??
-      (await this.prisma.event.findUnique({
-        where: { id: eventId },
-        select: EVENT_REMINDER_SELECT,
-      }));
-    if (!event || event.cancelled) {
-      return 0;
-    }
-
-    const matchedOccurrence = this.findOccurrenceOnDate(event, occurrenceDate);
-    if (!matchedOccurrence) {
       return 0;
     }
 
@@ -705,6 +665,19 @@ export class EventReminderService
     for (const chunk of chunks) {
       const chunkCreated = await this.prisma.$transaction(async (tx) => {
         await acquireTxAdvisoryLock(tx, 'event_reminder', eventId);
+
+        const event = await tx.event.findUnique({
+          where: { id: eventId },
+          select: EVENT_REMINDER_SELECT,
+        });
+        if (!event || event.cancelled) {
+          return 0;
+        }
+
+        const matchedOccurrence = this.findOccurrenceOnDate(event, occurrenceDate);
+        if (!matchedOccurrence) {
+          return 0;
+        }
 
         const scopedChunk = await resolveEventRecipients(
           tx,

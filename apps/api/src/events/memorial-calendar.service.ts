@@ -407,7 +407,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
     let updatedCount = 0;
     let skippedCount = 0;
     const events: SyncMemorialEventsResult['events'] = [];
-    let offset = 0;
+    let lastId: string | undefined;
 
     while (true) {
       const deceasedProfiles = await this.prisma.memberProfile.findMany({
@@ -423,11 +423,9 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
           branchId: true,
           deathDate: true,
           deathCalendar: true,
-          generation: true,
-          createdAt: true,
         },
-        orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-        skip: offset,
+        orderBy: { id: 'asc' },
+        ...(lastId ? { cursor: { id: lastId }, skip: 1 } : {}),
         take: MEMORIAL_SYNC_BATCH_SIZE,
       });
 
@@ -535,7 +533,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
       if (deceasedProfiles.length < MEMORIAL_SYNC_BATCH_SIZE) {
         break;
       }
-      offset += deceasedProfiles.length;
+      lastId = deceasedProfiles[deceasedProfiles.length - 1].id;
     }
 
     return {

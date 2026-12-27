@@ -488,37 +488,50 @@ export class ExpenseService {
     this.access.assertCanView(viewer, startRow?.fund, NOT_FOUND);
 
     const fundId = startRow!.fundId;
-    // Lấy toàn bộ chuỗi giao dịch bằng 1 recursive CTE (có giới hạn độ sâu chống vòng lặp)
-    const chainRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
-      WITH RECURSIVE chain AS (
-        SELECT t."id", t."reversesId", t."adjustmentOfId", ARRAY[t."id"] AS path, 0 AS depth
-        FROM "FundTransaction" t
-        WHERE t."id" = ${startRow!.id} AND t."fundId" = ${fundId}
-        UNION ALL
-        SELECT next_t."id", next_t."reversesId", next_t."adjustmentOfId", c.path || next_t."id", c.depth + 1
-        FROM chain c
-        JOIN "FundTransaction" next_t
-          ON next_t."fundId" = ${fundId}
-         AND (
-           next_t."id" = c."reversesId"
-           OR next_t."id" = c."adjustmentOfId"
-           OR next_t."reversesId" = c."id"
-           OR next_t."adjustmentOfId" = c."id"
-         )
-        WHERE c.depth < 50
-          AND NOT (next_t."id" = ANY(c.path))
-      )
-      SELECT DISTINCT "id" FROM chain
-    `;
+    const rowById = new Map<string, FundTransactionRow>([[startRow!.id, startRow!]]);
+    const hasChainLinks = Boolean(
+      startRow!.adjustmentOfId ||
+        startRow!.reversesId ||
+        startRow!.reversedBy ||
+        startRow!.adjustedBy,
+    );
 
-    const chainIds = Array.from(new Set([startRow!.id, ...chainRows.map((row) => row.id)]));
-    const loadedRows = await this.prisma.fundTransaction.findMany({
-      where: { id: { in: chainIds }, fundId },
-      include: WITH_DETAILS,
-    });
-    const rowById = new Map<string, FundTransactionRow>(loadedRows.map((row) => [row.id, row]));
-    if (!rowById.has(startRow!.id)) {
-      rowById.set(startRow!.id, startRow!);
+    if (hasChainLinks) {
+      // Lấy toàn bộ chuỗi giao dịch bằng 1 recursive CTE (có giới hạn độ sâu chống vòng lặp)
+      const chainRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        WITH RECURSIVE chain AS (
+          SELECT t."id", t."reversesId", t."adjustmentOfId", ARRAY[t."id"] AS path, 0 AS depth
+          FROM "FundTransaction" t
+          WHERE t."id" = ${startRow!.id} AND t."fundId" = ${fundId}
+          UNION ALL
+          SELECT next_t."id", next_t."reversesId", next_t."adjustmentOfId", c.path || next_t."id", c.depth + 1
+          FROM chain c
+          JOIN "FundTransaction" next_t
+            ON next_t."fundId" = ${fundId}
+           AND (
+             next_t."id" = c."reversesId"
+             OR next_t."id" = c."adjustmentOfId"
+             OR next_t."reversesId" = c."id"
+             OR next_t."adjustmentOfId" = c."id"
+           )
+          WHERE c.depth < 50
+            AND NOT (next_t."id" = ANY(c.path))
+        )
+        SELECT DISTINCT "id" FROM chain
+      `;
+
+      const otherIds = Array.from(new Set(chainRows.map((row) => row.id))).filter(
+        (id) => id !== startRow!.id,
+      );
+      if (otherIds.length > 0) {
+        const loadedRows = await this.prisma.fundTransaction.findMany({
+          where: { id: { in: otherIds }, fundId },
+          include: WITH_DETAILS,
+        });
+        for (const row of loadedRows) {
+          rowById.set(row.id, row);
+        }
+      }
     }
 
     // 1. Lùi về giao dịch gốc đầu tiên của chuỗi trong bộ nhớ (không N+1 query)
