@@ -8,6 +8,7 @@ import {
   buildFeedNotificationContent,
   NOTIFICATION_TYPES,
 } from '../notifications/notification.types';
+import { filterActivePostViewersInTx } from '../notifications/post-visibility.helper';
 import type { PrismaService } from '../prisma/prisma.service';
 import { FeedService } from './feed.service';
 
@@ -160,15 +161,126 @@ describe('FeedService notifyCommentCreatedInTx groupBy & Post share index migrat
     });
   });
 
-  it('migration 20261227150000_add_post_share_target_index tạo partial expression index hợp lệ', () => {
+  it('bình luận gốc (parentComment = null) chỉ gửi POST_COMMENTED với 1 truy vấn groupBy và khử trùng lặp tác giả', async () => {
+    const { service, notifications } = createService();
+    const tx = {
+      comment: {
+        groupBy: jest.fn(async () => [
+          { authorId: 'acc-post-author', parentCommentId: null },
+          { authorId: 'acc-actor-1', parentCommentId: null },
+          { authorId: 'acc-actor-1', parentCommentId: 'some-reply' },
+          { authorId: 'acc-actor-2', parentCommentId: null },
+        ]),
+        findMany: jest.fn(),
+      },
+    };
+
+    const callNotify = (
+      service as unknown as {
+        notifyCommentCreatedInTx: (
+          txClient: Prisma.TransactionClient,
+          params: {
+            actorId: string;
+            post: { id: string; clanId: string; branchId: string | null; authorId?: string };
+            parentComment: { id: string; authorId?: string } | null;
+          },
+        ) => Promise<void>;
+      }
+    ).notifyCommentCreatedInTx.bind(service);
+
+    await callNotify(tx as unknown as Prisma.TransactionClient, {
+      actorId: 'acc-actor-1',
+      post: { id: postId, clanId, branchId: null, authorId: 'acc-post-author' },
+      parentComment: null,
+    });
+
+    expect(tx.comment.groupBy).toHaveBeenCalledTimes(1);
+    expect(tx.comment.findMany).not.toHaveBeenCalled();
+    expect(notifications.notifyGroupedInTx).toHaveBeenCalledTimes(1);
+    expect(notifications.notifyGroupedInTx).toHaveBeenCalledWith(tx, {
+      type: NOTIFICATION_TYPES.POST_COMMENTED,
+      recipientId: 'acc-post-author',
+      groupKey: postId,
+      refId: postId,
+      content: buildFeedNotificationContent(NOTIFICATION_TYPES.POST_COMMENTED, 2),
+    });
+  });
+
+  it('bỏ qua thông báo khi không còn người bình luận khác, khi tự bình luận hoặc khi người nhận không đủ quyền xem', async () => {
+    const { service, notifications } = createService();
+    const callNotify = (
+      service as unknown as {
+        notifyCommentCreatedInTx: (
+          txClient: Prisma.TransactionClient,
+          params: {
+            actorId: string;
+            post: { id: string; clanId: string; branchId: string | null; authorId?: string };
+            parentComment: { id: string; authorId?: string } | null;
+          },
+        ) => Promise<void>;
+      }
+    ).notifyCommentCreatedInTx.bind(service);
+
+    // 1. Tự bình luận trên bài của mình -> thoát sớm không gọi DB
+    const txSelf = { comment: { groupBy: jest.fn() } };
+    await callNotify(txSelf as unknown as Prisma.TransactionClient, {
+      actorId: 'acc-post-author',
+      post: { id: postId, clanId, branchId: null, authorId: 'acc-post-author' },
+      parentComment: null,
+    });
+    expect(txSelf.comment.groupBy).not.toHaveBeenCalled();
+    expect(notifications.notifyGroupedInTx).not.toHaveBeenCalled();
+
+    // 2. Người nhận bị lọc quyền xem -> thoát sớm trước khi gọi groupBy
+    const mockedFilter = filterActivePostViewersInTx as jest.MockedFunction<
+      typeof filterActivePostViewersInTx
+    >;
+    mockedFilter.mockResolvedValueOnce(new Set());
+    const txIneligible = { comment: { groupBy: jest.fn() } };
+    await callNotify(txIneligible as unknown as Prisma.TransactionClient, {
+      actorId: 'acc-actor-1',
+      post: { id: postId, clanId, branchId: 'branch-1', authorId: 'acc-post-author' },
+      parentComment: null,
+    });
+    expect(txIneligible.comment.groupBy).not.toHaveBeenCalled();
+    expect(notifications.notifyGroupedInTx).not.toHaveBeenCalled();
+
+    // 3. groupBy chỉ trả về chính recipient (actorCount = 0) -> không gọi notifyGroupedInTx
+    const txZero = {
+      comment: {
+        groupBy: jest.fn(async () => [{ authorId: 'acc-post-author', parentCommentId: null }]),
+      },
+    };
+    await callNotify(txZero as unknown as Prisma.TransactionClient, {
+      actorId: 'acc-actor-1',
+      post: { id: postId, clanId, branchId: null, authorId: 'acc-post-author' },
+      parentComment: null,
+    });
+    expect(txZero.comment.groupBy).toHaveBeenCalledTimes(1);
+    expect(notifications.notifyGroupedInTx).not.toHaveBeenCalled();
+  });
+
+  it('migration 20261227150000_add_post_share_target_index tạo partial expression index hợp lệ và khớp literal SQL trong FeedService', () => {
     const sqlPath = resolve(
       __dirname,
       '../../prisma/migrations/20261227150000_add_post_share_target_index/migration.sql',
     );
     const sql = readFileSync(sqlPath, 'utf8');
-    expect(sql).toContain('CREATE INDEX IF NOT EXISTS "Post_clanId_share_targetPostId_published_idx"');
+    expect(sql).toContain(
+      'CREATE INDEX IF NOT EXISTS "Post_clanId_share_targetPostId_published_idx"',
+    );
     expect(sql).toContain(`ON "Post" ("clanId", ("embedPayload"->>'targetPostId'))`);
     expect(sql).toContain(`"embedType" = 'SHARE'::"PostEmbedType"`);
     expect(sql).toContain(`"status" = 'PUBLISHED'::"ContentStatus"`);
+
+    // Xác minh truy vấn aggregateShareCountsForPosts và dispatchPostSharedNotification dùng hằng literal
+    // khớp predicate của partial index (để PostgreSQL planner luôn dùng index cả trên generic plan).
+    const feedServiceSrc = readFileSync(resolve(__dirname, './feed.service.ts'), 'utf8');
+    const publishedLiteralMatches = feedServiceSrc.match(
+      /"status" = 'PUBLISHED'::"ContentStatus"/g,
+    );
+    const shareLiteralMatches = feedServiceSrc.match(/"embedType" = 'SHARE'::"PostEmbedType"/g);
+    expect(publishedLiteralMatches?.length).toBeGreaterThanOrEqual(2);
+    expect(shareLiteralMatches?.length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -650,8 +650,8 @@ export class FeedService {
           COUNT(*)::int AS "count"
         FROM "Post"
         WHERE "clanId" = ${viewer.clanId}
-          AND "status" = ${ContentStatus.PUBLISHED}::"ContentStatus"
-          AND "embedType" = ${PostEmbedType.SHARE}::"PostEmbedType"
+          AND "status" = 'PUBLISHED'::"ContentStatus"
+          AND "embedType" = 'SHARE'::"PostEmbedType"
           AND ("embedPayload"->>'targetPostId') = ANY(${ids}::text[])
           AND ${branchScopeSql}
         GROUP BY ("embedPayload"->>'targetPostId')
@@ -2286,8 +2286,8 @@ export class FeedService {
           SELECT COUNT(DISTINCT "authorId")::int AS "count"
           FROM "Post"
           WHERE "clanId" = ${params.sharedPost.clanId}
-            AND "status" = ${ContentStatus.PUBLISHED}::"ContentStatus"
-            AND "embedType" = ${PostEmbedType.SHARE}::"PostEmbedType"
+            AND "status" = 'PUBLISHED'::"ContentStatus"
+            AND "embedType" = 'SHARE'::"PostEmbedType"
             AND ("embedPayload"->>'targetPostId') = ${params.sharedPost.id}
             AND "authorId" <> ${recipientId}
         `);

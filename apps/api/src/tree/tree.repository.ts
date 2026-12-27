@@ -28,6 +28,12 @@ export interface UnplacedProfileRow {
   hasAccount: boolean;
 }
 
+export interface PlacementSummary {
+  connectedProfiles: number;
+  unconnectedCount: number;
+  viewerConnected: boolean;
+}
+
 interface TreeRow {
   id: string;
   fullName: string;
@@ -417,6 +423,72 @@ export class TreeRepository implements TreeAncestorChecker {
   }
 
   /**
+   * Tổng hợp trong **1 truy vấn Recursive CTE duy nhất** các chỉ số vị trí cho `GET /api/tree`:
+   * - `connectedProfiles`: số hồ sơ đi tới được `rootId` (giữ nút `REMOVED` làm cầu nối theo BR-13).
+   * - `unconnectedCount`: số hồ sơ không `REMOVED` chưa nối tới `rootId` (dùng `NOT EXISTS`).
+   * - `viewerConnected`: hồ sơ người xem (`viewerProfileId`) có nằm trong thành phần liên thông với `rootId` không.
+   *
+   * Tránh chạy lặp 2 Recursive CTE và tránh chuyển toàn bộ danh sách ID (5.000+ dòng) về Node.js RAM.
+   */
+  async getPlacementSummary(
+    clanId: string,
+    rootId: string,
+    viewerProfileId: string | null,
+    tx?: Prisma.TransactionClient,
+  ): Promise<PlacementSummary> {
+    const normalizedClanId = this.assertId(clanId, 'clanId');
+    const normalizedRootId = this.assertId(rootId, 'rootId');
+    const normalizedViewerId =
+      viewerProfileId !== null ? this.assertId(viewerProfileId, 'viewerProfileId') : null;
+    const db = tx ?? this.prisma;
+
+    const viewerCheckSql =
+      normalizedViewerId !== null
+        ? Prisma.sql`EXISTS (SELECT 1 FROM connected c WHERE c.id = ${normalizedViewerId})`
+        : Prisma.sql`FALSE`;
+
+    const rows = await db.$queryRaw<
+      Array<{ connectedProfiles: number; unconnectedCount: number; viewerConnected: boolean }>
+    >(Prisma.sql`
+      WITH RECURSIVE connected AS (
+        SELECT m."id" AS id
+        FROM "MemberProfile" m
+        WHERE m."id" = ${normalizedRootId}
+          AND m."clanId" = ${normalizedClanId}
+
+        UNION
+
+        SELECT next_m."id" AS id
+        FROM connected c
+        INNER JOIN "Relationship" r
+          ON r."active" = true
+         AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
+         AND (r."fromId" = c.id OR r."toId" = c.id)
+        INNER JOIN "MemberProfile" next_m
+          ON next_m."id" = CASE WHEN r."fromId" = c.id THEN r."toId" ELSE r."fromId" END
+         AND next_m."clanId" = ${normalizedClanId}
+      )
+      SELECT
+        (SELECT COUNT(*)::int FROM connected) AS "connectedProfiles",
+        (
+          SELECT COUNT(*)::int
+          FROM "MemberProfile" m
+          WHERE m."clanId" = ${normalizedClanId}
+            AND m."status" <> 'REMOVED'::"MemberStatus"
+            AND NOT EXISTS (SELECT 1 FROM connected c WHERE c.id = m."id")
+        ) AS "unconnectedCount",
+        ${viewerCheckSql} AS "viewerConnected"
+    `);
+
+    const row = rows[0];
+    return {
+      connectedProfiles: Number(row?.connectedProfiles ?? 0),
+      unconnectedCount: Number(row?.unconnectedCount ?? 0),
+      viewerConnected: Boolean(row?.viewerConnected),
+    };
+  }
+
+  /**
    * Lấy danh sách hồ sơ chờ xếp vị trí phân trang cursor bằng `NOT EXISTS` trên Recursive CTE
    * thay cho `id NOT IN (...)`. `AccountProfileLink.profileId` có ràng buộc `@unique` nên `LEFT JOIN`
    * không làm nhân bản dòng. Trả tối đa `limit + 1` dòng để service xác định `nextCursor`.
@@ -433,6 +505,9 @@ export class TreeRepository implements TreeAncestorChecker {
   ): Promise<UnplacedProfileRow[]> {
     const normalizedClanId = this.assertId(params.clanId, 'clanId');
     const normalizedRootId = this.assertId(params.rootId, 'rootId');
+    if (!Number.isInteger(params.limit) || params.limit < 1) {
+      throw new BadRequestException('limit phải là số nguyên dương (>= 1)');
+    }
     if (params.managedBranchIds !== null && params.managedBranchIds.length === 0) {
       return [];
     }

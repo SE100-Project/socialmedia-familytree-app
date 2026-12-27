@@ -340,17 +340,16 @@ export class ClanService {
 
   /**
    * Thống kê tổng hợp nhẹ cho dòng họ hiện tại (PR 3B), thay thế việc tải danh sách hồ sơ ở FE.
+   * Gom `_count` và `_max.generation` trong 1 truy vấn `memberProfile.groupBy` (3 truy vấn song song,
+   * không tải danh sách bản ghi vào RAM).
    */
   async getCurrentClanStats(user: AuthUser): Promise<ClanStatsDto> {
     const clanId = resolveMemberClanId(this.policy, user);
-    const [statusGroups, maxGenAgg, branchCount, relationshipCount] = await Promise.all([
+    const [statusGroups, branchCount, relationshipCount] = await Promise.all([
       this.prisma.memberProfile.groupBy({
         by: ['status'],
         where: { clanId },
         _count: { _all: true },
-      }),
-      this.prisma.memberProfile.aggregate({
-        where: { clanId },
         _max: { generation: true },
       }),
       this.prisma.branch.count({ where: { clanId } }),
@@ -359,12 +358,24 @@ export class ClanService {
       }),
     ]);
 
-    const countByStatus = new Map<MemberStatus, number>(
-      statusGroups.map((row) => [row.status, row._count._all]),
-    );
-    const aliveCount = countByStatus.get(MemberStatus.ALIVE) ?? 0;
-    const deceasedCount = countByStatus.get(MemberStatus.DECEASED) ?? 0;
-    const removedCount = countByStatus.get(MemberStatus.REMOVED) ?? 0;
+    let aliveCount = 0;
+    let deceasedCount = 0;
+    let removedCount = 0;
+    let maxGeneration = 0;
+
+    for (const row of statusGroups) {
+      const count = row._count._all;
+      if (row.status === MemberStatus.ALIVE) {
+        aliveCount = count;
+      } else if (row.status === MemberStatus.DECEASED) {
+        deceasedCount = count;
+      } else if (row.status === MemberStatus.REMOVED) {
+        removedCount = count;
+      }
+      if (row._max.generation !== null && row._max.generation > maxGeneration) {
+        maxGeneration = row._max.generation;
+      }
+    }
 
     return {
       clanId,
@@ -374,7 +385,7 @@ export class ClanService {
       removedCount,
       branchCount,
       relationshipCount,
-      maxGeneration: maxGenAgg._max.generation ?? 0,
+      maxGeneration,
     };
   }
 

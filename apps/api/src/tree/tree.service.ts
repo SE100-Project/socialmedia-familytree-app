@@ -505,49 +505,49 @@ export class TreeService {
     }
     const scopedIds = Array.from(scopedIdSet);
 
+    const viewerProfileId = this.resolveViewerProfileId(user, clanId);
+
     // 4. Nạp chi tiết hồ sơ, cạnh PARENT_CHILD nội bộ (không query trùng SPOUSE đã tải ở bước 1 & 3),
-    //    số con trực tiếp từ thành viên huyết thống/hộ gốc, và tập hồ sơ đã có vị trí so với gốc dòng họ.
-    const [
-      scopedProfiles,
-      scopedParentChildRels,
-      outgoingChildRels,
-      connectedIds,
-      unconnectedCount,
-    ] = await Promise.all([
-      this.prisma.memberProfile.findMany({
-        where: { clanId, id: { in: scopedIds } },
-        select: PROFILE_SELECT,
-        orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      }),
-      this.prisma.relationship.findMany({
-        where: {
-          active: true,
-          type: RelationType.PARENT_CHILD,
-          fromId: { in: scopedIds },
-          toId: { in: scopedIds },
-          from: { clanId },
-          to: { clanId },
-        },
-        select: { type: true, fromId: true, toId: true },
-      }),
-      this.prisma.relationship.findMany({
-        where: {
-          active: true,
-          type: RelationType.PARENT_CHILD,
-          fromId: { in: bloodlineIds },
-          to: { clanId },
-        },
-        select: { fromId: true, toId: true },
-      }),
-      effectiveClanRootId
-        ? this.treeRepo.getConnectedProfileIds(clanId, effectiveClanRootId)
-        : Promise.resolve(new Set<string>()),
-      effectiveClanRootId
-        ? this.treeRepo.countUnplacedProfiles(clanId, effectiveClanRootId)
-        : this.prisma.memberProfile.count({
-            where: { clanId, status: { not: MemberStatus.REMOVED } },
-          }),
-    ]);
+    //    số con trực tiếp từ thành viên huyết thống/hộ gốc, và tổng hợp vị trí trong 1 CTE duy nhất.
+    const [scopedProfiles, scopedParentChildRels, outgoingChildRels, placementSummary] =
+      await Promise.all([
+        this.prisma.memberProfile.findMany({
+          where: { clanId, id: { in: scopedIds } },
+          select: PROFILE_SELECT,
+          orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        }),
+        this.prisma.relationship.findMany({
+          where: {
+            active: true,
+            type: RelationType.PARENT_CHILD,
+            fromId: { in: scopedIds },
+            toId: { in: scopedIds },
+            from: { clanId },
+            to: { clanId },
+          },
+          select: { type: true, fromId: true, toId: true },
+        }),
+        this.prisma.relationship.findMany({
+          where: {
+            active: true,
+            type: RelationType.PARENT_CHILD,
+            fromId: { in: bloodlineIds },
+            to: { clanId },
+          },
+          select: { fromId: true, toId: true },
+        }),
+        effectiveClanRootId
+          ? this.treeRepo.getPlacementSummary(clanId, effectiveClanRootId, viewerProfileId)
+          : this.prisma.memberProfile
+              .count({
+                where: { clanId, status: { not: MemberStatus.REMOVED } },
+              })
+              .then((unconnectedCount) => ({
+                connectedProfiles: 0,
+                unconnectedCount,
+                viewerConnected: false,
+              })),
+      ]);
 
     const profileById = new Map<string, ProfileRow>(scopedProfiles.map((p) => [p.id, p]));
     if (!profileById.has(rootProfile.id)) {
@@ -708,11 +708,11 @@ export class TreeService {
 
     const edges = buildGraphEdges(allScopedRelationships, claimed);
 
-    const connectedProfiles = connectedIds.size;
-    const viewerProfileId = this.resolveViewerProfileId(user, clanId);
+    const connectedProfiles = placementSummary.connectedProfiles;
+    const unconnectedCount = placementSummary.unconnectedCount;
     const viewerPlacement: ViewerPlacementStatus | null =
       viewerProfileId && effectiveClanRootId
-        ? connectedIds.has(viewerProfileId)
+        ? placementSummary.viewerConnected
           ? 'PLACED'
           : 'WAITING'
         : null;
@@ -752,9 +752,13 @@ export class TreeService {
 
     const clanId = this.resolveMemberClanId(user);
     const isClanHead = this.policy.isClanHead(user, clanId);
-    const managedBranchIds = user.roles
-      .filter((r) => r.type === RoleType.BRANCH_HEAD && r.clanId === clanId && r.branchId)
-      .map((r) => r.branchId as string);
+    const managedBranchIds = Array.from(
+      new Set(
+        user.roles
+          .filter((r) => r.type === RoleType.BRANCH_HEAD && r.clanId === clanId && r.branchId)
+          .map((r) => r.branchId as string),
+      ),
+    );
 
     if (!isClanHead && managedBranchIds.length === 0) {
       throw new ForbiddenException(

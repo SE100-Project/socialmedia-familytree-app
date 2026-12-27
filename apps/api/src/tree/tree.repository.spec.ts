@@ -224,9 +224,65 @@ describe('TreeRepository (unit)', () => {
     expect(ctePart).not.toContain('REMOVED');
   });
 
-  it('listUnplacedProfiles hỗ trợ lọc chi, cursor, limit + 1 và trả rỗng khi managedBranchIds = [] (PR 3B)', async () => {
+  it('getPlacementSummary gom connectedProfiles, unconnectedCount (NOT EXISTS) và viewerConnected trong 1 CTE duy nhất (PR 3B)', async () => {
+    const mockPrisma = createMockPrisma();
+    mockPrisma.$queryRaw.mockResolvedValueOnce([
+      { connectedProfiles: 5120, unconnectedCount: 7, viewerConnected: true },
+    ]);
+    const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
+
+    await expect(repo.getPlacementSummary('', 'root-1', null)).rejects.toThrow(
+      'clanId không được để trống',
+    );
+    await expect(repo.getPlacementSummary('clan-1', '  ', null)).rejects.toThrow(
+      'rootId không được để trống',
+    );
+    await expect(repo.getPlacementSummary('clan-1', 'root-1', '   ')).rejects.toThrow(
+      'viewerProfileId không được để trống',
+    );
+
+    const withViewer = await repo.getPlacementSummary(' clan-1 ', ' root-1 ', ' viewer-1 ');
+    expect(withViewer).toEqual({
+      connectedProfiles: 5120,
+      unconnectedCount: 7,
+      viewerConnected: true,
+    });
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const queryWithViewer = mockPrisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(queryWithViewer.sql).toContain('WITH RECURSIVE connected AS');
+    expect(queryWithViewer.sql).toContain('NOT EXISTS (SELECT 1 FROM connected c WHERE c.id = m."id")');
+    expect(queryWithViewer.sql).toContain('EXISTS (SELECT 1 FROM connected c WHERE c.id =');
+    expect(queryWithViewer.sql).toContain(`m."status" <> 'REMOVED'::"MemberStatus"`);
+    const [ctePart] = queryWithViewer.sql.split('AS "connectedProfiles"');
+    expect(ctePart).not.toContain('REMOVED');
+    expect(queryWithViewer.values).toEqual(['root-1', 'clan-1', 'clan-1', 'clan-1', 'viewer-1']);
+
+    mockPrisma.$queryRaw.mockResolvedValueOnce([
+      { connectedProfiles: 10, unconnectedCount: 0, viewerConnected: false },
+    ]);
+    const withoutViewer = await repo.getPlacementSummary('clan-1', 'root-1', null);
+    expect(withoutViewer).toEqual({
+      connectedProfiles: 10,
+      unconnectedCount: 0,
+      viewerConnected: false,
+    });
+    const queryWithoutViewer = mockPrisma.$queryRaw.mock.calls[1][0] as Prisma.Sql;
+    expect(queryWithoutViewer.sql).toContain('FALSE AS "viewerConnected"');
+  });
+
+  it('listUnplacedProfiles hỗ trợ lọc chi, cursor, limit + 1, validate limit và trả rỗng khi managedBranchIds = [] (PR 3B)', async () => {
     const mockPrisma = createMockPrisma();
     const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
+
+    await expect(
+      repo.listUnplacedProfiles({
+        clanId: 'clan-1',
+        rootId: 'root-1',
+        managedBranchIds: null,
+        cursor: null,
+        limit: 0,
+      }),
+    ).rejects.toThrow('limit phải là số nguyên dương (>= 1)');
 
     const emptyRes = await repo.listUnplacedProfiles({
       clanId: 'clan-1',
