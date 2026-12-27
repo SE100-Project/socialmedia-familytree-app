@@ -36,6 +36,10 @@ import {
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  applyOptimisticReaction,
+  PostCommentsPanel,
+} from '../components/feed/PostCommentsPanel';
+import {
   formatDurationBadge,
   PostContentRenderer,
   type LightboxItem,
@@ -47,7 +51,6 @@ import {
   FEED_POST_CATEGORIES,
   FEED_POST_CATEGORY_LABELS,
   feedApi,
-  type FeedCommentView,
   type FeedPostCategory,
   type FeedPostScope,
   type FeedPostView,
@@ -162,166 +165,6 @@ function formatFeedError(err: unknown): string {
   if (err instanceof ApiError) return err.message;
   if (err instanceof Error && err.message) return err.message;
   return 'Không thể thực hiện thao tác trên bảng tin. Vui lòng thử lại.';
-}
-
-function PostCommentsPanel({
-  postId,
-  onCommentAdded,
-}: {
-  postId: string;
-  onCommentAdded: () => void;
-}) {
-  const toast = useToast();
-  const queryClient = useQueryClient();
-  const [draft, setDraft] = useState('');
-
-  const commentsQuery = useInfiniteQuery({
-    queryKey: ['feed', 'comments', postId],
-    queryFn: ({ pageParam }) =>
-      feedApi.listComments(postId, {
-        cursor: pageParam,
-        limit: 20,
-      }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-  });
-
-  const comments = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: FeedCommentView[] = [];
-    for (const page of commentsQuery.data?.pages ?? []) {
-      for (const item of page.items) {
-        if (!seen.has(item.id)) {
-          seen.add(item.id);
-          merged.push(item);
-        }
-      }
-    }
-    return merged;
-  }, [commentsQuery.data]);
-
-  const addCommentMutation = useMutation({
-    mutationFn: (content: string) => feedApi.createComment(postId, content),
-    onSuccess: (created: FeedCommentView) => {
-      const current = queryClient.getQueryData<
-        InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
-      >(['feed', 'comments', postId]);
-      const lastPage = current?.pages[current.pages.length - 1];
-
-      if (!current || current.pages.length === 0 || lastPage?.nextCursor === null) {
-        queryClient.setQueryData<
-          InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
-        >(['feed', 'comments', postId], (old) => {
-          if (!old || old.pages.length === 0) {
-            return {
-              pages: [{ items: [created], nextCursor: null }],
-              pageParams: [undefined],
-            };
-          }
-          const lastIdx = old.pages.length - 1;
-          const nextPages = old.pages.map((page, idx) =>
-            idx === lastIdx
-              ? {
-                  ...page,
-                  items: page.items.some((item) => item.id === created.id)
-                    ? page.items
-                    : [...page.items, created],
-                }
-              : page,
-          );
-          return { ...old, pages: nextPages };
-        });
-      } else {
-        void queryClient.invalidateQueries({ queryKey: ['feed', 'comments', postId] });
-      }
-      setDraft('');
-      onCommentAdded();
-    },
-    onError: (err) => {
-      toast.show('error', formatFeedError(err));
-    },
-  });
-
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    const trimmed = draft.trim();
-    if (!trimmed) return;
-    addCommentMutation.mutate(trimmed);
-  }
-
-  return (
-    <div className="feed-comments">
-      {commentsQuery.isLoading ? (
-        <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-          Đang tải bình luận…
-        </div>
-      ) : commentsQuery.isError ? (
-        <div role="alert" className="alert alert-error">
-          {formatFeedError(commentsQuery.error)}
-        </div>
-      ) : comments.length === 0 ? (
-        <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-          Chưa có bình luận nào. Hãy là người đầu tiên chia sẻ ý kiến!
-        </div>
-      ) : (
-        <>
-          {comments.map((comment) => (
-            <div key={comment.id} className="feed-comment-item">
-              <Avatar
-                src={comment.authorAvatarUrl ?? null}
-                name={comment.authorName}
-                size="sm"
-                decorative
-              />
-              <div className="feed-comment-bubble">
-                <div className="feed-comment-author">
-                  {comment.authorName}{' '}
-                  <span style={{ fontWeight: 400, color: 'var(--text-secondary)' }}>
-                    · {formatRelativeTime(new Date(comment.createdAt).getTime())}
-                  </span>
-                </div>
-                <div>{comment.content}</div>
-              </div>
-            </div>
-          ))}
-          {commentsQuery.hasNextPage && (
-            <div>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                isLoading={commentsQuery.isFetchingNextPage}
-                onClick={() => void commentsQuery.fetchNextPage()}
-              >
-                Xem thêm bình luận
-              </Button>
-            </div>
-          )}
-        </>
-      )}
-
-      <form className="feed-comment-form" onSubmit={onSubmit}>
-        <input
-          type="text"
-          className="ui-input"
-          style={{ minHeight: 38, borderRadius: 999 }}
-          placeholder="Viết bình luận gia đình..."
-          aria-label="Viết bình luận"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          disabled={addCommentMutation.isPending}
-        />
-        <Button
-          type="submit"
-          size="sm"
-          isLoading={addCommentMutation.isPending}
-          disabled={!draft.trim()}
-        >
-          Gửi
-        </Button>
-      </form>
-    </div>
-  );
 }
 
 export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendererRegistry } = {}) {
@@ -515,6 +358,30 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
   const reactionMutation = useMutation({
     mutationFn: ({ postId, kind }: { postId: string; kind: FeedReactionKind | null }) =>
       feedApi.putReaction(postId, kind),
+    onMutate: async ({ postId, kind }) => {
+      await queryClient.cancelQueries({ queryKey: ['feed', 'posts'] });
+      const previousEntries = queryClient.getQueriesData<
+        InfiniteData<FeedPostsPage, string | undefined>
+      >({ queryKey: ['feed', 'posts'] });
+      queryClient.setQueriesData<InfiniteData<FeedPostsPage, string | undefined>>(
+        { queryKey: ['feed', 'posts'] },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: old.pages.map((page) => ({
+              ...page,
+              items: page.items.map((post) => {
+                if (post.id !== postId) return post;
+                const optimistic = applyOptimisticReaction(post, kind);
+                return { ...post, ...optimistic };
+              }),
+            })),
+          };
+        },
+      );
+      return { previousEntries };
+    },
     onSuccess: (result) => {
       queryClient.setQueriesData<InfiniteData<FeedPostsPage, string | undefined>>(
         { queryKey: ['feed', 'posts'] },
@@ -539,7 +406,12 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
         },
       );
     },
-    onError: (err) => {
+    onError: (err, _vars, context) => {
+      if (context?.previousEntries) {
+        for (const [key, snapshot] of context.previousEntries) {
+          queryClient.setQueryData(key, snapshot);
+        }
+      }
       toast.show('error', formatFeedError(err));
     },
   });
@@ -1425,6 +1297,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                   {commentsVisible && (
                     <PostCommentsPanel
                       postId={post.id}
+                      postStatus={post.status}
                       onCommentAdded={() => {
                         void queryClient.invalidateQueries({ queryKey: ['feed', 'posts'] });
                       }}

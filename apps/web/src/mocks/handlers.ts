@@ -2878,6 +2878,107 @@ async function executeMockApi<T>(
     return created as T;
   }
 
+  if (pathname === '/profiles/me/privacy' && (method === 'GET' || method === 'PUT')) {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const existing = db.profileContacts[user.profileId] ?? {
+      phone: user.phone ?? null,
+      address: null,
+      phoneScope: 'BRANCH' as const,
+      addressScope: 'BRANCH' as const,
+    };
+    const extraStore = (db as unknown as Record<string, Record<string, Record<string, string>>>)[
+      '__mockPrivacyExtra__'
+    ] ??= {};
+    const extra = extraStore[user.profileId] ?? {
+      emailScope: 'BRANCH',
+      hometownScope: 'CLAN',
+      birthDateScope: 'CLAN',
+      bioScope: 'CLAN',
+      avatarScope: 'CLAN',
+    };
+    if (method === 'PUT') {
+      const body = parseBody<{
+        phoneScope?: 'PRIVATE' | 'BRANCH' | 'CLAN';
+        addressScope?: 'PRIVATE' | 'BRANCH' | 'CLAN';
+        emailScope?: 'PRIVATE' | 'BRANCH' | 'CLAN';
+        hometownScope?: 'PRIVATE' | 'BRANCH' | 'CLAN';
+        birthDateScope?: 'PRIVATE' | 'BRANCH' | 'CLAN';
+        bioScope?: 'PRIVATE' | 'BRANCH' | 'CLAN';
+        avatarScope?: 'PRIVATE' | 'BRANCH' | 'CLAN';
+      }>(init);
+      if (body.phoneScope) existing.phoneScope = body.phoneScope;
+      if (body.addressScope) existing.addressScope = body.addressScope;
+      if (body.emailScope) extra.emailScope = body.emailScope;
+      if (body.hometownScope) extra.hometownScope = body.hometownScope;
+      if (body.birthDateScope) extra.birthDateScope = body.birthDateScope;
+      if (body.bioScope) extra.bioScope = body.bioScope;
+      if (body.avatarScope) extra.avatarScope = body.avatarScope;
+      db.profileContacts[user.profileId] = existing;
+      extraStore[user.profileId] = extra;
+    }
+    return {
+      profileId: user.profileId,
+      phoneScope: existing.phoneScope,
+      addressScope: existing.addressScope,
+      emailScope: extra.emailScope,
+      hometownScope: extra.hometownScope,
+      birthDateScope: extra.birthDateScope,
+      bioScope: extra.bioScope,
+      avatarScope: extra.avatarScope,
+      updatedAt: new Date().toISOString(),
+    } as T;
+  }
+
+  if (pathname === '/profiles/me' && method === 'PATCH') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const target = db.profiles.find((p) => p.id === user.profileId);
+    if (!target) throw new ApiError('Không tìm thấy hồ sơ thành viên', 404);
+    const body = parseBody<{
+      expectedVersion?: number;
+      phone?: string | null;
+      email?: string | null;
+      address?: string | null;
+      hometown?: string | null;
+      birthDate?: string | null;
+      bio?: string | null;
+    }>(init);
+    const existing = db.profileContacts[target.id] ?? {
+      phone: null,
+      address: null,
+      phoneScope: 'BRANCH' as const,
+      addressScope: 'BRANCH' as const,
+    };
+    if (body.phone !== undefined) existing.phone = body.phone;
+    if (body.address !== undefined) existing.address = body.address;
+    db.profileContacts[target.id] = existing;
+    if (body.birthDate !== undefined) target.birthDate = body.birthDate;
+    if (body.bio !== undefined) target.bio = body.bio;
+    target.updatedAt = new Date().toISOString();
+
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    const clanProfileIds = new Set(clanProfiles.map((p) => p.id));
+    const clanBranches = db.branches
+      .filter((b) => b.clanId === user.clanId)
+      .map((b) => ({ id: b.id, name: b.name }));
+    const clanRelationships = db.relationships.filter(
+      (r) => clanProfileIds.has(r.fromId) && clanProfileIds.has(r.toId),
+    );
+    return buildProfileDetailView({
+      target,
+      viewerProfileId: user.profileId,
+      viewerBranchId: target.branchId ?? null,
+      viewerIsClanHead: user.roles.some((r) => r.type === 'CLAN_HEAD'),
+      relationships: clanRelationships,
+      allProfiles: clanProfiles,
+      branches: clanBranches,
+      contact: existing,
+    }) as T;
+  }
+
   const profileDetailMatch = pathname.match(/^\/profiles\/([^/]+)\/detail$/);
   if (profileDetailMatch && method === 'GET') {
     if (!user.profileId || !user.clanId) {
@@ -3361,10 +3462,14 @@ async function executeMockApi<T>(
   type MockFeedComment = {
     id: string;
     postId: string;
+    parentCommentId?: string | null;
+    depth?: number;
+    status?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
     authorId: string;
     authorName: string;
     content: string;
     createdAt: string;
+    reactions?: Record<string, 'LOVE' | 'LIKE' | 'CARE' | 'JOY'>;
   };
   type MockFeedPost = {
     id: string;
@@ -3412,10 +3517,26 @@ async function executeMockApi<T>(
           {
             id: 'mock-comment-1',
             postId: 'mock-post-1',
+            parentCommentId: null,
+            depth: 0,
+            status: 'PUBLISHED',
             authorId: db.accounts[2]?.id ?? 'acc-3',
             authorName: 'Nguyễn Minh Quân',
             content: 'Nhớ hôm cả nhà dậy từ 5 giờ sáng để lên thuyền, ảnh đẹp quá bác ơi!',
             createdAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+            reactions: { 'acc-truong-ho': 'LOVE' },
+          },
+          {
+            id: 'mock-comment-1-reply-1',
+            postId: 'mock-post-1',
+            parentCommentId: 'mock-comment-1',
+            depth: 1,
+            status: 'PUBLISHED',
+            authorId: db.accounts[0]?.id ?? 'acc-1',
+            authorName: 'Nguyễn Phúc Hải',
+            content: 'Năm sau cả họ tổ chức thêm chuyến nữa để các cháu nhỏ cùng đi nhé!',
+            createdAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+            reactions: { 'acc-thanh-vien': 'JOY' },
           },
         ],
         images: ['/family/bay.webp'],
@@ -3656,48 +3777,119 @@ async function executeMockApi<T>(
     if (target.status !== 'PUBLISHED') {
       throw new ApiError('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác', 400);
     }
+    const mapMockComment = (c: MockFeedComment) => {
+      const authorInfo = resolveMockAuthorInfo(c.authorId);
+      const reactionsMap = c.reactions ?? {};
+      const reactionCounts: Record<string, number> = {};
+      for (const k of Object.values(reactionsMap)) {
+        reactionCounts[k] = (reactionCounts[k] ?? 0) + 1;
+      }
+      const replyCount = target.comments.filter((child) => child.parentCommentId === c.id).length;
+      return {
+        id: c.id,
+        postId: c.postId,
+        parentCommentId: c.parentCommentId ?? null,
+        depth: c.depth ?? 0,
+        status: c.status ?? 'PUBLISHED',
+        isDeleted: c.status === 'DELETED',
+        authorId: c.authorId,
+        authorName: authorInfo.isAnonymous ? 'Khuyết danh' : c.authorName,
+        authorAvatarUrl: authorInfo.avatarUrl,
+        content: c.content,
+        createdAt: c.createdAt,
+        replyCount,
+        reactionCount: Object.keys(reactionsMap).length,
+        reactionCounts,
+        myReaction: reactionsMap[user.id] ?? null,
+      };
+    };
+
     if (method === 'GET') {
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 50);
       const cursor = url.searchParams.get('cursor');
+      const parentCommentId = url.searchParams.get('parentCommentId');
+      const filtered = target.comments.filter((c) =>
+        parentCommentId ? c.parentCommentId === parentCommentId : !c.parentCommentId,
+      );
       let startIdx = 0;
       if (cursor) {
-        const foundIdx = target.comments.findIndex((c) => c.id === cursor);
-        startIdx = foundIdx >= 0 ? foundIdx + 1 : target.comments.length;
+        const foundIdx = filtered.findIndex((c) => c.id === cursor);
+        startIdx = foundIdx >= 0 ? foundIdx + 1 : filtered.length;
       }
-      const sliced = target.comments.slice(startIdx, startIdx + limit + 1);
+      const sliced = filtered.slice(startIdx, startIdx + limit + 1);
       const hasMore = sliced.length > limit;
-      const items = (hasMore ? sliced.slice(0, limit) : sliced).map((c) => {
-        const authorInfo = resolveMockAuthorInfo(c.authorId);
-        return {
-          ...c,
-          authorName: authorInfo.isAnonymous ? 'Khuyết danh' : c.authorName,
-          authorAvatarUrl: authorInfo.avatarUrl,
-        };
-      });
+      const items = (hasMore ? sliced.slice(0, limit) : sliced).map(mapMockComment);
       const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
       return { items, nextCursor } as T;
     }
     if (method === 'POST') {
-      const body = parseBody<{ content?: string }>(init);
+      const body = parseBody<{ content?: string; parentCommentId?: string }>(init);
       const content = body.content?.trim() ?? '';
       if (!content) throw new ApiError('Nội dung bình luận không được để trống', 400);
+      let depth = 0;
+      const parentId = body.parentCommentId ?? null;
+      if (parentId) {
+        const parent = target.comments.find((c) => c.id === parentId);
+        if (!parent) throw new ApiError('Không tìm thấy bình luận cha', 404);
+        if (parent.status === 'DELETED' || parent.status === 'HIDDEN') {
+          throw new ApiError('Không thể trả lời bình luận đã ẩn hoặc đã xóa', 400);
+        }
+        depth = (parent.depth ?? 0) + 1;
+        if (depth > 2) {
+          throw new ApiError('Chỉ hỗ trợ tối đa 2 cấp trả lời bình luận', 400);
+        }
+      }
       const myProfile = db.profiles.find((p) => p.id === user.profileId);
       const created: MockFeedComment = {
         id: nextUuid(),
         postId,
+        parentCommentId: parentId,
+        depth,
+        status: 'PUBLISHED',
         authorId: user.id,
         authorName: myProfile?.fullName ?? user.phone ?? user.accountCode ?? 'Thành viên',
         content,
         createdAt: new Date().toISOString(),
+        reactions: {},
       };
       target.comments.push(created);
-      const authorInfo = resolveMockAuthorInfo(created.authorId);
-      return {
-        ...created,
-        authorName: authorInfo.isAnonymous ? 'Khuyết danh' : created.authorName,
-        authorAvatarUrl: authorInfo.avatarUrl,
-      } as T;
+      return mapMockComment(created) as T;
     }
+  }
+
+  const commentReactionMatch = pathname.match(/^\/posts\/([^/]+)\/comments\/([^/]+)\/reaction$/);
+  if (commentReactionMatch && method === 'PUT') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const postId = decodeURIComponent(commentReactionMatch[1]);
+    const commentId = decodeURIComponent(commentReactionMatch[2]);
+    const target = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
+    if (target.status !== 'PUBLISHED') {
+      throw new ApiError('Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác', 400);
+    }
+    const comment = target.comments.find((c) => c.id === commentId);
+    if (!comment) throw new ApiError('Không tìm thấy bình luận', 404);
+    const body = parseBody<{ kind?: 'LOVE' | 'LIKE' | 'CARE' | 'JOY' | null }>(init);
+    const kind = body.kind ?? null;
+    if (!comment.reactions) comment.reactions = {};
+    if (!kind || comment.reactions[user.id] === kind) {
+      delete comment.reactions[user.id];
+    } else {
+      comment.reactions[user.id] = kind;
+    }
+    const reactionCounts: Record<string, number> = {};
+    for (const k of Object.values(comment.reactions)) {
+      reactionCounts[k] = (reactionCounts[k] ?? 0) + 1;
+    }
+    return {
+      postId,
+      commentId,
+      myReaction: comment.reactions[user.id] ?? null,
+      reactionCount: Object.keys(comment.reactions).length,
+      reactionCounts,
+    } as T;
   }
 
   const postReactionMatch = pathname.match(/^\/posts\/([^/]+)\/reaction$/);
