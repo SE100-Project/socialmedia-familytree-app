@@ -331,7 +331,9 @@ describe('TreeRepository (unit)', () => {
     expect(query.sql).toContain('ANY(');
     expect(query.sql).toContain('::text[])');
     expect(query.sql).toContain('m."createdAt" <');
+    expect(query.sql).toContain(`::timestamptz AT TIME ZONE 'UTC'`);
     expect(query.sql).toContain('LIMIT');
+    expect(query.values).toContain(cursorDate.toISOString());
     expect(query.values).toContain(6);
   });
 

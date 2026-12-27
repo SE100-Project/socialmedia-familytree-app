@@ -4904,28 +4904,42 @@ export class FeedService {
       .filter((t) => t.type === NOTIFICATION_TYPES.COMMENT_REPLIED)
       .map((t) => t.groupKey);
 
-    const groupedActors = await tx.comment.groupBy({
-      by: ['authorId', 'parentCommentId'],
-      where: {
-        postId: params.post.id,
-        status: ContentStatus.PUBLISHED,
-        ...(!hasPostCommentedTarget ? { parentCommentId: { in: replyParentIds } } : {}),
-      },
-    });
-
     const postCommentActorIds = new Set<string>();
     const replyActorsByParent = new Map<string, Set<string>>();
-    for (const row of groupedActors) {
-      if (hasPostCommentedTarget) {
+
+    if (hasPostCommentedTarget && replyParentIds.length === 0) {
+      const postCommentActors = await tx.comment.groupBy({
+        by: ['authorId'],
+        where: {
+          postId: params.post.id,
+          status: ContentStatus.PUBLISHED,
+        },
+      });
+      for (const row of postCommentActors) {
         postCommentActorIds.add(row.authorId);
       }
-      if (row.parentCommentId) {
-        let actors = replyActorsByParent.get(row.parentCommentId);
-        if (!actors) {
-          actors = new Set<string>();
-          replyActorsByParent.set(row.parentCommentId, actors);
+    } else {
+      const groupedActors = await tx.comment.groupBy({
+        by: ['authorId', 'parentCommentId'],
+        where: {
+          postId: params.post.id,
+          status: ContentStatus.PUBLISHED,
+          ...(!hasPostCommentedTarget ? { parentCommentId: { in: replyParentIds } } : {}),
+        },
+      });
+
+      for (const row of groupedActors) {
+        if (hasPostCommentedTarget) {
+          postCommentActorIds.add(row.authorId);
         }
-        actors.add(row.authorId);
+        if (row.parentCommentId) {
+          let actors = replyActorsByParent.get(row.parentCommentId);
+          if (!actors) {
+            actors = new Set<string>();
+            replyActorsByParent.set(row.parentCommentId, actors);
+          }
+          actors.add(row.authorId);
+        }
       }
     }
 

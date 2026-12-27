@@ -161,15 +161,14 @@ describe('FeedService notifyCommentCreatedInTx groupBy & Post share index migrat
     });
   });
 
-  it('bình luận gốc (parentComment = null) chỉ gửi POST_COMMENTED với 1 truy vấn groupBy và khử trùng lặp tác giả', async () => {
+  it('bình luận gốc (parentComment = null) chỉ gửi POST_COMMENTED với 1 truy vấn groupBy theo authorId', async () => {
     const { service, notifications } = createService();
     const tx = {
       comment: {
         groupBy: jest.fn(async () => [
-          { authorId: 'acc-post-author', parentCommentId: null },
-          { authorId: 'acc-actor-1', parentCommentId: null },
-          { authorId: 'acc-actor-1', parentCommentId: 'some-reply' },
-          { authorId: 'acc-actor-2', parentCommentId: null },
+          { authorId: 'acc-post-author' },
+          { authorId: 'acc-actor-1' },
+          { authorId: 'acc-actor-2' },
         ]),
         findMany: jest.fn(),
       },
@@ -195,6 +194,13 @@ describe('FeedService notifyCommentCreatedInTx groupBy & Post share index migrat
     });
 
     expect(tx.comment.groupBy).toHaveBeenCalledTimes(1);
+    expect(tx.comment.groupBy).toHaveBeenCalledWith({
+      by: ['authorId'],
+      where: {
+        postId,
+        status: ContentStatus.PUBLISHED,
+      },
+    });
     expect(tx.comment.findMany).not.toHaveBeenCalled();
     expect(notifications.notifyGroupedInTx).toHaveBeenCalledTimes(1);
     expect(notifications.notifyGroupedInTx).toHaveBeenCalledWith(tx, {

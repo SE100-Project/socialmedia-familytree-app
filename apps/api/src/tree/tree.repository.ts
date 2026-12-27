@@ -517,9 +517,12 @@ export class TreeRepository implements TreeAncestorChecker {
       params.managedBranchIds !== null
         ? Prisma.sql`AND m."branchId" = ANY(${params.managedBranchIds}::text[])`
         : Prisma.empty;
+    const cursorCreatedAtUtc = params.cursor
+      ? Prisma.sql`(${params.cursor.createdAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')`
+      : null;
     const cursorFilter =
-      params.cursor !== null
-        ? Prisma.sql`AND (m."createdAt" < ${params.cursor.createdAt} OR (m."createdAt" = ${params.cursor.createdAt} AND m."id" < ${params.cursor.id}))`
+      params.cursor !== null && cursorCreatedAtUtc !== null
+        ? Prisma.sql`AND (m."createdAt" < ${cursorCreatedAtUtc} OR (m."createdAt" = ${cursorCreatedAtUtc} AND m."id" < ${params.cursor.id}))`
         : Prisma.empty;
 
     const rows = await db.$queryRaw<
