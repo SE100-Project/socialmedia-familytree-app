@@ -30,7 +30,7 @@ try {
 if ($dockerRunning) {
     Write-Host "-> Phat hien container 'db' dang chay trong Docker Compose." -ForegroundColor Green
     Write-Host "[2/3] Dang thuc thi kich ban SQL vao Docker..." -ForegroundColor Yellow
-    Get-Content $scriptPath -Encoding UTF8 -Raw | docker compose exec -T db psql -U $user -d $db
+    Get-Content $scriptPath -Encoding UTF8 -Raw | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U $user -d $db
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Thuc thi that bai trong Docker (exit code: $LASTEXITCODE)."
         exit $LASTEXITCODE
@@ -40,7 +40,7 @@ if ($dockerRunning) {
     Write-Host "-> Container Docker chua bat. Dang thu ket noi PostgreSQL qua psql cuc bo..." -ForegroundColor Yellow
     if (Get-Command psql -ErrorAction SilentlyContinue) {
         Write-Host "Dang chay psql -h localhost -p $port -U $user -d $db..." -ForegroundColor Yellow
-        psql -h localhost -p $port -U $user -d $db -f $scriptPath
+        psql -v ON_ERROR_STOP=1 -h localhost -p $port -U $user -d $db -f $scriptPath
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Thuc thi psql cuc bo that bai (exit code: $LASTEXITCODE)."
             exit $LASTEXITCODE

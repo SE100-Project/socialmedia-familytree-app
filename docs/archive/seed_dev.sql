@@ -11,10 +11,10 @@ Chạy lại được nhiều lần (idempotent):
 Cách chạy:
   docker compose exec -T db psql -U giapha -d giapha \
     -c "SET search_path TO gia_pha, public;" \
-    -f /workspace/db/seed_dev.sql
+    -f /workspace/docs/archive/seed_dev.sql
 
 Hoặc từ Windows PowerShell:
-  Get-Content db/seed_dev.sql | docker compose exec -T db psql -U giapha -d giapha
+  Get-Content docs/archive/seed_dev.sql | docker compose exec -T db psql -U giapha -d giapha
 
 Mật khẩu dev (argon2id, cost m=65536,t=3,p=4):
   truongho@giapha.vn   → Dev@123456

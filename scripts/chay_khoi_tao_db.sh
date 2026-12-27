@@ -28,11 +28,11 @@ if docker compose ps --services --filter "status=running" 2>/dev/null | grep -q 
     DOCKER_RUNNING=1
     echo "-> Phát hiện container 'db' đang chạy trong Docker Compose."
     echo "[2/3] Đang thực thi kịch bản SQL vào Docker..."
-    docker compose exec -T db psql -U "$USER" -d "$DB" < "$SQL_FILE"
+    docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$USER" -d "$DB" < "$SQL_FILE"
     echo "-> Khởi tạo thành công trong Docker!"
 else
     echo "-> Container Docker chưa bật. Đang thử kết nối PostgreSQL qua psql cục bộ..."
-    psql -h localhost -p "$PORT" -U "$USER" -d "$DB" -f "$SQL_FILE"
+    psql -v ON_ERROR_STOP=1 -h localhost -p "$PORT" -U "$USER" -d "$DB" -f "$SQL_FILE"
 fi
 
 echo -e "\n[3/3] Kiểm tra dữ liệu vừa khởi tạo (Schema 'gia_pha'):"

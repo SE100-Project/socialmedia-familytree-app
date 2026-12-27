@@ -3,6 +3,7 @@
 
 # Mặc định cho tệp chưa được phân vùng riêng
 *                                        @Zelrious
+/apps/web/                               @DavidHHH2404 @Pkhang16
 
 # 1. Cơ sở hạ tầng, CI & CSDL
 /apps/api/prisma/                        @Zelrious @SealKhoa

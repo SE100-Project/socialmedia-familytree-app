@@ -13,6 +13,8 @@ notepad .env.docker
 
 File mẫu dùng credential dành cho máy cá nhân. Đổi `POSTGRES_PASSWORD` và `JWT_ACCESS_SECRET` nếu dùng trên máy dùng chung. Không commit `.env.docker`.
 
+> Nếu máy đã có volume `pgdata` tạo từ cấu hình `.env.docker` cũ, hãy giữ nguyên file `.env.docker` cũ hoặc chạy `docker compose --env-file .env.docker down -v` rồi khởi động lại (lệnh này xóa dữ liệu cục bộ); nếu chép `.env.docker` mới mà giữ volume cũ, API sẽ lỗi đăng nhập DB (`P1000`) dù container `db` vẫn báo `healthy`.
+
 Đặt `CLAN_SETUP_CODE` nếu muốn chỉ người có mã mới khởi tạo được dòng họ đầu tiên. Mọi môi trường ngoài `development`/`test` (kể cả khi chưa đặt `NODE_ENV` hoặc `NODE_ENV=production`) bắt buộc phải đặt, nếu không thì không ai khởi tạo được ([ADR-0011](./adr/0011-clan-setup-and-password-recovery.md)).
 
 Đặt `TOTP_ENCRYPTION_KEY` là khóa mã hóa bí mật Google Authenticator. Khi phát triển có thể để trống (dùng khóa mẫu); bản triển khai thật bắt buộc phải có, dài từ 32 ký tự và khác `JWT_ACCESS_SECRET`.

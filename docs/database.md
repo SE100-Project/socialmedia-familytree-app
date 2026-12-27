@@ -46,11 +46,12 @@ Quy ước của schema `public`:
 | `RequestMessage`                                                       | `trao_doi_yeu_cau`           | Trao đổi/bổ sung minh chứng cho yêu cầu cập nhật                                                                                       |
 | `ApprovalDecision`                                                     | `quyet_dinh_duyet`           | Quyết định duyệt/từ chối (gia nhập, cập nhật phả hệ, đóng góp) — **chỉ-thêm**                                                          |
 | `AuditLog`                                                             | `nhat_ky_thay_doi`           | Nhật ký kiểm toán trước/sau — **chỉ-thêm**                                                                                             |
-| **Bảng tin, media, sự kiện, thông báo (7 bảng)**                       |                              |                                                                                                                                        |
+| **Bảng tin, media, sự kiện, thông báo (8 bảng)**                       |                              |                                                                                                                                        |
 | `Post`                                                                 | `bai_viet`                   | Bài viết toàn họ (`branchId = null`) hoặc trong chi                                                                                    |
 | `Attachment`                                                           | `tep_dinh_kem`               | Tệp đính kèm bài viết / yêu cầu đóng góp / giao dịch quỹ; liên kết tùy chọn `mediaAssetId` → `MediaAsset`                              |
 | `MediaAsset`                                                           | —                            | Kho tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) kiểm soát quyền theo dòng họ; dùng cho avatar, chân dung, đính kèm          |
 | `Comment`                                                              | `binh_luan`                  | Bình luận bài viết                                                                                                                     |
+| `CommentReaction`                                                      | —                            | Cảm xúc trên bình luận; mỗi tài khoản 1 cảm xúc / bình luận                                                                            |
 | `Reaction`                                                             | `cam_xuc`                    | Cảm xúc; mỗi tài khoản 1 cảm xúc / bài                                                                                                 |
 | `Event`                                                                | `su_kien`                    | Sự kiện toàn họ/chi, gồm lịch giỗ (`sourceProfileId`, `recurringYearly`)                                                               |
 | `Notification`                                                         | `thong_bao`                  | Thông báo trong app (`IN_APP`) hoặc email outbox (`EMAIL`), có `dedupeKey`, `attempts`, `nextAttemptAt`, `failedAt`, `lastError` (`sentAt` chỉ có nghĩa với `EMAIL`) |
@@ -74,7 +75,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ---
 
-## 3. Enum (19 enum)
+## 3. Enum (23 enum)
 
 | Enum                  | Giá trị                                                                                      | Ghi chú                                                                       |
 | --------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -90,13 +91,17 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | `VisibilityScope`     | `PRIVATE`, `BRANCH`, `CLAN`                                                                  | Mặc định `BRANCH`                                                             |
 | `RequestStatus`       | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`                                               | Dùng chung cho gia nhập, lời mời, cập nhật phả hệ, đóng góp                   |
 | `JoinRequestKind`     | `BY_ACCOUNT_CODE`, `BY_CLAN_CODE`                                                            |                                                                               |
+| `JoinRelationKind`    | `CHILD_OF`, `PARENT_OF`, `SPOUSE_OF`, `OTHER`                                                | Quan hệ người xin gia nhập khai báo                                           |
 | `ProfileRequestType`  | `ADD_CHILD`, `ADD_SPOUSE`, `MARK_DECEASED`, `EDIT_PROFILE`, `ADD_RELATIVE`, `REMOVE_PROFILE` |                                                                               |
 | `ContentStatus`       | `PUBLISHED`, `HIDDEN`, `DELETED`                                                             | Bài viết và bình luận                                                         |
+| `PostEmbedType`       | `NORMAL`, `MEMORIAL`, `EVENT`, `FUNDRAISING`, `SHARE`                                        | Loại nhúng/thẻ bài viết                                                       |
 | `NotificationChannel` | `IN_APP`, `EMAIL`                                                                            |                                                                               |
 | `FundScope`           | `CLAN`, `BRANCH`                                                                             |                                                                               |
 | `TransactionType`     | `INCOME`, `EXPENSE`                                                                          |                                                                               |
 | `ElectionStatus`      | `OPEN`, `CLOSED`, `CANCELLED`                                                                |                                                                               |
 | `VoteChoice`          | `AGREE`, `DISAGREE`, `ABSTAIN`                                                               |                                                                               |
+| `SupportTicketCategory` | `PROFILE_DATA`, `ACCOUNT_LINK`, `SYSTEM_ERROR`, `OTHER`                                    | Phân loại phiếu hỗ trợ kỹ thuật                                               |
+| `SupportTicketStatus` | `PENDING`, `CONFIRMED`, `IN_PROGRESS`, `NEEDS_FURTHER`, `RESOLVED`, `REJECTED`, `CANCELLED`  | Vòng đời phiếu hỗ trợ                                                         |
 
 ---
 
@@ -190,7 +195,7 @@ Các quy tắc **chưa** có ở DB (thực hiện ở tầng service khi làm u
 | Nội dung                                                                   | Báo cáo CSDL v1.2                             | Prisma (chuẩn)                                                                                                      |
 | -------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Khóa chính / tên                                                           | BIGINT, snake_case tiếng Việt                 | UUID, tên tiếng Anh                                                                                                 |
-| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 35 model, 19 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`...; không có bảng riêng cho từng trường riêng tư) |
+| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 35 model, 23 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`...; không có bảng riêng cho từng trường riêng tư) |
 | `dong_ho.trang_thai`, `ho_so_goc_id`                                       | có                                            | không có (dòng họ tồn tại = đã khởi tạo)                                                                            |
 | Ảnh đại diện / ảnh chân dung                                               | cột đường dẫn trực tiếp                       | tách sang bảng `MediaAsset` (`Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId`)   |
 | Thông tin tự khai trên `Account`                                           | không có                                      | thêm `displayName`, `gender`, `birthDate` phục vụ đăng ký & đối chiếu khi duyệt gia nhập                            |

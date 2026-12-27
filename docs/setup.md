@@ -23,9 +23,9 @@ copy .env.docker.example .env.docker
 Mở `.env.docker` và kiểm tra:
 
 ```env
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=root
-POSTGRES_DB=socialmedia_familytree_db
+POSTGRES_USER=giapha
+POSTGRES_PASSWORD=giapha
+POSTGRES_DB=giapha
 DB_PORT=5432
 ```
 
@@ -105,7 +105,7 @@ docker compose --env-file .env.docker ps
 docker compose --env-file .env.docker logs -f db
 
 :: Mở psql trực tiếp trong container
-docker compose --env-file .env.docker exec db psql -U postgres -d socialmedia_familytree_db
+docker compose --env-file .env.docker exec db psql -U giapha -d giapha
 
 :: Dừng container, GIỮ dữ liệu
 docker compose --env-file .env.docker down
