@@ -65,7 +65,11 @@ export function NotificationsPage() {
     },
     onError: () => {
       toast.show('error', 'Không thể đánh dấu thông báo đã đọc.');
-      void queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.unreadCount(userId) }),
+        queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.preview(userId) }),
+        queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.lists(userId) }),
+      ]);
     },
     onSettled: (_data, _err, id) => {
       inFlightReadIdsRef.current.delete(id);
@@ -82,7 +86,11 @@ export function NotificationsPage() {
     },
     onError: () => {
       toast.show('error', 'Không thể đánh dấu tất cả là đã đọc.');
-      void queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.unreadCount(userId) }),
+        queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.preview(userId) }),
+        queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.lists(userId) }),
+      ]);
     },
   });
 

@@ -338,6 +338,7 @@ export function FundsPage() {
         limit: PAGE_LIMIT,
       }),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: activeTab === 'funds',
   });
 
   const campaignsQuery = useInfiniteQuery({
@@ -351,6 +352,7 @@ export function FundsPage() {
         limit: PAGE_LIMIT,
       }),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: activeTab === 'campaigns',
   });
 
   const allFunds = useMemo(() => allFundsQuery.data?.items ?? [], [allFundsQuery.data]);
@@ -451,7 +453,9 @@ export function FundsPage() {
   }
 
   function invalidateFundsData() {
-    void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
+    void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() });
+    void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() });
+    void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.campaignsRoot() });
   }
 
   function openCreateFundModal() {

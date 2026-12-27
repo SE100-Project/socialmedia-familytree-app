@@ -352,7 +352,12 @@ export const genealogyApi = {
       body: JSON.stringify(payload),
     }),
 
-  listBranches: (limit = 50) => api<PaginatedResult<BranchView>>(`/branches?limit=${limit}`),
+  listBranches: (limit = 50, cursor?: string) =>
+    api<PaginatedResult<BranchView>>(
+      cursor
+        ? `/branches?limit=${limit}&cursor=${encodeURIComponent(cursor)}`
+        : `/branches?limit=${limit}`,
+    ),
 
   createBranch: (name: string) =>
     api<BranchView>('/branches', {
@@ -516,3 +521,28 @@ export const genealogyApi = {
       body: JSON.stringify({ reason }),
     }),
 };
+
+/**
+ * Tải toàn bộ danh sách chi qua phân trang cursor (chống lặp cursor vô hạn).
+ * Dùng chung cho các dropdown / bảng cần đủ chi thay vì `listBranches(50)`.
+ */
+export async function fetchAllBranches(pageSize = 100, maxPages = 200): Promise<BranchView[]> {
+  const all: BranchView[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+
+  for (let page = 0; page < maxPages; page++) {
+    const res = await genealogyApi.listBranches(pageSize, cursor);
+    for (const item of res.items ?? []) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        all.push(item);
+      }
+    }
+    if (!res.nextCursor || seenCursors.has(res.nextCursor)) break;
+    seenCursors.add(res.nextCursor);
+    cursor = res.nextCursor;
+  }
+  return all;
+}

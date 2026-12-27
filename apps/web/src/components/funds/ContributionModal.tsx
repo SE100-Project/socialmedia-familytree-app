@@ -136,7 +136,7 @@ export function ContributionModal({
         'success',
         'Đã gửi yêu cầu ghi nhận đóng góp. Khoản tiền sẽ cộng vào sổ quỹ sau khi được đối chiếu.',
       );
-      void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
+      void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionsRoot() });
       onCreated?.(created);
       onClose();
     },

@@ -19,7 +19,7 @@ import {
   UserCog,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Modal, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/api';
@@ -48,7 +48,7 @@ export function TechDashboardPage() {
   const [checkHistory, setCheckHistory] = useState<HealthCheckSample[]>([]);
 
   const healthQuery = useQuery({
-    queryKey: ['tech', 'health'],
+    queryKey: ['health', 'tech'],
     queryFn: async () => {
       const start = performance.now();
       const res = await api<{ status: string }>('/health');
@@ -58,14 +58,24 @@ export function TechDashboardPage() {
         minute: '2-digit',
         second: '2-digit',
       });
-      setCheckHistory((prev) => [
-        { id: `${Date.now()}-${Math.random()}`, checkedAt, ok: res.status === 'ok', latencyMs },
-        ...prev.slice(0, 4),
-      ]);
       return { ok: res.status === 'ok', latencyMs, checkedAt };
     },
     refetchOnWindowFocus: false,
   });
+
+  useEffect(() => {
+    const sample = healthQuery.data;
+    if (!sample || healthQuery.dataUpdatedAt === 0) return;
+    setCheckHistory((prev) => [
+      {
+        id: `${healthQuery.dataUpdatedAt}`,
+        checkedAt: sample.checkedAt,
+        ok: sample.ok,
+        latencyMs: sample.latencyMs,
+      },
+      ...prev.filter((item) => item.id !== `${healthQuery.dataUpdatedAt}`).slice(0, 4),
+    ]);
+  }, [healthQuery.data, healthQuery.dataUpdatedAt]);
 
   const recentLogsQuery = useQuery({
     queryKey: ['audit-logs', 'tech-overview'],

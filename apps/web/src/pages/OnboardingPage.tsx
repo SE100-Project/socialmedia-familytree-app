@@ -21,7 +21,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ReceivedInvitations } from '../components/Invitations';
 import { useQuery } from '@tanstack/react-query';
-import { Button, FormField, Input, StatusBadge, useToast } from '../components/ui';
+import { Button, FormField, Input, Modal, StatusBadge, useToast } from '../components/ui';
 import { ApiError, isMockMode } from '../lib/api';
 import {
   genealogyApi,
@@ -168,6 +168,7 @@ export function OnboardingPage() {
   const [joinSubmitting, setJoinSubmitting] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [pendingJoin, setPendingJoin] = useState<StoredJoinState | null>(() =>
     loadStoredJoin(user?.id),
   );
@@ -692,14 +693,42 @@ export function OnboardingPage() {
                   type="button"
                   variant="ghost"
                   isLoading={cancelling}
-                  onClick={() => {
-                    if (window.confirm('Hủy yêu cầu gia nhập này? Bạn có thể gửi lại sau.')) {
-                      void onCancelPending();
-                    }
-                  }}
+                  onClick={() => setConfirmCancelOpen(true)}
                 >
                   Hủy yêu cầu
                 </Button>
+                <Modal
+                  isOpen={confirmCancelOpen}
+                  onClose={() => {
+                    if (!cancelling) setConfirmCancelOpen(false);
+                  }}
+                  title="Hủy yêu cầu gia nhập?"
+                  footer={
+                    <div className="row-wrap">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={cancelling}
+                        onClick={() => setConfirmCancelOpen(false)}
+                      >
+                        Giữ lại
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        isLoading={cancelling}
+                        onClick={async () => {
+                          await onCancelPending();
+                          setConfirmCancelOpen(false);
+                        }}
+                      >
+                        Xác nhận hủy
+                      </Button>
+                    </div>
+                  }
+                >
+                  <p>Hủy yêu cầu gia nhập này? Bạn có thể gửi lại yêu cầu mới sau.</p>
+                </Modal>
                 <Button type="button" isLoading={checkingStatus} onClick={onCheckApproval}>
                   <RefreshCw size={15} aria-hidden="true" />
                   Kiểm tra trạng thái duyệt
