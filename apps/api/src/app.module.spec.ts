@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AppModule } from './app.module';
 import { JwtAuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
+import { PolicyService } from './auth/policy.service';
 import { TokenRevocationService } from './auth/token-revocation.service';
 import { MediaService } from './media/media.service';
 import { MailTransport } from './notifications/mail.transport';
@@ -23,7 +24,7 @@ describe('Ghép nối module', () => {
     for (const { metatype } of app.get(ModulesContainer).values()) {
       const imports: Array<{ forwardRef?: unknown }> =
         Reflect.getMetadata('imports', metatype) ?? [];
-      if (imports.some((item) => item.forwardRef)) withForwardRef.push(metatype.name);
+      if (imports.some((item) => item?.forwardRef)) withForwardRef.push(metatype.name);
     }
     expect(withForwardRef).toEqual([]);
   });
@@ -37,7 +38,9 @@ describe('Ghép nối module', () => {
     expect(app.get(NotificationStreamService, { strict: false })).toMatchObject({
       tokenRevocation: expect.any(TokenRevocationService),
     });
-    expect(app.get(MediaService, { strict: false })).toHaveProperty('policy', expect.anything());
+    expect(app.get(MediaService, { strict: false })).toMatchObject({
+      policy: expect.any(PolicyService),
+    });
   });
 
   it('mọi JwtAuthGuard đều kiểm tra được token đã thu hồi', () => {
