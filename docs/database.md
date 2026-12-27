@@ -1,8 +1,8 @@
 # Tài liệu Cơ sở dữ liệu — Gia phả dòng họ
 
 **Nguồn chuẩn:** `apps/api/prisma/schema.prisma` + `apps/api/prisma/migrations/` (schema `public`)  
-**Cập nhật lần cuối:** 2026-12-23  
-**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [db-review.md](./db-review.md), `apps/api/prisma/seed.ts`
+**Cập nhật lần cuối:** 2026-12-27  
+**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [ADR-0013](./adr/0013-database-timezone-roadmap.md), [db-review.md](./db-review.md), `apps/api/prisma/seed.ts`
 
 ---
 
@@ -19,7 +19,7 @@ Quy ước của schema `public`:
 
 - Tên model/field tiếng Anh (camelCase), chú thích tiếng Việt trong `schema.prisma`.
 - Khóa chính `String` UUID (`@default(uuid())`).
-- Thời gian `DateTime` (Prisma sinh `TIMESTAMP(3)`), ngày không kèm giờ dùng `@db.Date`.
+- Thời gian `DateTime` (Prisma sinh `TIMESTAMP(3)` lưu UTC; lộ trình chuyển sang `@db.Timestamptz(3)` và quy ước raw SQL xem [ADR-0013](./adr/0013-database-timezone-roadmap.md)), ngày không kèm giờ dùng `@db.Date`.
 - Tiền `Decimal(18,0)` (VNĐ không có phần lẻ).
 - Partial index, CHECK constraint và trigger không mô tả được trong `schema.prisma` → chỉ nằm trong migration (xem mục 4).
 
@@ -102,7 +102,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 18 migration trên schema `public`
+### 4.1. Toàn bộ 22 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -117,13 +117,17 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 9  | `20261220133000_feed_comment_index`                   | Thêm index `Comment_postId_status_createdAt_id_idx` phục vụ phân trang bình luận                                        |
 | 10 | `20261220150000_add_media_assets`                     | Thêm enum `MediaKind`, `MediaStatus`; bảng `MediaAsset`; cột `Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId` |
 | 11 | `20261220153000_profile_personal_info_and_privacy_7_fields` | Mở rộng thông tin cá nhân trên `MemberProfile` và 7 phạm vi riêng tư trên `PrivacySetting`                        |
-| 12 | `20261221000000_integrity_constraints`                | Pre-check trùng vai trò hiệu lực; `uq_role_clan_head_active`, `uq_role_branch_head_active`; trigger chuyển trạng thái `JoinRequest`/`ProfileUpdateRequest`; trigger chỉ-thêm `AuditLog`/`ApprovalDecision` |
-| 13 | `20261223090000_notification_outbox`                  | Thêm `dedupeKey` (unique), `attempts`, `nextAttemptAt`, `failedAt`, `lastError` trên `Notification`; cập nhật partial index `Notification_email_pending_idx` theo `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL` |
-| 14 | `20261225090000_clan_root_and_join_relation` | `Clan.rootProfileId`; enum `JoinRelationKind`; `relationKind`, `relativeName`, `relativeProfileId` trên `JoinRequest` |
-| 15 | `20261225100000_fund_and_campaign` | Mã, mục đích, `version` cho `Fund`; mục tiêu, đối tượng, `closedAt`, `version` cho `Campaign`; `adjustmentOfId`, `beneficiaryName` cho `FundTransaction`; các ràng buộc sổ quỹ ở mục 4.2 |
-| 16 | `20261225110000_contribution_and_voucher_media` | `MediaKind.DOCUMENT`; `ContributionRequest.transferContent`, `honorConsent`; `FinancialVoucher.mediaAssetId` (FK `RESTRICT`; duy nhất trong các biên lai đóng góp, và trong từng giao dịch quỹ) |
-| 17 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
-| 18 | `20261226090000_account_session_version` | Thêm `Account.sessionVersion` (mặc định 0) để vô hiệu các phiên cũ khi đổi/đặt lại mật khẩu |
+| 12 | `20261220220000_event_unique_source_profile`          | Kiểm tra trùng `(clanId, sourceProfileId)` và thêm unique index `Event_clanId_sourceProfileId_key` cho lịch giỗ         |
+| 13 | `20261221000000_integrity_constraints`                | Pre-check trùng vai trò hiệu lực; `uq_role_clan_head_active`, `uq_role_branch_head_active`; trigger chuyển trạng thái `JoinRequest`/`ProfileUpdateRequest`; trigger chỉ-thêm `AuditLog`/`ApprovalDecision` |
+| 14 | `20261222100000_feed_post_media_album_and_embed`      | Album ảnh/video trên bài viết (`Attachment.sortOrder`, `caption`), `Post.embedType`/`embedPayload`, `Attachment_mediaAssetId_post_unique` |
+| 15 | `20261222100100_feed_nested_comments_and_comment_reactions` | Bình luận nhiều cấp (`parentCommentId`, `depth`), bảng `CommentReaction` và các composite index bình luận          |
+| 16 | `20261223090000_notification_outbox`                  | Thêm `dedupeKey` (unique), `attempts`, `nextAttemptAt`, `failedAt`, `lastError` trên `Notification`; cập nhật partial index `Notification_email_pending_idx` theo `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL` |
+| 17 | `20261225090000_clan_root_and_join_relation` | `Clan.rootProfileId`; enum `JoinRelationKind`; `relationKind`, `relativeName`, `relativeProfileId` trên `JoinRequest` |
+| 18 | `20261225100000_fund_and_campaign` | Mã, mục đích, `version` cho `Fund`; mục tiêu, đối tượng, `closedAt`, `version` cho `Campaign`; `adjustmentOfId`, `beneficiaryName` cho `FundTransaction`; các ràng buộc sổ quỹ ở mục 4.2 |
+| 19 | `20261225110000_contribution_and_voucher_media` | `MediaKind.DOCUMENT`; `ContributionRequest.transferContent`, `honorConsent`; `FinancialVoucher.mediaAssetId` (FK `RESTRICT`; duy nhất trong các biên lai đóng góp, và trong từng giao dịch quỹ) |
+| 20 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
+| 21 | `20261226090000_account_session_version` | Thêm `Account.sessionVersion` (mặc định 0) để vô hiệu các phiên cũ khi đổi/đặt lại mật khẩu |
+| 22 | `20261227100000_add_missing_fk_indexes` | Bổ sung 19 FK index còn thiếu (đã đồng bộ kèm drift index và `MemberProfile.branch` `onDelete: Restrict` vào `schema.prisma`) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -137,10 +141,10 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `trg_relationship_no_cycle`                                                                                  | `Relationship`                        | Hai hồ sơ cùng dòng họ; chặn vòng tổ tiên (dùng `pg_advisory_xact_lock` theo `clanId`)    | `20261025044238_db_review_fixes`                       |
 | `trg_approval_no_self`                                                                                       | `ApprovalDecision`                    | Người tạo yêu cầu không được tự duyệt (BR-12)                                             | `20261025044238_db_review_fixes`                       |
 | `chk_attachment_single_parent`                                                                               | `Attachment`                          | Tệp thuộc đúng 1 trong 3: `postId`, `contributionRequestId`, `fundTransactionId`          | `20261025044238_db_review_fixes`                       |
-| `Notification_unread_idx`, `Event_clanId_solarDate_active_idx`, `Post_feed_idx` + các index FK               | nhiều bảng                            | Partial index & index FK tối ưu truy vấn                                                  | `20261025044238_db_review_fixes`                       |
+| `Notification_unread_idx`, `Event_clanId_solarDate_active_idx`, `Post_feed_idx`                                | nhiều bảng                            | Partial index tối ưu truy vấn (các index B-tree thường đã đồng bộ vào `schema.prisma` từ PR 2B) | `20261025044238_db_review_fixes`                       |
 | `Notification_email_pending_idx`                                                                             | `Notification`                        | Partial index hàng đợi email outbox trên `("nextAttemptAt", "createdAt") WHERE channel = 'EMAIL' AND "sentAt" IS NULL AND "failedAt" IS NULL` | `20261223090000_notification_outbox`                   |
 | `JoinRequest_one_pending_per_requester`                                                                      | `JoinRequest`                         | Mỗi tài khoản tối đa 1 yêu cầu gia nhập `PENDING` (`WHERE status = 'PENDING'`)            | `20261214000000_join_request_backfill_unique_and_clan` |
-| `Invitation_one_pending_per_target_profile` (+ 2 composite index sắp xếp giảm dần)                           | `Invitation`                          | Mỗi hồ sơ đích tối đa 1 lời mời `PENDING` (`WHERE status = 'PENDING' AND targetProfileId IS NOT NULL`) | `20261215000000_invitation_pending_unique_and_indexes` |
+| `Invitation_one_pending_per_target_profile`                                                                  | `Invitation`                          | Mỗi hồ sơ đích tối đa 1 lời mời `PENDING` (`WHERE status = 'PENDING' AND targetProfileId IS NOT NULL`); 2 composite index giảm dần đã đồng bộ vào `schema.prisma` từ PR 2B | `20261215000000_invitation_pending_unique_and_indexes` |
 | `uq_role_clan_head_active`                                                                                   | `RoleAssignment`                      | Tối đa 1 `CLAN_HEAD` hiệu lực (`validTo IS NULL`) / dòng họ                               | `20261221000000_integrity_constraints`                 |
 | `uq_role_branch_head_active`                                                                                 | `RoleAssignment`                      | Tối đa 1 `BRANCH_HEAD` hiệu lực (`validTo IS NULL`) / chi                                 | `20261221000000_integrity_constraints`                 |
 | `trg_join_request_status_transition`, `trg_profile_update_request_status_transition`                         | `JoinRequest`, `ProfileUpdateRequest` | Chỉ cho phép `PENDING → APPROVED/REJECTED/CANCELLED`                                      | `20261221000000_integrity_constraints`                 |
