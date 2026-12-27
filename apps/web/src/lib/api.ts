@@ -192,7 +192,8 @@ export async function api<T>(path: string, init: ApiRequestInit = {}): Promise<T
     }
   };
 
-  if (isMockMode()) {
+  // Inline kiểm tra env ngay trước dynamic import để Vite/Rollup loại bỏ hoàn toàn `mocks/handlers.ts` khỏi bundle production.
+  if (import.meta.env.VITE_USE_MOCK === 'true') {
     try {
       const { mockApi } = await import('../mocks/handlers');
       return await mockApi<T>(path, fetchInit, requestToken);
