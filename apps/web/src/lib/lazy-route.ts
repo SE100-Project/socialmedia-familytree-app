@@ -6,8 +6,7 @@ import {
   type LazyExoticComponent,
 } from 'react';
 
-export const CHUNK_RELOAD_STORAGE_KEY = 'giapha:chunk-preload-reload-at';
-export const CHUNK_RELOAD_COOLDOWN_MS = 15_000;
+export const CHUNK_RELOAD_STORAGE_KEY = 'giapha:chunk-preload-reloaded';
 
 function getSafeStorage(win: Window, explicit?: Storage): Storage | null {
   if (explicit) return explicit;
@@ -18,34 +17,49 @@ function getSafeStorage(win: Window, explicit?: Storage): Storage | null {
   }
 }
 
+export function clearChunkPreloadFlag(
+  win: Window = window,
+  storageOverride?: Storage,
+): void {
+  const storage = getSafeStorage(win, storageOverride);
+  if (!storage) return;
+  try {
+    storage.removeItem(CHUNK_RELOAD_STORAGE_KEY);
+  } catch {
+    // Bỏ qua khi sessionStorage bị chặn.
+  }
+}
+
 /**
- * Lắng nghe lỗi `vite:preloadError` khi tab cũ tải chunk JS đã bị xóa sau lần deploy mới
- * hoặc mạng chập chờn. Tự tải lại trang tối đa 1 lần trong khoảng cooldown để tránh lặp vô hạn.
+ * Lắng nghe lỗi `vite:preloadError` khi tab cũ tải chunk JS đã bị xóa sau lần deploy mới.
+ * - Bỏ qua tự tải lại khi trình duyệt đang offline (`navigator.onLine === false`) để giữ khung lỗi có menu.
+ * - Chỉ tự tải lại đúng 1 lần cho tới khi một trang/chunk tải thành công (`clearChunkPreloadFlag`), tránh lặp vô hạn khi mạng chậm.
  */
 export function registerChunkPreloadRecovery(
   win: Window = window,
   storageOverride?: Storage,
 ): () => void {
   const handlePreloadError = (event: Event) => {
+    const nav = (win as Window & { navigator?: Navigator }).navigator ??
+      (typeof navigator !== 'undefined' ? navigator : undefined);
+    if (nav && nav.onLine === false) {
+      return;
+    }
+
     const storage = getSafeStorage(win, storageOverride);
-    const now = Date.now();
-    let shouldReload = true;
+    let shouldReload = false;
 
     if (storage) {
       try {
-        const rawLast = storage.getItem(CHUNK_RELOAD_STORAGE_KEY);
-        const lastReloadAt = rawLast ? Number(rawLast) : Number.NaN;
-        if (Number.isFinite(lastReloadAt) && now - lastReloadAt < CHUNK_RELOAD_COOLDOWN_MS) {
-          shouldReload = false;
-        } else {
-          storage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(now));
+        const alreadyReloaded = storage.getItem(CHUNK_RELOAD_STORAGE_KEY) === '1';
+        if (!alreadyReloaded) {
+          storage.setItem(CHUNK_RELOAD_STORAGE_KEY, '1');
+          shouldReload = true;
         }
       } catch {
         // Nếu sessionStorage bị chặn (chế độ riêng tư nghiêm ngặt), không tự reload để tránh lặp vô hạn.
         shouldReload = false;
       }
-    } else {
-      shouldReload = false;
     }
 
     if (shouldReload) {
@@ -93,10 +107,17 @@ export function lazyRoute<T extends ComponentType<any>>(
   const ensureLazy = (): LazyExoticComponent<T> => {
     if (!cachedLazy) {
       cachedLazy = lazy(() =>
-        loader().catch((err) => {
-          failedRouteResetters.add(reset);
-          throw err;
-        }),
+        loader()
+          .then((mod) => {
+            if (typeof window !== 'undefined') {
+              clearChunkPreloadFlag(window);
+            }
+            return mod;
+          })
+          .catch((err) => {
+            failedRouteResetters.add(reset);
+            throw err;
+          }),
       );
     }
     return cachedLazy;

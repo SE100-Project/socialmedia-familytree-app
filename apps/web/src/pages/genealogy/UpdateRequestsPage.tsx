@@ -321,6 +321,7 @@ export function UpdateRequestsPage() {
     queryKey: ['profile-update-request', selectedId],
     queryFn: () => updateRequestsApi.getRequest(selectedId!),
     enabled: Boolean(selectedId),
+    staleTime: 0,
   });
 
   const allProfiles = profilesQuery.data?.items ?? [];

@@ -379,7 +379,7 @@ export function getNotificationInvalidationKeys(targetPath: string): readonly (r
     case '/join-requests':
       return [['join-requests']];
     case '/update-requests':
-      return [['profile-update-requests']];
+      return [['profile-update-requests'], ['profile-update-request']];
     case '/support':
       return [['support-tickets']];
     case '/funds':

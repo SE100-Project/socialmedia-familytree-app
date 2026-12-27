@@ -5,7 +5,7 @@ import { BrowserRouter } from 'react-router-dom';
 import './styles/global.css';
 import { App } from './App';
 import { ErrorBoundary } from './components/ui';
-import { registerChunkPreloadRecovery } from './lib/lazy-route';
+import { registerChunkPreloadRecovery, resetFailedLazyRoutes } from './lib/lazy-route';
 
 registerChunkPreloadRecovery();
 
@@ -22,7 +22,7 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary variant="page">
+    <ErrorBoundary variant="page" onReset={resetFailedLazyRoutes}>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <App />
