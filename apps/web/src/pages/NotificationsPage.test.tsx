@@ -246,7 +246,9 @@ describe('NotificationsPage', () => {
           </MemoryRouter>
         </QueryClientProvider>,
       );
-      expect(await screen.findByRole('heading', { name: 'Thông báo' })).toBeTruthy();
+      expect(
+        await screen.findByRole('heading', { name: 'Thông báo' }, { timeout: 5000 }),
+      ).toBeTruthy();
       cleanup();
     }
   });

@@ -1,5 +1,6 @@
 import { api } from './api';
-import { getTodayVietnamDateKey, ISO_DATE_REGEX, UUID_REGEX } from './funds-api';
+import { getTodayVietnamDateKey } from './date';
+import { ISO_DATE_REGEX, UUID_REGEX } from './funds-api';
 import type { CalendarType } from './genealogy-api';
 
 export interface SuccessionBranchHead {

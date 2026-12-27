@@ -27,6 +27,7 @@ import {
   useToast,
 } from '../../components/ui';
 import { ApiError } from '../../lib/api';
+import { getTodayVietnamDateKey } from '../../lib/date';
 import {
   fetchAllBranches,
   genealogyApi,
@@ -1320,7 +1321,7 @@ export function UpdateRequestsPage() {
                 ref={deathDateRef}
                 id="death-req-date"
                 type="date"
-                max={new Date().toISOString().slice(0, 10)}
+                max={getTodayVietnamDateKey()}
                 value={deathDate}
                 onChange={(e) => setDeathDate(e.target.value)}
               />

@@ -12,7 +12,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { ProfilePicker } from '../components/genealogy/ProfilePicker';
 import { Button, FormField, Input, Modal, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
-import { getTodayVietnamDateKey } from '../lib/funds-api';
+import { getTodayVietnamDateKey } from '../lib/date';
 import { genealogyApi, type CalendarType } from '../lib/genealogy-api';
 import { isPureTechSupport, useMe } from '../lib/me';
 import {

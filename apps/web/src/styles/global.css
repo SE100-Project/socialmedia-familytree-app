@@ -10,7 +10,7 @@
   /* Typography Colors */
   --text-primary: #1c1e21;
   --text-secondary: #65676b;
-  --text-muted: #8a8d91;
+  --text-muted: #696d73;
 
   /* Brand Palette: Deep Emerald (#087F6B) — Roots, Heritage & Growth */
   --brand-primary: #087f6b;
@@ -19,14 +19,14 @@
   --brand-primary-ring: rgba(8, 127, 107, 0.24);
 
   /* Heritage Warm Accent (Spouse / Generation Highlights) */
-  --brand-accent: #b4690e;
+  --brand-accent: #9a5508;
   --brand-accent-soft: #fef6e7;
 
   /* Semantic Status */
-  --success: #16a34a;
+  --success: #15803d;
   --success-soft: #ecfdf3;
-  --danger: #dc2626;
-  --danger-hover: #b91c1c;
+  --danger: #c81e1e;
+  --danger-hover: #991b1b;
   --danger-soft: #fef2f2;
   --info: #1877f2;
   --info-soft: #e7f3ff;

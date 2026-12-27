@@ -15,6 +15,7 @@ import {
   tabPanelProps,
   useToast,
 } from '../components/ui';
+import { getTodayVietnamDateKey } from '../lib/date';
 import {
   computeExpectedGeneration,
   fetchAllBranches,
@@ -1034,7 +1035,7 @@ export function JoinRequestsPage() {
                       id="join-new-profile-birthdate"
                       type="date"
                       value={newProfileBirthDate}
-                      max={new Date().toISOString().slice(0, 10)}
+                      max={getTodayVietnamDateKey()}
                       onChange={(event) => setNewProfileBirthDate(event.target.value)}
                     />
                   </FormField>

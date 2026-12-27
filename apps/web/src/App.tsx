@@ -58,25 +58,59 @@ import {
   useMe,
   type Me,
 } from './lib/me';
-import { AccountSecurityPage } from './pages/AccountSecurityPage';
-import { AuditLogsPage } from './pages/AuditLogsPage';
-import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { BranchesPage } from './pages/genealogy/BranchesPage';
-import { FamilyTreePage } from './pages/genealogy/FamilyTreePage';
-import { ProfilesPage } from './pages/genealogy/ProfilesPage';
-import { RelationshipsPage } from './pages/genealogy/RelationshipsPage';
-import { UpdateRequestsPage } from './pages/genealogy/UpdateRequestsPage';
-import { FundsPage } from './pages/FundsPage';
-import { HomePage } from './pages/HomePage';
-import { JoinRequestsPage } from './pages/JoinRequestsPage';
-import { LoginPage } from './pages/LoginPage';
-import { NotFoundPage } from './pages/NotFoundPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { SuccessionPage } from './pages/SuccessionPage';
-import { SupportTicketsPage } from './pages/SupportTicketsPage';
-import { TechDashboardPage } from './pages/TechDashboardPage';
+const AccountSecurityPage = lazy(() =>
+  import('./pages/AccountSecurityPage').then((m) => ({ default: m.AccountSecurityPage })),
+);
+const AuditLogsPage = lazy(() =>
+  import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })),
+);
+const ForgotPasswordPage = lazy(() =>
+  import('./pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })),
+);
+const BranchesPage = lazy(() =>
+  import('./pages/genealogy/BranchesPage').then((m) => ({ default: m.BranchesPage })),
+);
+const FamilyTreePage = lazy(() =>
+  import('./pages/genealogy/FamilyTreePage').then((m) => ({ default: m.FamilyTreePage })),
+);
+const ProfilesPage = lazy(() =>
+  import('./pages/genealogy/ProfilesPage').then((m) => ({ default: m.ProfilesPage })),
+);
+const RelationshipsPage = lazy(() =>
+  import('./pages/genealogy/RelationshipsPage').then((m) => ({ default: m.RelationshipsPage })),
+);
+const UpdateRequestsPage = lazy(() =>
+  import('./pages/genealogy/UpdateRequestsPage').then((m) => ({ default: m.UpdateRequestsPage })),
+);
+const FundsPage = lazy(() =>
+  import('./pages/FundsPage').then((m) => ({ default: m.FundsPage })),
+);
+const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const JoinRequestsPage = lazy(() =>
+  import('./pages/JoinRequestsPage').then((m) => ({ default: m.JoinRequestsPage })),
+);
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const NotFoundPage = lazy(() =>
+  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })),
+);
+const OnboardingPage = lazy(() =>
+  import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
+);
+const RegisterPage = lazy(() =>
+  import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })),
+);
+const SuccessionPage = lazy(() =>
+  import('./pages/SuccessionPage').then((m) => ({ default: m.SuccessionPage })),
+);
+const SupportTicketsPage = lazy(() =>
+  import('./pages/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage })),
+);
+const TechDashboardPage = lazy(() =>
+  import('./pages/TechDashboardPage').then((m) => ({ default: m.TechDashboardPage })),
+);
 
 // Chỉ tải trang xem trước UI Kit ở môi trường phát triển để không đóng gói `mocks/data.ts` vào bản production.
 const UiKitPreviewPage = import.meta.env.DEV
@@ -392,7 +426,9 @@ function AppShell() {
       </header>
 
       <main className="app-main">
-        <Outlet />
+        <Suspense fallback={<Spinner fullPage />}>
+          <Outlet />
+        </Suspense>
       </main>
 
       <nav className="app-mobile-nav" aria-label="Điều hướng di động">
@@ -483,7 +519,8 @@ export function App() {
   return (
     <ToastProvider>
       <MeProvider>
-        <Routes>
+        <Suspense fallback={<Spinner fullPage />}>
+          <Routes>
           <Route
             path="/login"
             element={
@@ -567,7 +604,8 @@ export function App() {
             <Route path="/join-requests" element={<JoinRequestsPage />} />
           </Route>
           <Route path="*" element={<NotFoundPage />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </MeProvider>
     </ToastProvider>
   );
