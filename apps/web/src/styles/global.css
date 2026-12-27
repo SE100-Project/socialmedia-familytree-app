@@ -1686,8 +1686,9 @@ p {
   justify-content: space-between;
   color: #ffffff;
   background:
-    linear-gradient(180deg, rgba(6, 78, 64, 0.42) 0%, rgba(6, 56, 46, 0.88) 100%),
-    url('/family/bay.webp') center / cover no-repeat;
+    radial-gradient(circle at 18% 18%, rgba(217, 119, 6, 0.24) 0%, transparent 48%),
+    radial-gradient(circle at 86% 82%, rgba(16, 185, 129, 0.22) 0%, transparent 52%),
+    linear-gradient(155deg, #064e3b 0%, #065f46 46%, #05382e 100%);
   box-shadow: var(--shadow-md);
 }
 

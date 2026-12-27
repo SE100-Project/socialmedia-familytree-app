@@ -21,7 +21,7 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { FormEvent, type ReactNode, useState } from 'react';
+import { FormEvent, lazy, Suspense, type ReactNode, useState } from 'react';
 import {
   Link,
   NavLink,
@@ -77,7 +77,11 @@ import { RegisterPage } from './pages/RegisterPage';
 import { SuccessionPage } from './pages/SuccessionPage';
 import { SupportTicketsPage } from './pages/SupportTicketsPage';
 import { TechDashboardPage } from './pages/TechDashboardPage';
-import { UiKitPreviewPage } from './pages/UiKitPreviewPage';
+
+// Chỉ tải trang xem trước UI Kit ở môi trường phát triển để không đóng gói `mocks/data.ts` vào bản production.
+const UiKitPreviewPage = import.meta.env.DEV
+  ? lazy(() => import('./pages/UiKitPreviewPage').then((m) => ({ default: m.UiKitPreviewPage })))
+  : null;
 
 type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
 
@@ -504,7 +508,16 @@ export function App() {
               </GuestGuard>
             }
           />
-          <Route path="/ui-kit" element={<UiKitPreviewPage />} />
+          {import.meta.env.DEV && UiKitPreviewPage && (
+            <Route
+              path="/ui-kit"
+              element={
+                <Suspense fallback={<Spinner fullPage />}>
+                  <UiKitPreviewPage />
+                </Suspense>
+              }
+            />
+          )}
           <Route element={<OnboardingGuard />}>
             <Route path="/onboarding" element={<OnboardingPage />} />
           </Route>
