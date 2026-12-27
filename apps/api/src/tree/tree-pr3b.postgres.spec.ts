@@ -138,6 +138,7 @@ describePg('PR 3B trên PostgreSQL thật (TreeRepository & Post share partial i
         accountCode: 'PR3BAUTH1',
         phone: '0911111101',
         displayName: 'Tác giả thử nghiệm',
+        passwordHash: 'test-hash',
       },
     });
     authorId = author.id;
