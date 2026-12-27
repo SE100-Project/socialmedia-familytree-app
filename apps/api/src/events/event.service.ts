@@ -529,14 +529,15 @@ export class EventService implements EventScheduleProvider {
     const viewer = await this.resolveViewerContext(user);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
     const search = query.search?.trim();
-    const removedProfileIds = search
-      ? (
-          await this.prisma.memberProfile.findMany({
-            where: { clanId: viewer.clanId, status: MemberStatus.REMOVED },
-            select: { id: true },
-          })
-        ).map((p) => p.id)
-      : [];
+    const removedProfileIds =
+      search && query.kind !== 'SU_KIEN_THUONG'
+        ? (
+            await this.prisma.memberProfile.findMany({
+              where: { clanId: viewer.clanId, status: MemberStatus.REMOVED },
+              select: { id: true },
+            })
+          ).map((p) => p.id)
+        : [];
     const where = this.buildScopedWhere(viewer, query, removedProfileIds);
     if (!where) {
       return { items: [], nextCursor: null, total: 0 };

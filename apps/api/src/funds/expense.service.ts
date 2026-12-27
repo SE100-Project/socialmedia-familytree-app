@@ -487,8 +487,55 @@ export class ExpenseService {
     });
     this.access.assertCanView(viewer, startRow?.fund, NOT_FOUND);
 
-    // 1. Lùi về giao dịch gốc đầu tiên của chuỗi (có bảo vệ chống vòng)
-    let rootRow: FundTransactionRow = startRow!;
+    const fundId = startRow!.fundId;
+    const rowById = new Map<string, FundTransactionRow>([[startRow!.id, startRow!]]);
+    const hasChainLinks = Boolean(
+      startRow!.adjustmentOfId ||
+        startRow!.reversesId ||
+        startRow!.reversedBy ||
+        startRow!.adjustedBy,
+    );
+
+    if (hasChainLinks) {
+      // Lấy toàn bộ chuỗi giao dịch bằng 1 recursive CTE (có giới hạn độ sâu chống vòng lặp)
+      const chainRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        WITH RECURSIVE chain AS (
+          SELECT t."id", t."reversesId", t."adjustmentOfId", ARRAY[t."id"] AS path, 0 AS depth
+          FROM "FundTransaction" t
+          WHERE t."id" = ${startRow!.id} AND t."fundId" = ${fundId}
+          UNION ALL
+          SELECT next_t."id", next_t."reversesId", next_t."adjustmentOfId", c.path || next_t."id", c.depth + 1
+          FROM chain c
+          JOIN "FundTransaction" next_t
+            ON next_t."fundId" = ${fundId}
+           AND (
+             next_t."id" = c."reversesId"
+             OR next_t."id" = c."adjustmentOfId"
+             OR next_t."reversesId" = c."id"
+             OR next_t."adjustmentOfId" = c."id"
+           )
+          WHERE c.depth < 50
+            AND NOT (next_t."id" = ANY(c.path))
+        )
+        SELECT DISTINCT "id" FROM chain
+      `;
+
+      const otherIds = Array.from(new Set(chainRows.map((row) => row.id))).filter(
+        (id) => id !== startRow!.id,
+      );
+      if (otherIds.length > 0) {
+        const loadedRows = await this.prisma.fundTransaction.findMany({
+          where: { id: { in: otherIds }, fundId },
+          include: WITH_DETAILS,
+        });
+        for (const row of loadedRows) {
+          rowById.set(row.id, row);
+        }
+      }
+    }
+
+    // 1. Lùi về giao dịch gốc đầu tiên của chuỗi trong bộ nhớ (không N+1 query)
+    let rootRow: FundTransactionRow = rowById.get(startRow!.id)!;
     const visitedBackward = new Set<string>([rootRow.id]);
     while (rootRow.adjustmentOfId || rootRow.reversesId) {
       const parentId = rootRow.adjustmentOfId ?? rootRow.reversesId!;
@@ -496,17 +543,14 @@ export class ExpenseService {
         break;
       }
       visitedBackward.add(parentId);
-      const parent = await this.prisma.fundTransaction.findUnique({
-        where: { id: parentId },
-        include: WITH_DETAILS,
-      });
-      if (!parent || parent.fundId !== startRow!.fundId) {
+      const parent = rowById.get(parentId);
+      if (!parent || parent.fundId !== fundId) {
         break;
       }
       rootRow = parent;
     }
 
-    // 2. Đi xuôi qua toàn bộ chuỗi: gốc -> đảo + thay thế 1 -> đảo + thay thế 2 -> ...
+    // 2. Đi xuôi qua toàn bộ chuỗi trong bộ nhớ: gốc -> đảo + thay thế 1 -> đảo + thay thế 2 -> ...
     const ordered: Array<{ row: FundTransactionRow; stepType: HistoryStepType }> = [];
     const visitedForward = new Set<string>();
     let current: FundTransactionRow | null = rootRow;
@@ -518,24 +562,16 @@ export class ExpenseService {
       ordered.push({ row: current, stepType });
 
       if (current.reversedBy?.id && !visitedForward.has(current.reversedBy.id)) {
-        const reversalRow: FundTransactionRow | null = await this.prisma.fundTransaction.findUnique({
-          where: { id: current.reversedBy.id },
-          include: WITH_DETAILS,
-        });
-        if (reversalRow && reversalRow.fundId === startRow!.fundId) {
+        const reversalRow = rowById.get(current.reversedBy.id);
+        if (reversalRow && reversalRow.fundId === fundId) {
           visitedForward.add(reversalRow.id);
           ordered.push({ row: reversalRow, stepType: 'REVERSAL' });
         }
       }
 
       if (current.adjustedBy?.id && !visitedForward.has(current.adjustedBy.id)) {
-        const nextReplacement: FundTransactionRow | null =
-          await this.prisma.fundTransaction.findUnique({
-            where: { id: current.adjustedBy.id },
-            include: WITH_DETAILS,
-          });
-        current =
-          nextReplacement && nextReplacement.fundId === startRow!.fundId ? nextReplacement : null;
+        const nextReplacement = rowById.get(current.adjustedBy.id);
+        current = nextReplacement && nextReplacement.fundId === fundId ? nextReplacement : null;
       } else {
         current = null;
       }
