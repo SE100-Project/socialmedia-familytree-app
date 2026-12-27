@@ -638,22 +638,42 @@ export class EventReminderService
     recipientIds: string[],
     now: Date,
   ): Promise<number> {
+    if (recipientIds.length === 0) {
+      return 0;
+    }
+
+    // Đọc thông tin sự kiện 1 lần trước vòng lặp chunk thay vì lặp findUnique ở mỗi chunk
+    const event = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: {
+        id: true,
+        clanId: true,
+        branchId: true,
+        title: true,
+        cancelled: true,
+        calendar: true,
+        originalDate: true,
+        solarDate: true,
+        recurringYearly: true,
+        location: true,
+        sourceProfileId: true,
+      },
+    });
+    if (!event || event.cancelled) {
+      return 0;
+    }
+
+    const matchedOccurrence = this.findOccurrenceOnDate(event, occurrenceDate);
+    if (!matchedOccurrence) {
+      return 0;
+    }
+
     let totalCreated = 0;
     const chunks = chunkArray(recipientIds, EVENT_REMINDER_MAX_RECIPIENTS_PER_TX);
 
     for (const chunk of chunks) {
       const chunkCreated = await this.prisma.$transaction(async (tx) => {
         await acquireTxAdvisoryLock(tx, 'event_reminder', eventId);
-
-        const event = await tx.event.findUnique({ where: { id: eventId } });
-        if (!event || event.cancelled) {
-          return 0;
-        }
-
-        const matchedOccurrence = this.findOccurrenceOnDate(event, occurrenceDate);
-        if (!matchedOccurrence) {
-          return 0;
-        }
 
         const scopedChunk = await resolveEventRecipients(
           tx,
@@ -1012,7 +1032,10 @@ export class EventReminderService
     return new Date(anchorMs - EVENT_RECONCILE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
   }
 
-  private findOccurrenceOnDate(event: Event, dateKey: string) {
+  private findOccurrenceOnDate(
+    event: Pick<Event, 'calendar' | 'originalDate' | 'solarDate' | 'recurringYearly'>,
+    dateKey: string,
+  ) {
     const occurrences = projectOccurrencesInRange({
       calendar: event.calendar,
       originalDate: event.originalDate,

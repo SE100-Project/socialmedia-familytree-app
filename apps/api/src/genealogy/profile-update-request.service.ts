@@ -2780,18 +2780,15 @@ export class ProfileUpdateRequestService {
     }
 
     if (check.relationshipId) {
-      const pendingRelReqs = await tx.profileUpdateRequest.findMany({
+      const dup = await tx.profileUpdateRequest.findFirst({
         where: {
           clanId,
           status: RequestStatus.PENDING,
           type: ProfileRequestType.ADD_RELATIVE,
+          proposed: { path: ['relationshipId'], equals: check.relationshipId },
         },
-        select: { id: true, type: true, subjectId: true, proposed: true },
+        select: { id: true },
       });
-      const dup = pendingRelReqs.find(
-        (r) =>
-          (r.proposed as Record<string, unknown> | null)?.relationshipId === check.relationshipId,
-      );
       if (dup) {
         throw new ConflictException(
           'Quan hệ phả hệ này đang có một yêu cầu thay đổi ở trạng thái chờ duyệt',
@@ -2801,44 +2798,67 @@ export class ProfileUpdateRequestService {
 
     if (check.relationshipPair) {
       const { type, fromId, toId } = check.relationshipPair;
-      const pendingCandidates = await tx.profileUpdateRequest.findMany({
+      const pairConditions: Prisma.ProfileUpdateRequestWhereInput[] =
+        type === RelationType.PARENT_CHILD
+          ? [
+              {
+                type: ProfileRequestType.ADD_CHILD,
+                subjectId: fromId,
+                proposed: { path: ['targetProfileId'], equals: toId },
+              },
+              {
+                type: ProfileRequestType.ADD_RELATIVE,
+                AND: [
+                  { proposed: { path: ['operation'], equals: 'CREATE_RELATIONSHIP' } },
+                  { proposed: { path: ['relationship', 'type'], equals: type } },
+                  { proposed: { path: ['relationship', 'fromId'], equals: fromId } },
+                  { proposed: { path: ['relationship', 'toId'], equals: toId } },
+                ],
+              },
+            ]
+          : [
+              {
+                type: ProfileRequestType.ADD_SPOUSE,
+                subjectId: fromId,
+                proposed: { path: ['targetProfileId'], equals: toId },
+              },
+              {
+                type: ProfileRequestType.ADD_SPOUSE,
+                subjectId: toId,
+                proposed: { path: ['targetProfileId'], equals: fromId },
+              },
+              {
+                type: ProfileRequestType.ADD_RELATIVE,
+                AND: [
+                  { proposed: { path: ['operation'], equals: 'CREATE_RELATIONSHIP' } },
+                  { proposed: { path: ['relationship', 'type'], equals: type } },
+                  {
+                    OR: [
+                      {
+                        AND: [
+                          { proposed: { path: ['relationship', 'fromId'], equals: fromId } },
+                          { proposed: { path: ['relationship', 'toId'], equals: toId } },
+                        ],
+                      },
+                      {
+                        AND: [
+                          { proposed: { path: ['relationship', 'fromId'], equals: toId } },
+                          { proposed: { path: ['relationship', 'toId'], equals: fromId } },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ];
+
+      const dup = await tx.profileUpdateRequest.findFirst({
         where: {
           clanId,
           status: RequestStatus.PENDING,
-          type: {
-            in: [
-              ProfileRequestType.ADD_CHILD,
-              ProfileRequestType.ADD_SPOUSE,
-              ProfileRequestType.ADD_RELATIVE,
-            ],
-          },
+          OR: pairConditions,
         },
-        select: { id: true, type: true, subjectId: true, proposed: true },
-      });
-
-      const dup = pendingCandidates.find((r) => {
-        const p = (r.proposed ?? {}) as Record<string, unknown>;
-        if (r.type === ProfileRequestType.ADD_CHILD && type === RelationType.PARENT_CHILD) {
-          return r.subjectId === fromId && p.targetProfileId === toId;
-        }
-        if (r.type === ProfileRequestType.ADD_SPOUSE && type === RelationType.SPOUSE) {
-          return (
-            (r.subjectId === fromId && p.targetProfileId === toId) ||
-            (r.subjectId === toId && p.targetProfileId === fromId)
-          );
-        }
-        if (r.type === ProfileRequestType.ADD_RELATIVE && p.operation === 'CREATE_RELATIONSHIP') {
-          const rel = (p.relationship ?? {}) as Record<string, unknown>;
-          if (rel.type !== type) return false;
-          if (type === RelationType.SPOUSE) {
-            return (
-              (rel.fromId === fromId && rel.toId === toId) ||
-              (rel.fromId === toId && rel.toId === fromId)
-            );
-          }
-          return rel.fromId === fromId && rel.toId === toId;
-        }
-        return false;
+        select: { id: true },
       });
 
       if (dup) {

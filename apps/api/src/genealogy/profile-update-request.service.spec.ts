@@ -571,6 +571,10 @@ function createInMemoryHarness() {
       }
       if (cur !== where.proposed.equals) return false;
     }
+    if (where.AND) {
+      const conds = Array.isArray(where.AND) ? where.AND : [where.AND];
+      if (!conds.every((sub: any) => matchesRequestWhere(r, sub))) return false;
+    }
     if (where.OR) {
       if (!where.OR.some((sub: any) => matchesRequestWhere(r, sub))) return false;
     }
@@ -1218,7 +1222,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       }),
     ).rejects.toThrow(ConflictException);
 
-    // 5. assertNoDuplicatePendingInTx dùng select tối giản (không tải cột before)
+    // 5. assertNoDuplicatePendingInTx đẩy lọc JSONB xuống SQL bằng findFirst + select: { id: true } (không tải toàn bộ PENDING)
     prisma.profileUpdateRequest.findFirst.mockClear();
     prisma.profileUpdateRequest.findMany.mockClear();
     const rel = await relationshipService.createRelationship(clanHead, {
@@ -1233,24 +1237,33 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
         relationshipId: rel.id,
         startDate: '1991-01-01',
       },
-      reason: 'Kiểm tra select tối giản trong dedup relationshipId',
+      reason: 'Kiểm tra findFirst select tối giản trong dedup relationshipId',
     });
-    expect(prisma.profileUpdateRequest.findMany).toHaveBeenCalledWith(
+    expect(prisma.profileUpdateRequest.findMany).not.toHaveBeenCalled();
+    expect(prisma.profileUpdateRequest.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        select: { id: true, type: true, subjectId: true, proposed: true },
+        select: { id: true },
+        where: expect.objectContaining({
+          proposed: { path: ['relationshipId'], equals: rel.id },
+        }),
       }),
     );
 
+    prisma.profileUpdateRequest.findFirst.mockClear();
     prisma.profileUpdateRequest.findMany.mockClear();
     await service.createRequest(memberA, {
       type: ProfileRequestType.ADD_SPOUSE,
       subjectId: profileA.id,
       proposed: { targetProfileId: profileB.id },
-      reason: 'Kiểm tra select tối giản trong dedup relationshipPair',
+      reason: 'Kiểm tra findFirst select tối giản trong dedup relationshipPair',
     });
-    expect(prisma.profileUpdateRequest.findMany).toHaveBeenCalledWith(
+    expect(prisma.profileUpdateRequest.findMany).not.toHaveBeenCalled();
+    expect(prisma.profileUpdateRequest.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        select: { id: true, type: true, subjectId: true, proposed: true },
+        select: { id: true },
+        where: expect.objectContaining({
+          OR: expect.any(Array),
+        }),
       }),
     );
 

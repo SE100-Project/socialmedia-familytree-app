@@ -55,15 +55,18 @@ function makeInMemoryPrisma() {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => branches.get(where.id) ?? null),
     },
     memberProfile: {
-      findMany: jest.fn(async ({ where }: { where: any }) =>
-        profiles.filter((p) => {
-          if (where.clanId && p.clanId !== where.clanId) return false;
-          if (where.status && p.status !== where.status) return false;
-          if (where.branchId !== undefined && p.branchId !== where.branchId) return false;
-          if (where.deathDate?.not === null && p.deathDate === null) return false;
-          return true;
-        }),
-      ),
+      findMany: jest.fn(async ({ where, skip = 0, take }: { where: any; skip?: number; take?: number }) => {
+        const filtered = profiles
+          .filter((p) => {
+            if (where.clanId && p.clanId !== where.clanId) return false;
+            if (where.status && p.status !== where.status) return false;
+            if (where.branchId !== undefined && p.branchId !== where.branchId) return false;
+            if (where.deathDate?.not === null && p.deathDate === null) return false;
+            return true;
+          })
+          .sort((a, b) => a.id.localeCompare(b.id));
+        return take !== undefined ? filtered.slice(skip, skip + take) : filtered.slice(skip);
+      }),
     },
     event: {
       findFirst: jest.fn(async ({ where }: { where: any }) => {
