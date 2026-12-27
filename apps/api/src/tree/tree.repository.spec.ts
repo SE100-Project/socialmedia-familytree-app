@@ -5,17 +5,13 @@ import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 import { Gender, MemberStatus, Prisma, PrismaClient, RelationType } from '@prisma/client';
+import { ANONYMOUS_MEMBER_NAME } from '../common/member-names';
 import { TREE_ANCESTOR_CHECKER } from '../genealogy/tree-ancestor.port';
 import type { TreeAncestorChecker } from '../genealogy/tree-ancestor.port';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { TreeModule } from './tree.module';
-import {
-  ANONYMOUS_MEMBER_NAME,
-  DEFAULT_TREE_DEPTH,
-  MAX_TREE_DEPTH,
-  TreeRepository,
-} from './tree.repository';
+import { DEFAULT_TREE_DEPTH, MAX_TREE_DEPTH, TreeRepository } from './tree.repository';
 
 // ───────────────────────── UNIT TESTS (luôn chạy không cần DB) ─────────────────────────
 
