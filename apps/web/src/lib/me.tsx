@@ -127,22 +127,26 @@ export function MeProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
   const loggingOutRef = useRef(false);
-  const userIdRef = useRef<string | null>(null);
+  const userRef = useRef<Me | null>(null);
 
   const fetchMe = useCallback(async () => {
     if (!isMockMode() && !getToken()) {
-      userIdRef.current = null;
+      userRef.current = null;
       setUser(null);
       setLoading(false);
       return;
     }
-    setLoading(true);
+    // Chỉ bật loading toàn trang khi chưa có phiên người dùng (tải lần đầu hoặc sau đổi tài khoản).
+    // Làm mới nền (refreshMe) không unmount trang hiện tại để giữ trạng thái kết quả vừa thao tác.
+    if (!userRef.current) {
+      setLoading(true);
+    }
     try {
       const me = await api<Me>('/auth/me');
-      userIdRef.current = me.id;
+      userRef.current = me;
       setUser(me);
     } catch {
-      userIdRef.current = null;
+      userRef.current = null;
       setUser(null);
     } finally {
       setLoading(false);
@@ -152,13 +156,15 @@ export function MeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsubscribeAuth = onAuthChange(({ sameAccount }) => {
       if (sameAccount) return;
+      userRef.current = null;
       queryClient.clear();
       clearTreeFallbackCache();
       void fetchMe();
     });
     const unsubscribeCrossTab = onCrossTabLogout((targetAccountId) => {
       if (!getToken()) return;
-      if (targetAccountId && userIdRef.current && targetAccountId !== userIdRef.current) {
+      const currentAccountId = userRef.current?.id ?? null;
+      if (targetAccountId && currentAccountId && targetAccountId !== currentAccountId) {
         return;
       }
       setToken(null);
@@ -176,7 +182,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
     setLoggingOut(true);
 
     const currentToken = getToken();
-    const currentAccountId = userIdRef.current;
+    const currentAccountId = userRef.current?.id ?? null;
     let serverRevokeFailed = false;
 
     try {
@@ -199,7 +205,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
       broadcastLogout(currentAccountId);
       queryClient.clear();
       clearTreeFallbackCache();
-      userIdRef.current = null;
+      userRef.current = null;
       setUser(null);
       loggingOutRef.current = false;
       setLoggingOut(false);

@@ -547,6 +547,7 @@ export function UpdateRequestsPage() {
 
   const activeRequest: ProfileUpdateRequestView | null = detailQuery.data ?? null;
   const isSelfRequest = Boolean(activeRequest && user && activeRequest.requesterId === user.id);
+  const managedBranchIds = getManagedBranchIds(user);
   const canEscalate = Boolean(
     activeRequest &&
       activeRequest.status === 'PENDING' &&
@@ -554,7 +555,9 @@ export function UpdateRequestsPage() {
       canApprove &&
       activeTab === 'inbox' &&
       !isSelfRequest &&
-      activeRequest.branchId,
+      activeRequest.branchId &&
+      managedBranchIds.includes(activeRequest.branchId) &&
+      !activeRequest.routing?.escalated,
   );
 
   const tabItems = [

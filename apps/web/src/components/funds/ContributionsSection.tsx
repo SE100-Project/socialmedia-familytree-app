@@ -26,6 +26,7 @@ import {
   type ContributionView,
   type FundView,
 } from '../../lib/funds-api';
+import { getManagedBranchIds, useMe } from '../../lib/me';
 import { Button, FormField, Modal, useToast } from '../ui';
 import { VoucherListViewer } from './VoucherListViewer';
 
@@ -62,8 +63,10 @@ export function ContributionsSection({
   onOpenHonors,
   onOpenTransaction,
 }: ContributionsSectionProps) {
+  const { user } = useMe();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const managedBranchIds = getManagedBranchIds(user);
 
   const effectiveScope: ContributionListScope = canReviewAny ? scope : 'mine';
   const [statusByScope, setStatusByScope] = useState<
@@ -187,9 +190,13 @@ export function ContributionsSection({
   });
 
   function isProxyItem(item: ContributionView): boolean {
-    if (isClanHead) return false;
+    if (isClanHead || !item.canReview) return false;
     const fund = allFunds.find((f) => f.id === item.fundId);
-    return Boolean(fund && fund.scope === 'CLAN' && item.canReview);
+    if (!fund) return false;
+    return (
+      fund.scope === 'CLAN' ||
+      (Boolean(fund.branchId) && !managedBranchIds.includes(fund.branchId!))
+    );
   }
 
   function handleScopeSwitch(next: ContributionListScope) {

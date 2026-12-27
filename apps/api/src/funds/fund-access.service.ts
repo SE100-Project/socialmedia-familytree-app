@@ -62,13 +62,18 @@ export class FundAccessService {
   /** Quỹ người dùng được quản lý; `null` khi không quản lý quỹ nào. */
   managedWhere(user: AuthUser, viewer: FundViewer): Prisma.FundWhereInput | null {
     if (viewer.isClanHead) return { clanId: viewer.clanId };
-    const branchIds = user.roles
-      .filter((role) => role.type === RoleType.BRANCH_HEAD && role.clanId === viewer.clanId)
-      .map((role) => role.branchId)
-      .filter((id): id is string => Boolean(id));
+    const branchIds = this.managedBranchIds(user, viewer.clanId);
     return branchIds.length > 0
       ? { clanId: viewer.clanId, branchId: { in: branchIds } }
       : null;
+  }
+
+  /** Các chi mà người dùng đang làm Trưởng chi. */
+  managedBranchIds(user: AuthUser, clanId: string): string[] {
+    return user.roles
+      .filter((role) => role.type === RoleType.BRANCH_HEAD && role.clanId === clanId)
+      .map((role) => role.branchId)
+      .filter((id): id is string => Boolean(id));
   }
 
   /** Quỹ ngoài phạm vi trả 404 như quỹ không tồn tại, để không lộ quỹ của chi khác. */

@@ -38,7 +38,7 @@ Quy tắc:
 - Mỗi tài khoản nhận tối đa 3 email trong 15 phút.
 - Khôi phục bằng Google Authenticator nay cũng giới hạn 5 lần sai trong 15 phút. Mã chỉ có 6 số, trước đây thử bao nhiêu lần cũng được.
 
-**Hạn chế:** email khai báo khi gọi thẳng `POST /api/auth/register` chưa được xác minh (biểu mẫu đăng ký có xác minh OTP). Nhập nhầm email của người khác thì chủ email đó nhận được liên kết đặt lại mật khẩu.
+**Hạn chế:** tài khoản tạo thẳng qua `POST /api/auth/register` có email chưa được xác minh; nếu email đó là của người khác thì chủ email nhận được liên kết đặt lại mật khẩu. Đường này nay chỉ mở ở `development`/`test`; đăng ký trên máy chủ thật luôn qua mã xác minh. Tài khoản đã tạo trước đó không được kiểm tra lại.
 
 ## 3. Đăng xuất thiết bị khác khi đổi mật khẩu
 
@@ -46,3 +46,10 @@ Quy tắc:
 - `Account.sessionVersion` tăng mỗi lần đổi; access token mang số phiên `sv` và bị từ chối khi khác số hiện tại. Token cấp trước khi triển khai được coi là phiên bản 0 nên không ai bị đăng xuất lúc cập nhật.
 - `POST /api/auth/change-password` trả `accessToken` mới để phiên đang dùng không bị gián đoạn.
 - Đổi mật khẩu cũng hủy các liên kết khôi phục chưa dùng.
+
+## 4. Thiết lập Google Authenticator
+
+- `POST /api/auth/totp/setup` bắt buộc `currentPassword`, kể cả lần đầu. Nếu không, ai có được phiên đăng nhập (máy dùng chung, token bị lấy) chỉ cần gắn ứng dụng của họ vào là đặt lại được mật khẩu và chiếm tài khoản. Sai mật khẩu nhận `400` và khóa đang dùng không đổi.
+- Nhập sai mật khẩu hiện tại 5 lần thì chờ 15 phút, tính chung cho đổi mật khẩu và thiết lập Google Authenticator.
+- Mỗi mã 6 số chỉ dùng được một lần, kể cả khi nhiều yêu cầu gửi cùng lúc.
+- Bí mật được mã hóa bằng `TOTP_ENCRYPTION_KEY`, tách khỏi khóa ký token để đổi khóa ký token không làm hỏng Google Authenticator. Dữ liệu cũ mã hóa bằng `JWT_ACCESS_SECRET` vẫn đọc được và được mã hóa lại ở lần dùng kế tiếp; vì vậy chỉ đổi `JWT_ACCESS_SECRET` sau khi dữ liệu cũ đã chuyển xong, nếu không người dùng phải thiết lập lại.

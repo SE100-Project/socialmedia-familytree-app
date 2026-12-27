@@ -226,7 +226,7 @@ describe('AuthService Integration Test', () => {
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
 
     // Bước 1: Setup
-    const setup = await service.setupTotp(acc.id);
+    const setup = await service.setupTotp(acc.id, { currentPassword: newPass });
     expect(setup.secret).toBeDefined();
     expect(setup.uri).toContain('otpauth://totp/GiaPhaSo:');
 
@@ -242,22 +242,27 @@ describe('AuthService Integration Test', () => {
     const acc = await prisma.account.findUniqueOrThrow({ where: { phone: testPhone } });
 
     // Thiết lập TOTP mới
-    const setup = await service.setupTotp(acc.id);
-    const currentStep = Math.floor(Date.now() / 1000 / 30);
+    const setup = await service.setupTotp(acc.id, { currentPassword: newPass });
 
-    // Kích hoạt với lastTimeStep là 1 bước trước đó để step hiện tại chưa bị tính là replay
-    await service.verifyTotpSetup(acc.id, {
-      code: generateTotpCode(setup.secret, currentStep - 1),
-    });
+    // Cố định đồng hồ: qua mốc 30 giây giữa chừng thì mã của bước trước bị lùi 2 bước và bị từ chối
+    const fixedNow = Date.now();
+    const currentStep = Math.floor(fixedNow / 1000 / 30);
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedNow);
+    let forgotRes: Awaited<ReturnType<AuthService['forgotPasswordVerifyTotp']>>;
+    try {
+      // Kích hoạt với lastTimeStep là 1 bước trước đó để step hiện tại chưa bị tính là replay
+      await service.verifyTotpSetup(acc.id, {
+        code: generateTotpCode(setup.secret, currentStep - 1),
+      });
 
-    // Sinh mã hợp lệ tại currentStep
-    const validCode = generateTotpCode(setup.secret, currentStep);
-
-    // Bước 1: Gửi SĐT + mã TOTP để lấy resetToken
-    const forgotRes = await service.forgotPasswordVerifyTotp({
-      identifier: testPhone,
-      code: validCode,
-    });
+      // Bước 1: Gửi SĐT + mã TOTP hợp lệ tại currentStep để lấy resetToken
+      forgotRes = await service.forgotPasswordVerifyTotp({
+        identifier: testPhone,
+        code: generateTotpCode(setup.secret, currentStep),
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
     expect(forgotRes.resetToken).toBeDefined();
     expect(forgotRes.expiresInMinutes).toBe(15);
 
@@ -290,10 +295,10 @@ describe('AuthService Integration Test', () => {
           process.env.NODE_ENV = env;
         }
         await expect(service.googleLogin({ idToken: mockGoogleToken })).rejects.toThrow(
-          'Google ID Token không hợp lệ',
+          'Máy chủ chưa bật đăng nhập bằng Google',
         );
       }
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       if (previous === undefined) {
         delete process.env.NODE_ENV;

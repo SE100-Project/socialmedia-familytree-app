@@ -15,7 +15,15 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { Account, AuthType, MediaKind, MediaStatus, MemberStatus, Prisma } from '@prisma/client';
+import {
+  Account,
+  AuthType,
+  MediaKind,
+  MediaStatus,
+  MemberStatus,
+  Prisma,
+  TotpCredential,
+} from '@prisma/client';
 import { hash, verify } from '@node-rs/argon2';
 import * as crypto from 'crypto';
 import {
@@ -28,11 +36,16 @@ import { MailTransport } from '../notifications/mail.transport';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
 import { generateAccountCode } from '../common/account-code';
+import { isDevOrTestEnv } from '../common/runtime-env';
+import { openSealedJson, sealJson } from '../common/sealed-payload';
+import { DEFAULT_WEB_ORIGIN, parseWebOrigins } from '../common/web-origins';
 import { AccessTokenPayload } from './access-token';
+import { GoogleTokenVerifier } from './google-token-verifier.service';
 import { LoginRateLimitService, RateLimitEntry } from './login-rate-limit.service';
 import { TokenRevocationService } from './token-revocation.service';
 import {
   decryptTotpSecret,
+  DEV_TOTP_ENCRYPTION_KEY,
   encryptTotpSecret,
   generateTotpSecret,
   getTotpUri,
@@ -47,14 +60,20 @@ import {
   PersonalInfoDto,
   RegisterDto,
   ResetPasswordDto,
+  SetupTotpDto,
   UpdateAvatarDto,
   VerifyRegisterOtpDto,
   VerifyTotpSetupDto,
 } from './dto';
 
-interface RegisterOtpPayload {
-  purpose: 'register-otp';
+/** Phần client đọc được của challengeToken; thông tin đăng ký nằm trong `data` đã mã hóa. */
+interface RegisterOtpToken {
+  purpose: typeof REGISTER_OTP_PURPOSE;
   jti: string;
+  data: string;
+}
+
+interface RegisterOtpData {
   phone: string;
   email: string | null;
   displayName: string | null;
@@ -64,7 +83,24 @@ interface RegisterOtpPayload {
   otpHash: string;
 }
 
+/** Cột đủ để đăng nhập và cấp token, không kéo thông tin cá nhân hay googleSub. */
+const LOGIN_SELECT = {
+  id: true,
+  accountCode: true,
+  phone: true,
+  email: true,
+  status: true,
+  authType: true,
+  passwordHash: true,
+  sessionVersion: true,
+} satisfies Prisma.AccountSelect;
+type LoginAccount = Prisma.AccountGetPayload<{ select: typeof LOGIN_SELECT }>;
+
+const REGISTER_OTP_PURPOSE = 'register-otp';
 const RESET_TOKEN_TTL_MINUTES = 15;
+const REGISTER_OTP_TTL_MINUTES = 5;
+/** Người đăng ký đang chờ trên màn hình nên không đợi hết 60 giây mặc định của SMTP. */
+const REGISTER_OTP_SEND_TIMEOUT_MS = 15_000;
 const RECOVERY_FAILED_MESSAGE =
   'Thông tin tài khoản hoặc mã xác thực không chính xác. Nếu chưa kích hoạt Google Authenticator, hãy nhận liên kết qua email.';
 
@@ -72,8 +108,12 @@ const RECOVERY_FAILED_MESSAGE =
 export class AuthService implements OnModuleDestroy {
   private readonly logger = new Logger(AuthService.name);
   private readonly totpEncryptionKey: string;
+  private readonly appSecret: string;
+  /** Hash của mật khẩu không ai biết, để đăng nhập bằng tài khoản không tồn tại cũng tốn một lần kiểm Argon2. */
+  private decoyPasswordHash: Promise<string> | null = null;
   private readonly tokenRevocation: TokenRevocationService;
   private readonly loginRateLimit: LoginRateLimitService;
+  private readonly googleTokens: GoogleTokenVerifier;
   /** Email khôi phục đang gửi nền, chờ xong trước khi tắt ứng dụng. */
   private readonly pendingRecoveryEmails = new Set<Promise<void>>();
 
@@ -85,12 +125,17 @@ export class AuthService implements OnModuleDestroy {
     @Optional() loginRateLimit?: LoginRateLimitService,
     @Optional() @Inject(forwardRef(() => MediaService)) private readonly media?: MediaService,
     @Optional() private readonly mail?: MailTransport,
+    @Optional() googleTokens?: GoogleTokenVerifier,
   ) {
+    this.appSecret = this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
     this.totpEncryptionKey =
-      this.config.get<string>('TOTP_ENCRYPTION_KEY') ??
-      this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
+      this.config.get<string>('TOTP_ENCRYPTION_KEY')?.trim() ||
+      (isDevOrTestEnv()
+        ? DEV_TOTP_ENCRYPTION_KEY
+        : this.config.getOrThrow<string>('TOTP_ENCRYPTION_KEY'));
     this.tokenRevocation = tokenRevocation ?? new TokenRevocationService(prisma);
     this.loginRateLimit = loginRateLimit ?? new LoginRateLimitService(prisma);
+    this.googleTokens = googleTokens ?? new GoogleTokenVerifier(config);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -121,8 +166,14 @@ export class AuthService implements OnModuleDestroy {
     return { displayName, gender: dto.gender ?? null, birthDate };
   }
 
-  /** UC-01. Tạo tài khoản; chưa liên kết gia phả => trạng thái "Người đăng ký". */
+  /**
+   * UC-01. Tạo tài khoản ngay, không qua mã xác minh; chưa liên kết gia phả => trạng thái "Người đăng ký".
+   * Chỉ mở khi phát triển hoặc kiểm thử, nếu không thì bước xác minh OTP bị bỏ qua dễ dàng.
+   */
   async register(dto: RegisterDto, clientIp?: string) {
+    if (!isDevOrTestEnv()) {
+      throw new ForbiddenException('Đăng ký cần xác minh mã 6 số. Vui lòng dùng trang đăng ký.');
+    }
     const validated = await this.validateRegisterInput(dto, clientIp);
     const passwordHash = await hash(dto.password); // NFR-02: không lưu/log mật khẩu rõ
     return this.createLocalAccount({
@@ -132,15 +183,18 @@ export class AuthService implements OnModuleDestroy {
   }
 
   /**
-   * Bước 1 đăng ký có xác minh OTP 6 số: kiểm tra hợp lệ + trùng lặp, phát hành challengeToken (TTL 5 phút).
-   * - Nếu có email và cấu hình RESEND_API_KEY, gửi email thật qua Resend.
-   * - Ở môi trường phát triển / đồ án (không phải production hoặc bật REGISTER_OTP_DEV_PREVIEW), log & trả `devOtp`.
+   * Bước 1 đăng ký có xác minh OTP 6 số: kiểm tra hợp lệ + trùng lặp, gửi mã, phát hành challengeToken (TTL 5 phút).
+   * - Mã gửi qua email (Resend nếu có RESEND_API_KEY, ngược lại SMTP). Chưa có kênh gửi tới số điện thoại.
+   * - Không gửi được thì báo lỗi, không phát hành challengeToken cho một mã mà người dùng không nhận được.
+   * - Chỉ log và trả `devOtp` khi NODE_ENV là development/test VÀ REGISTER_OTP_DEV_PREVIEW=true.
    */
   async requestRegisterOtp(dto: RegisterDto, clientIp?: string) {
     const { phone, email, displayName, gender, birthDate } = await this.validateRegisterInput(
       dto,
       clientIp,
     );
+    const devPreview = this.isRegisterOtpPreviewEnabled();
+    if (!devPreview) this.assertRegisterOtpDeliverable(email);
 
     const existing = await this.prisma.account.findFirst({
       where: {
@@ -152,6 +206,8 @@ export class AuthService implements OnModuleDestroy {
       throw new ConflictException('Số điện thoại hoặc email đã được đăng ký');
     }
 
+    if (email) await this.reserveRegisterOtpEmail(email);
+
     const passwordHash = await hash(dto.password);
     const otp = String(crypto.randomInt(100000, 1000000));
     const challengeId = crypto.randomUUID();
@@ -159,38 +215,53 @@ export class AuthService implements OnModuleDestroy {
 
     const challengeToken = await this.jwt.signAsync(
       {
-        purpose: 'register-otp',
+        purpose: REGISTER_OTP_PURPOSE,
         jti: challengeId,
-        phone,
-        email,
-        displayName,
-        gender,
-        birthDate,
-        passwordHash,
-        otpHash,
-      } satisfies RegisterOtpPayload,
-      { expiresIn: '5m' },
+        data: sealJson(
+          {
+            phone,
+            email,
+            displayName,
+            gender,
+            birthDate,
+            passwordHash,
+            otpHash,
+          } satisfies RegisterOtpData,
+          this.appSecret,
+          REGISTER_OTP_PURPOSE,
+        ),
+      } satisfies RegisterOtpToken,
+      { expiresIn: `${REGISTER_OTP_TTL_MINUTES}m` },
     );
 
     const channel = email ? 'EMAIL' : 'PHONE';
     const maskedTarget = email ? this.maskEmail(email) : this.maskPhone(phone);
 
-    if (email && process.env.RESEND_API_KEY) {
-      await this.sendEmailOtpViaResend(email, otp, displayName).catch((err: unknown) => {
-        this.logger.warn(`Không thể gửi email OTP qua Resend: ${String(err)}`);
-      });
-    } else {
+    if (devPreview) {
       this.logger.log(`[RegisterOTP] ${maskedTarget} (${channel}) -> ${otp}`);
     }
-
-    const devPreview =
-      process.env.REGISTER_OTP_DEV_PREVIEW === 'true' || process.env.NODE_ENV !== 'production';
+    if (email && this.hasRegisterOtpEmailChannel()) {
+      try {
+        await this.sendRegisterOtpEmail(email, otp, displayName);
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code;
+        this.logger.warn(
+          `Không gửi được mã xác minh đăng ký (code=${typeof code === 'string' ? code : 'UNKNOWN'})`,
+        );
+        // Bản xem thử đã có `devOtp` nên vẫn đăng ký được khi máy cá nhân chưa bật Mailpit
+        if (!devPreview) {
+          throw new ServiceUnavailableException(
+            'Chưa gửi được mã xác minh. Vui lòng thử lại sau ít phút.',
+          );
+        }
+      }
+    }
 
     return {
       challengeToken,
       channel,
       maskedTarget,
-      expiresInSeconds: 300,
+      expiresInSeconds: REGISTER_OTP_TTL_MINUTES * 60,
       resendAfterSeconds: 60,
       ...(devPreview ? { devOtp: otp } : {}),
     };
@@ -198,20 +269,24 @@ export class AuthService implements OnModuleDestroy {
 
   /** Bước 2 đăng ký: xác minh mã OTP 6 số (tối đa 5 lần thử) và tạo tài khoản. */
   async verifyRegisterOtp(dto: VerifyRegisterOtpDto) {
-    let payload: RegisterOtpPayload;
+    let token: RegisterOtpToken;
     try {
-      payload = await this.jwt.verifyAsync<RegisterOtpPayload>(dto.challengeToken);
+      token = await this.jwt.verifyAsync<RegisterOtpToken>(dto.challengeToken);
     } catch {
       throw new BadRequestException(
         'Mã xác minh đã hết hạn hoặc không hợp lệ. Vui lòng yêu cầu gửi lại mã mới.',
       );
     }
 
-    if (payload?.purpose !== 'register-otp' || !payload.jti || !payload.otpHash) {
+    const payload =
+      token?.purpose === REGISTER_OTP_PURPOSE && token.jti && typeof token.data === 'string'
+        ? openSealedJson<RegisterOtpData>(token.data, this.appSecret, REGISTER_OTP_PURPOSE)
+        : null;
+    if (!payload) {
       throw new BadRequestException('Phiên xác minh không hợp lệ.');
     }
 
-    const attemptKey = `reg:otp:${payload.jti}`;
+    const attemptKey = `reg:otp:${token.jti}`;
     try {
       await this.loginRateLimit.reserveAttempt([{ key: attemptKey, maxAttempts: 5 }]);
     } catch (e) {
@@ -224,7 +299,7 @@ export class AuthService implements OnModuleDestroy {
       throw e;
     }
 
-    const actualHex = this.hashRegisterOtp(payload.jti, dto.code.trim());
+    const actualHex = this.hashRegisterOtp(token.jti, dto.code.trim());
     const expectedBuf = Buffer.from(payload.otpHash, 'hex');
     const actualBuf = Buffer.from(actualHex, 'hex');
     const matched =
@@ -318,8 +393,51 @@ export class AuthService implements OnModuleDestroy {
     throw new ConflictException('Không tạo được mã tài khoản, thử lại');
   }
 
+  /**
+   * challengeToken nằm ở phía client. Dữ liệu trong đó đã mã hóa, nhưng mã vẫn băm kèm khóa của máy chủ:
+   * băm SHA-256 không khóa thì chỉ cần thử 900.000 mã là tìm ra mã, không cần nhận email.
+   */
   private hashRegisterOtp(challengeId: string, otp: string): string {
-    return crypto.createHash('sha256').update(`${challengeId}:${otp}`).digest('hex');
+    return crypto
+      .createHmac('sha256', this.appSecret)
+      .update(`${REGISTER_OTP_PURPOSE}:${challengeId}:${otp}`)
+      .digest('hex');
+  }
+
+  private isRegisterOtpPreviewEnabled(): boolean {
+    return isDevOrTestEnv() && process.env.REGISTER_OTP_DEV_PREVIEW === 'true';
+  }
+
+  private hasRegisterOtpEmailChannel(): boolean {
+    return !!process.env.RESEND_API_KEY || !!this.mail?.isConfigured();
+  }
+
+  private assertRegisterOtpDeliverable(email: string | null): void {
+    if (!this.hasRegisterOtpEmailChannel()) {
+      throw new ServiceUnavailableException(
+        'Máy chủ chưa cấu hình gửi mã xác minh nên chưa nhận đăng ký mới.',
+      );
+    }
+    if (!email) {
+      throw new BadRequestException(
+        'Hệ thống chưa gửi được mã qua tin nhắn. Vui lòng nhập email để nhận mã xác minh.',
+      );
+    }
+  }
+
+  /** Mỗi hộp thư nhận tối đa 5 mã trong 15 phút, dù yêu cầu đến từ nhiều IP. */
+  private async reserveRegisterOtpEmail(email: string): Promise<void> {
+    try {
+      await this.loginRateLimit.reserveAttempt([{ key: `reg:mail:${email}`, maxAttempts: 5 }]);
+    } catch (e) {
+      if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        throw new HttpException(
+          'Email này đã được gửi mã quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      throw e;
+    }
   }
 
   private maskPhone(phone: string): string {
@@ -334,23 +452,45 @@ export class AuthService implements OnModuleDestroy {
     return `${prefix}***@${domain}`;
   }
 
-  private async sendEmailOtpViaResend(email: string, otp: string, displayName: string | null) {
+  private async sendRegisterOtpEmail(
+    email: string,
+    otp: string,
+    displayName: string | null,
+  ): Promise<void> {
+    const subject = `[Gia Phả Số] Mã xác minh đăng ký: ${otp}`;
+    const text = `Xin chào ${displayName ?? 'bạn'},\n\nMã xác minh đăng ký tài khoản Gia Phả Số của bạn là: ${otp}\nMã có hiệu lực trong ${REGISTER_OTP_TTL_MINUTES} phút.`;
+
     const apiKey = process.env.RESEND_API_KEY;
-    if (!apiKey) return;
-    const from = process.env.EMAIL_FROM ?? 'Gia Pha So <onboarding@resend.dev>';
-    await fetch('https://api.resend.com/emails', {
+    if (!apiKey) {
+      await this.mail!.send(
+        {
+          to: email,
+          subject,
+          text,
+          messageId: `<register-otp-${crypto.randomUUID()}@giapha.local>`,
+        },
+        { timeoutMs: REGISTER_OTP_SEND_TIMEOUT_MS },
+      );
+      return;
+    }
+
+    const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from,
+        from: process.env.EMAIL_FROM ?? 'Gia Pha So <onboarding@resend.dev>',
         to: [email],
-        subject: `[Gia Phả Số] Mã xác minh đăng ký: ${otp}`,
-        text: `Xin chào ${displayName ?? 'bạn'},\n\nMã xác minh đăng ký tài khoản Gia Phả Số của bạn là: ${otp}\nMã có hiệu lực trong 5 phút.`,
+        subject,
+        text,
       }),
+      signal: AbortSignal.timeout(REGISTER_OTP_SEND_TIMEOUT_MS),
     });
+    if (!res.ok) {
+      throw Object.assign(new Error('Resend từ chối gửi email'), { code: `RESEND_${res.status}` });
+    }
   }
 
   private toRateLimitKey(rawKey: string): string {
@@ -402,16 +542,17 @@ export class AuthService implements OnModuleDestroy {
     }
 
     let normalizedKey = rawIdentifier.toLowerCase();
-    let acc: Account | null = null;
+    let acc: LoginAccount | null = null;
     if (rawIdentifier.includes('@')) {
       acc = await this.prisma.account.findUnique({
         where: { email: rawIdentifier.toLowerCase() },
+        select: LOGIN_SELECT,
       });
     } else {
       const phone = normalizeVnPhone(rawIdentifier);
       if (phone) {
         normalizedKey = phone;
-        acc = await this.prisma.account.findUnique({ where: { phone } });
+        acc = await this.prisma.account.findUnique({ where: { phone }, select: LOGIN_SELECT });
       }
     }
 
@@ -433,13 +574,11 @@ export class AuthService implements OnModuleDestroy {
       ...(ipEntry ? [ipEntry] : []),
     ]);
 
-    const isPasswordValid =
-      acc &&
-      acc.authType === 'LOCAL' &&
-      !!acc.passwordHash &&
-      (await verify(acc.passwordHash, dto.password));
+    // Luôn kiểm Argon2 một lần, nếu không thời gian phản hồi cho biết số điện thoại/email nào đã đăng ký
+    const localHash = acc?.authType === 'LOCAL' ? acc.passwordHash : null;
+    const matched = await verify(localHash ?? (await this.getDecoyPasswordHash()), dto.password);
 
-    if (!acc || !isPasswordValid) {
+    if (!acc || !localHash || !matched) {
       // Lượt thất bại đã được tính khi giữ lượt ở trên
       throw new UnauthorizedException('Sai số điện thoại/email hoặc mật khẩu');
     }
@@ -473,52 +612,50 @@ export class AuthService implements OnModuleDestroy {
     };
   }
 
+  private getDecoyPasswordHash(): Promise<string> {
+    this.decoyPasswordHash ??= hash(crypto.randomUUID());
+    return this.decoyPasswordHash;
+  }
+
   /**
    * CSDL v1.2 §6.2: Xác thực qua Google Sign-In (OpenID Connect với claim google_sub).
+   * Mỗi IP có hạn mức lượt thất bại; lượt thành công hoặc lỗi do máy chủ được trả lại.
    */
-  async googleLogin(dto: GoogleLoginDto) {
-    let payload: { sub: string; email?: string } | null = null;
-
-    // Hỗ trợ mock token chỉ khi NODE_ENV được khai báo tường minh là test hoặc development
-    const allowMockGoogle =
-      process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
-    if (allowMockGoogle && dto.idToken.startsWith('mock_google_id_token_')) {
-      const parts = dto.idToken.split('_');
-      payload = {
-        sub: parts[4] || 'mock-google-sub-12345',
-        email: parts[5] || 'googleuser@gmail.com',
-      };
-    } else {
-      try {
-        const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${dto.idToken}`);
-        if (!res.ok) {
-          throw new UnauthorizedException('Google ID Token không hợp lệ hoặc đã hết hạn');
-        }
-        const data = (await res.json()) as { sub: string; email?: string; aud?: string };
-        const configuredClientId = this.config.get<string>('GOOGLE_CLIENT_ID');
-        if (configuredClientId && data.aud && data.aud !== configuredClientId) {
-          throw new UnauthorizedException('Token không thuộc về ứng dụng này (Client ID không khớp)');
-        }
-        payload = {
-          sub: data.sub,
-          email: data.email,
-        };
-      } catch (err) {
-        if (err instanceof UnauthorizedException) throw err;
-        throw new UnauthorizedException('Không thể kết nối xác thực với Google OAuth');
+  async googleLogin(dto: GoogleLoginDto, clientIp?: string) {
+    const ipEntries: RateLimitEntry[] = clientIp
+      ? [{ key: `google:ip:${clientIp}`, maxAttempts: LoginRateLimitService.IP_MAX_ATTEMPTS }]
+      : [];
+    try {
+      await this.loginRateLimit.reserveAttempt(ipEntries);
+    } catch (e) {
+      if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        throw new HttpException(
+          'Đăng nhập bằng Google thất bại quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
       }
+      throw e;
     }
 
-    if (!payload || !payload.sub) {
-      throw new UnauthorizedException('Không tìm thấy định danh sub trong token Google');
+    try {
+      const result = await this.signInWithGoogle(dto);
+      await this.loginRateLimit.releaseAttempt(ipEntries);
+      return result;
+    } catch (e) {
+      if (!(e instanceof HttpException) || e instanceof ServiceUnavailableException) {
+        await this.loginRateLimit.releaseAttempt(ipEntries).catch(() => undefined);
+      }
+      throw e;
     }
+  }
 
-    const googleSub = payload.sub;
-    const googleEmail = payload.email?.toLowerCase();
+  private async signInWithGoogle(dto: GoogleLoginDto) {
+    const { sub: googleSub, email: googleEmail } = await this.googleTokens.verify(dto.idToken);
 
     // 1. Kiểm tra tài khoản đã liên kết googleSub này chưa
-    let acc = await this.prisma.account.findUnique({
+    let acc: LoginAccount | null = await this.prisma.account.findUnique({
       where: { googleSub },
+      select: LOGIN_SELECT,
     });
 
     if (acc) {
@@ -540,6 +677,7 @@ export class AuthService implements OnModuleDestroy {
     if (googleEmail) {
       const existingEmailAcc = await this.prisma.account.findUnique({
         where: { email: googleEmail },
+        select: { id: true },
       });
       if (existingEmailAcc) {
         throw new ConflictException(
@@ -565,6 +703,7 @@ export class AuthService implements OnModuleDestroy {
 
     const existingPhone = await this.prisma.account.findUnique({
       where: { phone },
+      select: { id: true },
     });
     if (existingPhone) {
       throw new ConflictException('Số điện thoại này đã được đăng ký cho một tài khoản khác');
@@ -582,6 +721,7 @@ export class AuthService implements OnModuleDestroy {
             googleSub,
             accountCode: generateAccountCode(),
           },
+          select: LOGIN_SELECT,
         });
         break;
       } catch (e) {
@@ -613,6 +753,7 @@ export class AuthService implements OnModuleDestroy {
   async changePassword(userId: string, dto: ChangePasswordDto) {
     const acc = await this.prisma.account.findUnique({
       where: { id: userId },
+      select: LOGIN_SELECT,
     });
 
     if (!acc || acc.status !== 'ACTIVE') {
@@ -623,10 +764,7 @@ export class AuthService implements OnModuleDestroy {
       throw new BadRequestException('Tài khoản đăng nhập qua bên thứ ba không hỗ trợ đổi mật khẩu nội bộ');
     }
 
-    const isOldValid = await verify(acc.passwordHash, dto.oldPassword);
-    if (!isOldValid) {
-      throw new BadRequestException('Mật khẩu hiện tại không chính xác');
-    }
+    await this.assertCurrentPassword(acc.id, acc.passwordHash, dto.oldPassword);
 
     const newPasswordHash = await hash(dto.newPassword);
     const updated = await this.prisma.$transaction((tx) =>
@@ -641,12 +779,35 @@ export class AuthService implements OnModuleDestroy {
   }
 
   /**
+   * Xác nhận chính chủ trước thao tác nhạy cảm. Có phiên đăng nhập chưa đủ, vì phiên có thể bị lấy cắp
+   * hoặc để quên trên máy dùng chung; giới hạn 5 lần sai để không dùng được chỗ này mà dò mật khẩu.
+   */
+  private async assertCurrentPassword(
+    accountId: string,
+    passwordHash: string,
+    password: string,
+  ): Promise<void> {
+    const entry: RateLimitEntry = {
+      key: `reauth:acc:${accountId}`,
+      maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS,
+    };
+    await this.loginRateLimit.reserveAttempt([entry]);
+    if (!(await verify(passwordHash, password))) {
+      throw new BadRequestException('Mật khẩu hiện tại không chính xác');
+    }
+    await this.loginRateLimit.reset([entry.key]);
+  }
+
+  /**
    * Cập nhật thông tin cá nhân tự khai của chính tài khoản đang đăng nhập.
    * Không đụng tới hồ sơ phả hệ: thay đổi trên cây vẫn phải qua đề nghị cập nhật (BR-01).
    */
   async updatePersonalInfo(userId: string, dto: PersonalInfoDto) {
     const personal = this.normalizePersonalInfo(dto);
-    const acc = await this.prisma.account.findUnique({ where: { id: userId } });
+    const acc = await this.prisma.account.findUnique({
+      where: { id: userId },
+      select: { status: true },
+    });
     if (!acc || acc.status !== 'ACTIVE') {
       throw new UnauthorizedException('Tài khoản không hợp lệ hoặc đã bị khóa');
     }
@@ -824,19 +985,24 @@ export class AuthService implements OnModuleDestroy {
 
   /**
    * UC-03 / CSDL v1.2 §6.2: Khởi tạo thiết lập Google Authenticator (TOTP).
+   * Phải nhập lại mật khẩu, kể cả lần đầu: ai gắn được ứng dụng của mình vào tài khoản thì dùng luôn
+   * luồng quên mật khẩu để chiếm tài khoản đó.
    */
-  async setupTotp(userId: string) {
+  async setupTotp(userId: string, dto: SetupTotpDto) {
     const acc = await this.prisma.account.findUnique({
       where: { id: userId },
+      select: LOGIN_SELECT,
     });
 
     if (!acc || acc.status !== 'ACTIVE') {
       throw new UnauthorizedException('Tài khoản không hợp lệ');
     }
 
-    if (acc.authType !== 'LOCAL') {
+    if (acc.authType !== 'LOCAL' || !acc.passwordHash) {
       throw new BadRequestException('Chức năng chỉ dành cho tài khoản đăng ký nội bộ');
     }
+
+    await this.assertCurrentPassword(acc.id, acc.passwordHash, dto.currentPassword);
 
     const secret = generateTotpSecret();
     const secretEncrypted = encryptTotpSecret(secret, this.totpEncryptionKey);
@@ -877,20 +1043,9 @@ export class AuthService implements OnModuleDestroy {
       throw new BadRequestException('Chưa tạo yêu cầu thiết lập Google Authenticator');
     }
 
-    const rawSecret = decryptTotpSecret(totp.secretEncrypted, this.totpEncryptionKey);
-    const { valid, timeStep } = verifyTotp(rawSecret, dto.code, totp.lastTimeStep);
-
-    if (!valid) {
+    if (!(await this.consumeTotpCode(totp, dto.code))) {
       throw new BadRequestException('Mã xác thực không chính xác hoặc đã hết hạn');
     }
-
-    await this.prisma.totpCredential.update({
-      where: { accountId: userId },
-      data: {
-        verified: true,
-        lastTimeStep: timeStep,
-      },
-    });
 
     return {
       success: true,
@@ -931,15 +1086,9 @@ export class AuthService implements OnModuleDestroy {
       { key: accountKey, maxAttempts: LoginRateLimitService.IDENTIFIER_MAX_ATTEMPTS },
     ]);
 
-    const rawSecret = decryptTotpSecret(totp.secretEncrypted, this.totpEncryptionKey);
-    const { valid, timeStep } = verifyTotp(rawSecret, dto.code, totp.lastTimeStep);
-    if (!valid) throw new BadRequestException(RECOVERY_FAILED_MESSAGE);
-
-    // Cập nhật bước thời gian để chống replay attack
-    await this.prisma.totpCredential.update({
-      where: { id: totp.id },
-      data: { lastTimeStep: timeStep },
-    });
+    if (!(await this.consumeTotpCode(totp, dto.code))) {
+      throw new BadRequestException(RECOVERY_FAILED_MESSAGE);
+    }
     await this.loginRateLimit.reset([identifierKey, accountKey]);
     if (ipEntry) {
       await this.loginRateLimit.releaseAttempt([ipEntry]);
@@ -950,6 +1099,52 @@ export class AuthService implements OnModuleDestroy {
       expiresInMinutes: RESET_TOKEN_TTL_MINUTES,
       message: `Xác thực Google Authenticator thành công. Vui lòng đặt mật khẩu mới với token này trong vòng ${RESET_TOKEN_TTL_MINUTES} phút.`,
     };
+  }
+
+  /**
+   * Kiểm mã 6 số và dùng luôn mã đó. Bước thời gian được ghi bằng một lệnh có điều kiện, nên hai yêu cầu
+   * cùng gửi một mã thì chỉ một yêu cầu thành công. Khóa vừa bị thay giữa chừng cũng coi như mã sai.
+   */
+  private async consumeTotpCode(totp: TotpCredential, code: string): Promise<boolean> {
+    const opened = this.openTotpSecret(totp);
+    if (!opened) return false;
+    const { valid, timeStep } = verifyTotp(opened.secret, code, totp.lastTimeStep);
+    if (!valid) return false;
+
+    const { count } = await this.prisma.totpCredential.updateMany({
+      where: {
+        id: totp.id,
+        secretEncrypted: totp.secretEncrypted,
+        OR: [{ lastTimeStep: null }, { lastTimeStep: { lt: timeStep } }],
+      },
+      data: {
+        verified: true,
+        lastTimeStep: timeStep,
+        ...(opened.usedOldKey
+          ? { secretEncrypted: encryptTotpSecret(opened.secret, this.totpEncryptionKey) }
+          : {}),
+      },
+    });
+    return count === 1;
+  }
+
+  /**
+   * Bản trước mã hóa bằng JWT_ACCESS_SECRET khi chưa đặt TOTP_ENCRYPTION_KEY. Khóa cũ chỉ dùng để đọc,
+   * rồi mã hóa lại bằng khóa mới ở lần dùng kế tiếp, để người đã kích hoạt không phải thiết lập lại.
+   */
+  private openTotpSecret(totp: TotpCredential): { secret: string; usedOldKey: boolean } | null {
+    for (const key of [this.totpEncryptionKey, this.appSecret]) {
+      try {
+        const secret = decryptTotpSecret(totp.secretEncrypted, key);
+        return { secret, usedOldKey: key !== this.totpEncryptionKey };
+      } catch {
+        // Sai khóa: thử khóa kế tiếp
+      }
+    }
+    this.logger.error(
+      `Không giải mã được khóa Google Authenticator (credential ${totp.id}); kiểm tra TOTP_ENCRYPTION_KEY`,
+    );
+    return null;
   }
 
   /**
@@ -994,7 +1189,7 @@ export class AuthService implements OnModuleDestroy {
 
     const resetReq = await this.prisma.passwordResetRequest.findUnique({
       where: { tokenHash },
-      include: { account: true },
+      include: { account: { select: { id: true, phone: true, email: true, status: true } } },
     });
 
     if (!resetReq || resetReq.usedAt || resetReq.expiresAt < new Date()) {
@@ -1017,10 +1212,11 @@ export class AuthService implements OnModuleDestroy {
       await this.replacePasswordInTx(tx, resetReq.accountId, newPasswordHash);
     });
 
-    // Người quên mật khẩu thường đã bị chặn vì nhập sai nhiều lần: mở lại để đăng nhập được ngay
+    // Người quên mật khẩu thường đã bị chặn vì nhập sai nhiều lần: mở lại để đăng nhập và xác thực lại ngay
     const { id, phone, email } = resetReq.account;
     await this.loginRateLimit.reset([
       `acc:${id}`,
+      `reauth:acc:${id}`,
       `id:${phone}`,
       ...(email ? [`id:${email.toLowerCase()}`] : []),
     ]);
@@ -1068,9 +1264,12 @@ export class AuthService implements OnModuleDestroy {
   /** Chỉ tài khoản nội bộ đang hoạt động mới có mật khẩu để khôi phục. */
   private async findRecoverableAccount(
     where: Prisma.AccountWhereUniqueInput | null,
-  ): Promise<Account | null> {
+  ): Promise<Pick<Account, 'id' | 'email' | 'displayName'> | null> {
     if (!where) return null;
-    const acc = await this.prisma.account.findUnique({ where });
+    const acc = await this.prisma.account.findUnique({
+      where,
+      select: { id: true, email: true, displayName: true, status: true, authType: true },
+    });
     return acc && acc.status === 'ACTIVE' && acc.authType === AuthType.LOCAL ? acc : null;
   }
 
@@ -1168,7 +1367,6 @@ export class AuthService implements OnModuleDestroy {
   }
 
   private webOrigin(): string {
-    const raw = this.config.get<string>('WEB_ORIGIN')?.trim() || 'http://localhost:5173';
-    return raw.replace(/\/+$/, '');
+    return parseWebOrigins(this.config.get<string>('WEB_ORIGIN'))[0] ?? DEFAULT_WEB_ORIGIN;
   }
 }

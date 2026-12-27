@@ -8,6 +8,7 @@ import type {
 } from '../lib/funds-api';
 import type { NotificationItem } from '../lib/notifications-api';
 import type { VisibilityScope } from '../lib/profile-detail-api';
+import type { SupportTicketView } from '../lib/support-api';
 
 export type MockTableRow = { id: number; name: string; status: string };
 export const mockRows: MockTableRow[] = [
@@ -58,6 +59,15 @@ export interface MockFundTransactionRecord extends FundTransactionView {
   reason?: string | null;
 }
 
+export interface MockSupportTicketRecord
+  extends Omit<SupportTicketView, 'availableActions' | 'correctableProfile'> {
+  clanId: string;
+  branchId: string | null;
+  requesterId: string;
+  confirmedById: string | null;
+  assigneeId: string | null;
+}
+
 export const DEMO_CLAN_ID = '11111111-1111-4111-8111-111111111111';
 export const DEMO_BRANCH_TRUONG_ID = '22222222-2222-4222-8222-222222222201';
 export const DEMO_BRANCH_THU_ID = '22222222-2222-4222-8222-222222222202';
@@ -75,6 +85,7 @@ export function createInitialMockState(): {
   campaigns: MockCampaignRecord[];
   contributions: MockContributionRecord[];
   fundTransactions: MockFundTransactionRecord[];
+  supportTickets: MockSupportTicketRecord[];
 } {
   const now = '2026-10-25T08:00:00.000Z';
 
@@ -895,6 +906,111 @@ export function createInitialMockState(): {
     },
   ];
 
+  const supportTickets: MockSupportTicketRecord[] = [
+    {
+      id: 'aaaa1111-1111-4111-8111-111111111001',
+      clanId: DEMO_CLAN_ID,
+      branchId: DEMO_BRANCH_THU_ID,
+      requesterId: 'acc-thanh-vien',
+      confirmedById: null,
+      assigneeId: null,
+      category: 'PROFILE_DATA',
+      title: 'Đính chính ngày mất của cụ tổ đời 1',
+      description: 'Ngày mất trên hồ sơ ghi 15/08 Âm lịch nhưng bia mộ ghi 16/08 Âm lịch.',
+      reason: 'Hồ sơ Đã mất không tự đề nghị sửa bằng luồng thông thường.',
+      status: 'PENDING',
+      requesterName: profiles[6].fullName ?? 'Thành viên',
+      targetProfileId: profiles[0].id,
+      targetProfileName: profiles[0].fullName,
+      createdAt: '2026-12-20T08:00:00.000Z',
+      updatedAt: '2026-12-20T08:00:00.000Z',
+      entries: [
+        {
+          id: 'st-entry-1',
+          action: 'CREATED',
+          actorName: profiles[6].fullName ?? 'Thành viên',
+          note: null,
+          createdAt: '2026-12-20T08:00:00.000Z',
+        },
+      ],
+    },
+    {
+      id: 'aaaa1111-1111-4111-8111-111111111002',
+      clanId: DEMO_CLAN_ID,
+      branchId: DEMO_BRANCH_TRUONG_ID,
+      requesterId: 'acc-truong-chi',
+      confirmedById: 'acc-truong-ho',
+      assigneeId: null,
+      category: 'PROFILE_DATA',
+      title: 'Cập nhật lại năm sinh cụ tổ Chi Trưởng',
+      description: 'Cần sửa năm sinh từ 1938 sang 1937 theo gia phả giấy cũ.',
+      reason: 'Hồ sơ Đã mất cần Kỹ thuật viên điều chỉnh kèm nhật ký.',
+      status: 'CONFIRMED',
+      requesterName: profiles[5].fullName ?? 'Trưởng Chi Trưởng',
+      targetProfileId: profiles[2].id,
+      targetProfileName: profiles[2].fullName,
+      createdAt: '2026-12-19T09:00:00.000Z',
+      updatedAt: '2026-12-19T14:00:00.000Z',
+      entries: [
+        {
+          id: 'st-entry-2',
+          action: 'CREATED',
+          actorName: profiles[5].fullName ?? 'Trưởng Chi Trưởng',
+          note: null,
+          createdAt: '2026-12-19T09:00:00.000Z',
+        },
+        {
+          id: 'st-entry-3',
+          action: 'CONFIRMED',
+          actorName: profiles[4].fullName ?? 'Trưởng họ',
+          note: null,
+          createdAt: '2026-12-19T14:00:00.000Z',
+        },
+      ],
+    },
+    {
+      id: 'aaaa1111-1111-4111-8111-111111111003',
+      clanId: DEMO_CLAN_ID,
+      branchId: DEMO_BRANCH_THU_ID,
+      requesterId: 'acc-thanh-vien',
+      confirmedById: 'acc-truong-ho',
+      assigneeId: 'acc-ky-thuat-vien',
+      category: 'PROFILE_DATA',
+      title: 'Hiệu chỉnh ngày mất cụ bà đời 1',
+      description: 'Sửa ngày mất theo giấy chứng tử gia đình lưu trữ.',
+      reason: 'Hồ sơ Đã mất không sửa qua luồng thông thường.',
+      status: 'IN_PROGRESS',
+      requesterName: profiles[6].fullName ?? 'Thành viên',
+      targetProfileId: profiles[1].id,
+      targetProfileName: profiles[1].fullName,
+      createdAt: '2026-12-18T08:00:00.000Z',
+      updatedAt: '2026-12-18T11:00:00.000Z',
+      entries: [
+        {
+          id: 'st-entry-4',
+          action: 'CREATED',
+          actorName: profiles[6].fullName ?? 'Thành viên',
+          note: null,
+          createdAt: '2026-12-18T08:00:00.000Z',
+        },
+        {
+          id: 'st-entry-5',
+          action: 'CONFIRMED',
+          actorName: profiles[4].fullName ?? 'Trưởng họ',
+          note: null,
+          createdAt: '2026-12-18T09:30:00.000Z',
+        },
+        {
+          id: 'st-entry-6',
+          action: 'ACCEPTED',
+          actorName: 'Kỹ thuật viên',
+          note: null,
+          createdAt: '2026-12-18T11:00:00.000Z',
+        },
+      ],
+    },
+  ];
+
   return {
     clan,
     branches,
@@ -908,5 +1024,6 @@ export function createInitialMockState(): {
     campaigns,
     contributions,
     fundTransactions,
+    supportTickets,
   };
 }
