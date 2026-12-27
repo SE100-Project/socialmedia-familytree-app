@@ -25,7 +25,7 @@ Quy ước của schema `public`:
 
 ---
 
-## 2. Các bảng (32 model)
+## 2. Các bảng (35 model)
 
 | Model Prisma                                                           | Khái niệm (Báo cáo CSDL)     | Mục đích                                                                                                                               |
 | ---------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -190,7 +190,7 @@ Các quy tắc **chưa** có ở DB (thực hiện ở tầng service khi làm u
 | Nội dung                                                                   | Báo cáo CSDL v1.2                             | Prisma (chuẩn)                                                                                                      |
 | -------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Khóa chính / tên                                                           | BIGINT, snake_case tiếng Việt                 | UUID, tên tiếng Anh                                                                                                 |
-| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 32 model, 19 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`; không có bảng riêng cho từng trường riêng tư) |
+| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 35 model, 19 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`...; không có bảng riêng cho từng trường riêng tư) |
 | `dong_ho.trang_thai`, `ho_so_goc_id`                                       | có                                            | không có (dòng họ tồn tại = đã khởi tạo)                                                                            |
 | Ảnh đại diện / ảnh chân dung                                               | cột đường dẫn trực tiếp                       | tách sang bảng `MediaAsset` (`Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId`)   |
 | Thông tin tự khai trên `Account`                                           | không có                                      | thêm `displayName`, `gender`, `birthDate` phục vụ đăng ký & đối chiếu khi duyệt gia nhập                            |
