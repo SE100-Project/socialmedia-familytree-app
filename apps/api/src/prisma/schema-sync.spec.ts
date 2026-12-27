@@ -89,6 +89,11 @@ describe('Prisma schema sync & missing FK indexes (PR 2B)', () => {
     );
   });
 
+  it('Comment.updatedAt khai báo @default(now()) @updatedAt khớp với migration 20261222100100', () => {
+    const commentBlock = extractModelBlock(schema, 'Comment');
+    expect(commentBlock).toMatch(/updatedAt\s+DateTime\s+@default\(now\(\)\)\s+@updatedAt/);
+  });
+
   it('khớp 1-1 toàn bộ 19 FK index giữa schema.prisma và migration 20261227100000_add_missing_fk_indexes', () => {
     const expectedSqlIndexes = new Set<string>();
 

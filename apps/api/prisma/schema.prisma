@@ -1,4 +1,4 @@
-// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 32 model trên schema public.
+// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 35 model trên schema public.
 // Quy ước: tên model/field tiếng Anh, chú thích tiếng Việt; ánh xạ khái niệm với Báo cáo CSDL xem docs/database.md.
 // Partial unique index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
 
@@ -566,7 +566,7 @@ model Comment {
   content         String
   status          ContentStatus @default(PUBLISHED)
   createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  updatedAt       DateTime      @default(now()) @updatedAt
 
   post      Post              @relation(fields: [postId], references: [id])
   author    Account           @relation(fields: [authorId], references: [id])

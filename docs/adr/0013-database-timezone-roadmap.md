@@ -16,19 +16,22 @@ Hệ quả thực tế:
   - `apps/api/src/notifications/email-outbox.service.ts:82` (`${date.toISOString()}::timestamptz AT TIME ZONE 'UTC'`)
   - `apps/api/src/notifications/post-visibility.helper.ts:230` (`${now.toISOString()}::timestamptz AT TIME ZONE 'UTC'`)
   - `apps/api/src/audit/audit-query.service.ts:125,128` (`${fromDate.toISOString()}::timestamp`, `${toDate.toISOString()}::timestamp`)
-- Ngoài ra, `apps/api/src/media/media-cleanup.service.ts:128,158` hiện đang so sánh trực tiếp `m."createdAt" < ${cutoff}` **chưa** ép kiểu UTC (cần xử lý ở PR 1C).
+- Ngoài ra, `apps/api/src/media/media-cleanup.service.ts` còn 4 chỗ chưa chuẩn UTC (cần xử lý ở PR 1C):
+  - Dòng `128`, `158`, `173`: so sánh trực tiếp `m."createdAt" < ${cutoff}` chưa ép kiểu UTC.
+  - Dòng `170`: `"updatedAt" = now()` ghi theo múi giờ phiên thay vì UTC (`now() AT TIME ZONE 'UTC'`).
 - Một số vị trí khác so sánh trực tiếp giữa hai cột cùng kiểu `TIMESTAMP(3)` trong SQL (ví dụ `invitations.service.ts:388,390`, `audit-query.service.ts:142,144`) nên không phụ thuộc múi giờ phiên.
 
 ## Quyết định ngắn hạn (áp dụng ngay trong Đợt 2–3)
 
-1. **Giữ nguyên `TIMESTAMP(3)` lưu UTC** trên toàn bộ 32 model trong giai đoạn PR 2B để:
+1. **Giữ nguyên `TIMESTAMP(3)` lưu UTC** trên toàn bộ 35 model trong giai đoạn PR 2B để:
    - Không gây xung đột merge trên `schema.prisma` và migration với **PR 1C** (`AuditLog`, `Notification`, `MediaAsset`) và **PR 3B** (expression index `Post`).
    - Không làm gãy 4 luồng raw SQL đang ép UTC tường minh và không cần cửa sổ bảo trì rewrite toàn bộ bảng.
 2. **Chuẩn hóa cấu hình múi giờ vận hành:**
-   - Khuyến nghị đặt `PGTZ=UTC` và `TZ=UTC` cho container PostgreSQL / môi trường triển khai, và thiết lập phiên kết nối mặc định `TimeZone=UTC` (đồng bộ vào `docker-compose.yml` / `.env*` ở PR 5C).
+   - Thêm tham số `options=-c%20TimeZone%3DUTC` vào `DATABASE_URL` (ví dụ `postgresql://...?schema=public&options=-c%20TimeZone%3DUTC`) để ép múi giờ phiên làm việc về UTC (đồng bộ vào `docker-compose.yml` / `.env*` ở PR 5C).
+   - **Không** dựa vào `PGTZ=UTC` hay `TZ=UTC`: thực nghiệm trên PostgreSQL 16 cho thấy Prisma vẫn giữ nguyên `TimeZone` của CSDL (ví dụ `Asia/Ho_Chi_Minh`) dù đặt `PGTZ=UTC TZ=UTC`, và container `postgres:16-alpine` đã khởi tạo volume giữ nguyên `TimeZone` trong file cấu hình.
 3. **Quy ước viết raw SQL trong giai đoạn này:**
    - Mọi tham số mốc thời gian (`Date`) truyền vào `$queryRaw` / `$executeRaw` để so sánh hoặc ghi vào cột `TIMESTAMP(3)` bắt buộc phải ép UTC tường minh: `(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`.
-   - **Bàn giao PR 1C (`@Zelrious`):** bổ sung ép UTC tường minh tại `apps/api/src/media/media-cleanup.service.ts:128,158` (`m."createdAt" < ${cutoff}`).
+   - **Bàn giao PR 1C (`@Zelrious`):** sửa đủ 4 chỗ trong `apps/api/src/media/media-cleanup.service.ts` — dòng `128`, `158`, `173` (`m."createdAt" < ${cutoff}`) và dòng `170` (`"updatedAt" = now()` → `now() AT TIME ZONE 'UTC'`).
 4. **Cột ngày thuần giữ nguyên `@db.Date`:**
    - `MemberProfile.birthDate`, `MemberProfile.deathDate`, `Account.birthDate`, `Relationship.startDate`, `Event.solarDate` biểu diễn ngày lịch (không kèm giờ) nên giữ `@db.Date`, không đổi sang `TIMESTAMPTZ`.
 
