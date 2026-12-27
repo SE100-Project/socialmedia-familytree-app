@@ -137,31 +137,35 @@ function CommentItemRow({
     mutationFn: (content: string) => feedApi.createComment(postId, content, comment.id),
     onSuccess: (created) => {
       setShowReplies(true);
-      queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>>(
-        repliesQueryKey,
-        (old) => {
-          if (!old || old.pages.length === 0) {
+      const currentReplies = queryClient.getQueryData<
+        InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
+      >(repliesQueryKey);
+      const lastReplyPage = currentReplies?.pages[currentReplies.pages.length - 1];
+
+      if (currentReplies && currentReplies.pages.length > 0 && lastReplyPage?.nextCursor === null) {
+        queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>>(
+          repliesQueryKey,
+          (old) => {
+            if (!old) return old;
+            const lastIdx = old.pages.length - 1;
             return {
-              pages: [{ items: [created], nextCursor: null }],
-              pageParams: [undefined],
+              ...old,
+              pages: old.pages.map((page, idx) =>
+                idx === lastIdx
+                  ? {
+                      ...page,
+                      items: page.items.some((item) => item.id === created.id)
+                        ? page.items
+                        : [...page.items, created],
+                    }
+                  : page,
+              ),
             };
-          }
-          const lastIdx = old.pages.length - 1;
-          return {
-            ...old,
-            pages: old.pages.map((page, idx) =>
-              idx === lastIdx
-                ? {
-                    ...page,
-                    items: page.items.some((item) => item.id === created.id)
-                      ? page.items
-                      : [...page.items, created],
-                  }
-                : page,
-            ),
-          };
-        },
-      );
+          },
+        );
+      } else {
+        void queryClient.invalidateQueries({ queryKey: repliesQueryKey, exact: true });
+      }
       queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>>(
         listQueryKey,
         (old) => {
@@ -192,7 +196,7 @@ function CommentItemRow({
     mutationFn: (kind: FeedReactionKind | null) =>
       feedApi.putCommentReaction(postId, comment.id, kind),
     onMutate: async (kind) => {
-      await queryClient.cancelQueries({ queryKey: listQueryKey });
+      await queryClient.cancelQueries({ queryKey: listQueryKey, exact: true });
       const previous =
         queryClient.getQueryData<InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>>(
           listQueryKey,
@@ -279,8 +283,12 @@ function CommentItemRow({
                 · {formatRelativeTime(new Date(comment.createdAt).getTime())}
               </span>
             </div>
-            <div className={isDeleted ? 'feed-comment-deleted-text' : undefined}>
-              {isDeleted ? 'Bình luận này đã bị xóa.' : comment.content}
+            <div className={isDeleted || isHidden ? 'feed-comment-deleted-text' : undefined}>
+              {isDeleted
+                ? 'Bình luận này đã bị xóa.'
+                : isHidden
+                  ? comment.content || 'Bình luận đã bị ẩn.'
+                  : comment.content}
             </div>
           </div>
 

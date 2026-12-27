@@ -287,19 +287,21 @@ function AccountMenuContent({
         </DropdownMenuItem>
       )}
 
-      <DropdownMenuItem
-        to="/account#profile-privacy"
-        icon={
-          <span className="c09-icon-circle">
-            <Database size={16} />
+      {hasProfile && (
+        <DropdownMenuItem
+          to="/account#profile-privacy"
+          icon={
+            <span className="c09-icon-circle">
+              <Database size={16} />
+            </span>
+          }
+        >
+          <span className="c09-item-row">
+            <span>Dữ liệu của tôi</span>
+            <ChevronRight size={15} className="c09-chevron" aria-hidden="true" />
           </span>
-        }
-      >
-        <span className="c09-item-row">
-          <span>Dữ liệu của tôi</span>
-          <ChevronRight size={15} className="c09-chevron" aria-hidden="true" />
-        </span>
-      </DropdownMenuItem>
+        </DropdownMenuItem>
+      )}
 
       {/* Quản lý dòng họ (giữ nguyên quyền theo vai trò) */}
       {showManage && (
@@ -443,13 +445,11 @@ function AccountMenuContent({
       </div>
 
       <DropdownMenuItem
+        to="/support"
         icon={
           <span className="c09-icon-circle">
             <HelpCircle size={16} />
           </span>
-        }
-        onSelect={() =>
-          toast?.show('info', 'Liên hệ Trưởng họ hoặc Kỹ thuật viên nếu cần hỗ trợ tài khoản.')
         }
       >
         <span className="c09-item-row">

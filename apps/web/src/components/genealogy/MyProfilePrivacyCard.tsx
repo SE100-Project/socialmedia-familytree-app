@@ -112,16 +112,21 @@ export function MyProfilePrivacyCard() {
   }, [privacyQuery.data]);
 
   const saveProfileMutation = useMutation({
-    mutationFn: () =>
-      profileDetailApi.updateMyProfile({
-        expectedVersion: detailQuery.data?.version ?? 1,
-        phone: phone.trim() || null,
+    mutationFn: () => {
+      if (typeof detailQuery.data?.version !== 'number') {
+        throw new Error('Thiếu phiên bản hồ sơ, vui lòng tải lại trước khi lưu.');
+      }
+      const normalizedPhone = phone.replace(/\s+/g, '') || null;
+      return profileDetailApi.updateMyProfile({
+        expectedVersion: detailQuery.data.version,
+        phone: normalizedPhone,
         email: email.trim() || null,
         address: address.trim() || null,
         hometown: hometown.trim() || null,
         birthDate: birthDate.trim() || null,
         bio: bio.trim() || null,
-      }),
+      });
+    },
     onSuccess: () => {
       setProfileError('');
       setIsConflict(false);
@@ -157,7 +162,8 @@ export function MyProfilePrivacyCard() {
   function onSaveProfile(e: FormEvent) {
     e.preventDefault();
     setProfileError('');
-    if (phone.trim() && !/^\+?[0-9]{8,15}$/.test(phone.trim())) {
+    const normalizedPhone = phone.replace(/\s+/g, '');
+    if (normalizedPhone && !/^\+?[0-9]{8,15}$/.test(normalizedPhone)) {
       setProfileError('Số điện thoại phải gồm 8–15 chữ số (có thể bắt đầu bằng dấu +).');
       return;
     }

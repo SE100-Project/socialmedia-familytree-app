@@ -79,10 +79,10 @@ function ScopeIndicator({
   scope: VisibilityScope | null | undefined;
   showLabel?: boolean;
 }) {
-  const effective = scope ?? 'CLAN';
-  const Icon = effective === 'PRIVATE' ? Lock : effective === 'BRANCH' ? Users : Globe;
+  if (!scope) return null;
+  const Icon = scope === 'PRIVATE' ? Lock : scope === 'BRANCH' ? Users : Globe;
   const label =
-    effective === 'PRIVATE' ? 'Chỉ mình tôi' : effective === 'BRANCH' ? 'Trong chi' : 'Cả họ';
+    scope === 'PRIVATE' ? 'Chỉ mình tôi' : scope === 'BRANCH' ? 'Trong chi' : 'Cả họ';
   return (
     <span className="ml-privacy-tag" title={label}>
       <Icon size={14} aria-hidden="true" />
@@ -188,11 +188,10 @@ export function ProfilePage() {
   const memberPosts = useMemo(() => {
     const items = postsQuery.data?.items ?? [];
     if (!detail) return [];
-    return items.filter(
-      (p) =>
-        (p.author?.profileId && p.author.profileId === detail.id) ||
-        p.authorName === detail.displayName,
-    );
+    return items.filter((p) => {
+      if (p.author?.profileId) return p.author.profileId === detail.id;
+      return !detail.isAnonymous && p.authorName === detail.displayName;
+    });
   }, [postsQuery.data?.items, detail]);
 
   if (!targetProfileId) {
@@ -226,17 +225,40 @@ export function ProfilePage() {
 
   const totalMembers = allProfilesQuery.data?.items.length;
   const primarySpouse = detail.relations.spouses[0] ?? null;
-  const phoneScope = privacy?.phoneScope ?? detail.contact.phone.scope ?? 'BRANCH';
-  const emailScope = privacy?.emailScope ?? detail.contact.email?.scope ?? 'BRANCH';
-  const addressScope = privacy?.addressScope ?? detail.contact.address.scope ?? 'BRANCH';
-  const hometownScope = privacy?.hometownScope ?? detail.personalFields?.hometown.scope ?? 'CLAN';
-  const birthDateScope = privacy?.birthDateScope ?? detail.personalFields?.birthDate.scope ?? 'CLAN';
-  const bioScope = privacy?.bioScope ?? detail.personalFields?.bio.scope ?? 'CLAN';
 
-  const shouldMaskInPreview = (scope: VisibilityScope) =>
-    viewAsOther && isOwnProfile && scope !== 'CLAN';
+  const resolveDisplayScope = (
+    ownScope: VisibilityScope | undefined,
+    field: SensitiveFieldView | undefined,
+  ): VisibilityScope | null => {
+    if (isOwnProfile) return ownScope ?? field?.scope ?? null;
+    return field?.state === 'VISIBLE' ? field.scope : null;
+  };
 
-  const avatarSrc = detail.portraitUrl ?? (isOwnProfile ? (user?.avatarUrl ?? null) : null);
+  const phoneScope = resolveDisplayScope(privacy?.phoneScope, detail.contact.phone);
+  const emailScope = resolveDisplayScope(
+    privacy?.emailScope,
+    detail.contact.email ?? detail.personalFields?.email,
+  );
+  const addressScope = resolveDisplayScope(privacy?.addressScope, detail.contact.address);
+  const hometownScope = resolveDisplayScope(
+    privacy?.hometownScope,
+    detail.personalFields?.hometown,
+  );
+  const birthDateScope = resolveDisplayScope(
+    privacy?.birthDateScope,
+    detail.personalFields?.birthDate,
+  );
+  const bioScope = resolveDisplayScope(privacy?.bioScope, detail.personalFields?.bio);
+  const avatarScope = resolveDisplayScope(
+    privacy?.avatarScope,
+    detail.personalFields?.portraitMediaId,
+  );
+
+  const shouldMaskInPreview = (scope: VisibilityScope | null) =>
+    viewAsOther && isOwnProfile && scope !== null && scope !== 'CLAN';
+
+  const rawAvatarSrc = detail.portraitUrl ?? (isOwnProfile ? (user?.avatarUrl ?? null) : null);
+  const avatarSrc = shouldMaskInPreview(avatarScope) ? null : rawAvatarSrc;
   const avatarText = detail.isAnonymous ? '?' : getInitials(detail.displayName);
 
   const relativeCards = [
@@ -524,7 +546,7 @@ export function ProfilePage() {
                   <div className="ml-detail-val">
                     {renderValueOrMasked(
                       detail.contact.email ?? detail.personalFields?.email,
-                      isOwnProfile ? user?.email : null,
+                      null,
                       shouldMaskInPreview(emailScope),
                     )}
                   </div>
@@ -688,6 +710,17 @@ export function ProfilePage() {
           <div className="stack-md">
             {postsQuery.isLoading ? (
               <Spinner />
+            ) : postsQuery.isError ? (
+              <div role="alert" className="alert alert-error stack-sm">
+                <span>
+                  {(postsQuery.error as Error)?.message ?? 'Không thể tải danh sách bài viết.'}
+                </span>
+                <div>
+                  <Button size="sm" variant="secondary" onClick={() => void postsQuery.refetch()}>
+                    Thử tải lại
+                  </Button>
+                </div>
+              </div>
             ) : memberPosts.length === 0 ? (
               <section className="ml-card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
                 Chưa có bài viết nào của {detail.displayName}.

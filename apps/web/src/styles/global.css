@@ -2388,16 +2388,16 @@ html.font-size-large {
 
 .c09-profile-box {
   background: #eff3f9;
-  border-radius: 14px;
-  padding: 12px;
-  margin-bottom: 8px;
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 6px;
 }
 
 .c09-profile-top {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .c09-name {
@@ -2481,14 +2481,14 @@ html.font-size-large {
 }
 
 .c09-pref-block {
-  padding: 6px 10px;
+  padding: 4px 10px;
 }
 
 .c09-pref-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .c09-pref-title {

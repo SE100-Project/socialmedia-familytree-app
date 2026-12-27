@@ -61,15 +61,7 @@ export function ProfilePrivacyDrawer({
   const [address, setAddress] = useState('');
   const [hometown, setHometown] = useState('');
   const [bio, setBio] = useState('');
-  const [privacyForm, setPrivacyForm] = useState<UpdateMyPrivacyPayload>({
-    phoneScope: 'BRANCH',
-    emailScope: 'PRIVATE',
-    addressScope: 'BRANCH',
-    hometownScope: 'CLAN',
-    birthDateScope: 'CLAN',
-    bioScope: 'CLAN',
-    avatarScope: 'CLAN',
-  });
+  const [privacyForm, setPrivacyForm] = useState<UpdateMyPrivacyPayload | null>(null);
   const [submitError, setSubmitError] = useState('');
   const [isConflict, setIsConflict] = useState(false);
 
@@ -104,11 +96,15 @@ export function ProfilePrivacyDrawer({
     setHometown(d.hometown ?? d.personalFields?.hometown.value ?? '');
     setBio(d.bio ?? d.personalFields?.bio.value ?? '');
     setIsConflict(false);
+    setSubmitError('');
   }, [detailQuery.data, isOpen]);
 
   useEffect(() => {
     const p = privacyQuery.data;
-    if (!p) return;
+    if (!p) {
+      setPrivacyForm(null);
+      return;
+    }
     setPrivacyForm({
       phoneScope: p.phoneScope,
       emailScope: p.emailScope,
@@ -120,23 +116,95 @@ export function ProfilePrivacyDrawer({
     });
   }, [privacyQuery.data, isOpen]);
 
+  const isDataReady =
+    Boolean(detailQuery.data) &&
+    Boolean(privacyQuery.data) &&
+    Boolean(privacyForm) &&
+    !detailQuery.isLoading &&
+    !privacyQuery.isLoading &&
+    !detailQuery.isError &&
+    !privacyQuery.isError;
+
   const saveMutation = useMutation({
     mutationFn: async () => {
-      await Promise.all([
-        profileDetailApi.updateMyProfile({
-          expectedVersion: detailQuery.data?.version ?? 1,
-          phone: phone.trim() || null,
-          email: email.trim() || null,
-          address: address.trim() || null,
-          hometown: hometown.trim() || null,
-          bio: bio.trim() || null,
-        }),
-        profileDetailApi.updateMyPrivacySettings(privacyForm),
-      ]);
+      const loadedDetail = detailQuery.data;
+      const loadedPrivacy = privacyQuery.data;
+      if (!loadedDetail || !loadedPrivacy || !privacyForm) {
+        throw new Error('Dữ liệu hồ sơ hoặc quyền riêng tư chưa sẵn sàng để lưu.');
+      }
+
+      const normalizedPhone = phone.replace(/\s+/g, '') || null;
+      const normalizedEmail = email.trim() || null;
+      const normalizedAddress = address.trim() || null;
+      const normalizedHometown = hometown.trim() || null;
+      const normalizedBio = bio.trim() || null;
+
+      const initialPhone = (
+        loadedDetail.contact.phone.value ??
+        loadedDetail.personalFields?.phone.value ??
+        ''
+      ).replace(/\s+/g, '') || null;
+      const initialEmail =
+        (
+          loadedDetail.contact.email?.value ??
+          loadedDetail.personalFields?.email.value ??
+          ''
+        ).trim() || null;
+      const initialAddress =
+        (
+          loadedDetail.contact.address.value ??
+          loadedDetail.personalFields?.address.value ??
+          ''
+        ).trim() || null;
+      const initialHometown =
+        (loadedDetail.hometown ?? loadedDetail.personalFields?.hometown.value ?? '').trim() || null;
+      const initialBio =
+        (loadedDetail.bio ?? loadedDetail.personalFields?.bio.value ?? '').trim() || null;
+
+      const profileChanged =
+        normalizedPhone !== initialPhone ||
+        normalizedEmail !== initialEmail ||
+        normalizedAddress !== initialAddress ||
+        normalizedHometown !== initialHometown ||
+        normalizedBio !== initialBio;
+
+      const privacyChanged = PRIVACY_FIELDS.some(
+        (field) => privacyForm[field.key] !== loadedPrivacy[field.key],
+      );
+
+      if (!profileChanged && !privacyChanged) {
+        return { changed: false };
+      }
+
+      // Chạy tuần tự: lưu hồ sơ trước để tránh partial failure khi 400/409
+      if (profileChanged) {
+        if (typeof loadedDetail.version !== 'number') {
+          throw new Error('Thiếu phiên bản hồ sơ, vui lòng tải lại trước khi lưu.');
+        }
+        await profileDetailApi.updateMyProfile({
+          expectedVersion: loadedDetail.version,
+          phone: normalizedPhone,
+          email: normalizedEmail,
+          address: normalizedAddress,
+          hometown: normalizedHometown,
+          bio: normalizedBio,
+        });
+      }
+
+      if (privacyChanged) {
+        await profileDetailApi.updateMyPrivacySettings(privacyForm);
+      }
+
+      return { changed: true };
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       setSubmitError('');
       setIsConflict(false);
+      if (!result.changed) {
+        toast.show('info', 'Không có thay đổi nào để lưu.');
+        onClose();
+        return;
+      }
       toast.show('success', 'Đã lưu liên hệ và quyền riêng tư. Quyền xem có hiệu lực ngay.');
       void queryClient.invalidateQueries({ queryKey: ['profile-detail'] });
       void queryClient.invalidateQueries({ queryKey: ['my-profile-privacy'] });
@@ -156,9 +224,11 @@ export function ProfilePrivacyDrawer({
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!isDataReady || saveMutation.isPending) return;
     setSubmitError('');
-    if (phone.trim() && !/^\+?[0-9\s]{8,18}$/.test(phone.trim())) {
-      setSubmitError('Số điện thoại phải gồm 8–15 chữ số.');
+    const normalizedPhone = phone.replace(/\s+/g, '');
+    if (normalizedPhone && !/^\+?[0-9]{8,15}$/.test(normalizedPhone)) {
+      setSubmitError('Số điện thoại phải gồm 8–15 chữ số (có thể bắt đầu bằng dấu +).');
       return;
     }
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
@@ -199,13 +269,32 @@ export function ProfilePrivacyDrawer({
         <form id="c15-privacy-form" onSubmit={onSubmit} noValidate className="ml-drawer-body">
           {detailQuery.isLoading || privacyQuery.isLoading ? (
             <Spinner />
+          ) : detailQuery.isError || privacyQuery.isError || !privacyForm ? (
+            <div role="alert" className="alert alert-error stack-sm">
+              <span>
+                {formatError(detailQuery.error ?? privacyQuery.error ?? new Error('Không thể tải dữ liệu cài đặt riêng tư.'))}
+              </span>
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    if (detailQuery.isError) void detailQuery.refetch();
+                    if (privacyQuery.isError) void privacyQuery.refetch();
+                  }}
+                >
+                  Thử tải lại
+                </Button>
+              </div>
+            </div>
           ) : (
             <div className="stack-sm">
               <FormField label="Số điện thoại" htmlFor="c15-phone">
                 <Input
                   id="c15-phone"
                   type="tel"
-                  placeholder="0912 345 678"
+                  placeholder="0912345678"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                 />
@@ -260,7 +349,7 @@ export function ProfilePrivacyDrawer({
                   Ai xem được
                 </h3>
                 <p style={{ margin: '0 0 10px', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-                  Trưởng họ và Trưởng chi luôn thấy để quản lý gia phả.
+                  Trưởng họ luôn xem được để quản lý gia phả; Trưởng chi xem được phạm vi Trong chi và Toàn họ.
                 </p>
 
                 <div>
@@ -283,10 +372,9 @@ export function ProfilePrivacyDrawer({
                               className={`ml-seg-btn${currentVal === opt.value ? ' is-active' : ''}`}
                               disabled={saveMutation.isPending}
                               onClick={() =>
-                                setPrivacyForm((prev) => ({
-                                  ...prev,
-                                  [field.key]: opt.value,
-                                }))
+                                setPrivacyForm((prev) =>
+                                  prev ? { ...prev, [field.key]: opt.value } : prev,
+                                )
                               }
                             >
                               {opt.label}
@@ -308,7 +396,11 @@ export function ProfilePrivacyDrawer({
                         type="button"
                         size="sm"
                         variant="secondary"
-                        onClick={() => void detailQuery.refetch()}
+                        onClick={() => {
+                          setSubmitError('');
+                          setIsConflict(false);
+                          void detailQuery.refetch();
+                        }}
                       >
                         Tải bản mới nhất
                       </Button>
@@ -328,6 +420,7 @@ export function ProfilePrivacyDrawer({
             type="submit"
             form="c15-privacy-form"
             isLoading={saveMutation.isPending}
+            disabled={!isDataReady || saveMutation.isPending}
           >
             Lưu thay đổi
           </Button>

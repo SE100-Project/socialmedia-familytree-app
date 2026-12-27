@@ -140,10 +140,96 @@ describe('ProfilePage (C46 / C14 / C15 — Men Lam & F2-05)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
 
-    await waitFor(() => expect(updateProfileSpy).toHaveBeenCalledTimes(1));
+    // Chỉ đổi quyền riêng tư (không sửa trường hồ sơ) -> không gọi PATCH /profiles/me thừa
     await waitFor(() =>
       expect(updatePrivacySpy).toHaveBeenCalledWith(
         expect.objectContaining({ phoneScope: 'PRIVATE' }),
+      ),
+    );
+    expect(updateProfileSpy).not.toHaveBeenCalled();
+  });
+
+  it('khi GET /profiles/me/privacy lỗi: hiện lỗi, khóa nút Lưu và không ghi đè quyền riêng tư bằng mặc định', async () => {
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(profileDetailApi, 'getMyPrivacySettings').mockRejectedValue(
+      new Error('Mất kết nối máy chủ'),
+    );
+    const updatePrivacySpy = vi.spyOn(profileDetailApi, 'updateMyPrivacySettings');
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile']}>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Nguyễn Minh Đức' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Sửa trang/i }));
+
+    await waitFor(() => expect(screen.getByText('Mất kết nối máy chủ')).toBeTruthy());
+    const saveBtn = screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    fireEvent.click(saveBtn);
+    expect(updatePrivacySpy).not.toHaveBeenCalled();
+  });
+
+  it('chuẩn hóa SĐT có dấu cách trước khi gửi PATCH /profiles/me và báo lỗi khi tải bài viết thất bại', async () => {
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(profileDetailApi, 'getMyPrivacySettings').mockResolvedValue({
+      profileId: 'prof-1',
+      phoneScope: 'BRANCH',
+      emailScope: 'PRIVATE',
+      addressScope: 'BRANCH',
+      hometownScope: 'CLAN',
+      birthDateScope: 'CLAN',
+      bioScope: 'CLAN',
+      avatarScope: 'CLAN',
+      updatedAt: null,
+    });
+    vi.spyOn(feedApi, 'listPosts').mockRejectedValue(new Error('Lỗi tải bài viết'));
+    const updateProfileSpy = vi
+      .spyOn(profileDetailApi, 'updateMyProfile')
+      .mockResolvedValue({ ...sampleDetail, version: 3 });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile']}>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText('Lỗi tải bài viết')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Sửa trang/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('dialog', { name: 'Liên hệ và quyền riêng tư' })).toBeTruthy(),
+    );
+
+    fireEvent.change(screen.getByLabelText('Số điện thoại'), {
+      target: { value: '0988 111 222' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+
+    await waitFor(() =>
+      expect(updateProfileSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ expectedVersion: 2, phone: '0988111222' }),
       ),
     );
   });
