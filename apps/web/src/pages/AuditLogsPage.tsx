@@ -23,7 +23,7 @@ import {
   TECH_ENTITY_OPTIONS,
   type AuditLogItem,
 } from '../lib/audit-api';
-import { genealogyApi } from '../lib/genealogy-api';
+import { fetchAllBranches } from '../lib/genealogy-api';
 import { canViewAuditLogs, formatRoleLabel, isPureTechSupport, useMe } from '../lib/me';
 
 export function AuditLogsPage() {
@@ -46,8 +46,8 @@ export function AuditLogsPage() {
   const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate);
 
   const branchesQuery = useQuery({
-    queryKey: ['branches'],
-    queryFn: () => genealogyApi.listBranches(50),
+    queryKey: ['branches', 'all'],
+    queryFn: () => fetchAllBranches(),
     enabled: allowed && !pureTech,
   });
 
@@ -221,7 +221,7 @@ export function AuditLogsPage() {
                 }}
               >
                 <option value="">Tất cả chi phái trong phạm vi</option>
-                {(branchesQuery.data?.items ?? []).map((b) => (
+                {(branchesQuery.data ?? []).map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
                   </option>

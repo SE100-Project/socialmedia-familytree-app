@@ -1,7 +1,7 @@
 import { FormEvent, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
-import { genealogyApi, type BranchView } from '../../lib/genealogy-api';
+import { fetchAllBranches, genealogyApi, type BranchView } from '../../lib/genealogy-api';
 import { isClanHead, useMe } from '../../lib/me';
 
 export function BranchesPage() {
@@ -27,8 +27,8 @@ export function BranchesPage() {
   });
 
   const branchesQuery = useQuery({
-    queryKey: ['branches'],
-    queryFn: () => genealogyApi.listBranches(50),
+    queryKey: ['branches', 'all'],
+    queryFn: () => fetchAllBranches(),
   });
 
   const profilesQuery = useQuery({
@@ -50,7 +50,10 @@ export function BranchesPage() {
   const createMutation = useMutation({
     mutationFn: (name: string) => genealogyApi.createBranch(name),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['branches'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['branches'] }),
+        queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
+      ]);
       toast.show('success', 'Đã tạo chi mới thành công.');
       setNewName('');
       setFormError('');
@@ -71,6 +74,7 @@ export function BranchesPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['branches'] }),
         queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+        queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
       ]);
       toast.show('success', 'Đã cập nhật thông tin chi.');
       setEditing(null);
@@ -203,7 +207,7 @@ export function BranchesPage() {
       <div className="card">
         <Table
           isLoading={branchesQuery.isLoading}
-          data={branchesQuery.data?.items ?? []}
+          data={branchesQuery.data ?? []}
           rowKey={(b) => b.id}
           emptyText="Chưa có chi nào trong dòng họ."
           columns={[

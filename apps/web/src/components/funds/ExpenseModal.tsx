@@ -124,7 +124,10 @@ export function ExpenseModal({
     onSuccess: (created) => {
       idempotencyRef.current = null;
       toast.show('success', `Đã ghi nhận khoản chi ${formatVnd(created.amount)}.`);
-      void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.all });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+      ]);
       onCreated?.(created);
       onClose();
     },

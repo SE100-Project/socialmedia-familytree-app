@@ -27,7 +27,12 @@ import {
   useToast,
 } from '../../components/ui';
 import { ApiError } from '../../lib/api';
-import { genealogyApi, type CalendarType, type MemberProfile } from '../../lib/genealogy-api';
+import {
+  fetchAllBranches,
+  genealogyApi,
+  type CalendarType,
+  type MemberProfile,
+} from '../../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
 import { mediaApi } from '../../lib/media-api';
 import {
@@ -296,8 +301,8 @@ export function UpdateRequestsPage() {
   });
 
   const branchesQuery = useQuery({
-    queryKey: ['branches'],
-    queryFn: () => genealogyApi.listBranches(50),
+    queryKey: ['branches', 'all'],
+    queryFn: () => fetchAllBranches(),
   });
 
   const requestsQuery = useQuery({
@@ -322,7 +327,7 @@ export function UpdateRequestsPage() {
     [allProfiles],
   );
   const branchNameById = useMemo(
-    () => new Map((branchesQuery.data?.items ?? []).map((b) => [b.id, b.name])),
+    () => new Map((branchesQuery.data ?? []).map((b) => [b.id, b.name])),
     [branchesQuery.data],
   );
   const editableProfiles = useMemo(
@@ -353,6 +358,9 @@ export function UpdateRequestsPage() {
     void queryClient.invalidateQueries({ queryKey: ['profiles'] });
     void queryClient.invalidateQueries({ queryKey: ['profile-detail'] });
     void queryClient.invalidateQueries({ queryKey: ['family-tree'] });
+    void queryClient.invalidateQueries({ queryKey: ['tree-unplaced'] });
+    void queryClient.invalidateQueries({ queryKey: ['relationships'] });
+    void queryClient.invalidateQueries({ queryKey: ['branches'] });
   }
 
   const submitEditMutation = useMutation({
