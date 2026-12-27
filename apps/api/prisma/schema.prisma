@@ -468,9 +468,16 @@ model AuditLog {
   actorId    String?
   reason     String?
   at         DateTime @default(now())
+  /// Dòng họ / chi được xem dòng này (UC-40), do trigger trg_audit_log_set_scope tính lúc ghi. Không tự gán.
+  clanIds    String[] @default([])
+  branchIds  String[] @default([])
 
   @@index([entityType, entityId])
-  @@index([at])
+  @@index([at, id])
+  @@index([actorId, at])
+  @@index([action, at])
+  @@index([clanIds], type: Gin)
+  @@index([branchIds], type: Gin)
 }
 
 // ───────── NHÓM 3: BẢNG TIN, SỰ KIỆN VÀ THÔNG BÁO (6 BẢNG) ─────────
@@ -658,6 +665,7 @@ model Notification {
   account Account @relation(fields: [accountId], references: [id])
 
   @@index([accountId, read])
+  @@index([channel, accountId, read, createdAt])
 }
 
 // ───────── NHÓM 4: KẾ NHIỆM VÀ TÀI CHÍNH (8 BẢNG) ─────────

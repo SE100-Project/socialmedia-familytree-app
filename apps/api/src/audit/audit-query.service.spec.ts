@@ -683,6 +683,96 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
     expect(filteredClan2Branch.items.some((i) => i.id === logBranch1Id)).toBe(false);
   });
 
+  it('chốt phạm vi lúc ghi: quan hệ giữa hai chi thuộc cả hai chi, chuyển chi không làm đổi nhật ký cũ', async () => {
+    const createProfile = (branchId: string, fullName: string) =>
+      prisma.memberProfile.create({
+        data: { clanId, branchId, fullName, gender: Gender.MALE, generation: 4 },
+      });
+    const moved = await createProfile(branchTruongId, 'UC40 Hồ sơ chuyển chi');
+    const other = await createProfile(branchThuId, 'UC40 Hồ sơ Chi Thứ');
+    createdProfileIds.push(moved.id, other.id);
+    const relationship = await prisma.relationship.create({
+      data: { type: RelationType.SPOUSE, fromId: moved.id, toId: other.id },
+    });
+    createdRelationshipIds.push(relationship.id);
+
+    const createLog = async (data: Prisma.AuditLogUncheckedCreateInput) => {
+      const row = await prisma.auditLog.create({ data });
+      createdAuditIds.push(row.id);
+      return row;
+    };
+    const profileLog = { entityType: 'MEMBER_PROFILE', entityId: moved.id };
+
+    const crossBranch = await createLog({
+      entityType: 'RELATIONSHIP',
+      entityId: relationship.id,
+      action: 'UC40_CROSS_BRANCH',
+      // Giá trị tự gán phải bị trigger ghi đè, nếu không nơi ghi có thể mở nhật ký cho họ khác
+      clanIds: [clan2Id],
+      branchIds: [clan2BranchId],
+    });
+    expect(crossBranch.clanIds).toEqual([clanId]);
+    expect([...crossBranch.branchIds].sort()).toEqual([branchTruongId, branchThuId].sort());
+    await expect(queryService.getAuditLogById(clan2HeadUser, crossBranch.id)).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    const beforeMove = await createLog({ ...profileLog, action: 'UC40_BEFORE_MOVE' });
+    await prisma.memberProfile.update({
+      where: { id: moved.id },
+      data: { branchId: branchThuId },
+    });
+    const moveLog = await createLog({
+      ...profileLog,
+      action: 'UC40_MOVE',
+      before: { branchId: branchTruongId },
+      after: { branchId: branchThuId },
+    });
+    const afterMove = await createLog({ ...profileLog, action: 'UC40_AFTER_MOVE' });
+
+    // branchHeadUser là Trưởng chi của Chi Trưởng, tức chi cũ của hồ sơ
+    const { items } = await queryService.listAuditLogs(branchHeadUser, { limit: 100 });
+    const visible = new Set(items.map((item) => item.id));
+    expect(visible.has(crossBranch.id)).toBe(true);
+    expect(visible.has(beforeMove.id)).toBe(true);
+    expect(visible.has(moveLog.id)).toBe(true);
+    expect(visible.has(afterMove.id)).toBe(false);
+
+    // Hai cột phạm vi là dữ liệu nội bộ, không trả ra API
+    const detail = await queryService.getAuditLogById(branchHeadUser, moveLog.id);
+    for (const item of [detail, ...items]) {
+      expect(item).not.toHaveProperty('clanIds');
+      expect(item).not.toHaveProperty('branchIds');
+    }
+  });
+
+  it('phân trang không sót, không lặp khi nhiều dòng có cùng thời điểm', async () => {
+    const at = new Date('2026-01-15T00:00:00.000Z');
+    const expected: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const row = await prisma.auditLog.create({
+        data: { entityType: 'CLAN', entityId: clan2Id, action: 'UC40_SAME_TIME', at },
+      });
+      expected.push(row.id);
+      createdAuditIds.push(row.id);
+    }
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await queryService.listAuditLogs(clan2HeadUser, {
+        action: 'UC40_SAME_TIME',
+        limit: 2,
+        cursor,
+      });
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor && seen.length <= expected.length);
+
+    expect(seen).toHaveLength(expected.length);
+    expect([...seen].sort()).toEqual([...expected].sort());
+  });
+
   it('redact đệ quy toàn bộ trường nhạy cảm trong before/after ở cả listAuditLogs và getAuditLogById', async () => {
     const detail = await queryService.getAuditLogById(clanHeadUser, logSensitiveRedactId);
     const before = detail.before as Record<string, unknown>;
