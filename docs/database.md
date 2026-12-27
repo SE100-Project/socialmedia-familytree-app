@@ -13,7 +13,7 @@ Dự án dùng **PostgreSQL 16**. Theo [ADR-0002](./adr/0002-account-profile-lin
 | Schema    | Vai trò                                                                                  | Nguồn tạo                                                             |
 | --------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `public`  | **Schema ứng dụng (chuẩn)** — NestJS kết nối qua Prisma `?schema=public`                 | `apps/api/prisma/migrations/`                                         |
-| `gia_pha` | Thiết kế tham khảo lịch sử (Báo cáo CSDL v1.2, tên tiếng Việt) — ứng dụng **không** dùng | `scripts/khoi_tao_database.sql`, `docs/sql/tao_csdl_gia_pha_v1_2.sql` |
+| `gia_pha` | Thiết kế tham khảo lịch sử (Báo cáo CSDL v1.2, tên tiếng Việt) — ứng dụng **không** dùng | `docs/archive/khoi_tao_database.sql`, `docs/sql/tao_csdl_gia_pha_v1_2.sql` |
 
 Quy ước của schema `public`:
 
@@ -230,6 +230,6 @@ Dữ liệu mẫu (`apps/api/prisma/seed.ts`): dòng họ `CLAN-NGUYEN-DG`, 2 ch
 Chỉ dùng để đối chiếu thiết kế cũ trong DBeaver/pgAdmin, không phục vụ ứng dụng:
 
 ```bash
-docker compose exec -T db psql -U root -d giapha -f /docker-entrypoint-initdb.d/khoi_tao_database.sql
-docker compose exec -T db psql -U root -d giapha -f /workspace/db/seed_dev.sql
+docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha < docs/archive/khoi_tao_database.sql
+docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha < docs/archive/seed_dev.sql
 ```
