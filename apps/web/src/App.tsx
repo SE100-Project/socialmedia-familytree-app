@@ -3,9 +3,11 @@ import {
   ChevronDown,
   ClipboardList,
   Copy,
+  Crown,
   FileEdit,
   FolderTree,
   Home,
+  LifeBuoy,
   Link2,
   LogOut,
   Network,
@@ -60,6 +62,8 @@ import { LoginPage } from './pages/LoginPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { SuccessionPage } from './pages/SuccessionPage';
+import { SupportTicketsPage } from './pages/SupportTicketsPage';
 import { TechDashboardPage } from './pages/TechDashboardPage';
 import { UiKitPreviewPage } from './pages/UiKitPreviewPage';
 
@@ -76,6 +80,8 @@ const REVIEW_NAV_ITEM: NavItem = { to: '/join-requests', label: 'Duyệt', icon:
 
 const TECH_NAV_ITEMS: NavItem[] = [
   { to: '/tech', label: 'Tổng quan', end: true, icon: Activity },
+  { to: '/support?scope=technical', label: 'Phiếu hỗ trợ', icon: LifeBuoy },
+  { to: '/tech/succession', label: 'Kế nhiệm', icon: Crown },
   { to: '/audit-logs', label: 'Nhật ký hệ thống', icon: ClipboardList },
 ];
 
@@ -178,11 +184,19 @@ function AccountMenuContent({
               <DropdownMenuItem to="/funds" icon={<Wallet size={16} />}>
                 Quỹ dòng họ
               </DropdownMenuItem>
+              <DropdownMenuItem to="/support" icon={<LifeBuoy size={16} />}>
+                Hỗ trợ kỹ thuật
+              </DropdownMenuItem>
             </>
           )}
           {canReview && (
             <DropdownMenuItem to="/join-requests" icon={<UserCheck size={16} />}>
               Quản lý gia nhập
+            </DropdownMenuItem>
+          )}
+          {isTechSupport(user) && (
+            <DropdownMenuItem to="/tech/succession" icon={<Crown size={16} />}>
+              Kế nhiệm Trưởng họ
             </DropdownMenuItem>
           )}
           {showAudit && (
@@ -430,6 +444,13 @@ function AuditGuard() {
   return <AppShell />;
 }
 
+function SupportGuard() {
+  const { user, loading } = useMe();
+  if (loading) return <Spinner fullPage />;
+  if (!user) return <Navigate to="/login" replace />;
+  return <AppShell />;
+}
+
 function GuestGuard({ children }: { children: React.ReactElement }) {
   const { user, loading } = useMe();
   if (loading) return <Spinner fullPage />;
@@ -474,6 +495,10 @@ export function App() {
           </Route>
           <Route element={<TechGuard />}>
             <Route path="/tech" element={<TechDashboardPage />} />
+            <Route path="/tech/succession" element={<SuccessionPage />} />
+          </Route>
+          <Route element={<SupportGuard />}>
+            <Route path="/support" element={<SupportTicketsPage />} />
           </Route>
           <Route element={<AuditGuard />}>
             <Route path="/audit-logs" element={<AuditLogsPage />} />
