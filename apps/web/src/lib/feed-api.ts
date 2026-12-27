@@ -3,6 +3,45 @@ import type { PaginatedResult } from './genealogy-api';
 
 export type FeedPostScope = 'TOAN_HO' | 'TRONG_CHI';
 export type FeedReactionKind = 'LOVE' | 'LIKE' | 'CARE' | 'JOY';
+export type FeedPostEmbedType = 'NORMAL' | 'MEMORIAL' | 'EVENT' | 'FUNDRAISING' | 'SHARE';
+export type FeedPostCategory =
+  | 'BAO_HY'
+  | 'TIN_BUON'
+  | 'KY_NIEM_GIA_DINH'
+  | 'KHUYEN_HOC_THANH_TICH'
+  | 'GOC_HOAI_NIEM';
+
+export const FEED_POST_CATEGORIES: readonly FeedPostCategory[] = [
+  'KY_NIEM_GIA_DINH',
+  'BAO_HY',
+  'TIN_BUON',
+  'KHUYEN_HOC_THANH_TICH',
+  'GOC_HOAI_NIEM',
+] as const;
+
+export const FEED_POST_CATEGORY_LABELS: Record<FeedPostCategory, string> = {
+  BAO_HY: 'Báo hỷ',
+  TIN_BUON: 'Tin buồn',
+  KY_NIEM_GIA_DINH: 'Kỷ niệm gia đình',
+  KHUYEN_HOC_THANH_TICH: 'Khuyến học–Thành tích',
+  GOC_HOAI_NIEM: 'Góc hoài niệm',
+};
+
+export function resolvePostCategoryLabel(
+  category?: string | null,
+  categoryLabel?: string | null,
+): string | null {
+  if (categoryLabel?.trim()) return categoryLabel.trim();
+  if (!category) return null;
+  const upper = category.trim().toUpperCase();
+  if (upper in FEED_POST_CATEGORY_LABELS) {
+    return FEED_POST_CATEGORY_LABELS[upper as FeedPostCategory];
+  }
+  if (upper === 'THONG_BAO') return 'Thông báo';
+  if (upper === 'SU_KIEN') return 'Sự kiện gia tộc';
+  if (upper === 'CHUNG' || upper === 'KY_NIEM') return FEED_POST_CATEGORY_LABELS.KY_NIEM_GIA_DINH;
+  return category.trim() || null;
+}
 
 export interface FeedPostMediaItem {
   id: string;
@@ -30,6 +69,10 @@ export interface FeedPostView {
   branchName: string | null;
   scope: FeedPostScope;
   category: string;
+  categoryLabel?: string;
+  status?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+  embedType?: FeedPostEmbedType;
+  embedPayload?: Record<string, unknown> | null;
   authorId: string;
   authorName: string;
   author?: {
