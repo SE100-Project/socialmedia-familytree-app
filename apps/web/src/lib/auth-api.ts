@@ -106,6 +106,7 @@ export const authApi = {
     api<ForgotPasswordVerifyTotpResponse>('/auth/forgot-password/verify-totp', {
       method: 'POST',
       body: JSON.stringify(payload),
+      skipAuthReset: true,
     }),
 
   forgotPasswordRequestEmail: (payload: { identifier: string }) =>

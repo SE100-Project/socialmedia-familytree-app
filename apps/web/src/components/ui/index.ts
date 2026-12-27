@@ -10,3 +10,4 @@ export * from './Combobox';
 export * from './DropdownMenu';
 export * from './StatusBadge';
 export * from './Tabs';
+export * from './ErrorBoundary';
