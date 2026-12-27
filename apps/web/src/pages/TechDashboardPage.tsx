@@ -48,7 +48,7 @@ export function TechDashboardPage() {
   const [checkHistory, setCheckHistory] = useState<HealthCheckSample[]>([]);
 
   const healthQuery = useQuery({
-    queryKey: ['health'],
+    queryKey: ['health', 'tech'],
     queryFn: async () => {
       const start = performance.now();
       const res = await api<{ status: string }>('/health');

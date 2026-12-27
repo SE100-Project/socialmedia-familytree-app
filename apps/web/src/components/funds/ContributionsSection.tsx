@@ -628,6 +628,12 @@ export function ContributionsSection({
                           queryClient.invalidateQueries({
                             queryKey: FUND_QUERY_KEYS.contributionDetail(activeItem.id),
                           }),
+                          queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
+                          queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+                          queryClient.invalidateQueries({
+                            queryKey: FUND_QUERY_KEYS.campaignsRoot(),
+                          }),
+                          queryClient.invalidateQueries({ queryKey: ['funds', 'honors'] }),
                         ]);
                         closeDetailModal();
                       }}
