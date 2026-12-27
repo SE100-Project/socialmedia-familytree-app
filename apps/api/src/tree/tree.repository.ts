@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { MemberStatus, Prisma, RelationType } from '@prisma/client';
 import type { Gender } from '@prisma/client';
+import { ANONYMOUS_MEMBER_NAME } from '../common/member-names';
 import type { TreeAncestorChecker } from '../genealogy/tree-ancestor.port';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TreeMemberNode } from './tree.types';
@@ -10,9 +11,6 @@ export const DEFAULT_TREE_DEPTH = 10;
 
 /** Trần độ sâu: luôn có giới hạn, tránh truy vấn bùng nổ nếu caller truyền số lớn. */
 export const MAX_TREE_DEPTH = 100;
-
-/** Tên hiển thị thay thế cho hồ sơ đã xoá mềm (`MemberStatus.REMOVED`) theo BR-13. */
-export const ANONYMOUS_MEMBER_NAME = 'Khuyết danh';
 
 /**
  * Chốt an toàn cho `isAncestor` — phòng trường hợp mảng `path` bị vô hiệu bởi

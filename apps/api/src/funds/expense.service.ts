@@ -7,12 +7,12 @@ import {
 import {
   MediaKind,
   MediaStatus,
-  MemberStatus,
   Prisma,
   TransactionType,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
+import { loadMemberNames } from '../common/member-names';
 import {
   acquireTxAdvisoryLock,
   getTodayVietnamDateKey,
@@ -744,33 +744,12 @@ export class ExpenseService {
     return row;
   }
 
-  /** Tên theo hồ sơ trong dòng họ; hồ sơ đã gỡ hiện "Khuyết danh" (BR-13). */
-  private async loadNames(clanId: string, accountIds: string[]): Promise<Map<string, string>> {
-    const uniqueIds = Array.from(new Set(accountIds));
-    if (uniqueIds.length === 0) return new Map();
-
-    const where = { clanId, accountId: { in: uniqueIds } };
-    const profileFields = { fullName: true, status: true } as const;
-    const [links, ownProfiles] = await Promise.all([
-      this.prisma.accountProfileLink.findMany({
-        where,
-        select: { accountId: true, profile: { select: profileFields } },
-      }),
-      this.prisma.memberProfile.findMany({ where, select: { accountId: true, ...profileFields } }),
-    ]);
-    const nameOf = (profile: { fullName: string; status: MemberStatus }) =>
-      profile.status === MemberStatus.REMOVED ? ANONYMOUS_PROFILE_NAME : profile.fullName;
-    return new Map([
-      ...ownProfiles.map((own) => [own.accountId!, nameOf(own)] as const),
-      ...links.map((link) => [link.accountId, nameOf(link.profile)] as const),
-    ]);
-  }
-
   private async toViews(
     clanId: string,
     rows: FundTransactionRow[],
   ): Promise<FundTransactionViewDto[]> {
-    const names = await this.loadNames(
+    const names = await loadMemberNames(
+      this.prisma,
       clanId,
       rows.map((row) => row.createdById),
     );
