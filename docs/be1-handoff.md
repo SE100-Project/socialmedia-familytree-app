@@ -63,6 +63,12 @@
   - `POST /api/join-requests/:id/reject`: Từ chối (bắt buộc `reason`).
   - `POST /api/join-requests/:id/cancel`: Người gửi tự hủy khi còn `PENDING` (`FR-52`).
 
+### Vận hành: kiểm tra sống và log
+
+- `GET /api/health/live`: tiến trình còn chạy, không hỏi CSDL. `GET /api/health/ready`: CSDL trả lời trong 2 giây, ngược lại `503`. `GET /api/health` giữ lại, giống `ready`.
+- Mỗi phản hồi có header `x-request-id`. Khi `NODE_ENV` không phải `development`/`test`, log là JSON từng dòng, có `requestId` và một dòng tổng kết cho mỗi yêu cầu (`route` là mẫu đường dẫn, không có mã thật).
+- Tác vụ nền mới nếu không cần chạy ở mọi tiến trình API thì bọc bằng `runAsLeader` (`apps/api/src/common/leader-lock.ts`). Hàng đợi email không dùng vì đã nhận từng thư bằng `SKIP LOCKED`.
+
 ### Vận hành: IP client cho giới hạn đăng nhập (`NFR-02`)
 
 - API không tự đọc header `X-Forwarded-For`; IP dùng cho giới hạn đăng nhập là `req.ip` của Express.
