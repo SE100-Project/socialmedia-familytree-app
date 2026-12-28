@@ -55,5 +55,8 @@ coverage/
 .nyc_output/
 
 # Scratch and temporary work
+.tmp/
+.superpowers/
+.github/modernize/
 .work-docx/
 graphify-out/

@@ -1,9 +1,15 @@
 # Quy ước phân quyền review code (CODEOWNERS) theo phân công nhóm 7
 # Format: <path> <github-usernames-or-roles>
 
-# 1. Cơ sở hạ tầng & CSDL
+# Mặc định cho tệp chưa được phân vùng riêng
+*                                        @Zelrious
+/apps/web/                               @DavidHHH2404 @Pkhang16
+
+# 1. Cơ sở hạ tầng, CI & CSDL
 /apps/api/prisma/                        @Zelrious @SealKhoa
 /.github/                                @Zelrious
+/docker-compose.yml                      @Zelrious
+/pnpm-lock.yaml                          @Zelrious @DavidHHH2404
 
 # 2. Module Backend nền tảng (BE-1: Huỳnh Long Bảo Khanh)
 /apps/api/src/auth/                      @Zelrious
@@ -12,9 +18,14 @@
 /apps/api/src/join/                      @Zelrious
 /apps/api/src/invitations/               @Zelrious
 /apps/api/src/media/                     @Zelrious @DavidHHH2404
+/apps/api/src/notifications/             @Zelrious
+/apps/api/src/support/                   @Zelrious
 
-# 3. Phả hệ & Ghi dữ liệu (BE-2: Đặng Đăng Khoa)
+# 3. Phả hệ, Quỹ & Sự kiện (BE-2: Đặng Đăng Khoa)
 /apps/api/src/genealogy/                 @SealKhoa
+/apps/api/src/events/                    @SealKhoa
+/apps/api/src/event-reminders/           @SealKhoa
+/apps/api/src/funds/                     @SealKhoa
 
 # 4. Cây gia phả & Đọc/Báo cáo (BE-3: Hà Khải Vinh)
 /apps/api/src/tree/                      @nxrthstxr
@@ -25,7 +36,8 @@
 /apps/web/src/components/                @DavidHHH2404
 /apps/web/src/pages/LoginPage.tsx        @DavidHHH2404
 /apps/web/src/pages/RegisterPage.tsx     @DavidHHH2404
+/apps/web/src/pages/FundsPage.tsx        @DavidHHH2404
 
-# 6. Mạng xã hội, Quỹ & Sự kiện (FE-2: Lương Phúc Khang)
-/apps/web/src/pages/feed/                @Pkhang16
-/apps/web/src/pages/funds/               @Pkhang16
+# 6. Mạng xã hội & Phả hệ Web (FE-2: Lương Phúc Khang)
+/apps/web/src/pages/HomePage.tsx         @Pkhang16
+/apps/web/src/pages/genealogy/           @DavidHHH2404 @Pkhang16

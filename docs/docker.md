@@ -1,6 +1,6 @@
 # Chạy project bằng Docker Compose
 
-Compose chạy toàn bộ môi trường phát triển: PostgreSQL, Mailpit, API NestJS và Web Vite. Source code được mount vào container để API/Web tự reload khi chỉnh sửa.
+Compose chạy toàn bộ môi trường phát triển: PostgreSQL, Mailpit, MinIO (lưu trữ ảnh/video), API NestJS và Web Vite. Source code được mount vào container để API/Web tự reload khi chỉnh sửa.
 
 ## Khởi động trên Windows
 
@@ -12,6 +12,8 @@ notepad .env.docker
 ```
 
 File mẫu dùng credential dành cho máy cá nhân. Đổi `POSTGRES_PASSWORD` và `JWT_ACCESS_SECRET` nếu dùng trên máy dùng chung. Không commit `.env.docker`.
+
+> Nếu máy đã có volume `pgdata` tạo từ cấu hình `.env.docker` cũ, hãy giữ nguyên file `.env.docker` cũ hoặc chạy `docker compose --env-file .env.docker down -v` rồi khởi động lại (lệnh này xóa dữ liệu cục bộ); nếu chép `.env.docker` mới mà giữ volume cũ, API sẽ lỗi đăng nhập DB (`P1000`) dù container `db` vẫn báo `healthy`.
 
 Đặt `CLAN_SETUP_CODE` nếu muốn chỉ người có mã mới khởi tạo được dòng họ đầu tiên. Mọi môi trường ngoài `development`/`test` (kể cả khi chưa đặt `NODE_ENV` hoặc `NODE_ENV=production`) bắt buộc phải đặt, nếu không thì không ai khởi tạo được ([ADR-0011](./adr/0011-clan-setup-and-password-recovery.md)).
 
@@ -25,7 +27,7 @@ docker compose --env-file .env.docker up -d --build
 docker compose --env-file .env.docker ps
 ```
 
-Hoặc sau khi đã tạo `.env.docker`, chạy `pnpm docker:up`; dừng bằng `pnpm docker:down`. Nếu chỉ muốn bật PostgreSQL và Mailpit để chạy API/Web trực tiếp trên máy, dùng `pnpm db:up`.
+Hoặc sau khi đã tạo `.env.docker`, chạy `pnpm docker:up`; dừng bằng `pnpm docker:down`. Nếu chỉ muốn bật PostgreSQL, Mailpit và MinIO để chạy API/Web trực tiếp trên máy, dùng `pnpm db:up` (dừng bằng `pnpm db:down`).
 
 Lần đầu Docker cần tải image và cài package, nên thời gian chạy sẽ lâu hơn. Xem log nếu một service chưa sẵn sàng:
 
@@ -43,9 +45,11 @@ Compose đợi PostgreSQL healthy, sau đó API đồng bộ schema từ `apps/a
 - Kiểm tra API và database: [http://localhost:3000/api/health](http://localhost:3000/api/health)
 - Hộp thư thử nghiệm Mailpit: [http://localhost:8025](http://localhost:8025)
 - SMTP: `localhost:1025`
-- PostgreSQL: `localhost:5432`, database/user/password theo `.env.docker`
+- MinIO S3 API: [http://localhost:9000](http://localhost:9000) (bucket mặc định `giapha-media`, tự khởi tạo bởi service `minio-init`)
+- MinIO Console: [http://localhost:9001](http://localhost:9001) (tài khoản theo `STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY` trong `.env.docker`)
+- PostgreSQL: `localhost:5432`, database/user/password theo `.env.docker` (mặc định `giapha` / `giapha` / `giapha`)
 
-Các port chỉ bind vào `127.0.0.1`. Nếu port đang bận, đổi `DB_PORT`, `SMTP_PORT`, `MAILPIT_UI_PORT`, `API_PORT` hoặc `WEB_PORT` trong `.env.docker`, rồi chạy lại Compose.
+Các port chỉ bind vào `127.0.0.1`. Nếu port đang bận, đổi `DB_PORT`, `SMTP_PORT`, `MAILPIT_UI_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`, `API_PORT` hoặc `WEB_PORT` trong `.env.docker`, rồi chạy lại Compose.
 
 ## Các lệnh thường dùng
 
