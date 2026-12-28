@@ -490,6 +490,68 @@ async function executeMockApi<T>(
     return { accessToken: `mock-token:${account.id}:${++idCounter}`, user: account } as T;
   }
 
+  if (pathname === '/auth/google' && method === 'POST') {
+    const body = parseBody<{ idToken?: string; phone?: string }>(init);
+    if (!body.idToken?.trim()) {
+      throw new ApiError('Vui lòng cung cấp Google ID Token', 400);
+    }
+    const parts = body.idToken.split('_');
+    const googleSub = parts[4] || 'mock-google-sub-demo';
+    const googleEmail = (parts[5] || 'googleuser@gmail.com').toLowerCase();
+    let account = db.accounts.find((a) => a.email?.toLowerCase() === googleEmail);
+    if (account) {
+      if (account.status === 'LOCKED') {
+        throw new ApiError('Tài khoản đã bị khóa', 401);
+      }
+      return {
+        accessToken: `mock-token:${account.id}:${++idCounter}`,
+        user: {
+          id: account.id,
+          accountCode: account.accountCode,
+          phone: account.phone,
+          email: account.email,
+        },
+      } as T;
+    }
+    if (!body.phone?.trim()) {
+      return {
+        needPhone: true,
+        email: googleEmail,
+        googleSub,
+        message: 'Tài khoản Google mới cần cung cấp số điện thoại để hoàn tất đăng ký.',
+      } as T;
+    }
+    const phone = body.phone.trim();
+    if (db.accounts.some((a) => a.phone === phone)) {
+      throw new ApiError('Số điện thoại này đã được đăng ký cho một tài khoản khác', 409);
+    }
+    const newId = `acc-google-${++idCounter}`;
+    const createdAccount = {
+      id: newId,
+      accountCode: `GP${String(idCounter).padStart(6, '0')}`,
+      label: 'Thành viên Google',
+      displayName: 'Thành viên Google',
+      phone,
+      email: googleEmail,
+      password: '',
+      status: 'ACTIVE',
+      clanId: null,
+      profileId: null,
+      profileLinks: [],
+      roles: [],
+    };
+    db.accounts.push(createdAccount);
+    return {
+      accessToken: `mock-token:${createdAccount.id}:${++idCounter}`,
+      user: {
+        id: createdAccount.id,
+        accountCode: createdAccount.accountCode,
+        phone: createdAccount.phone,
+        email: createdAccount.email,
+      },
+    } as T;
+  }
+
   function validateMockRegisterBody(body: {
     displayName?: string;
     phone?: string;

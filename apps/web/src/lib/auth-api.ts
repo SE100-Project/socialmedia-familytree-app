@@ -49,7 +49,32 @@ export interface RegisterOtpRequestResponse {
 
 export type RegisterVerifyOtpResponse = RegisterResponse;
 
+export type GoogleLoginResponse =
+  | {
+      needPhone?: false;
+      accessToken: string;
+      user: {
+        id: string;
+        accountCode: string;
+        phone: string | null;
+        email: string | null;
+      };
+    }
+  | {
+      needPhone: true;
+      email: string | null;
+      googleSub: string;
+      message: string;
+    };
+
 export const authApi = {
+  googleLogin: (payload: { idToken: string; phone?: string }) =>
+    api<GoogleLoginResponse>('/auth/google', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      skipAuthReset: true,
+    }),
+
   register: (payload: RegisterPayload) =>
     api<RegisterResponse>('/auth/register', {
       method: 'POST',
