@@ -341,6 +341,16 @@ export function FundsPage() {
     enabled: activeTab === 'funds',
   });
 
+  const fundsSummaryQuery = useQuery({
+    queryKey: FUND_QUERY_KEYS.summary(scopeFilter, branchFilter),
+    queryFn: () =>
+      fundsApi.getFundsSummary({
+        scope: scopeFilter || undefined,
+        branchId: branchFilter || undefined,
+      }),
+    enabled: activeTab === 'funds',
+  });
+
   const campaignsQuery = useInfiniteQuery({
     queryKey: FUND_QUERY_KEYS.campaigns(campaignFundFilter, campaignStatusFilter),
     initialPageParam: undefined as string | undefined,
@@ -387,15 +397,24 @@ export function FundsPage() {
   );
 
   const summary = useMemo(() => {
+    if (fundsSummaryQuery.data) {
+      return {
+        fundCount: fundsSummaryQuery.data.fundCount,
+        balance: fundsSummaryQuery.data.balance,
+        income: fundsSummaryQuery.data.totalIncome,
+        expense: fundsSummaryQuery.data.totalExpense,
+      };
+    }
     return fundItems.reduce(
       (acc, f) => ({
+        fundCount: acc.fundCount + 1,
         balance: acc.balance + f.balance,
         income: acc.income + f.totalIncome,
         expense: acc.expense + f.totalExpense,
       }),
-      { balance: 0, income: 0, expense: 0 },
+      { fundCount: 0, balance: 0, income: 0, expense: 0 },
     );
-  }, [fundItems]);
+  }, [fundsSummaryQuery.data, fundItems]);
 
   // Fund modal state
   const [fundModalOpen, setFundModalOpen] = useState(false);
@@ -455,6 +474,7 @@ export function FundsPage() {
   function invalidateFundsData() {
     void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() });
     void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() });
+    void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() });
     void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.campaignsRoot() });
   }
 
@@ -716,6 +736,7 @@ export function FundsPage() {
       allFundsQuery.refetch(),
       allCampaignsQuery.refetch(),
       fundsListQuery.refetch(),
+      fundsSummaryQuery.refetch(),
       campaignsQuery.refetch(),
     ]);
   }
@@ -834,8 +855,8 @@ export function FundsPage() {
             )}
           </div>
 
-          {fundItems.length > 0 && (
-            <div className="funds-summary-grid" aria-label="Tổng hợp quỹ đang hiển thị">
+          {(summary.fundCount > 0 || fundItems.length > 0) && (
+            <div className="funds-summary-grid" aria-label="Tổng hợp quỹ theo bộ lọc">
               <div className="card funds-summary-card funds-summary-card--balance">
                 <div className="funds-summary-head">
                   <span className="funds-summary-label">Tổng số dư</span>
@@ -845,7 +866,7 @@ export function FundsPage() {
                   {formatVnd(summary.balance)}
                 </strong>
                 <span className="funds-summary-sub">
-                  Trên {fundItems.length} quỹ đang hiển thị
+                  Trên {summary.fundCount} quỹ theo bộ lọc
                 </span>
               </div>
               <div className="card funds-summary-card funds-summary-card--income">

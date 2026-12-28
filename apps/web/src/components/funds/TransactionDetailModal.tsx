@@ -224,6 +224,7 @@ export function TransactionDetailModal({
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() }),
         ...(isIncome
           ? [
               queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.campaignsRoot() }),
@@ -291,6 +292,7 @@ export function TransactionDetailModal({
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() }),
         queryClient.invalidateQueries({
           queryKey: FUND_QUERY_KEYS.transaction(result.originalTransactionId),
         }),

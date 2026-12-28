@@ -28,6 +28,15 @@ export interface FundView {
   canManage: boolean;
 }
 
+export interface FundsSummaryView {
+  fundCount: number;
+  currency: 'VND';
+  openingBalance: number;
+  totalIncome: number;
+  totalExpense: number;
+  balance: number;
+}
+
 export interface CampaignView {
   id: string;
   fundId: string;
@@ -233,6 +242,9 @@ export const FUND_QUERY_KEYS = {
   lists: () => ['funds', 'list'] as const,
   list: (scope?: FundScope | '', branchId?: string) =>
     ['funds', 'list', scope || 'all', branchId || 'all'] as const,
+  summaries: () => ['funds', 'summary'] as const,
+  summary: (scope?: FundScope | '', branchId?: string) =>
+    ['funds', 'summary', scope || 'all', branchId || 'all'] as const,
   campaignsRoot: () => ['funds', 'campaigns'] as const,
   campaignOptions: () => ['funds', 'campaigns', 'options'] as const,
   campaigns: (fundId?: string, status?: CampaignStatus | '') =>
@@ -716,6 +728,17 @@ export const fundsApi = {
     if (params?.limit) search.set('limit', String(params.limit));
     const qs = search.toString();
     return api<PaginatedResult<FundView>>(`/funds${qs ? `?${qs}` : ''}`);
+  },
+
+  getFundsSummary(params?: {
+    scope?: FundScope;
+    branchId?: string;
+  }): Promise<FundsSummaryView> {
+    const search = new URLSearchParams();
+    if (params?.scope) search.set('scope', params.scope);
+    if (params?.branchId) search.set('branchId', params.branchId);
+    const qs = search.toString();
+    return api<FundsSummaryView>(`/funds/summary${qs ? `?${qs}` : ''}`);
   },
 
   getFund(id: string): Promise<FundView> {

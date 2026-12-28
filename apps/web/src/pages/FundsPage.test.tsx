@@ -123,6 +123,27 @@ describe('FundsPage (UC-28, UC-29)', () => {
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
+      if (url.pathname === '/api/funds/summary' && method === 'GET') {
+        const totals = funds.reduce(
+          (acc, f) => ({
+            fundCount: acc.fundCount + 1,
+            currency: 'VND' as const,
+            openingBalance: acc.openingBalance + f.openingBalance,
+            totalIncome: acc.totalIncome + f.totalIncome,
+            totalExpense: acc.totalExpense + f.totalExpense,
+            balance: acc.balance + f.balance,
+          }),
+          {
+            fundCount: 0,
+            currency: 'VND' as const,
+            openingBalance: 0,
+            totalIncome: 0,
+            totalExpense: 0,
+            balance: 0,
+          },
+        );
+        return new Response(JSON.stringify(totals), { status: 200 });
+      }
       if (url.pathname === '/api/funds' && method === 'GET') {
         return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
       }
@@ -265,6 +286,19 @@ describe('FundsPage (UC-28, UC-29)', () => {
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
+      if (url.pathname === '/api/funds/summary') {
+        return new Response(
+          JSON.stringify({
+            fundCount: funds.length,
+            currency: 'VND',
+            openingBalance: 0,
+            totalIncome: funds.reduce((s, f) => s + f.totalIncome, 0),
+            totalExpense: funds.reduce((s, f) => s + f.totalExpense, 0),
+            balance: funds.reduce((s, f) => s + f.balance, 0),
+          }),
+          { status: 200 },
+        );
+      }
       if (url.pathname === '/api/funds') {
         return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
       }
@@ -290,6 +324,19 @@ describe('FundsPage (UC-28, UC-29)', () => {
       const url = new URL(String(input), 'http://test.local');
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/funds/summary') {
+        return new Response(
+          JSON.stringify({
+            fundCount: 1,
+            currency: 'VND',
+            openingBalance: 0,
+            totalIncome: 5000000,
+            totalExpense: 0,
+            balance: 5000000,
+          }),
+          { status: 200 },
+        );
       }
       if (url.pathname === '/api/funds') {
         return new Response(
@@ -333,6 +380,19 @@ describe('FundsPage (UC-28, UC-29)', () => {
       const method = (init?.method ?? 'GET').toUpperCase();
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/funds/summary') {
+        return new Response(
+          JSON.stringify({
+            fundCount: 1,
+            currency: 'VND',
+            openingBalance: 0,
+            totalIncome: 0,
+            totalExpense: 0,
+            balance: 0,
+          }),
+          { status: 200 },
+        );
       }
       if (url.pathname === '/api/funds' && method === 'GET') {
         return new Response(
@@ -405,6 +465,31 @@ describe('FundsPage (UC-28, UC-29)', () => {
       const url = new URL(String(input), 'http://test.local');
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/funds/summary') {
+        const scope = url.searchParams.get('scope');
+        const filtered =
+          scope === 'BRANCH'
+            ? []
+            : [
+                {
+                  openingBalance: 0,
+                  totalIncome: 5000000,
+                  totalExpense: 0,
+                  balance: 5000000,
+                },
+              ];
+        return new Response(
+          JSON.stringify({
+            fundCount: filtered.length,
+            currency: 'VND',
+            openingBalance: filtered.reduce((s, f) => s + f.openingBalance, 0),
+            totalIncome: filtered.reduce((s, f) => s + f.totalIncome, 0),
+            totalExpense: filtered.reduce((s, f) => s + f.totalExpense, 0),
+            balance: filtered.reduce((s, f) => s + f.balance, 0),
+          }),
+          { status: 200 },
+        );
       }
       if (url.pathname === '/api/funds') {
         const scope = url.searchParams.get('scope');
@@ -542,6 +627,19 @@ describe('FundsPage (UC-28, UC-29)', () => {
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
+      if (url.pathname === '/api/funds/summary') {
+        return new Response(
+          JSON.stringify({
+            fundCount: funds.length,
+            currency: 'VND',
+            openingBalance: 0,
+            totalIncome: funds.reduce((s, f) => s + f.totalIncome, 0),
+            totalExpense: funds.reduce((s, f) => s + f.totalExpense, 0),
+            balance: funds.reduce((s, f) => s + f.balance, 0),
+          }),
+          { status: 200 },
+        );
+      }
       if (url.pathname === '/api/funds') {
         return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
       }
@@ -618,6 +716,19 @@ describe('FundsPage (UC-28, UC-29)', () => {
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
+      if (url.pathname === '/api/funds/summary') {
+        return new Response(
+          JSON.stringify({
+            fundCount: funds.length,
+            currency: 'VND',
+            openingBalance: 0,
+            totalIncome: 0,
+            totalExpense: 0,
+            balance: 0,
+          }),
+          { status: 200 },
+        );
+      }
       if (url.pathname === '/api/funds') {
         return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
       }
@@ -635,5 +746,85 @@ describe('FundsPage (UC-28, UC-29)', () => {
     renderFundsPage(branchHead, '/funds?tab=contributions&scope=managed');
     expect(await screen.findByText('Đóng góp của Trưởng họ cho Chi Thứ')).toBeTruthy();
     expect(screen.getByText('Xử lý thay cho Trưởng họ')).toBeTruthy();
+  });
+
+  it('hiển thị KPI tổng hợp từ GET /api/funds/summary kể cả khi danh sách mới tải 1 trang và truyền bộ lọc scope/branchId (DEP-1)', async () => {
+    const summaryCalls: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://test.local');
+      if (url.pathname === '/api/branches') {
+        return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/funds/summary') {
+        summaryCalls.push(`${url.pathname}${url.search}`);
+        const scope = url.searchParams.get('scope');
+        const branchId = url.searchParams.get('branchId');
+        if (scope === 'BRANCH' && branchId === 'br-2') {
+          return new Response(
+            JSON.stringify({
+              fundCount: 5,
+              currency: 'VND',
+              openingBalance: 0,
+              totalIncome: 12000000,
+              totalExpense: 2000000,
+              balance: 10000000,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            fundCount: 25,
+            currency: 'VND',
+            openingBalance: 0,
+            totalIncome: 90000000,
+            totalExpense: 15000000,
+            balance: 75000000,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === '/api/funds') {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'fund-1',
+                code: 'KHUYEN-HOC',
+                name: 'Quỹ Khuyến học',
+                purpose: 'Chung',
+                scope: 'CLAN',
+                branchId: null,
+                branchName: null,
+                currency: 'VND',
+                balance: 1000000,
+                openingBalance: 0,
+                totalIncome: 1000000,
+                totalExpense: 0,
+                version: 1,
+                canManage: true,
+              },
+            ],
+            nextCursor: 'cursor-page-2',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+    });
+
+    renderFundsPage(clanHead);
+    expect(await screen.findByText('Trên 25 quỹ theo bộ lọc')).toBeTruthy();
+    expect(screen.getByText(/75\.000\.000/)).toBeTruthy();
+    expect(screen.getByText(/90\.000\.000/)).toBeTruthy();
+    expect(screen.getByText(/15\.000\.000/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Phạm vi'), { target: { value: 'BRANCH' } });
+    fireEvent.change(await screen.findByLabelText('Chi phái'), { target: { value: 'br-2' } });
+
+    expect(await screen.findByText('Trên 5 quỹ theo bộ lọc')).toBeTruthy();
+    expect(screen.getByText(/10\.000\.000/)).toBeTruthy();
+    expect(summaryCalls).toContain('/api/funds/summary?scope=BRANCH&branchId=br-2');
   });
 });
