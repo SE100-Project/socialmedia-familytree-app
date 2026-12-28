@@ -11,8 +11,10 @@ import { FeedController } from './feed.controller';
 import { FeedEmbedService } from './feed-embed.service';
 import { FeedMediaService } from './feed-media.service';
 import { FeedMentionService } from './feed-mention.service';
+import { FeedModerationService } from './feed-moderation.service';
 import { FeedService } from './feed.service';
 import { FeedShareService } from './feed-share.service';
+import { PostService } from './post.service';
 import { ReactionService } from './reaction.service';
 
 @Module({
@@ -26,6 +28,8 @@ import { ReactionService } from './reaction.service';
     FeedShareService,
     ReactionService,
     CommentService,
+    FeedModerationService,
+    PostService,
     FeedService,
   ],
   exports: [FeedService],
