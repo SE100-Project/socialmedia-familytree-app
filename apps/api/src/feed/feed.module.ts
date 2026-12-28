@@ -4,6 +4,7 @@ import { AuthModule } from '../auth/auth.module';
 import { MediaModule } from '../media/media.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { CommentService } from './comment.service';
 import { CommentsController } from './comments.controller';
 import { FeedContextService } from './feed-context.service';
 import { FeedController } from './feed.controller';
@@ -12,6 +13,7 @@ import { FeedMediaService } from './feed-media.service';
 import { FeedMentionService } from './feed-mention.service';
 import { FeedService } from './feed.service';
 import { FeedShareService } from './feed-share.service';
+import { ReactionService } from './reaction.service';
 
 @Module({
   imports: [PrismaModule, AuthModule, AuditModule, MediaModule, NotificationsModule],
@@ -22,6 +24,8 @@ import { FeedShareService } from './feed-share.service';
     FeedEmbedService,
     FeedMentionService,
     FeedShareService,
+    ReactionService,
+    CommentService,
     FeedService,
   ],
   exports: [FeedService],
