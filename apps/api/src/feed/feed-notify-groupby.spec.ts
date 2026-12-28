@@ -266,7 +266,7 @@ describe('FeedService notifyCommentCreatedInTx groupBy & Post share index migrat
     expect(notifications.notifyGroupedInTx).not.toHaveBeenCalled();
   });
 
-  it('migration 20261227150000_add_post_share_target_index tạo partial expression index hợp lệ và khớp literal SQL trong FeedService', () => {
+  it('migration 20261227150000_add_post_share_target_index tạo partial expression index hợp lệ và khớp literal SQL trong FeedShareService', () => {
     const sqlPath = resolve(
       __dirname,
       '../../prisma/migrations/20261227150000_add_post_share_target_index/migration.sql',
@@ -281,11 +281,13 @@ describe('FeedService notifyCommentCreatedInTx groupBy & Post share index migrat
 
     // Xác minh truy vấn aggregateShareCountsForPosts và dispatchPostSharedNotification dùng hằng literal
     // khớp predicate của partial index (để PostgreSQL planner luôn dùng index cả trên generic plan).
-    const feedServiceSrc = readFileSync(resolve(__dirname, './feed.service.ts'), 'utf8');
-    const publishedLiteralMatches = feedServiceSrc.match(
+    const feedShareServiceSrc = readFileSync(resolve(__dirname, './feed-share.service.ts'), 'utf8');
+    const publishedLiteralMatches = feedShareServiceSrc.match(
       /"status" = 'PUBLISHED'::"ContentStatus"/g,
     );
-    const shareLiteralMatches = feedServiceSrc.match(/"embedType" = 'SHARE'::"PostEmbedType"/g);
+    const shareLiteralMatches = feedShareServiceSrc.match(
+      /"embedType" = 'SHARE'::"PostEmbedType"/g,
+    );
     expect(publishedLiteralMatches?.length).toBeGreaterThanOrEqual(2);
     expect(shareLiteralMatches?.length).toBeGreaterThanOrEqual(2);
   });
