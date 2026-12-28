@@ -1,22 +1,32 @@
 import {
   Activity,
   ChevronDown,
+  ChevronRight,
   ClipboardList,
+  Contrast,
   Copy,
   Crown,
+  Database,
+  Eye,
   FileEdit,
   FolderTree,
+  HelpCircle,
   Home,
+  Languages,
   LifeBuoy,
   Link2,
   LogOut,
+  Monitor,
+  Moon,
   Network,
   Search,
   Shield,
+  Sun,
   Trees,
+  Type,
   UserCheck,
+  UserCircle,
   UserPlus,
-  UserRound,
   Users,
   Wallet,
   type LucideIcon,
@@ -100,6 +110,9 @@ const NotificationsPage = lazyRoute(() =>
 const OnboardingPage = lazyRoute(() =>
   import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
 );
+const ProfilePage = lazyRoute(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
+);
 const RegisterPage = lazyRoute(() =>
   import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })),
 );
@@ -179,6 +192,60 @@ function AccountMenuContent({
   onLogout: () => void;
 }) {
   const toast = useOptionalToast();
+  const [themePref, setThemePref] = useState<'light' | 'dark' | 'system'>(() => {
+    try {
+      const saved = localStorage.getItem('gp_theme_pref');
+      return saved === 'dark' || saved === 'system' ? saved : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const [langPref, setLangPref] = useState<'vi' | 'en'>(() => {
+    try {
+      return localStorage.getItem('gp_lang_pref') === 'en' ? 'en' : 'vi';
+    } catch {
+      return 'vi';
+    }
+  });
+  const [fontSizePref, setFontSizePref] = useState<'normal' | 'large'>(() => {
+    try {
+      return localStorage.getItem('gp_font_size') === 'large' ? 'large' : 'normal';
+    } catch {
+      return 'normal';
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('font-size-large', fontSizePref === 'large');
+    }
+    try {
+      localStorage.setItem('gp_font_size', fontSizePref);
+    } catch {
+      // ignore storage errors
+    }
+  }, [fontSizePref]);
+
+  function onChangeTheme(next: 'light' | 'dark' | 'system') {
+    setThemePref(next);
+    try {
+      localStorage.setItem('gp_theme_pref', next);
+    } catch {
+      // ignore
+    }
+    const label = next === 'light' ? 'Sáng' : next === 'dark' ? 'Tối' : 'Theo máy';
+    toast?.show('info', `Đã chọn chế độ giao diện: ${label}`);
+  }
+
+  function onChangeLang(next: 'vi' | 'en') {
+    setLangPref(next);
+    try {
+      localStorage.setItem('gp_lang_pref', next);
+    } catch {
+      // ignore
+    }
+    toast?.show('info', next === 'vi' ? 'Ngôn ngữ: Tiếng Việt' : 'Language: English');
+  }
 
   async function copyAccountCode() {
     if (!user?.accountCode) return;
@@ -193,47 +260,98 @@ function AccountMenuContent({
   const showManage = hasProfile || (showAudit && !pureTech);
 
   return (
-    <>
-      <div className="account-menu-head">
-        <Avatar
-          src={user?.avatarUrl ?? user?.portraitUrl ?? null}
-          fallbackText={avatarText}
-          size="md"
-          decorative
-        />
-        <div style={{ minWidth: 0 }}>
-          <div className="account-menu-name">{displayName}</div>
-          <div className="account-menu-meta">
-            <span>{formatRoleLabel(user)}</span>
-            {isMockMode() && <span className="badge badge-accent">Trải nghiệm</span>}
+    <div className="c09-menu">
+      {/* Thẻ hồ sơ phía trên (C09 Men Lam) */}
+      <div className="c09-profile-box">
+        <div className="c09-profile-top">
+          <Avatar
+            src={user?.avatarUrl ?? user?.portraitUrl ?? null}
+            fallbackText={avatarText}
+            size="md"
+            decorative
+          />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="c09-name">{displayName}</div>
+            <div className="c09-code">
+              {user?.accountCode ? `Mã tài khoản ${user.accountCode}` : formatRoleLabel(user)}
+              {isMockMode() && (
+                <span className="badge badge-accent" style={{ marginLeft: 6 }}>
+                  Trải nghiệm
+                </span>
+              )}
+            </div>
           </div>
           {user?.accountCode && (
-            <span className="account-menu-code">
-              Mã TK: {user.accountCode}
-              <button
-                type="button"
-                className="icon-btn icon-btn--sm"
-                aria-label="Sao chép mã tài khoản"
-                title="Sao chép mã tài khoản"
-                onClick={() => void copyAccountCode()}
-              >
-                <Copy size={13} aria-hidden="true" />
-              </button>
-            </span>
+            <button
+              type="button"
+              className="c09-copy-btn"
+              aria-label="Sao chép mã tài khoản"
+              title="Sao chép mã tài khoản"
+              onClick={() => void copyAccountCode()}
+            >
+              <Copy size={16} aria-hidden="true" />
+            </button>
           )}
         </div>
+        {hasProfile && user?.profileId && (
+          <Link to="/profile" className="c09-view-profile-btn">
+            <UserCircle size={18} aria-hidden="true" />
+            <span>Xem trang cá nhân</span>
+          </Link>
+        )}
       </div>
-      <DropdownMenuSeparator />
-      {hasProfile && user?.profileId && (
+
+      {/* Nhóm tài khoản & quyền riêng tư (C09) */}
+      <DropdownMenuItem
+        to="/account"
+        icon={
+          <span className="c09-icon-circle">
+            <Shield size={16} />
+          </span>
+        }
+      >
+        <span className="c09-item-row">
+          <span>Tài khoản &amp; Bảo mật</span>
+          <ChevronRight size={15} className="c09-chevron" aria-hidden="true" />
+        </span>
+      </DropdownMenuItem>
+
+      {hasProfile && (
         <DropdownMenuItem
-          to={`/profiles?focus=${encodeURIComponent(user.profileId)}`}
-          icon={<UserRound size={16} />}
+          to="/profile?privacy=1"
+          icon={
+            <span className="c09-icon-circle">
+              <Eye size={16} />
+            </span>
+          }
         >
-          Hồ sơ của tôi
+          <span className="c09-item-row">
+            <span>Quyền riêng tư</span>
+            <ChevronRight size={15} className="c09-chevron" aria-hidden="true" />
+          </span>
         </DropdownMenuItem>
       )}
+
+      {hasProfile && (
+        <DropdownMenuItem
+          to="/account#profile-privacy"
+          icon={
+            <span className="c09-icon-circle">
+              <Database size={16} />
+            </span>
+          }
+        >
+          <span className="c09-item-row">
+            <span>Dữ liệu của tôi</span>
+            <ChevronRight size={15} className="c09-chevron" aria-hidden="true" />
+          </span>
+        </DropdownMenuItem>
+      )}
+
+      {/* Quản lý dòng họ (giữ nguyên quyền theo vai trò) */}
       {showManage && (
         <>
+          <DropdownMenuSeparator />
           <DropdownMenuLabel>Quản lý dòng họ</DropdownMenuLabel>
           {hasProfile && (
             <>
@@ -268,20 +386,138 @@ function AccountMenuContent({
           )}
         </>
       )}
+
       <DropdownMenuSeparator />
-      <DropdownMenuItem to="/account" icon={<Shield size={16} />}>
-        Tài khoản &amp; Bảo mật
+
+      {/* Nhóm tùy chọn hiển thị (C09) */}
+      <div className="c09-pref-block">
+        <div className="c09-pref-head">
+          <span className="c09-icon-circle">
+            <Contrast size={16} aria-hidden="true" />
+          </span>
+          <span className="c09-pref-title">Giao diện</span>
+        </div>
+        <div className="c09-pref-track c09-pref-track--full" role="radiogroup" aria-label="Giao diện">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={themePref === 'light'}
+            className={`c09-seg-opt${themePref === 'light' ? ' is-active' : ''}`}
+            onClick={() => onChangeTheme('light')}
+          >
+            <Sun size={14} aria-hidden="true" />
+            <span>Sáng</span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={themePref === 'dark'}
+            className={`c09-seg-opt${themePref === 'dark' ? ' is-active' : ''}`}
+            onClick={() => onChangeTheme('dark')}
+          >
+            <Moon size={14} aria-hidden="true" />
+            <span>Tối</span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={themePref === 'system'}
+            className={`c09-seg-opt${themePref === 'system' ? ' is-active' : ''}`}
+            onClick={() => onChangeTheme('system')}
+          >
+            <Monitor size={14} aria-hidden="true" />
+            <span>Theo máy</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="c09-pref-block">
+        <div className="c09-pref-head">
+          <span className="c09-icon-circle">
+            <Languages size={16} aria-hidden="true" />
+          </span>
+          <span className="c09-pref-title">Ngôn ngữ</span>
+        </div>
+        <div className="c09-pref-track" role="radiogroup" aria-label="Ngôn ngữ">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={langPref === 'vi'}
+            className={`c09-seg-opt${langPref === 'vi' ? ' is-active' : ''}`}
+            onClick={() => onChangeLang('vi')}
+          >
+            Tiếng Việt
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={langPref === 'en'}
+            className={`c09-seg-opt${langPref === 'en' ? ' is-active' : ''}`}
+            onClick={() => onChangeLang('en')}
+          >
+            English
+          </button>
+        </div>
+      </div>
+
+      <div className="c09-fontsize-row">
+        <span className="c09-pref-head" style={{ marginBottom: 0 }}>
+          <span className="c09-icon-circle">
+            <Type size={16} aria-hidden="true" />
+          </span>
+          <span className="c09-pref-title">Cỡ chữ</span>
+        </span>
+        <div className="c09-fontsize-pills" role="radiogroup" aria-label="Cỡ chữ">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={fontSizePref === 'normal'}
+            className={`c09-size-pill${fontSizePref === 'normal' ? ' is-active' : ''}`}
+            onClick={() => setFontSizePref('normal')}
+          >
+            Vừa
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={fontSizePref === 'large'}
+            className={`c09-size-pill${fontSizePref === 'large' ? ' is-active' : ''}`}
+            onClick={() => setFontSizePref('large')}
+          >
+            Lớn
+          </button>
+        </div>
+      </div>
+
+      <DropdownMenuItem
+        to="/support"
+        icon={
+          <span className="c09-icon-circle">
+            <HelpCircle size={16} />
+          </span>
+        }
+      >
+        <span className="c09-item-row">
+          <span>Trợ giúp</span>
+          <ChevronRight size={15} className="c09-chevron" aria-hidden="true" />
+        </span>
       </DropdownMenuItem>
+
       <DropdownMenuSeparator />
+
       <DropdownMenuItem
         tone="danger"
-        icon={loggingOut ? <Spinner size="sm" /> : <LogOut size={16} />}
+        icon={
+          <span className="c09-icon-circle">
+            {loggingOut ? <Spinner size="sm" /> : <LogOut size={16} />}
+          </span>
+        }
         disabled={loggingOut}
         onSelect={onLogout}
       >
         Đăng xuất
       </DropdownMenuItem>
-    </>
+    </div>
   );
 }
 
@@ -527,6 +763,15 @@ function GuestGuard({ children }: { children: React.ReactElement }) {
 }
 
 export function App() {
+  useEffect(() => {
+    try {
+      const isLarge = localStorage.getItem('gp_font_size') === 'large';
+      document.documentElement.classList.toggle('font-size-large', isLarge);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   return (
     <ToastProvider>
       <MeProvider>
@@ -602,6 +847,8 @@ export function App() {
             />
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/profiles" element={<ProfilesPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/profile/:profileId" element={<ProfilePage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
             <Route
               path="/funds"

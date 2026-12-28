@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Lock } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import type { CalendarType, Gender } from '../../lib/genealogy-api';
 import { isClanHead, useMe } from '../../lib/me';
@@ -70,7 +72,7 @@ function renderSensitiveField(field: SensitiveFieldView) {
   if (field.state === 'HIDDEN_BY_PRIVACY') {
     return (
       <div className="profile-drawer-privacy-box" role="note">
-        <span aria-hidden="true">🔒</span>
+        <Lock size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
         <span>{field.hiddenMessage ?? 'Đã ẩn theo cài đặt riêng tư'}</span>
       </div>
     );
@@ -261,8 +263,25 @@ export function ProfileDetailDrawer({
                     </div>
                     <div className="profile-drawer-row">
                       <dt>Ngày sinh</dt>
-                      <dd>{formatDate(detail.birthDate)}</dd>
+                      <dd>
+                        {detail.personalFields?.birthDate
+                          ? detail.personalFields.birthDate.state === 'VISIBLE' &&
+                            detail.personalFields.birthDate.value
+                            ? formatDate(detail.personalFields.birthDate.value)
+                            : renderSensitiveField(detail.personalFields.birthDate)
+                          : formatDate(detail.birthDate)}
+                      </dd>
                     </div>
+                    {(detail.personalFields?.hometown || detail.hometown) && (
+                      <div className="profile-drawer-row">
+                        <dt>Quê quán</dt>
+                        <dd>
+                          {detail.personalFields?.hometown
+                            ? renderSensitiveField(detail.personalFields.hometown)
+                            : detail.hometown}
+                        </dd>
+                      </div>
+                    )}
                     {detail.status === 'DECEASED' && (
                       <div className="profile-drawer-row">
                         <dt>Ngày mất</dt>
@@ -284,19 +303,54 @@ export function ProfileDetailDrawer({
                     </div>
                     <div className="profile-drawer-row">
                       <dt>Tiểu sử</dt>
-                      <dd>{detail.bio || <span className="profile-drawer-muted">Chưa có</span>}</dd>
+                      <dd>
+                        {detail.personalFields?.bio
+                          ? renderSensitiveField(detail.personalFields.bio)
+                          : detail.bio || <span className="profile-drawer-muted">Chưa có</span>}
+                      </dd>
                     </div>
                   </dl>
                 )}
               </section>
 
               <section className="profile-drawer-section">
-                <h3 className="profile-drawer-section-title">Thông tin liên hệ &amp; Riêng tư</h3>
+                <div className="row-wrap" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h3 className="profile-drawer-section-title" style={{ marginBottom: 0 }}>
+                    Thông tin liên hệ &amp; Riêng tư
+                  </h3>
+                  {detail.isOwner ? (
+                    <Link
+                      to="/profile"
+                      className="ui-btn ui-btn--ghost ui-btn--sm"
+                      onClick={onClose}
+                    >
+                      Trang cá nhân &amp; riêng tư
+                    </Link>
+                  ) : (
+                    <Link
+                      to={`/profile/${encodeURIComponent(detail.id)}`}
+                      className="ui-btn ui-btn--ghost ui-btn--sm"
+                      onClick={onClose}
+                    >
+                      Xem trang cá nhân
+                    </Link>
+                  )}
+                </div>
                 <dl className="profile-drawer-dl">
                   <div className="profile-drawer-row">
                     <dt>Số điện thoại</dt>
                     <dd>{renderSensitiveField(detail.contact.phone)}</dd>
                   </div>
+                  {(detail.contact.email || detail.personalFields?.email) && (
+                    <div className="profile-drawer-row">
+                      <dt>Email</dt>
+                      <dd>
+                        {renderSensitiveField(
+                          detail.contact.email ?? detail.personalFields!.email,
+                        )}
+                      </dd>
+                    </div>
+                  )}
                   <div className="profile-drawer-row">
                     <dt>Địa chỉ</dt>
                     <dd>{renderSensitiveField(detail.contact.address)}</dd>

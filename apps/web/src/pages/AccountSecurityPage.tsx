@@ -3,6 +3,7 @@ import { FormEvent, useRef, useState } from 'react';
 import { AccountAvatarCard } from '../components/auth/AccountAvatarCard';
 import { PasswordInput } from '../components/auth/AuthFormBits';
 import { PersonalInfoCard } from '../components/auth/PersonalInfoCard';
+import { MyProfilePrivacyCard } from '../components/genealogy/MyProfilePrivacyCard';
 import { Button, FormField, Input, Modal, useToast } from '../components/ui';
 import { ApiError, replaceToken } from '../lib/api';
 import { QRCodeSVG } from 'qrcode.react';
@@ -265,6 +266,7 @@ export function AccountSecurityPage() {
       <AccountAvatarCard />
 
       <PersonalInfoCard />
+      <MyProfilePrivacyCard />
 
       <Modal
         isOpen={confirmSetup}

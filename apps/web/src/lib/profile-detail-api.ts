@@ -36,6 +36,48 @@ export interface ProfileEventItem {
   kind: 'ANNIVERSARY' | 'EVENT';
 }
 
+export interface ProfilePersonalFieldsView {
+  phone: SensitiveFieldView;
+  email: SensitiveFieldView;
+  address: SensitiveFieldView;
+  hometown: SensitiveFieldView;
+  birthDate: SensitiveFieldView;
+  bio: SensitiveFieldView;
+  portraitMediaId: SensitiveFieldView;
+}
+
+export interface ProfilePrivacySettingsView {
+  profileId: string;
+  phoneScope: VisibilityScope;
+  emailScope: VisibilityScope;
+  addressScope: VisibilityScope;
+  hometownScope: VisibilityScope;
+  birthDateScope: VisibilityScope;
+  bioScope: VisibilityScope;
+  avatarScope: VisibilityScope;
+  updatedAt: string | null;
+}
+
+export interface UpdateMyProfilePayload {
+  expectedVersion: number;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  hometown?: string | null;
+  birthDate?: string | null;
+  bio?: string | null;
+}
+
+export interface UpdateMyPrivacyPayload {
+  phoneScope?: VisibilityScope;
+  emailScope?: VisibilityScope;
+  addressScope?: VisibilityScope;
+  hometownScope?: VisibilityScope;
+  birthDateScope?: VisibilityScope;
+  bioScope?: VisibilityScope;
+  avatarScope?: VisibilityScope;
+}
+
 export interface ProfileDetailView {
   id: string;
   displayName: string;
@@ -51,11 +93,15 @@ export interface ProfileDetailView {
   deathDate: string | null;
   deathCalendar: CalendarType | null;
   bio: string | null;
+  hometown?: string | null;
+  version?: number;
   hasAccount: boolean;
   contact: {
     phone: SensitiveFieldView;
+    email?: SensitiveFieldView;
     address: SensitiveFieldView;
   };
+  personalFields?: ProfilePersonalFieldsView;
   relations: {
     parents: ProfileRelationItem[];
     spouses: ProfileRelationItem[];
@@ -307,6 +353,7 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     deathDate: target.deathDate,
     deathCalendar: target.deathCalendar,
     bio: target.bio,
+    version: (target as { version?: number }).version ?? 1,
     hasAccount: hasLinkedAccount,
     contact: {
       phone,
@@ -385,5 +432,23 @@ export const profileDetailApi = {
       }
       throw error;
     }
+  },
+
+  updateMyProfile(payload: UpdateMyProfilePayload) {
+    return api<ProfileDetailView>('/profiles/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getMyPrivacySettings() {
+    return api<ProfilePrivacySettingsView>('/profiles/me/privacy');
+  },
+
+  updateMyPrivacySettings(payload: UpdateMyPrivacyPayload) {
+    return api<ProfilePrivacySettingsView>('/profiles/me/privacy', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   },
 };
