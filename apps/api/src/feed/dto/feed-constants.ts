@@ -56,7 +56,7 @@ export function normalizePostCategoryInput(value: unknown): unknown {
   const nfc = trimmed.normalize('NFC');
   const key = nfc
     .replace(/\s+/g, ' ')
-    .replace(/\s*[–—-]\s*/g, '-')
+    .replace(/ ?[–—-] ?/g, '-')
     .toLowerCase();
   if (key in CATEGORY_ALIAS_MAP) {
     return CATEGORY_ALIAS_MAP[key];
