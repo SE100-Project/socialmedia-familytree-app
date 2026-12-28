@@ -2,13 +2,16 @@ import { ChevronDown, Lock, LogIn, Trees } from 'lucide-react';
 import { FormEvent, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
+import { GoogleSignInButton } from '../components/auth/GoogleSignInButton';
 import { Button, FormField, Input } from '../components/ui';
-import { api, isMockMode, setToken } from '../lib/api';
+import { ApiError, api, isMockMode, setToken } from '../lib/api';
+import { authApi } from '../lib/auth-api';
 import {
   formatAuthError,
   normalizePhone,
   validateIdentifier,
   validatePassword,
+  validatePhone,
 } from '../lib/authValidation';
 
 const DEMO_ACCOUNTS = [
@@ -34,9 +37,55 @@ export function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  const [pendingGoogle, setPendingGoogle] = useState<{
+    idToken: string;
+    email: string | null;
+  } | null>(null);
+  const [googlePhone, setGooglePhone] = useState('');
+  const [googlePhoneError, setGooglePhoneError] = useState<string | undefined>();
   const identifierRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const googlePhoneRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+
+  async function submitGoogleLogin(idToken: string, phone?: string) {
+    setError('');
+    setGoogleSubmitting(true);
+    try {
+      const res = await authApi.googleLogin({ idToken, phone });
+      if (res.needPhone) {
+        setPendingGoogle({ idToken, email: res.email });
+        setGooglePhone('');
+        setGooglePhoneError(undefined);
+        window.setTimeout(() => googlePhoneRef.current?.focus(), 0);
+        return;
+      }
+      setToken(res.accessToken);
+      navigate('/', { replace: true });
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.status === 503
+          ? err.message
+          : formatAuthError(err, 'login'),
+      );
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  }
+
+  async function onSubmitGooglePhone(e: FormEvent) {
+    e.preventDefault();
+    if (!pendingGoogle) return;
+    const phoneErr = validatePhone(googlePhone) ?? undefined;
+    if (phoneErr) {
+      setGooglePhoneError(phoneErr);
+      googlePhoneRef.current?.focus();
+      return;
+    }
+    setGooglePhoneError(undefined);
+    await submitGoogleLogin(pendingGoogle.idToken, normalizePhone(googlePhone));
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -66,7 +115,11 @@ export function LoginPage() {
       setToken(accessToken);
       navigate('/', { replace: true });
     } catch (err) {
-      setError(formatAuthError(err, 'login'));
+      setError(
+        err instanceof ApiError && err.status === 503
+          ? err.message
+          : formatAuthError(err, 'login'),
+      );
     } finally {
       setSubmitting(false);
     }
@@ -181,6 +234,74 @@ export function LoginPage() {
           </div>
         </form>
 
+        {pendingGoogle ? (
+          <form
+            onSubmit={onSubmitGooglePhone}
+            noValidate
+            className="stack-md"
+            style={{
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)',
+              padding: 14,
+              background: 'var(--bg-subtle)',
+            }}
+          >
+            <div style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+              <strong>Hoàn tất đăng ký với Google</strong>
+              {pendingGoogle.email && (
+                <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Email đã xác minh: {pendingGoogle.email}
+                </div>
+              )}
+            </div>
+            <FormField
+              label="Số điện thoại Việt Nam"
+              htmlFor="google-register-phone"
+              errorId="google-register-phone-error"
+              required
+              error={googlePhoneError}
+            >
+              <Input
+                ref={googlePhoneRef}
+                id="google-register-phone"
+                placeholder="Ví dụ: 0901234567"
+                value={googlePhone}
+                hasError={Boolean(googlePhoneError)}
+                aria-invalid={Boolean(googlePhoneError)}
+                aria-describedby={googlePhoneError ? 'google-register-phone-error' : undefined}
+                onChange={(e) => {
+                  setGooglePhone(e.target.value);
+                  if (googlePhoneError) setGooglePhoneError(undefined);
+                }}
+                autoComplete="tel"
+              />
+            </FormField>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button type="submit" isLoading={googleSubmitting} style={{ flex: 1 }}>
+                Hoàn tất đăng nhập
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={googleSubmitting}
+                onClick={() => {
+                  setPendingGoogle(null);
+                  setGooglePhone('');
+                  setGooglePhoneError(undefined);
+                  setError('');
+                }}
+              >
+                Hủy
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <GoogleSignInButton
+            disabled={submitting || googleSubmitting}
+            onCredential={(idToken) => void submitGoogleLogin(idToken)}
+          />
+        )}
+
         {isMockMode() && (
           <details className="demo-details">
             <summary>
@@ -213,6 +334,9 @@ export function LoginPage() {
 
         <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
           Chưa có tài khoản? <Link to="/register">Đăng ký thành viên mới</Link>
+        </p>
+        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+          <Link to="/privacy">Chính sách quyền riêng tư</Link>
         </p>
       </main>
     </div>

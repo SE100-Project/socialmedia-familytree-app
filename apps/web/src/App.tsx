@@ -110,6 +110,9 @@ const NotificationsPage = lazyRoute(() =>
 const OnboardingPage = lazyRoute(() =>
   import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
 );
+const PrivacyPage = lazyRoute(() =>
+  import('./pages/PrivacyPage').then((m) => ({ default: m.PrivacyPage })),
+);
 const ProfilePage = lazyRoute(() =>
   import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
 );
@@ -801,6 +804,7 @@ export function App() {
               </GuestGuard>
             }
           />
+          <Route path="/privacy" element={<PrivacyPage />} />
           {import.meta.env.DEV && UiKitPreviewPage && (
             <Route
               path="/ui-kit"
