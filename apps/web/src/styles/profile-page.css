@@ -138,6 +138,7 @@
   line-height: 1.22;
   font-weight: 700;
   color: var(--ml-chu-chinh);
+  overflow-wrap: anywhere;
 }
 
 .ml-profile-sub {
@@ -240,6 +241,7 @@
   color: var(--ml-chu-chinh);
   font-size: 0.92rem;
   line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .ml-info-list {
@@ -323,6 +325,7 @@
   font-weight: 600;
   font-size: 0.94rem;
   color: var(--ml-chu-chinh);
+  overflow-wrap: anywhere;
 }
 
 .ml-detail-lbl {
@@ -451,6 +454,7 @@
 .ml-drawer-body {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px 24px;
 }
 
@@ -505,6 +509,11 @@
   box-shadow: 0 1px 3px rgba(18, 35, 66, 0.12);
 }
 
+.ml-cover-btn:focus-visible,
+.ml-avatar-cam-badge:focus-visible,
+.ml-tab:focus-visible,
+.ml-relative-tile:focus-visible,
+.ml-drawer-close:focus-visible,
 .ml-seg-btn:focus-visible {
   outline: 2px solid #1d5cd6;
   outline-offset: 2px;

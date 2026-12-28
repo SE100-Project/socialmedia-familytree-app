@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/me';
 import {
@@ -64,6 +65,7 @@ export function ProfilePrivacyDrawer({
   const [privacyForm, setPrivacyForm] = useState<UpdateMyPrivacyPayload | null>(null);
   const [submitError, setSubmitError] = useState('');
   const [isConflict, setIsConflict] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
 
   const detailQuery = useQuery({
     queryKey: ['profile-detail', 'c15-drawer', profileId],
@@ -78,14 +80,11 @@ export function ProfilePrivacyDrawer({
     enabled: isOpen && Boolean(profileId),
   });
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  useFocusTrap({
+    isOpen: isOpen && Boolean(profileId),
+    containerRef: panelRef,
+    onEscape: onClose,
+  });
 
   useEffect(() => {
     const d = detailQuery.data;
@@ -251,6 +250,8 @@ export function ProfilePrivacyDrawer({
       }}
     >
       <aside
+        ref={panelRef}
+        tabIndex={-1}
         className="ml-drawer-panel"
         role="dialog"
         aria-modal="true"
@@ -294,10 +295,33 @@ export function ProfilePrivacyDrawer({
             </div>
           ) : (
             <div className="stack-sm">
+              {submitError && (
+                <div role="alert" className="alert alert-error stack-xs">
+                  <span>{submitError}</span>
+                  {isConflict && (
+                    <div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setSubmitError('');
+                          setIsConflict(false);
+                          void detailQuery.refetch();
+                        }}
+                      >
+                        Tải bản mới nhất
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <FormField label="Số điện thoại" htmlFor="c15-phone">
                 <Input
                   id="c15-phone"
                   type="tel"
+                  autoComplete="tel"
                   placeholder="0912345678"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
@@ -308,6 +332,8 @@ export function ProfilePrivacyDrawer({
                 <Input
                   id="c15-email"
                   type="email"
+                  autoComplete="email"
+                  spellCheck={false}
                   placeholder="name@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -317,6 +343,7 @@ export function ProfilePrivacyDrawer({
               <FormField label="Địa chỉ" htmlFor="c15-address">
                 <Input
                   id="c15-address"
+                  autoComplete="street-address"
                   maxLength={500}
                   placeholder="Cầu Giấy, Hà Nội"
                   value={address}
@@ -340,7 +367,7 @@ export function ProfilePrivacyDrawer({
                   className="ui-input"
                   rows={3}
                   maxLength={1000}
-                  placeholder="Giới thiệu ngắn về bản thân..."
+                  placeholder="Giới thiệu ngắn về bản thân…"
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                 />
@@ -390,28 +417,6 @@ export function ProfilePrivacyDrawer({
                   })}
                 </div>
               </div>
-
-              {submitError && (
-                <div role="alert" className="alert alert-error stack-xs">
-                  <span>{submitError}</span>
-                  {isConflict && (
-                    <div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setSubmitError('');
-                          setIsConflict(false);
-                          void detailQuery.refetch();
-                        }}
-                      >
-                        Tải bản mới nhất
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           )}
         </form>

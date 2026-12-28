@@ -392,7 +392,7 @@ function CommentItemRow({
                 type="text"
                 className="ui-input"
                 style={{ minHeight: 34, borderRadius: 999 }}
-                placeholder={`Trả lời ${comment.authorName}...`}
+                placeholder={`Trả lời ${comment.authorName}…`}
                 aria-label={`Trả lời bình luận của ${comment.authorName}`}
                 value={replyDraft}
                 onChange={(e) => setReplyDraft(e.target.value)}
@@ -597,7 +597,7 @@ export function PostCommentsPanel({
             type="text"
             className="ui-input"
             style={{ minHeight: 38, borderRadius: 999 }}
-            placeholder="Viết bình luận gia đình..."
+            placeholder="Viết bình luận gia đình…"
             aria-label="Viết bình luận"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}

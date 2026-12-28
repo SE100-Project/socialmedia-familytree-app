@@ -763,6 +763,15 @@ function GuestGuard({ children }: { children: React.ReactElement }) {
 }
 
 export function App() {
+  useEffect(() => {
+    try {
+      const isLarge = localStorage.getItem('gp_font_size') === 'large';
+      document.documentElement.classList.toggle('font-size-large', isLarge);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   return (
     <ToastProvider>
       <MeProvider>

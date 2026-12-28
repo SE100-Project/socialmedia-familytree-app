@@ -1305,6 +1305,7 @@ p {
   padding: 8px 12px;
   font-size: 0.89rem;
   max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .feed-comment-author {

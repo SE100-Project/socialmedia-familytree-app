@@ -1234,7 +1234,10 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                         className={`feed-action-btn${myReaction ? ' is-active' : ''}`}
                         style={{ width: '100%' }}
                         aria-expanded={openReactionPostId === post.id}
-                        disabled={reactionMutation.isPending}
+                        disabled={
+                          reactionMutation.isPending &&
+                          reactionMutation.variables?.postId === post.id
+                        }
                         onClick={() =>
                           setOpenReactionPostId((prev) => (prev === post.id ? null : post.id))
                         }
@@ -1306,7 +1309,22 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                       postId={post.id}
                       postStatus={post.status}
                       onCommentAdded={() => {
-                        void queryClient.invalidateQueries({ queryKey: ['feed', 'posts'] });
+                        queryClient.setQueriesData<
+                          InfiniteData<FeedPostsPage, string | undefined>
+                        >({ queryKey: ['feed', 'posts'] }, (old) => {
+                          if (!old) return old;
+                          return {
+                            ...old,
+                            pages: old.pages.map((page) => ({
+                              ...page,
+                              items: page.items.map((item) =>
+                                item.id === post.id
+                                  ? { ...item, commentCount: item.commentCount + 1 }
+                                  : item,
+                              ),
+                            })),
+                          };
+                        });
                       }}
                     />
                   )}
