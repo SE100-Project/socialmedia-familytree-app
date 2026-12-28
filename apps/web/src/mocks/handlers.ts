@@ -36,6 +36,13 @@ import {
   type FundTransactionView,
   type FundView,
 } from '../lib/funds-api';
+import type {
+  ContributionReportItem,
+  ContributionReportResponse,
+  ContributorTotalItem,
+  FinancialReportResponse,
+  FundFinancialReportItem,
+} from '../lib/reports-api';
 import type { FeedPostMediaItem } from '../lib/feed-api';
 import type { NotificationItem } from '../lib/notifications-api';
 import type { SupportTicketStatus, SupportTicketView, TicketAction } from '../lib/support-api';
@@ -827,6 +834,329 @@ async function executeMockApi<T>(
       }
     }
     return { updated } as T;
+  }
+
+  // Reports (UC-34, UC-35) — chỉ người quản lý quỹ (CLAN_HEAD hoặc BRANCH_HEAD) được truy cập.
+  if (pathname.startsWith('/reports/')) {
+    if (!user.clanId || !user.profileId) {
+      throw new ApiError('Bạn cần thuộc một dòng họ để xem báo cáo quỹ', 403);
+    }
+    const isReportClanHead = user.roles.some(
+      (r) => r.type === 'CLAN_HEAD' && r.clanId === user.clanId,
+    );
+    const reportManagedBranches = new Set(
+      user.roles
+        .filter((r) => r.type === 'BRANCH_HEAD' && r.clanId === user.clanId && r.branchId)
+        .map((r) => r.branchId as string),
+    );
+    const viewerReportProfile = db.profiles.find((p) => p.id === user.profileId);
+    const canViewReportBranch = (branchId: string | null) =>
+      branchId === null ||
+      isReportClanHead ||
+      reportManagedBranches.has(branchId) ||
+      viewerReportProfile?.branchId === branchId;
+    const canManageReportBranch = (branchId: string | null) =>
+      isReportClanHead || (branchId !== null && reportManagedBranches.has(branchId));
+
+    const escapeMockCsvCell = (value: unknown): string => {
+      let text = String(value ?? '');
+      if (/^\s*[=+\-@]/.test(text)) {
+        text = `'${text}`;
+      }
+      if (/[",\r\n]/.test(text)) {
+        return `"${text.replace(/"/g, '""')}"`;
+      }
+      return text;
+    };
+
+    const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+    const resolveManagedFundsForReport = (fundIdParam: string | null) => {
+      if (!fundIdParam) {
+        if (!isReportClanHead && reportManagedBranches.size === 0) {
+          throw new ApiError('Bạn không có quyền quản lý quỹ nào để xem báo cáo.', 403);
+        }
+        return db.funds.filter(
+          (f) => f.clanId === user.clanId && canManageReportBranch(f.branchId),
+        );
+      }
+      const target = db.funds.find((f) => f.id === fundIdParam && f.clanId === user.clanId);
+      if (!target || !canViewReportBranch(target.branchId)) {
+        throw new ApiError('Không tìm thấy quỹ hoặc quỹ nằm ngoài phạm vi được xem.', 404);
+      }
+      if (!canManageReportBranch(target.branchId)) {
+        throw new ApiError('Bạn không có quyền quản lý quỹ này để xem báo cáo.', 403);
+      }
+      return [target];
+    };
+
+    const buildFinancialReport = (): FinancialReportResponse => {
+      const from = url.searchParams.get('from')?.trim() ?? '';
+      const to = url.searchParams.get('to')?.trim() ?? '';
+      const fundIdParam = url.searchParams.get('fundId')?.trim() || null;
+      if (!DATE_KEY_PATTERN.test(from)) {
+        throw new ApiError('Ngày đầu kỳ phải có dạng YYYY-MM-DD', 400);
+      }
+      if (!DATE_KEY_PATTERN.test(to)) {
+        throw new ApiError('Ngày cuối kỳ phải có dạng YYYY-MM-DD', 400);
+      }
+      if (from > to) {
+        throw new ApiError('Ngày đầu kỳ không được lớn hơn ngày cuối kỳ', 400);
+      }
+      const targetFunds = resolveManagedFundsForReport(fundIdParam);
+      const funds: FundFinancialReportItem[] = targetFunds.map((fund) => {
+        const fundTxs = db.fundTransactions.filter(
+          (tx) => tx.clanId === user.clanId && tx.fundId === fund.id,
+        );
+        // Suy diễn số dư gốc trước tất cả transaction mock để openingBalance + in - out khớp số dư quỹ.
+        const totalNetAll = fundTxs.reduce(
+          (sum, tx) => sum + (tx.type === 'INCOME' ? tx.amount : -tx.amount),
+          0,
+        );
+        const baselineBeforeTxs = fund.balance - totalNetAll;
+        const beforePeriodNet = fundTxs
+          .filter((tx) => tx.occurredDate < from)
+          .reduce((sum, tx) => sum + (tx.type === 'INCOME' ? tx.amount : -tx.amount), 0);
+        const inPeriod = fundTxs.filter(
+          (tx) => tx.occurredDate >= from && tx.occurredDate <= to,
+        );
+        const totalIncome = inPeriod
+          .filter((tx) => tx.type === 'INCOME')
+          .reduce((sum, tx) => sum + tx.amount, 0);
+        const incomeFromReversals = inPeriod
+          .filter((tx) => tx.type === 'INCOME' && tx.isReversal)
+          .reduce((sum, tx) => sum + tx.amount, 0);
+        const totalExpense = inPeriod
+          .filter((tx) => tx.type === 'EXPENSE')
+          .reduce((sum, tx) => sum + tx.amount, 0);
+        const expenseFromReversals = inPeriod
+          .filter((tx) => tx.type === 'EXPENSE' && tx.isReversal)
+          .reduce((sum, tx) => sum + tx.amount, 0);
+        const openingBalance = baselineBeforeTxs + beforePeriodNet;
+        return {
+          fundId: fund.id,
+          code: fund.code,
+          name: fund.name,
+          scope: fund.scope,
+          branchName: fund.branchName,
+          openingBalance,
+          totalIncome,
+          incomeFromReversals,
+          totalExpense,
+          expenseFromReversals,
+          closingBalance: openingBalance + totalIncome - totalExpense,
+          transactionCount: inPeriod.length,
+        };
+      });
+      return {
+        from,
+        to,
+        generatedAt: new Date().toISOString(),
+        currency: 'VND',
+        funds,
+      };
+    };
+
+    const resolveContributionRows = () => {
+      const groupBy = url.searchParams.get('groupBy') ?? 'person';
+      if (groupBy !== 'person') {
+        throw new ApiError(
+          'Chỉ hỗ trợ báo cáo theo cá nhân (person); báo cáo theo hộ gia đình chưa được hỗ trợ',
+          400,
+        );
+      }
+      const from = url.searchParams.get('from')?.trim() || null;
+      const to = url.searchParams.get('to')?.trim() || null;
+      if (from && !DATE_KEY_PATTERN.test(from)) {
+        throw new ApiError('Ngày đầu kỳ phải có dạng YYYY-MM-DD', 400);
+      }
+      if (to && !DATE_KEY_PATTERN.test(to)) {
+        throw new ApiError('Ngày cuối kỳ phải có dạng YYYY-MM-DD', 400);
+      }
+      if (from && to && from > to) {
+        throw new ApiError('Ngày đầu kỳ không được lớn hơn ngày cuối kỳ', 400);
+      }
+      const fundIdParam = url.searchParams.get('fundId')?.trim() || null;
+      const campaignIdParam = url.searchParams.get('campaignId')?.trim() || null;
+      const contributorIdParam = url.searchParams.get('contributorId')?.trim() || null;
+
+      const allowedFunds = new Set(resolveManagedFundsForReport(fundIdParam).map((f) => f.id));
+      if (campaignIdParam) {
+        const campaign = db.campaigns.find(
+          (c) => c.id === campaignIdParam && c.clanId === user.clanId,
+        );
+        if (!campaign || !canViewReportBranch(campaign.branchId)) {
+          throw new ApiError('Không tìm thấy đợt huy động hoặc ngoài phạm vi được xem.', 404);
+        }
+        if (!allowedFunds.has(campaign.fundId)) {
+          throw new ApiError('Bạn không có quyền xem báo cáo của đợt huy động này.', 403);
+        }
+      }
+
+      const branchMap = new Map(db.branches.map((b) => [b.id, b.name]));
+      const txByContrib = new Map<string, (typeof db.fundTransactions)[number]>();
+      for (const tx of db.fundTransactions) {
+        if (tx.clanId === user.clanId && tx.contributionRequestId && tx.type === 'INCOME') {
+          txByContrib.set(tx.contributionRequestId, tx);
+        }
+      }
+
+      const matched = db.contributions
+        .filter((c) => c.clanId === user.clanId && c.status === 'APPROVED')
+        .filter((c) => allowedFunds.has(c.fundId))
+        .filter((c) => !campaignIdParam || c.campaignId === campaignIdParam)
+        .filter((c) => !from || c.transferredDate >= from)
+        .filter((c) => !to || c.transferredDate <= to)
+        .map((c) => {
+          const tx = txByContrib.get(c.id);
+          // Bỏ khoản đã bị đảo khỏi báo cáo đóng góp (docs/reports.md).
+          if (tx?.isReversed) return null;
+          const acc = db.accounts.find((a) => a.id === c.requesterId);
+          const profile = acc?.profileId
+            ? db.profiles.find((p) => p.id === acc.profileId)
+            : undefined;
+          const isRemoved = profile?.status === 'REMOVED';
+          const contributorId = profile?.id ?? c.requesterId;
+          if (contributorIdParam && contributorId !== contributorIdParam) return null;
+          return {
+            contributionId: c.id,
+            transactionId: c.transactionId ?? tx?.id ?? c.id,
+            contributorId,
+            contributorName: isRemoved ? 'Khuyết danh' : (profile?.fullName ?? c.contributorName),
+            branchName: isRemoved || !profile?.branchId ? null : (branchMap.get(profile.branchId) ?? null),
+            generation: isRemoved ? null : (profile?.generation ?? null),
+            fundId: c.fundId,
+            fundName: c.fundName,
+            campaignId: c.campaignId,
+            campaignName: c.campaignName,
+            transferredDate: c.transferredDate,
+            amount: c.amount,
+          };
+        })
+        .filter((row): row is NonNullable<typeof row> => row !== null);
+
+      return { from, to, matched };
+    };
+
+    if (pathname === '/reports/financial' && method === 'GET') {
+      return buildFinancialReport() as T;
+    }
+
+    if (pathname === '/reports/financial/export' && method === 'GET') {
+      const report = buildFinancialReport();
+      const header = [
+        ['Báo cáo tài chính theo quỹ'],
+        ['Kỳ báo cáo', `${report.from} đến ${report.to}`],
+        ['Thời điểm xuất', report.generatedAt],
+        [],
+        [
+          'Mã quỹ',
+          'Tên quỹ',
+          'Phạm vi',
+          'Số dư đầu kỳ',
+          'Tổng thu',
+          'Thu từ bút toán đảo',
+          'Tổng chi',
+          'Chi từ bút toán đảo',
+          'Số dư cuối kỳ',
+          'Số giao dịch',
+        ],
+        ...report.funds.map((f) => [
+          f.code,
+          f.name,
+          f.scope === 'CLAN' ? 'Toàn họ' : (f.branchName ?? 'Chi phái'),
+          f.openingBalance,
+          f.totalIncome,
+          f.incomeFromReversals,
+          f.totalExpense,
+          f.expenseFromReversals,
+          f.closingBalance,
+          f.transactionCount,
+        ]),
+      ];
+      const csv = '\uFEFF' + header.map((row) => row.map(escapeMockCsvCell).join(',')).join('\r\n');
+      return {
+        fileName: `bao-cao-tai-chinh-${report.from}-${report.to}.csv`,
+        content: csv,
+      } as T;
+    }
+
+    if (pathname === '/reports/contributions' && method === 'GET') {
+      const { matched } = resolveContributionRows();
+      const grouped = new Map<string, ContributorTotalItem>();
+      let totalAmount = 0;
+      for (const row of matched) {
+        totalAmount += row.amount;
+        const existing = grouped.get(row.contributorId);
+        if (existing) {
+          existing.totalAmount += row.amount;
+          existing.contributionCount += 1;
+        } else {
+          grouped.set(row.contributorId, {
+            contributorId: row.contributorId,
+            contributorName: row.contributorName,
+            branchName: row.branchName,
+            generation: row.generation,
+            totalAmount: row.amount,
+            contributionCount: 1,
+          });
+        }
+      }
+      const contributors = Array.from(grouped.values()).sort((a, b) =>
+        a.contributorName.localeCompare(b.contributorName, 'vi'),
+      );
+      const response: ContributionReportResponse = {
+        groupBy: 'person',
+        generatedAt: new Date().toISOString(),
+        currency: 'VND',
+        totalAmount,
+        contributionCount: matched.length,
+        contributors,
+      };
+      return response as T;
+    }
+
+    if (pathname === '/reports/contributions/items' && method === 'GET') {
+      const { matched } = resolveContributionRows();
+      const items: ContributionReportItem[] = matched
+        .sort((a, b) => b.transferredDate.localeCompare(a.transferredDate))
+        .map(({ branchName: _b, generation: _g, ...rest }) => rest);
+      const cursor = url.searchParams.get('cursor');
+      const limit = Number(url.searchParams.get('limit') || 20);
+      const start = cursor ? items.findIndex((item) => item.contributionId === cursor) + 1 : 0;
+      if ((cursor && !start) || !Number.isInteger(limit) || limit < 1) {
+        throw new ApiError('Thông tin phân trang không hợp lệ.', 400);
+      }
+      const sliced = items.slice(start, start + limit);
+      return {
+        items: sliced,
+        nextCursor:
+          start + limit < items.length ? sliced[sliced.length - 1].contributionId : null,
+      } as T;
+    }
+
+    if (pathname === '/reports/contributions/export' && method === 'GET') {
+      const { from, to, matched } = resolveContributionRows();
+      const lines = [
+        ['Báo cáo đóng góp theo cá nhân'],
+        ['Kỳ lọc', from || to ? `${from ?? '—'} đến ${to ?? '—'}` : 'Tất cả thời gian'],
+        [],
+        ['Ngày chuyển', 'Người đóng góp', 'Quỹ', 'Đợt huy động', 'Số tiền', 'Mã đóng góp', 'Mã giao dịch'],
+        ...matched.map((r) => [
+          r.transferredDate,
+          r.contributorName,
+          r.fundName,
+          r.campaignName,
+          r.amount,
+          r.contributionId,
+          r.transactionId,
+        ]),
+      ];
+      const csv = '\uFEFF' + lines.map((row) => row.map(escapeMockCsvCell).join(',')).join('\r\n');
+      return {
+        fileName: `bao-cao-dong-gop-${getTodayVietnamDateKey()}.csv`,
+        content: csv,
+      } as T;
+    }
   }
 
   // Funds, Campaigns, Contributions & Fund Transactions (F1-14, F1-15)
