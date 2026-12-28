@@ -159,17 +159,6 @@ export interface Clan {
   createdAt: string;
 }
 
-export interface ClanStats {
-  clanId: string;
-  totalProfiles: number;
-  aliveCount: number;
-  deceasedCount: number;
-  removedCount: number;
-  branchCount: number;
-  relationshipCount: number;
-  maxGeneration: number;
-}
-
 /**
  * Tính đời dự kiến của hồ sơ khi nối với người thân:
  * - CHILD_OF: đời người thân + 1
@@ -349,8 +338,6 @@ export interface CreateRelationshipPayload {
 export const genealogyApi = {
   getCurrentClan: () => api<Clan>('/clans/current'),
 
-  getClanStats: () => api<ClanStats>('/clans/current/stats'),
-
   getClanInitStatus: () => api<ClanInitStatus>('/clans/init-status'),
 
   createClan: (payload: CreateClanPayload) =>
@@ -394,7 +381,6 @@ export const genealogyApi = {
       search?: string;
       unlinkedOnly?: boolean;
     } = {},
-    signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     qs.set('limit', String(params.limit ?? 50));
@@ -404,10 +390,7 @@ export const genealogyApi = {
     if (params.status) qs.set('status', params.status);
     if (params.search?.trim()) qs.set('search', params.search.trim());
     if (params.unlinkedOnly) qs.set('unlinkedOnly', 'true');
-    return api<PaginatedResult<MemberProfile>>(
-      `/profiles?${qs.toString()}`,
-      signal ? { signal } : undefined,
-    );
+    return api<PaginatedResult<MemberProfile>>(`/profiles?${qs.toString()}`);
   },
 
   /** Tải toàn bộ trang hồ sơ (không dừng ở 100 người) phục vụ bộ chọn người thân / liên kết. */

@@ -1,11 +1,10 @@
 import { Copy, FileEdit, Flower2, Trash2, Upload } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
 import { Avatar, Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
 import { ApiError } from '../../lib/api';
-import { getTodayVietnamDateKey } from '../../lib/date';
 import {
   genealogyApi,
   type CalendarType,
@@ -59,7 +58,6 @@ export function ProfilesPage() {
     setSearchParams(next, { replace: true });
   }
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
-  const [debouncedSearch, setDebouncedSearch] = useState(() => (searchParams.get('q') ?? '').trim());
 
   useEffect(() => {
     const q = searchParams.get('q');
@@ -67,20 +65,6 @@ export function ProfilesPage() {
       setSearch(q);
     }
   }, [searchParams]);
-
-  useEffect(() => {
-    const trimmed = search.trim();
-    if (!trimmed) {
-      setDebouncedSearch('');
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setDebouncedSearch(trimmed);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
-
-  const todayVnDate = getTodayVietnamDateKey();
   const [branchFilter, setBranchFilter] = useState('');
   const [generationFilter, setGenerationFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<MemberStatus | ''>('');
@@ -144,36 +128,20 @@ export function ProfilesPage() {
       ? 'Đời phải là số nguyên từ 1 đến 50.'
       : undefined;
 
-  const profilesQuery = useInfiniteQuery({
+  const profilesQuery = useQuery({
     queryKey: [
       'profiles',
-      {
-        search: debouncedSearch,
-        branchFilter,
-        generationFilter: parsedGenerationFilter,
-        statusFilter,
-      },
+      { search, branchFilter, generationFilter: parsedGenerationFilter, statusFilter },
     ],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) =>
-      genealogyApi.listProfiles(
-        {
-          limit: 50,
-          cursor: pageParam,
-          search: debouncedSearch || undefined,
-          branchId: branchFilter || undefined,
-          generation: parsedGenerationFilter,
-          status: statusFilter || undefined,
-        },
-        signal,
-      ),
-    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    queryFn: () =>
+      genealogyApi.listProfiles({
+        limit: 100,
+        search: search || undefined,
+        branchId: branchFilter || undefined,
+        generation: parsedGenerationFilter,
+        status: statusFilter || undefined,
+      }),
   });
-
-  const profiles = useMemo(
-    () => profilesQuery.data?.pages.flatMap((page) => page.items) ?? [],
-    [profilesQuery.data],
-  );
 
   const branchNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -592,18 +560,16 @@ export function ProfilesPage() {
       )}
 
       <section className="card filter-bar">
-        <FormField label="Tìm theo họ tên" htmlFor="profile-search-filter">
+        <FormField label="Tìm theo họ tên">
           <Input
-            id="profile-search-filter"
-            placeholder="Nhập họ tên…"
+            placeholder="Nhập họ tên..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </FormField>
 
-        <FormField label="Lọc theo chi" htmlFor="profile-branch-filter">
+        <FormField label="Lọc theo chi">
           <select
-            id="profile-branch-filter"
             className="select-input"
             value={branchFilter}
             onChange={(e) => setBranchFilter(e.target.value)}
@@ -637,9 +603,8 @@ export function ProfilesPage() {
           />
         </FormField>
 
-        <FormField label="Trạng thái" htmlFor="profile-status-filter">
+        <FormField label="Trạng thái">
           <select
-            id="profile-status-filter"
             className="select-input"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as MemberStatus | '')}
@@ -655,7 +620,7 @@ export function ProfilesPage() {
       <div className="card">
         <Table
           isLoading={profilesQuery.isLoading}
-          data={profiles}
+          data={profilesQuery.data?.items ?? []}
           rowKey={(p) => p.id}
           emptyText="Không tìm thấy hồ sơ phù hợp."
           columns={[
@@ -672,6 +637,9 @@ export function ProfilesPage() {
                   >
                     {p.status === 'REMOVED' ? 'Khuyết danh' : p.fullName}
                   </button>
+                  {p.status === 'REMOVED' && (
+                    <div className="tree-node-meta">(Tên cũ: {p.fullName})</div>
+                  )}
                   {p.bio && p.status !== 'REMOVED' && <div className="tree-node-meta">{p.bio}</div>}
                   <div className="tree-node-meta" style={{ marginTop: 2 }}>
                     <button
@@ -763,25 +731,6 @@ export function ProfilesPage() {
             },
           ]}
         />
-        {profilesQuery.hasNextPage && (
-          <div
-            className="row-wrap"
-            style={{ justifyContent: 'space-between', marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)' }}
-          >
-            <span className="page-subtitle" style={{ margin: 0 }}>
-              Đang hiển thị {profiles.length} hồ sơ. Vẫn còn hồ sơ khác chưa tải.
-            </span>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              isLoading={profilesQuery.isFetchingNextPage}
-              onClick={() => void profilesQuery.fetchNextPage()}
-            >
-              Tải thêm hồ sơ
-            </Button>
-          </div>
-        )}
       </div>
 
       {/* Modal 1: Đề nghị thêm / sửa hồ sơ qua luồng duyệt */}
@@ -937,7 +886,7 @@ export function ProfilesPage() {
                   <Input
                     id="profile-death-date"
                     type="date"
-                    max={todayVnDate}
+                    max={new Date().toISOString().slice(0, 10)}
                     value={deathDate}
                     onChange={(e) => setDeathDate(e.target.value)}
                   />
@@ -952,7 +901,7 @@ export function ProfilesPage() {
                 <Input
                   id="profile-death-date"
                   type="date"
-                  max={todayVnDate}
+                  max={new Date().toISOString().slice(0, 10)}
                   value={deathDate}
                   onChange={(e) => setDeathDate(e.target.value)}
                 />
@@ -1170,7 +1119,7 @@ export function ProfilesPage() {
                 ref={deathDateRef}
                 id="profile-mark-death-date"
                 type="date"
-                max={todayVnDate}
+                max={new Date().toISOString().slice(0, 10)}
                 value={deathRecordDate}
                 onChange={(e) => setDeathRecordDate(e.target.value)}
               />

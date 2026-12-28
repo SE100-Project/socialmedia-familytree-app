@@ -68,16 +68,7 @@ describe('ProfilePage (C46 / C14 / C15 — Men Lam & F2-05)', () => {
       refreshMe: vi.fn().mockResolvedValue(undefined),
       logout: vi.fn().mockResolvedValue(undefined),
     } as unknown as ReturnType<typeof meModule.useMe>);
-    vi.spyOn(genealogyApi, 'getClanStats').mockResolvedValue({
-      clanId: 'clan-1',
-      totalProfiles: 120,
-      aliveCount: 100,
-      deceasedCount: 18,
-      removedCount: 2,
-      branchCount: 3,
-      relationshipCount: 140,
-      maxGeneration: 5,
-    });
+    vi.spyOn(genealogyApi, 'listProfiles').mockResolvedValue({ items: [], nextCursor: null });
     vi.spyOn(feedApi, 'listPosts').mockResolvedValue({ items: [], nextCursor: null });
   });
 

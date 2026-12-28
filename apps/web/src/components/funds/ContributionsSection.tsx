@@ -27,7 +27,7 @@ import {
   type FundView,
 } from '../../lib/funds-api';
 import { getManagedBranchIds, useMe } from '../../lib/me';
-import { Button, FormField, Modal, Tabs, tabPanelProps, useToast } from '../ui';
+import { Button, FormField, Modal, useToast } from '../ui';
 import { VoucherListViewer } from './VoucherListViewer';
 
 const STATUS_BADGE_CLASS: Record<ContributionStatus, string> = {
@@ -256,24 +256,28 @@ export function ContributionsSection({
     <div className="stack-md">
       <div className="contrib-toolbar">
         {canReviewAny ? (
-          <Tabs
-            idPrefix="contrib-scope"
-            label="Góc nhìn đóng góp"
-            tabs={[
-              {
-                id: 'managed',
-                label: 'Hàng đợi đối chiếu',
-                icon: <ClipboardCheck size={15} aria-hidden="true" />,
-              },
-              {
-                id: 'mine',
-                label: 'Đóng góp của tôi',
-                icon: <Receipt size={15} aria-hidden="true" />,
-              },
-            ]}
-            value={effectiveScope}
-            onChange={handleScopeSwitch}
-          />
+          <div className="contrib-segmented" role="tablist" aria-label="Góc nhìn đóng góp">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveScope === 'managed'}
+              className={`contrib-segment-btn${effectiveScope === 'managed' ? ' is-active' : ''}`}
+              onClick={() => handleScopeSwitch('managed')}
+            >
+              <ClipboardCheck size={15} aria-hidden="true" />
+              <span>Hàng đợi đối chiếu</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveScope === 'mine'}
+              className={`contrib-segment-btn${effectiveScope === 'mine' ? ' is-active' : ''}`}
+              onClick={() => handleScopeSwitch('mine')}
+            >
+              <Receipt size={15} aria-hidden="true" />
+              <span>Đóng góp của tôi</span>
+            </button>
+          </div>
         ) : (
           <h2 className="funds-subsection-title">Đóng góp của tôi</h2>
         )}
@@ -298,10 +302,6 @@ export function ContributionsSection({
         </div>
       </div>
 
-      <div
-        className="stack-md"
-        {...(canReviewAny ? tabPanelProps('contrib-scope', effectiveScope) : {})}
-      >
       <div className="funds-filter-bar">
         <label className="funds-filter-field">
           <span>Trạng thái</span>
@@ -533,7 +533,6 @@ export function ContributionsSection({
           )}
         </div>
       )}
-      </div>
 
       {/* Modal chi tiết & đối chiếu đóng góp */}
       <Modal
