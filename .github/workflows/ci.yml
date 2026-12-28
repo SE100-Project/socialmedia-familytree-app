@@ -79,7 +79,7 @@ jobs:
   frontend:
     name: Frontend (Web)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -104,3 +104,9 @@ jobs:
 
       - name: Build Frontend (includes typecheck)
         run: pnpm --filter web build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter web exec playwright install --with-deps chromium
+
+      - name: Run Frontend Smoke E2E
+        run: pnpm --filter web test:e2e
