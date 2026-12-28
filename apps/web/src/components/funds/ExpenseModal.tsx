@@ -127,6 +127,7 @@ export function ExpenseModal({
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() }),
       ]);
       onCreated?.(created);
       onClose();

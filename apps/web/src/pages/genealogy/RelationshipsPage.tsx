@@ -1,10 +1,15 @@
 import { FileEdit, Link2 } from 'lucide-react';
 import { FormEvent, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
 import { Button, FormField, Input, Spinner, Table, useToast } from '../../components/ui';
-import { genealogyApi, type MemberProfile, type RelationType } from '../../lib/genealogy-api';
+import {
+  fetchAllBranches,
+  genealogyApi,
+  type MemberProfile,
+  type RelationType,
+} from '../../lib/genealogy-api';
 import { updateRequestsApi } from '../../lib/update-requests-api';
 
 export function RelationshipsPage() {
@@ -20,14 +25,16 @@ export function RelationshipsPage() {
   const [formError, setFormError] = useState('');
   const reasonRef = useRef<HTMLInputElement>(null);
 
-  const profilesQuery = useQuery({
-    queryKey: ['profiles', 'all'],
-    queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
+  const profilesQuery = useInfiniteQuery({
+    queryKey: ['profiles', 'relationships-page'],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => genealogyApi.listProfiles({ limit: 100, cursor: pageParam }),
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 
   const branchesQuery = useQuery({
-    queryKey: ['branches'],
-    queryFn: () => genealogyApi.listBranches(50),
+    queryKey: ['branches', 'all'],
+    queryFn: () => fetchAllBranches(),
   });
 
   const relationshipsQuery = useQuery({
@@ -35,14 +42,17 @@ export function RelationshipsPage() {
     queryFn: () => genealogyApi.listRelationships(),
   });
 
-  const profiles = profilesQuery.data?.items ?? [];
+  const profiles = useMemo(
+    () => profilesQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [profilesQuery.data],
+  );
   const activeProfiles = useMemo(() => profiles.filter((p) => p.status !== 'REMOVED'), [profiles]);
   const relationships = relationshipsQuery.data ?? [];
 
   const profileById = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
 
   const branchNameById = useMemo(
-    () => new Map((branchesQuery.data?.items ?? []).map((b) => [b.id, b.name])),
+    () => new Map((branchesQuery.data ?? []).map((b) => [b.id, b.name])),
     [branchesQuery.data],
   );
 
@@ -366,6 +376,23 @@ export function RelationshipsPage() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {profilesQuery.hasNextPage && (
+          <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+            <span className="page-subtitle">
+              Đang hiển thị {profiles.length} hồ sơ. Vẫn còn hồ sơ khác chưa tải.
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              isLoading={profilesQuery.isFetchingNextPage}
+              onClick={() => void profilesQuery.fetchNextPage()}
+            >
+              Tải thêm hồ sơ
+            </Button>
           </div>
         )}
       </section>

@@ -134,6 +134,7 @@ export function ContributionsSection({
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionDetail(updated.id) }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+        queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.campaignsRoot() }),
         queryClient.invalidateQueries({ queryKey: ['funds', 'honors'] }),
       ]);
@@ -631,6 +632,7 @@ export function ContributionsSection({
                           }),
                           queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
                           queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
+                          queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() }),
                           queryClient.invalidateQueries({
                             queryKey: FUND_QUERY_KEYS.campaignsRoot(),
                           }),
