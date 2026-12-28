@@ -9,12 +9,19 @@ import { FeedContextService } from './feed-context.service';
 import { FeedController } from './feed.controller';
 import { FeedEmbedService } from './feed-embed.service';
 import { FeedMediaService } from './feed-media.service';
+import { FeedMentionService } from './feed-mention.service';
 import { FeedService } from './feed.service';
 
 @Module({
   imports: [PrismaModule, AuthModule, AuditModule, MediaModule, NotificationsModule],
   controllers: [FeedController, CommentsController],
-  providers: [FeedContextService, FeedMediaService, FeedEmbedService, FeedService],
+  providers: [
+    FeedContextService,
+    FeedMediaService,
+    FeedEmbedService,
+    FeedMentionService,
+    FeedService,
+  ],
   exports: [FeedService],
 })
 export class FeedModule {}
