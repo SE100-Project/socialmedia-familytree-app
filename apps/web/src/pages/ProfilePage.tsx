@@ -171,9 +171,9 @@ export function ProfilePage() {
     enabled: isOwnProfile && Boolean(targetProfileId),
   });
 
-  const allProfilesQuery = useQuery({
-    queryKey: ['profiles', 'all'],
-    queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
+  const clanStatsQuery = useQuery({
+    queryKey: ['clan', 'stats'],
+    queryFn: () => genealogyApi.getClanStats(),
   });
 
   const postsQuery = useQuery({
@@ -223,7 +223,7 @@ export function ProfilePage() {
     );
   }
 
-  const totalMembers = allProfilesQuery.data?.items.length;
+  const totalMembers = clanStatsQuery.data?.totalProfiles;
   const primarySpouse = detail.relations.spouses[0] ?? null;
 
   const resolveDisplayScope = (
