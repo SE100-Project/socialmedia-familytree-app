@@ -159,18 +159,18 @@ export class MediaService {
     const scopeFolder = user.clanId ? `clans/${user.clanId}` : `personal/${user.id}`;
     const storageKey = `${scopeFolder}/${ym}/${id}.${ext}`;
 
-    const uploadUrl = await this.storage.presignPutObject({
-      key: storageKey,
-      contentType: dto.mimeType,
-      contentLength: dto.sizeBytes,
-      expiresInSeconds: UPLOAD_URL_TTL_SECONDS,
-    });
-
-    const asset = await this.prisma.$transaction(async (tx) => {
+    const { asset, uploadUrl } = await this.prisma.$transaction(async (tx) => {
       // Khóa theo tài khoản để nhiều yêu cầu gửi cùng lúc không cùng lọt qua hạn mức
       await acquireTxAdvisoryLock(tx, 'media_upload_quota', user.id);
       await this.assertPendingUploadQuota(tx, user.id, dto.sizeBytes);
-      return tx.mediaAsset.create({
+      // Ký cục bộ (không gọi mạng) sau khi qua hạn mức để tránh ký thừa khi trả 429
+      const signedUrl = await this.storage.presignPutObject({
+        key: storageKey,
+        contentType: dto.mimeType,
+        contentLength: dto.sizeBytes,
+        expiresInSeconds: UPLOAD_URL_TTL_SECONDS,
+      });
+      const created = await tx.mediaAsset.create({
         data: {
           id,
           clanId: user.clanId ?? null,
@@ -183,6 +183,7 @@ export class MediaService {
           sizeBytes: dto.sizeBytes,
         },
       });
+      return { asset: created, uploadUrl: signedUrl };
     });
 
     return {
@@ -431,7 +432,8 @@ export class MediaService {
       // Kiểm soát phạm vi truy cập theo dòng họ (nội bộ gia tộc, không công khai).
       // Một tài khoản có thể có hồ sơ ở nhiều họ, `user.clanId` chỉ là họ chính.
       const isInClan =
-        user.clanId === asset.clanId || user.profileLinks.some((l) => l.clanId === asset.clanId);
+        user.clanId === asset.clanId ||
+        Boolean(user.profileLinks?.some((l) => l.clanId === asset.clanId));
       if (!isInClan && asset.uploaderId !== user.id) {
         throw new ForbiddenException('Bạn không có quyền truy cập tệp thuộc dòng họ khác');
       }

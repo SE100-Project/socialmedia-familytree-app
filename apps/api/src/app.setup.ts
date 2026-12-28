@@ -2,7 +2,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { HttpExceptionFilter } from './common/http-exception.filter';
-import { requestContext } from './common/request-context';
+import { REQUEST_ID_HEADER, requestContext } from './common/request-context';
 import { isDevOrTestEnv } from './common/runtime-env';
 import { parseTrustProxy } from './common/trust-proxy';
 import { DEFAULT_WEB_ORIGIN, parseWebOrigins } from './common/web-origins';
@@ -25,6 +25,7 @@ export function configureApp(app: NestExpressApplication): void {
     origin: (webOrigins.length > 0 ? webOrigins : [DEFAULT_WEB_ORIGIN]).map(
       (value) => new URL(value).origin,
     ),
+    exposedHeaders: [REQUEST_ID_HEADER],
   });
 
   // whitelist: bỏ field lạ; forbidNonWhitelisted: báo lỗi nếu client gửi field không khai báo (NFR-08)

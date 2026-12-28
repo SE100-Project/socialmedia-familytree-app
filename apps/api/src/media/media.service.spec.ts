@@ -175,6 +175,7 @@ describe('MediaService', () => {
         .catch((err: HttpException) => err);
 
       expect((error as HttpException).getStatus()).toBe(429);
+      expect(storage.presignPutObject).not.toHaveBeenCalled();
       expect(prisma.mediaAsset.create).not.toHaveBeenCalled();
     });
 

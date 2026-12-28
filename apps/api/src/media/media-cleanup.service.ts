@@ -137,7 +137,7 @@ export class MediaCleanupService implements OnModuleInit, OnModuleDestroy {
       }
       await this.prisma.mediaAsset.updateMany({
         where: { id: asset.id },
-        data: { updatedAt: new Date() },
+        data: { updatedAt: now },
       });
       consecutiveFailures += 1;
       if (consecutiveFailures >= MAX_CONSECUTIVE_PURGE_FAILURES) {
