@@ -505,7 +505,7 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
     expect(afterStaleWorker.failedAt).toBeNull();
   });
 
-  it('gửi quá thời gian -> lưu SMTP_SEND_TIMEOUT và hẹn thử lại sau 1 phút', async () => {
+  it('gửi quá thời gian -> lưu MAIL_SEND_TIMEOUT và hẹn thử lại sau 1 phút', async () => {
     const fastTimeoutOutbox = new EmailOutboxService(
       prisma,
       mockMailTransport as unknown as MailTransport,
@@ -534,7 +534,7 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
     expect(updated.attempts).toBe(1);
     expect(updated.sentAt).toBeNull();
     expect(updated.failedAt).toBeNull();
-    expect(updated.lastError).toBe('SMTP_SEND_TIMEOUT');
+    expect(updated.lastError).toBe('MAIL_SEND_TIMEOUT');
     expect(updated.nextAttemptAt!.getTime()).toBeGreaterThanOrEqual(t0.getTime() + 60_000);
     expect(updated.nextAttemptAt!.getTime()).toBeLessThan(t0.getTime() + 65_000);
   });

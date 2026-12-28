@@ -92,7 +92,7 @@ services:
       PORT: 3000
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:${WEB_PORT:-5173}}
       TRUST_PROXY: ${TRUST_PROXY:-172.30.0.20}
-      # Khi có RESEND_API_KEY, mã đăng ký gửi qua Resend thay cho Mailpit
+      # Khi có cả RESEND_API_KEY và EMAIL_FROM, mọi email gửi qua Resend thay cho Mailpit
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       SMTP_HOST: mailpit

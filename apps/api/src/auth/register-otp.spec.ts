@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { HttpException, Logger, UnauthorizedException } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { MailTransport } from '../notifications/mail.transport';
@@ -13,14 +13,14 @@ import { TokenRevocationService } from './token-revocation.service';
 
 const JWT_SECRET = 'test-jwt-secret-very-secure-12345678';
 const PASSWORD = 'MatKhau@12345';
-const ENV_KEYS = ['NODE_ENV', 'REGISTER_OTP_DEV_PREVIEW', 'RESEND_API_KEY'] as const;
+const ENV_KEYS = ['NODE_ENV', 'REGISTER_OTP_DEV_PREVIEW'] as const;
 
 describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google', () => {
   const run = String(randomInt(1000, 10_000));
   const previousEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
   const mail = {
-    isConfigured: jest.fn(() => true),
-    send: jest.fn(async (_input: { to: string; text: string }) => undefined),
+    hasChannel: jest.fn(() => true),
+    send: jest.fn(async (_input: { to: string; text: string }): Promise<void> => undefined),
     discardTransporter: jest.fn(),
   };
   let moduleRef: TestingModule;
@@ -82,7 +82,7 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
 
   beforeEach(() => {
     setEnv({ NODE_ENV: 'production' });
-    mail.isConfigured.mockReturnValue(true);
+    mail.hasChannel.mockReturnValue(true);
     mail.send.mockReset().mockResolvedValue(undefined);
   });
 
@@ -161,7 +161,7 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
   it('bản xem thử đăng ký được bằng số điện thoại khi chưa có kênh gửi', async () => {
     setEnv({ NODE_ENV: 'development', REGISTER_OTP_DEV_PREVIEW: 'true' });
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    mail.isConfigured.mockReturnValue(false);
+    mail.hasChannel.mockReturnValue(false);
     const challenge = await service.requestRegisterOtp(newMember(false));
     await expect(
       service.verifyRegisterOtp({
@@ -173,10 +173,10 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
 
   it('không có kênh gửi trả 503, có kênh mà thiếu email trả 400, gửi lỗi trả 503', async () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    mail.isConfigured.mockReturnValue(false);
+    mail.hasChannel.mockReturnValue(false);
     await expect(statusOf(service.requestRegisterOtp(newMember()))).resolves.toBe(503);
 
-    mail.isConfigured.mockReturnValue(true);
+    mail.hasChannel.mockReturnValue(true);
     await expect(service.requestRegisterOtp(newMember(false))).rejects.toThrow(
       'Vui lòng nhập email để nhận mã xác minh',
     );
@@ -188,7 +188,8 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
 
   it('Resend trả lỗi thì báo 503 thay vì coi như đã gửi', async () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    setEnv({ NODE_ENV: 'production', RESEND_API_KEY: 'khoa-thu-nghiem' });
+    const resend = new MailTransport(new ConfigService({ RESEND_API_KEY: 'khoa-thu-nghiem' }));
+    mail.send.mockImplementation((input) => resend.send({ subject: '', messageId: '', ...input }));
     const fetchMock = jest
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('{}', { status: 403 }))
@@ -197,7 +198,6 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
     await expect(statusOf(service.requestRegisterOtp(dto))).resolves.toBe(503);
     await expect(statusOf(service.requestRegisterOtp(dto))).resolves.toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(mail.send).not.toHaveBeenCalled();
   });
 
   it('một hộp thư chỉ nhận tối đa 5 mã trong 15 phút', async () => {
@@ -209,12 +209,12 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
 
   it('chưa có kênh gửi (503) không đốt lượt reg:ip', async () => {
     const ip = `${run}-no-channel`;
-    mail.isConfigured.mockReturnValue(false);
+    mail.hasChannel.mockReturnValue(false);
     for (let i = 0; i < 11; i++) {
       await expect(statusOf(service.requestRegisterOtp(newMember(), ip))).resolves.toBe(503);
     }
 
-    mail.isConfigured.mockReturnValue(true);
+    mail.hasChannel.mockReturnValue(true);
     await expect(statusOf(service.requestRegisterOtp(newMember(), ip))).resolves.toBe(200);
   });
 
@@ -255,20 +255,6 @@ describe('Đăng ký bằng mã xác minh và giới hạn đăng nhập Google'
 
     await expect(statusOf(service.requestRegisterOtp(newMember(), ip))).resolves.toBe(429);
     expect(mail.send).toHaveBeenCalledTimes(10);
-  });
-
-  it('RESEND_API_KEY chỉ chứa khoảng trắng được bỏ qua và fallback đúng sang SMTP / 503', async () => {
-    setEnv({ NODE_ENV: 'production', RESEND_API_KEY: '   ' });
-    const fetchMock = jest.spyOn(globalThis, 'fetch');
-
-    mail.isConfigured.mockReturnValue(true);
-    await expect(statusOf(service.requestRegisterOtp(newMember()))).resolves.toBe(200);
-    expect(mail.send).toHaveBeenCalledTimes(1);
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    mail.isConfigured.mockReturnValue(false);
-    await expect(statusOf(service.requestRegisterOtp(newMember()))).resolves.toBe(503);
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('đăng ký không qua mã bị chặn ngoài môi trường phát triển và kiểm thử', async () => {
