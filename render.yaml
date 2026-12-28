@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: giapha-api
+    runtime: node
+    plan: free
+    branch: develop
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter api exec prisma generate && pnpm --filter api build
+    startCommand: pnpm --filter api exec prisma migrate deploy && pnpm --filter api start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_TTL
+        value: 15m
+      - key: TOTP_ENCRYPTION_KEY
+        generateValue: true
+      - key: CLAN_SETUP_CODE
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
+      - key: STORAGE_ENDPOINT
+        sync: false
+      - key: STORAGE_PUBLIC_ENDPOINT
+        sync: false
+      - key: STORAGE_REGION
+        sync: false
+      - key: STORAGE_BUCKET
+        value: giapha-media
+      - key: STORAGE_ACCESS_KEY
+        sync: false
+      - key: STORAGE_SECRET_KEY
+        sync: false
+      - key: STORAGE_FORCE_PATH_STYLE
+        value: "true"
+      - key: NOTIFICATION_STREAM_POLL_MS
+        value: "2000"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
