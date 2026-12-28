@@ -650,8 +650,8 @@ export class FeedService {
           COUNT(*)::int AS "count"
         FROM "Post"
         WHERE "clanId" = ${viewer.clanId}
-          AND "status" = ${ContentStatus.PUBLISHED}::"ContentStatus"
-          AND "embedType" = ${PostEmbedType.SHARE}::"PostEmbedType"
+          AND "status" = 'PUBLISHED'::"ContentStatus"
+          AND "embedType" = 'SHARE'::"PostEmbedType"
           AND ("embedPayload"->>'targetPostId') = ANY(${ids}::text[])
           AND ${branchScopeSql}
         GROUP BY ("embedPayload"->>'targetPostId')
@@ -2286,8 +2286,8 @@ export class FeedService {
           SELECT COUNT(DISTINCT "authorId")::int AS "count"
           FROM "Post"
           WHERE "clanId" = ${params.sharedPost.clanId}
-            AND "status" = ${ContentStatus.PUBLISHED}::"ContentStatus"
-            AND "embedType" = ${PostEmbedType.SHARE}::"PostEmbedType"
+            AND "status" = 'PUBLISHED'::"ContentStatus"
+            AND "embedType" = 'SHARE'::"PostEmbedType"
             AND ("embedPayload"->>'targetPostId') = ${params.sharedPost.id}
             AND "authorId" <> ${recipientId}
         `);
@@ -4897,29 +4897,61 @@ export class FeedService {
       activeTargets.map((t) => t.dedupeKey),
     );
 
-    for (const target of activeTargets) {
-      const distinctActors =
-        target.type === NOTIFICATION_TYPES.COMMENT_REPLIED
-          ? await tx.comment.findMany({
-              where: {
-                parentCommentId: target.groupKey,
-                status: ContentStatus.PUBLISHED,
-                authorId: { not: target.recipientId },
-              },
-              distinct: ['authorId'],
-              select: { authorId: true },
-            })
-          : await tx.comment.findMany({
-              where: {
-                postId: params.post.id,
-                status: ContentStatus.PUBLISHED,
-                authorId: { not: target.recipientId },
-              },
-              distinct: ['authorId'],
-              select: { authorId: true },
-            });
+    const hasPostCommentedTarget = activeTargets.some(
+      (t) => t.type === NOTIFICATION_TYPES.POST_COMMENTED,
+    );
+    const replyParentIds = activeTargets
+      .filter((t) => t.type === NOTIFICATION_TYPES.COMMENT_REPLIED)
+      .map((t) => t.groupKey);
 
-      const actorCount = distinctActors.length;
+    const postCommentActorIds = new Set<string>();
+    const replyActorsByParent = new Map<string, Set<string>>();
+
+    if (hasPostCommentedTarget && replyParentIds.length === 0) {
+      const postCommentActors = await tx.comment.groupBy({
+        by: ['authorId'],
+        where: {
+          postId: params.post.id,
+          status: ContentStatus.PUBLISHED,
+        },
+      });
+      for (const row of postCommentActors) {
+        postCommentActorIds.add(row.authorId);
+      }
+    } else {
+      const groupedActors = await tx.comment.groupBy({
+        by: ['authorId', 'parentCommentId'],
+        where: {
+          postId: params.post.id,
+          status: ContentStatus.PUBLISHED,
+          ...(!hasPostCommentedTarget ? { parentCommentId: { in: replyParentIds } } : {}),
+        },
+      });
+
+      for (const row of groupedActors) {
+        if (hasPostCommentedTarget) {
+          postCommentActorIds.add(row.authorId);
+        }
+        if (row.parentCommentId) {
+          let actors = replyActorsByParent.get(row.parentCommentId);
+          if (!actors) {
+            actors = new Set<string>();
+            replyActorsByParent.set(row.parentCommentId, actors);
+          }
+          actors.add(row.authorId);
+        }
+      }
+    }
+
+    for (const target of activeTargets) {
+      const actorSet =
+        target.type === NOTIFICATION_TYPES.COMMENT_REPLIED
+          ? replyActorsByParent.get(target.groupKey)
+          : postCommentActorIds;
+
+      const actorCount = actorSet
+        ? actorSet.size - (actorSet.has(target.recipientId) ? 1 : 0)
+        : 0;
       if (actorCount <= 0) {
         continue;
       }

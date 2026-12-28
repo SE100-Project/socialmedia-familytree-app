@@ -1,11 +1,18 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
-import { Fund, FundScope, Prisma } from '@prisma/client';
+import { Fund, FundScope, Prisma, TransactionType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PaginatedResult } from '../common/pagination.dto';
 import { isPrismaUniqueError } from '../genealogy/genealogy.helpers';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateFundDto, FundViewDto, ListFundsQueryDto, UpdateFundDto } from './dto';
+import {
+  CreateFundDto,
+  FundsSummaryDto,
+  FundsSummaryQueryDto,
+  FundViewDto,
+  ListFundsQueryDto,
+  UpdateFundDto,
+} from './dto';
 import { FundAccessService } from './fund-access.service';
 import { FundTotals, getFundTotals, toMoneyNumber } from './fund-ledger';
 
@@ -157,6 +164,60 @@ export class FundService {
     });
     this.access.assertCanView(viewer, fund);
     return this.toView(user, fund as FundRow);
+  }
+
+  /**
+   * Tổng hợp KPI cho toàn bộ các quỹ trong phạm vi người gọi được xem (PR 3B),
+   * hỗ trợ lọc tùy chọn theo `scope` và `branchId` khớp với `GET /api/funds`.
+   */
+  async getFundsSummary(
+    user: AuthUser,
+    query: FundsSummaryQueryDto,
+  ): Promise<FundsSummaryDto> {
+    const viewer = await this.access.resolveViewer(user);
+    const where: Prisma.FundWhereInput = {
+      AND: [this.access.visibleWhere(viewer), { scope: query.scope, branchId: query.branchId }],
+    };
+
+    const agg = await this.prisma.fund.aggregate({
+      where,
+      _count: { _all: true },
+      _sum: { openingBalance: true },
+    });
+
+    if (agg._count._all === 0) {
+      return {
+        fundCount: 0,
+        currency: 'VND',
+        openingBalance: 0,
+        totalIncome: 0,
+        totalExpense: 0,
+        balance: 0,
+      };
+    }
+
+    const txSums = await this.prisma.fundTransaction.groupBy({
+      by: ['type'],
+      where: { fund: where },
+      _sum: { amount: true },
+    });
+
+    const zero = new Prisma.Decimal(0);
+    const sumOf = (type: TransactionType) =>
+      txSums.find((row) => row.type === type)?._sum.amount ?? zero;
+    const openingBalance = agg._sum.openingBalance ?? zero;
+    const totalIncome = sumOf(TransactionType.INCOME);
+    const totalExpense = sumOf(TransactionType.EXPENSE);
+    const balance = openingBalance.plus(totalIncome).minus(totalExpense);
+
+    return {
+      fundCount: agg._count._all,
+      currency: 'VND',
+      openingBalance: toMoneyNumber(openingBalance),
+      totalIncome: toMoneyNumber(totalIncome),
+      totalExpense: toMoneyNumber(totalExpense),
+      balance: toMoneyNumber(balance),
+    };
   }
 
   private async rejectDuplicateCode<T>(run: () => Promise<T>): Promise<T> {

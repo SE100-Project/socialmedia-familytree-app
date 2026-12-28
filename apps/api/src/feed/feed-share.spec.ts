@@ -497,20 +497,14 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
             return [];
           }
           if (text.includes('COUNT(DISTINCT "authorId")')) {
-            const [qClanId, qStatus, qEmbedType, targetPostId, excludeAuthorId] = values as [
-              string,
-              ContentStatus,
-              PostEmbedType,
-              string,
-              string,
-            ];
+            const [qClanId, targetPostId, excludeAuthorId] = values as [string, string, string];
             const distinctAuthors = new Set(
               posts
                 .filter(
                   (p) =>
                     p.clanId === qClanId &&
-                    p.status === qStatus &&
-                    p.embedType === qEmbedType &&
+                    p.status === ContentStatus.PUBLISHED &&
+                    p.embedType === PostEmbedType.SHARE &&
                     p.embedPayload?.targetPostId === targetPostId &&
                     p.authorId !== excludeAuthorId,
                 )
@@ -519,10 +513,8 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
             return [{ count: distinctAuthors.size }];
           }
           if (text.includes('GROUP BY ("embedPayload"->>\'targetPostId\')')) {
-            const [qClanId, qStatus, qEmbedType, targetPostIds, allowedBranches] = values as [
+            const [qClanId, targetPostIds, allowedBranches] = values as [
               string,
-              ContentStatus,
-              PostEmbedType,
               string[],
               string[] | undefined,
             ];
@@ -532,7 +524,11 @@ describe('FeedService — Chia sẻ bài viết & đối tượng có kiểm so�
               !text.includes('ANY(');
             const countMap = new Map<string, number>();
             for (const p of posts) {
-              if (p.clanId !== qClanId || p.status !== qStatus || p.embedType !== qEmbedType) {
+              if (
+                p.clanId !== qClanId ||
+                p.status !== ContentStatus.PUBLISHED ||
+                p.embedType !== PostEmbedType.SHARE
+              ) {
                 continue;
               }
               const targetId = p.embedPayload?.targetPostId;

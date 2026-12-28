@@ -285,16 +285,18 @@ describe('FeedService B3-07 & B3-08 — Lọc chuyên mục/phạm vi, đính k�
           const text = (sql?.strings ?? []).join('?');
           const values = sql?.values ?? [];
           if (text.includes('GROUP BY ("embedPayload"->>\'targetPostId\')')) {
-            const [qClanId, qStatus, qEmbedType, targetPostIds, allowedBranches] = values as [
+            const [qClanId, targetPostIds, allowedBranches] = values as [
               string,
-              ContentStatus,
-              PostEmbedType,
               string[],
               string[] | undefined,
             ];
             const countMap = new Map<string, number>();
             for (const p of posts) {
-              if (p.clanId !== qClanId || p.status !== qStatus || p.embedType !== qEmbedType) {
+              if (
+                p.clanId !== qClanId ||
+                p.status !== ContentStatus.PUBLISHED ||
+                p.embedType !== PostEmbedType.SHARE
+              ) {
                 continue;
               }
               const targetId = p.embedPayload?.targetPostId;

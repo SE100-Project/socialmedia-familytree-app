@@ -133,8 +133,9 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 20 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
 | 21 | `20261226090000_account_session_version` | Thêm `Account.sessionVersion` (mặc định 0) để vô hiệu các phiên cũ khi đổi/đặt lại mật khẩu |
 | 22 | `20261227100000_add_missing_fk_indexes` | Bổ sung 19 FK index còn thiếu (đã đồng bộ kèm drift index và `MemberProfile.branch` `onDelete: Restrict` vào `schema.prisma`) |
-| 23 | `20261227160000_media_storage_purge` | Thêm `MediaAsset.storagePurgedAt` để xóa lại tệp còn sót trên kho lưu trữ; index `(status, createdAt)` và `(status, storagePurgedAt, updatedAt)` |
-| 24 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
+| 23 | `20261227150000_add_post_share_target_index` | Partial expression index `Post_clanId_share_targetPostId_published_idx` trên `Post("clanId", ("embedPayload"->>'targetPostId'))` cho bài chia sẻ `PUBLISHED` (PR 3B) |
+| 24 | `20261227160000_media_storage_purge` | Thêm `MediaAsset.storagePurgedAt` để xóa lại tệp còn sót trên kho lưu trữ; index `(status, createdAt)` và `(status, storagePurgedAt, updatedAt)` |
+| 25 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -161,6 +162,7 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `chk_campaign_target_positive`, `chk_campaign_dates` | `Campaign` | Mục tiêu dương; kết thúc sau bắt đầu | `20261225100000_fund_and_campaign` |
 | `chk_contribution_amount_positive` | `ContributionRequest` | Số tiền phải dương | `20261225110000_contribution_and_voucher_media` |
 | `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
+| `Post_clanId_share_targetPostId_published_idx` | `Post` | Partial expression index trên `("clanId", ("embedPayload"->>'targetPostId')) WHERE status = 'PUBLISHED' AND "embedType" = 'SHARE' AND "embedPayload"->>'targetPostId' IS NOT NULL` tối ưu đếm lượt chia sẻ bài viết | `20261227150000_add_post_share_target_index` |
 | `trg_audit_log_set_scope` | `AuditLog` | Tính `clanIds`, `branchIds` lúc ghi (hàm `fn_audit_log_scope`), ghi đè giá trị tự gán | `20261227170000_audit_log_scope` |
 
 **Phạm vi xem nhật ký (UC-40):** `clanIds`, `branchIds` được chốt tại lúc ghi. Nơi ghi nhật ký không cần truyền, nhưng phải ghi **sau** khi đã lưu dữ liệu liên quan trong cùng transaction. Thêm `entityType` mới thì phải có `clanId`/`branchId` trong `before`/`after`, hoặc thêm một nhánh vào `fn_audit_log_scope` bằng migration mới; nếu không, Trưởng họ và Trưởng chi sẽ không thấy dòng đó.

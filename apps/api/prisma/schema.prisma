@@ -1,6 +1,6 @@
 // Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 35 model trên schema public.
 // Quy ước: tên model/field tiếng Anh, chú thích tiếng Việt; ánh xạ khái niệm với Báo cáo CSDL xem docs/database.md.
-// Partial unique index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
+// Partial/expression index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
 
 generator client {
   provider = "prisma-client-js"
@@ -506,6 +506,9 @@ model Post {
 
   @@index([clanId, status, pinned, createdAt, id])
   @@index([authorId])
+  // Partial expression index "Post_clanId_share_targetPostId_published_idx" trên
+  // ("clanId", ("embedPayload"->>'targetPostId')) WHERE embedType='SHARE' AND status='PUBLISHED':
+  // xem apps/api/prisma/migrations/20261227150000_add_post_share_target_index/migration.sql.
 }
 
 /// 3.16 Bảng tep_dinh_kem
