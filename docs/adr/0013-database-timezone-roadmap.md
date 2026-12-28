@@ -16,7 +16,7 @@ Hệ quả thực tế:
   - `apps/api/src/notifications/email-outbox.service.ts:82` (`${date.toISOString()}::timestamptz AT TIME ZONE 'UTC'`)
   - `apps/api/src/notifications/post-visibility.helper.ts:230` (`${now.toISOString()}::timestamptz AT TIME ZONE 'UTC'`)
   - `apps/api/src/audit/audit-query.service.ts:125,128` (`${fromDate.toISOString()}::timestamp`, `${toDate.toISOString()}::timestamp`)
-- Ngoài ra, `apps/api/src/media/media-cleanup.service.ts` còn 4 chỗ chưa chuẩn UTC (cần xử lý ở PR 1C):
+- Ngoài ra, `apps/api/src/media/media-cleanup.service.ts` còn 4 chỗ chưa chuẩn UTC (đã sửa ở PR 1C):
   - Dòng `128`, `158`, `173`: so sánh trực tiếp `m."createdAt" < ${cutoff}` chưa ép kiểu UTC.
   - Dòng `170`: `"updatedAt" = now()` ghi theo múi giờ phiên thay vì UTC (`now() AT TIME ZONE 'UTC'`).
 - Một số vị trí khác so sánh trực tiếp giữa hai cột cùng kiểu `TIMESTAMP(3)` trong SQL (ví dụ `invitations.service.ts:388,390`, `audit-query.service.ts:142,144`) nên không phụ thuộc múi giờ phiên.
@@ -49,11 +49,12 @@ Chỉ thực hiện **sau khi PR 1C và PR 3B đã merge vào `develop`**, gom v
      ```
    - Không dùng `ALTER COLUMN TYPE TIMESTAMPTZ(3)` trần (thiếu `USING`), vì PostgreSQL sẽ diễn giải dữ liệu UTC cũ theo múi giờ phiên (nếu là `Asia/Ho_Chi_Minh` sẽ bị lệch **-7 giờ** vĩnh viễn).
 3. **Cập nhật raw SQL trong cùng một PR (bắt buộc):**
-   - Gỡ ép kiểu `AT TIME ZONE 'UTC'` và `::timestamp` tại 4 file:
+   - Gỡ ép kiểu `AT TIME ZONE 'UTC'` và `::timestamp` tại 5 file:
      - `apps/api/src/auth/login-rate-limit.service.ts:11`
      - `apps/api/src/notifications/email-outbox.service.ts:82`
      - `apps/api/src/notifications/post-visibility.helper.ts:230`
      - `apps/api/src/audit/audit-query.service.ts:125,128`
+     - `apps/api/src/media/media-cleanup.service.ts` (`toUtcTimestampSql` và `now() AT TIME ZONE 'UTC'`)
    - Chuyển sang so sánh/ghi trực tiếp bằng `${date.toISOString()}::timestamptz` hoặc tham số `Date`.
    - **Lý do không được tách PR:** nếu đổi cột sang `TIMESTAMPTZ(3)` mà giữ nguyên `AT TIME ZONE 'UTC'` (trả về `timestamp without time zone`), PostgreSQL sẽ gán lại múi giờ phiên khi ép ngược vào `TIMESTAMPTZ(3)` và gây lỗi lệch **-7 giờ ngược dấu** trên phiên `Asia/Ho_Chi_Minh`.
 4. **Cửa sổ bảo trì & kiểm chứng trước khi lên production:**

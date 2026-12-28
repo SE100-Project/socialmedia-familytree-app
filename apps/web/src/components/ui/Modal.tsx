@@ -1,22 +1,26 @@
-import { useEffect, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 export type ModalProps = {
   isOpen: boolean;
   onClose: () => void;
   title: string;
   footer?: ReactNode;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 };
 
-export function Modal({ isOpen, onClose, title, footer, children }: ModalProps) {
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+export function Modal({ isOpen, onClose, title, footer, initialFocusRef, children }: ModalProps) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  useFocusTrap({
+    isOpen,
+    containerRef: panelRef,
+    onEscape: onClose,
+    initialFocusRef,
+    lockScroll: true,
+  });
 
   if (!isOpen) return null;
 
@@ -28,8 +32,15 @@ export function Modal({ isOpen, onClose, title, footer, children }: ModalProps) 
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <section role="dialog" aria-modal="true" aria-labelledby="modal-title" className="ui-modal-panel">
-        <h2 id="modal-title" className="ui-modal-title">
+      <section
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="ui-modal-panel"
+      >
+        <h2 id={titleId} className="ui-modal-title">
           {title}
         </h2>
         {children}

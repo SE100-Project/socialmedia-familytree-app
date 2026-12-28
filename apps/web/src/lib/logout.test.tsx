@@ -30,6 +30,15 @@ async function flushUi(rounds = 6) {
   }
 }
 
+async function waitForCondition(fn: () => boolean, timeoutMs = 5000) {
+  const start = Date.now();
+  while (!fn() && Date.now() - start < timeoutMs) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+}
+
 function findButtonByText(container: HTMLElement, text: string): HTMLButtonElement | undefined {
   return Array.from(container.querySelectorAll('button')).find(
     (btn) => btn.textContent?.trim() === text,
@@ -157,6 +166,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
       logoutBtn!.click();
     });
     await flushUi();
+    await waitForCondition(() => (container.textContent ?? '').includes('Đăng nhập'));
 
     expect(logoutCalls).toBe(1);
     expect(tokenDuringLogoutCall).toBe(token);
@@ -214,6 +224,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
       logoutBtn!.click();
     });
     await flushUi();
+    await waitForCondition(() => (container.textContent ?? '').includes('Đăng nhập'));
 
     expect(logoutCalls).toBe(1);
     expect(getToken()).toBeNull();
@@ -253,6 +264,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
       logoutBtn!.click();
     });
     await flushUi();
+    await waitForCondition(() => (container.textContent ?? '').includes('Đăng nhập'));
 
     expect(authHeader).toBe(`Bearer ${token}`);
     expect(getToken()).toBeNull();

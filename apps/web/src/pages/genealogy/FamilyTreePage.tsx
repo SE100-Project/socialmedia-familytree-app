@@ -785,6 +785,8 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             queryClient.invalidateQueries({ queryKey: ['family-tree', viewerKey] }),
             queryClient.invalidateQueries({ queryKey: ['tree-unplaced', viewerKey] }),
             queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+            queryClient.invalidateQueries({ queryKey: ['profile-detail'] }),
+            queryClient.invalidateQueries({ queryKey: ['relationships'] }),
           ]);
         }}
       />

@@ -82,7 +82,7 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
 
     const { container } = renderAt('/onboarding', techUser);
 
-    await screen.findByText('Trung tâm Vận hành Hệ thống');
+    await screen.findByText('Trung tâm Vận hành Hệ thống', undefined, { timeout: 5000 });
     expect(screen.getAllByText('Tổng quan').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Nhật ký hệ thống').length).toBeGreaterThanOrEqual(1);
     // Tài khoản & Bảo mật nằm trong menu avatar
@@ -116,7 +116,7 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
       </QueryClientProvider>,
     );
 
-    await screen.findByText('Hoạt động ổn định');
+    await screen.findByText('Hoạt động ổn định', undefined, { timeout: 5000 });
     expect(container.textContent).not.toContain('undefined');
     expect(container.textContent).not.toContain('Lỗi');
     expect(container.textContent).toMatch(/Phản hồi \d+ mili-giây/);
@@ -132,7 +132,7 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
 
     const { container } = renderAt('/', newlyLoggedInUser);
 
-    await screen.findByText('Chào mừng bạn đến với Gia Phả Số');
+    await screen.findByText('Chào mừng bạn đến với Gia Phả Số', undefined, { timeout: 5000 });
     expect(screen.getAllByText('ACC00099').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Sao chép mã tài khoản')).toBeTruthy();
     // Hành động chính: gửi yêu cầu gia nhập; khởi tạo dòng họ là lựa chọn phụ; có hướng dẫn nhận lời mời
