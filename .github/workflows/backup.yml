@@ -1,0 +1,135 @@
+name: Sao lưu
+
+on:
+  schedule:
+    - cron: '37 19 * * *' # 02:37 giờ Việt Nam
+  workflow_dispatch:
+  # Đổi cấu trúc CSDL hoặc script thì diễn tập lại, để biết ngay bản sao lưu còn phục hồi được không
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - '.github/workflows/backup.yml'
+      - 'apps/api/scripts/backup/**'
+      - 'apps/api/prisma/**'
+      - 'apps/api/src/media/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Không ngắt lượt sao lưu đang chạy
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  drill:
+    name: Diễn tập phục hồi (PostgreSQL ${{ matrix.postgres }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [16, 18]
+    env:
+      DRILL_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter api
+
+      - name: Build API
+        run: pnpm --filter api exec prisma generate && pnpm --filter api build
+
+      - name: Kiểm thử script sao lưu
+        run: pnpm --filter api backup:test
+
+      - name: Sao lưu, phục hồi và đối chiếu
+        run: pnpm --filter api backup:drill
+
+  backup:
+    name: Sao lưu demo
+    # Chỉ chạy sau khi đã cấu hình theo docs/backup.md
+    if: github.event_name != 'pull_request' && vars.BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: backup
+
+    services:
+      # CSDL tạm để phục hồi thử; bản mới nhất nên nhận được bản sao lưu từ mọi phiên bản cũ hơn
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: root
+          POSTGRES_PASSWORD: root
+          POSTGRES_DB: phuc_hoi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter api && pnpm --filter api exec prisma generate
+
+      - name: Sao lưu CSDL và tệp
+        run: pnpm --filter api backup
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          STORAGE_ENDPOINT: ${{ secrets.STORAGE_ENDPOINT }}
+          STORAGE_BUCKET: ${{ secrets.STORAGE_BUCKET }}
+          STORAGE_REGION: ${{ secrets.STORAGE_REGION }}
+          STORAGE_ACCESS_KEY: ${{ secrets.STORAGE_ACCESS_KEY }}
+          STORAGE_SECRET_KEY: ${{ secrets.STORAGE_SECRET_KEY }}
+          BACKUP_STORAGE_ENDPOINT: ${{ secrets.BACKUP_STORAGE_ENDPOINT }}
+          BACKUP_STORAGE_BUCKET: ${{ secrets.BACKUP_STORAGE_BUCKET }}
+          BACKUP_STORAGE_REGION: ${{ secrets.BACKUP_STORAGE_REGION }}
+          BACKUP_STORAGE_ACCESS_KEY: ${{ secrets.BACKUP_STORAGE_ACCESS_KEY }}
+          BACKUP_STORAGE_SECRET_KEY: ${{ secrets.BACKUP_STORAGE_SECRET_KEY }}
+          BACKUP_KEEP: ${{ vars.BACKUP_KEEP }}
+
+      # Chạy cả khi bước trên báo thiếu tệp: bản sao lưu vẫn đã được lưu và vẫn cần kiểm tra
+      - name: Phục hồi thử CSDL từ bản vừa lưu
+        if: ${{ !cancelled() }}
+        run: pnpm --filter api backup:restore --skip-files
+        env:
+          RESTORE_DATABASE_URL: postgresql://root:root@localhost:5432/phuc_hoi
+          BACKUP_STORAGE_ENDPOINT: ${{ secrets.BACKUP_STORAGE_ENDPOINT }}
+          BACKUP_STORAGE_BUCKET: ${{ secrets.BACKUP_STORAGE_BUCKET }}
+          BACKUP_STORAGE_REGION: ${{ secrets.BACKUP_STORAGE_REGION }}
+          BACKUP_STORAGE_ACCESS_KEY: ${{ secrets.BACKUP_STORAGE_ACCESS_KEY }}
+          BACKUP_STORAGE_SECRET_KEY: ${{ secrets.BACKUP_STORAGE_SECRET_KEY }}

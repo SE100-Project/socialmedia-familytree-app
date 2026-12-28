@@ -4,6 +4,14 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-28] - Sao lưu và phục hồi (B1-19)
+
+- `pnpm --filter api backup` sao lưu CSDL cùng ảnh, video, chứng từ vào thư mục hoặc bucket riêng; `backup:restore` phục hồi vào CSDL trống rồi đối chiếu nội dung từng bảng và số dư quỹ. Cách dùng: [docs/backup.md](docs/backup.md).
+- Workflow `Sao lưu` chạy mỗi đêm và phục hồi thử bản vừa lưu. **Chưa chạy** cho tới khi nhóm chọn nơi cất và cấu hình theo hướng dẫn.
+- PR đổi migration, module media hoặc script sao lưu sẽ tự diễn tập phục hồi trên PostgreSQL 16 và 18.
+
+---
+
 ## [2026-12-27] - Docker cho máy chủ thật và kiểm tra tự động (PR 1D)
 
 ### Docker
