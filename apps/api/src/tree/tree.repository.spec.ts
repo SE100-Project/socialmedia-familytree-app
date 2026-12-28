@@ -204,26 +204,6 @@ describe('TreeRepository (unit)', () => {
     expect(query.values).toEqual(['root-1', 'clan-1', 'clan-1']);
   });
 
-  it('countUnplacedProfiles dùng Recursive CTE + NOT EXISTS và giữ nút REMOVED làm cầu nối trong CTE (PR 3B)', async () => {
-    const mockPrisma = createMockPrisma();
-    mockPrisma.$queryRaw.mockResolvedValue([{ count: 3 }]);
-    const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
-
-    await expect(repo.countUnplacedProfiles('', 'root-1')).rejects.toThrow(
-      'clanId không được để trống',
-    );
-    const count = await repo.countUnplacedProfiles(' clan-1 ', ' root-1 ');
-    expect(count).toBe(3);
-
-    const query = mockPrisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
-    expect(query.sql).toContain('WITH RECURSIVE connected AS');
-    expect(query.sql).toContain('NOT EXISTS (SELECT 1 FROM connected c WHERE c.id = m."id")');
-    expect(query.sql).toContain(`m."status" <> 'REMOVED'::"MemberStatus"`);
-    // Chỉ lọc REMOVED ở SELECT ngoài, không lọc bên trong CTE connected
-    const [ctePart] = query.sql.split('SELECT COUNT(*)::int AS count');
-    expect(ctePart).not.toContain('REMOVED');
-  });
-
   it('getPlacementSummary gom connectedProfiles, unconnectedCount (NOT EXISTS) và viewerConnected trong 1 CTE duy nhất (PR 3B)', async () => {
     const mockPrisma = createMockPrisma();
     mockPrisma.$queryRaw.mockResolvedValueOnce([

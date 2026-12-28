@@ -380,49 +380,6 @@ export class TreeRepository implements TreeAncestorChecker {
   }
 
   /**
-   * Đếm số hồ sơ chờ xếp vị trí (không `REMOVED` và không đi tới được `rootId`) bằng `NOT EXISTS`
-   * trên Recursive CTE thay cho `id NOT IN (...)` để tránh phình bind parameter ở dòng họ lớn.
-   * Giữ nút `REMOVED` làm cầu nối bên trong CTE theo BR-13.
-   */
-  async countUnplacedProfiles(
-    clanId: string,
-    rootId: string,
-    tx?: Prisma.TransactionClient,
-  ): Promise<number> {
-    const normalizedClanId = this.assertId(clanId, 'clanId');
-    const normalizedRootId = this.assertId(rootId, 'rootId');
-    const db = tx ?? this.prisma;
-
-    const rows = await db.$queryRaw<Array<{ count: number }>>(Prisma.sql`
-      WITH RECURSIVE connected AS (
-        SELECT m."id" AS id
-        FROM "MemberProfile" m
-        WHERE m."id" = ${normalizedRootId}
-          AND m."clanId" = ${normalizedClanId}
-
-        UNION
-
-        SELECT next_m."id" AS id
-        FROM connected c
-        INNER JOIN "Relationship" r
-          ON r."active" = true
-         AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
-         AND (r."fromId" = c.id OR r."toId" = c.id)
-        INNER JOIN "MemberProfile" next_m
-          ON next_m."id" = CASE WHEN r."fromId" = c.id THEN r."toId" ELSE r."fromId" END
-         AND next_m."clanId" = ${normalizedClanId}
-      )
-      SELECT COUNT(*)::int AS count
-      FROM "MemberProfile" m
-      WHERE m."clanId" = ${normalizedClanId}
-        AND m."status" <> 'REMOVED'::"MemberStatus"
-        AND NOT EXISTS (SELECT 1 FROM connected c WHERE c.id = m."id")
-    `);
-
-    return Number(rows[0]?.count ?? 0);
-  }
-
-  /**
    * Tổng hợp trong **1 truy vấn Recursive CTE duy nhất** các chỉ số vị trí cho `GET /api/tree`:
    * - `connectedProfiles`: số hồ sơ đi tới được `rootId` (giữ nút `REMOVED` làm cầu nối theo BR-13).
    * - `unconnectedCount`: số hồ sơ không `REMOVED` chưa nối tới `rootId` (dùng `NOT EXISTS`).

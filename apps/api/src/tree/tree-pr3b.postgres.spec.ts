@@ -165,14 +165,14 @@ describePg('PR 3B trên PostgreSQL thật (TreeRepository & Post share partial i
         embedPayload: { targetPostId },
       },
     });
-  });
+  }, 60_000);
 
   afterAll(async () => {
     if (prisma) {
       await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await prisma.$disconnect();
     }
-  });
+  }, 30_000);
 
   it('listUnplacedProfiles phân trang cursor chính xác khi phiên PostgreSQL đặt múi giờ Asia/Ho_Chi_Minh', async () => {
     const expectedIds = [...unplacedRecords]

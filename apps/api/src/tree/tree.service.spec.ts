@@ -481,15 +481,6 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       },
     );
 
-    const countUnplacedProfilesMock = jest.fn(
-      async (filterClanId: string, startRootId: string): Promise<number> => {
-        const connected = await getConnectedProfileIdsMock(filterClanId, startRootId);
-        return profiles.filter(
-          (p) => p.clanId === filterClanId && p.status !== MemberStatus.REMOVED && !connected.has(p.id),
-        ).length;
-      },
-    );
-
     const listUnplacedProfilesMock = jest.fn(
       async (params: {
         clanId: string;
@@ -566,7 +557,6 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       ),
       getDescendantsForRoots: getDescendantsForRootsMock,
       getConnectedProfileIds: getConnectedProfileIdsMock,
-      countUnplacedProfiles: countUnplacedProfilesMock,
       getPlacementSummary: getPlacementSummaryMock,
       listUnplacedProfiles: listUnplacedProfilesMock,
       resolveClanRootProfileId: jest.fn((targetClanId: string) =>
