@@ -45,7 +45,7 @@ import {
   type LightboxItem,
   type PostEmbedRendererRegistry,
 } from '../components/feed/PostContentRenderer';
-import { Avatar, Button, Modal, Spinner, useToast } from '../components/ui';
+import { Avatar, Button, Modal, Spinner, Tabs, tabPanelProps, useToast } from '../components/ui';
 import { ApiError, api, isMockMode } from '../lib/api';
 import {
   FEED_POST_CATEGORIES,
@@ -57,6 +57,7 @@ import {
   type FeedReactionKind,
 } from '../lib/feed-api';
 import { genealogyApi, type PaginatedResult } from '../lib/genealogy-api';
+import { profileDetailApi } from '../lib/profile-detail-api';
 import {
   ALLOWED_VIDEO_TYPES,
   mediaApi,
@@ -195,7 +196,36 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
   const lastMediaErrorRefetchAtRef = useRef(0);
   const consecutiveFeedErrorsRef = useRef<Record<string, number>>({});
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'SAVED' | FeedPostScope>('ALL');
-  const [savedPostIds, setSavedPostIds] = useState<ReadonlySet<string>>(() => new Set());
+  const savedStorageKey = `gp_saved_posts_${user?.id ?? 'anon'}`;
+  const [savedPostIds, setSavedPostIds] = useState<ReadonlySet<string>>(() => {
+    try {
+      const raw = localStorage.getItem(savedStorageKey);
+      if (!raw) return new Set();
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((id): id is string => typeof id === 'string'))
+        : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(savedStorageKey);
+      if (!raw) {
+        setSavedPostIds(new Set());
+        return;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      setSavedPostIds(
+        Array.isArray(parsed)
+          ? new Set(parsed.filter((id): id is string => typeof id === 'string'))
+          : new Set(),
+      );
+    } catch {
+      setSavedPostIds(new Set());
+    }
+  }, [savedStorageKey]);
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
   const [openReactionPostId, setOpenReactionPostId] = useState<string | null>(null);
   const [activeLightbox, setActiveLightbox] = useState<{
@@ -251,17 +281,17 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
     queryKey: ['clan', 'current'],
     queryFn: () => genealogyApi.getCurrentClan(),
   });
-  const branches = useQuery({
-    queryKey: ['branches'],
-    queryFn: () => genealogyApi.listBranches(50),
+  const clanStats = useQuery({
+    queryKey: ['clan', 'stats'],
+    queryFn: () => genealogyApi.getClanStats(),
   });
-  const profiles = useQuery({
-    queryKey: ['profiles', 'all'],
-    queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
-  });
-  const relationships = useQuery({
-    queryKey: ['relationships'],
-    queryFn: () => genealogyApi.listRelationships(),
+  const myProfileQuery = useQuery({
+    queryKey: ['profile-detail', user?.profileId],
+    queryFn: () =>
+      profileDetailApi.getProfileDetail(user!.profileId!, {
+        profileId: user!.profileId,
+      }),
+    enabled: Boolean(user?.profileId),
   });
 
   const apiScopeParam =
@@ -294,7 +324,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
         consecutiveErrors: consecutiveFeedErrorsRef.current[apiScopeParam] ?? 1,
       }),
     refetchOnWindowFocus: true,
-    refetchOnMount: 'always',
+    refetchOnMount: true,
   });
 
   const requestFeedMediaRefresh = useCallback(
@@ -423,23 +453,11 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
     },
   });
 
-  const allProfiles = profiles.data?.items ?? [];
-  const aliveCount = allProfiles.filter((p) => p.status === 'ALIVE').length;
-  const deceasedCount = allProfiles.filter((p) => p.status === 'DECEASED').length;
-  const removedCount = allProfiles.filter((p) => p.status === 'REMOVED').length;
-  const maxGeneration = allProfiles.reduce((max, p) => Math.max(max, p.generation ?? 0), 0);
-
-  const myProfile = useMemo(
-    () => (user?.profileId ? (allProfiles.find((p) => p.id === user.profileId) ?? null) : null),
-    [allProfiles, user?.profileId],
-  );
-  const myBranchName = useMemo(() => {
-    if (!myProfile?.branchId) return null;
-    return branches.data?.items.find((b) => b.id === myProfile.branchId)?.name ?? null;
-  }, [branches.data?.items, myProfile?.branchId]);
+  const myProfile = myProfileQuery.data ?? null;
+  const myBranchName = myProfile?.branchName ?? null;
 
   const authorDisplay =
-    myProfile?.fullName ??
+    myProfile?.displayName ??
     user?.displayName ??
     user?.phone ??
     user?.email ??
@@ -687,11 +705,28 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
       const next = new Set(prev);
       if (next.has(postId)) next.delete(postId);
       else next.add(postId);
+      try {
+        localStorage.setItem(savedStorageKey, JSON.stringify([...next]));
+      } catch {
+        // Bỏ qua nếu trình duyệt chặn localStorage
+      }
       return next;
     });
   }
 
-  if (clan.isLoading || profiles.isLoading) {
+  function handleScopeFilterChange(key: 'ALL' | 'SAVED' | FeedPostScope) {
+    setScopeFilter(key);
+    // Chỉ đồng bộ phạm vi soạn bài theo tab khi ô soạn còn trống để tránh đổi nhầm phạm vi bài đang viết dở
+    if (
+      (key === 'TOAN_HO' || key === 'TRONG_CHI') &&
+      !composerText.trim() &&
+      composerMedia.length === 0
+    ) {
+      setComposerScope(key);
+    }
+  }
+
+  if (clan.isLoading) {
     return <Spinner fullPage />;
   }
 
@@ -820,7 +855,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                   })
                 }
               >
-                <img src={story.image} alt={story.caption} />
+                <img src={story.image} alt={story.caption} loading="lazy" />
                 <div className="story-card-scrim">
                   <span className="story-card-avatar" aria-hidden="true">
                     {story.authorInitials}
@@ -1087,37 +1122,18 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
 
         {/* Scope Filter Tabs */}
         <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <div className="feed-filter-tabs" role="tablist" aria-label="Lọc bài viết theo phạm vi">
-            {(
-              [
-                ['ALL', 'Tất cả'],
-                ['TOAN_HO', 'Toàn gia tộc'],
-                ['TRONG_CHI', 'Chi của tôi'],
-                ['SAVED', 'Đã lưu'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={scopeFilter === key}
-                className={`feed-filter-pill${scopeFilter === key ? ' active' : ''}`}
-                onClick={() => {
-                  setScopeFilter(key);
-                  // Chỉ đồng bộ phạm vi soạn bài theo tab khi ô soạn còn trống để tránh đổi nhầm phạm vi bài đang viết dở
-                  if (
-                    (key === 'TOAN_HO' || key === 'TRONG_CHI') &&
-                    !composerText.trim() &&
-                    composerMedia.length === 0
-                  ) {
-                    setComposerScope(key);
-                  }
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            idPrefix="home-feed-scope"
+            label="Lọc bài viết theo phạm vi"
+            tabs={[
+              { id: 'ALL', label: 'Tất cả' },
+              { id: 'TOAN_HO', label: 'Toàn gia tộc' },
+              { id: 'TRONG_CHI', label: 'Chi của tôi' },
+              { id: 'SAVED', label: 'Đã lưu' },
+            ]}
+            value={scopeFilter}
+            onChange={handleScopeFilterChange}
+          />
 
           {isMockMode() && (
             <span className="badge badge-muted">
@@ -1128,26 +1144,32 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
         </div>
 
         {/* Feed Posts List (UC-20, UC-21) */}
-        {feedQuery.isLoading ? (
-          <Spinner />
-        ) : feedQuery.isError && !feedQuery.data ? (
-          <div role="alert" className="alert alert-error stack-sm">
-            <span>{formatFeedError(feedQuery.error)}</span>
-            <div>
-              <Button size="sm" variant="secondary" onClick={() => void feedQuery.refetch()}>
-                Thử tải lại
-              </Button>
+        <div className="stack-md" {...tabPanelProps('home-feed-scope', scopeFilter)}>
+          {scopeFilter === 'SAVED' && (
+            <p className="page-subtitle" style={{ margin: 0, fontSize: '0.82rem' }}>
+              Lưu ý: Danh sách bài đã lưu hiện được lưu tạm trên trình duyệt này.
+            </p>
+          )}
+          {feedQuery.isLoading ? (
+            <Spinner />
+          ) : feedQuery.isError && !feedQuery.data ? (
+            <div role="alert" className="alert alert-error stack-sm">
+              <span>{formatFeedError(feedQuery.error)}</span>
+              <div>
+                <Button size="sm" variant="secondary" onClick={() => void feedQuery.refetch()}>
+                  Thử tải lại
+                </Button>
+              </div>
             </div>
-          </div>
-        ) : visiblePosts.length === 0 ? (
-          <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-            {scopeFilter === 'SAVED'
-              ? 'Bạn chưa lưu bài viết nào. Bấm nút Lưu bài để xem lại sau.'
-              : 'Chưa có bài viết nào trong phạm vi này. Hãy chia sẻ tin đầu tiên cùng gia đình!'}
-          </div>
-        ) : (
-          <>
-            {visiblePosts.map((post) => {
+          ) : visiblePosts.length === 0 ? (
+            <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
+              {scopeFilter === 'SAVED'
+                ? 'Bạn chưa lưu bài viết nào. Bấm nút Lưu bài để xem lại sau trên trình duyệt này.'
+                : 'Chưa có bài viết nào trong phạm vi này. Hãy chia sẻ tin đầu tiên cùng gia đình!'}
+            </div>
+          ) : (
+            <>
+              {visiblePosts.map((post) => {
               const ScopeIcon = SCOPE_META[post.scope].icon;
               const commentsVisible = Boolean(openComments[post.id]);
               const myReaction = post.myReaction;
@@ -1361,6 +1383,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
             )}
           </>
         )}
+        </div>
       </section>
 
       {/* Right Sidebar: Live Genealogy Overview & Privacy Status */}
@@ -1379,30 +1402,48 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
             </span>
           </div>
 
-          <div className="feed-stat-list">
-            <div className="feed-stat-row">
-              <span>Tổng hồ sơ phả hệ</span>
-              <strong>{allProfiles.length}</strong>
-            </div>
-            <div className="feed-stat-row">
-              <span>Còn sống / Đã mất</span>
-              <strong>
-                {aliveCount} / {deceasedCount}
-                {removedCount > 0 ? ` (+${removedCount})` : ''}
-              </strong>
-            </div>
-            <div className="feed-stat-row">
-              <span>Số chi phái</span>
-              <strong>{branches.data?.items.length ?? 0}</strong>
-            </div>
-            <div className="feed-stat-row">
-              <span>Quan hệ phả hệ</span>
-              <strong>{relationships.data?.length ?? 0}</strong>
-            </div>
-            <div className="feed-stat-row">
-              <span>Số đời trên cây</span>
-              <strong>{maxGeneration || '—'}</strong>
-            </div>
+          <div className="feed-stat-list" aria-busy={clanStats.isLoading}>
+            {clanStats.isError ? (
+              <div className="stack-xs" role="alert">
+                <span className="page-subtitle" style={{ margin: 0, fontSize: '0.84rem' }}>
+                  Không tải được thống kê gia phả.
+                </span>
+                <Button size="sm" variant="secondary" onClick={() => void clanStats.refetch()}>
+                  Thử lại
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="feed-stat-row">
+                  <span>Tổng hồ sơ phả hệ</span>
+                  <strong>{clanStats.isLoading ? '…' : (clanStats.data?.totalProfiles ?? 0)}</strong>
+                </div>
+                <div className="feed-stat-row">
+                  <span>Còn sống / Đã mất</span>
+                  <strong>
+                    {clanStats.isLoading
+                      ? '…'
+                      : `${clanStats.data?.aliveCount ?? 0} / ${clanStats.data?.deceasedCount ?? 0}${(clanStats.data?.removedCount ?? 0) > 0 ? ` (+${clanStats.data!.removedCount})` : ''}`}
+                  </strong>
+                </div>
+                <div className="feed-stat-row">
+                  <span>Số chi phái</span>
+                  <strong>{clanStats.isLoading ? '…' : (clanStats.data?.branchCount ?? 0)}</strong>
+                </div>
+                <div className="feed-stat-row">
+                  <span>Quan hệ phả hệ</span>
+                  <strong>
+                    {clanStats.isLoading ? '…' : (clanStats.data?.relationshipCount ?? 0)}
+                  </strong>
+                </div>
+                <div className="feed-stat-row">
+                  <span>Số đời trên cây</span>
+                  <strong>
+                    {clanStats.isLoading ? '…' : clanStats.data?.maxGeneration || '—'}
+                  </strong>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="stack-sm" style={{ marginTop: 6 }}>
