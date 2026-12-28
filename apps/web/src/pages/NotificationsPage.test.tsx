@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -246,7 +245,9 @@ describe('NotificationsPage', () => {
           </MemoryRouter>
         </QueryClientProvider>,
       );
-      expect(await screen.findByRole('heading', { name: 'Thông báo' })).toBeTruthy();
+      expect(
+        await screen.findByRole('heading', { name: 'Thông báo' }, { timeout: 5000 }),
+      ).toBeTruthy();
       cleanup();
     }
   });

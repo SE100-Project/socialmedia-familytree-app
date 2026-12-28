@@ -272,6 +272,7 @@ export function AccountSecurityPage() {
         isOpen={confirmSetup}
         onClose={closeConfirmSetup}
         title="Tạo khóa Google Authenticator?"
+        initialFocusRef={setupPasswordRef}
         footer={
           <div className="row-wrap">
             <Button variant="secondary" disabled={totpLoading} onClick={closeConfirmSetup}>
@@ -299,7 +300,6 @@ export function AccountSecurityPage() {
             <PasswordInput
               ref={setupPasswordRef}
               id="sec-totp-password"
-              autoFocus
               value={setupPassword}
               hasError={Boolean(setupPasswordError)}
               aria-invalid={Boolean(setupPasswordError)}

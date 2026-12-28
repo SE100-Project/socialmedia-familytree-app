@@ -481,6 +481,75 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       },
     );
 
+    const listUnplacedProfilesMock = jest.fn(
+      async (params: {
+        clanId: string;
+        rootId: string;
+        managedBranchIds: string[] | null;
+        cursor: { id: string; createdAt: Date } | null;
+        limit: number;
+      }) => {
+        if (params.managedBranchIds !== null && params.managedBranchIds.length === 0) {
+          return [];
+        }
+        const connected = await getConnectedProfileIdsMock(params.clanId, params.rootId);
+        const branchById = new Map(branches.map((b) => [b.id, b.name]));
+        return profiles
+          .filter((p) => {
+            if (p.clanId !== params.clanId) return false;
+            if (p.status === MemberStatus.REMOVED) return false;
+            if (connected.has(p.id)) return false;
+            if (
+              params.managedBranchIds !== null &&
+              (!p.branchId || !params.managedBranchIds.includes(p.branchId))
+            ) {
+              return false;
+            }
+            if (params.cursor) {
+              const t = p.createdAt.getTime();
+              const ct = params.cursor.createdAt.getTime();
+              if (t > ct || (t === ct && p.id >= params.cursor.id)) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => {
+            const diff = b.createdAt.getTime() - a.createdAt.getTime();
+            return diff !== 0 ? diff : b.id.localeCompare(a.id);
+          })
+          .slice(0, params.limit + 1)
+          .map((p) => ({
+            id: p.id,
+            fullName: p.fullName,
+            gender: p.gender,
+            generation: p.generation,
+            branchId: p.branchId,
+            branchName: p.branchId ? (branchById.get(p.branchId) ?? null) : null,
+            hasAccount: p.accountId !== null,
+          }));
+      },
+    );
+
+    const getPlacementSummaryMock = jest.fn(
+      async (
+        filterClanId: string,
+        startRootId: string,
+        viewerProfileId: string | null,
+      ) => {
+        const connected = await getConnectedProfileIdsMock(filterClanId, startRootId);
+        const unconnectedCount = profiles.filter(
+          (p) =>
+            p.clanId === filterClanId &&
+            p.status !== MemberStatus.REMOVED &&
+            !connected.has(p.id),
+        ).length;
+        return {
+          connectedProfiles: connected.size,
+          unconnectedCount,
+          viewerConnected: viewerProfileId !== null && connected.has(viewerProfileId),
+        };
+      },
+    );
+
     const realTreeRepo = new TreeRepository(prisma);
     const treeRepo = {
       getDescendants: jest.fn((startId: string, maxDepth?: number, filterClanId?: string) =>
@@ -488,6 +557,8 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       ),
       getDescendantsForRoots: getDescendantsForRootsMock,
       getConnectedProfileIds: getConnectedProfileIdsMock,
+      getPlacementSummary: getPlacementSummaryMock,
+      listUnplacedProfiles: listUnplacedProfilesMock,
       resolveClanRootProfileId: jest.fn((targetClanId: string) =>
         realTreeRepo.resolveClanRootProfileId(targetClanId),
       ),
@@ -1380,6 +1451,132 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       await expect(controller.getUnplaced(regularMember, {})).rejects.toThrow(ForbiddenException);
       await expect(controller.getUnplaced(techSupportUser, {})).rejects.toThrow(ForbiddenException);
       await expect(controller.getUnplaced(unlinkedUser, {})).rejects.toThrow(ForbiddenException);
+    });
+
+    it('không dùng id.notIn trong memberProfile.count/findMany và giữ nút REMOVED làm cầu nối khi đếm unplaced (PR 3B)', async () => {
+      const isolatedId = 'p-isolated-pr3b';
+      const removedIsolatedId = 'p-removed-isolated-pr3b';
+      const { controller, prisma, treeRepo } = createHarness({
+        profiles: [
+          ...sampleProfiles,
+          {
+            id: isolatedId,
+            clanId,
+            branchId,
+            accountId: null,
+            fullName: 'Hồ Sơ Lẻ',
+            gender: Gender.MALE,
+            birthDate: null,
+            deathDate: null,
+            deathCalendar: null,
+            status: MemberStatus.ALIVE,
+            generation: null,
+            createdAt: new Date(now.getTime() + 10),
+          },
+          {
+            id: removedIsolatedId,
+            clanId,
+            branchId,
+            accountId: null,
+            fullName: 'Hồ Sơ Xóa Mềm Lẻ',
+            gender: Gender.FEMALE,
+            birthDate: null,
+            deathDate: null,
+            deathCalendar: null,
+            status: MemberStatus.REMOVED,
+            generation: null,
+            createdAt: new Date(now.getTime() + 11),
+          },
+        ],
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        clanRootProfileId: rootId,
+      });
+
+      const tree = await controller.getTree(memberUser, {});
+      // Chỉ hồ sơ lẻ ALIVE là unplaced; grandChild & greatGrandChild nối qua childRemovedId (REMOVED) vẫn được tính là connected
+      expect(tree.unconnectedCount).toBe(1);
+      expect(tree.connectedProfiles).toBe(6);
+      expect(tree.viewerPlacement).toBe('PLACED');
+      expect(treeRepo.getPlacementSummary).toHaveBeenCalledWith(clanId, rootId, rootId);
+
+      const unplaced = await controller.getUnplaced(memberUser, {});
+      expect(unplaced.items.map((i) => i.id)).toEqual([isolatedId]);
+      expect(treeRepo.listUnplacedProfiles).toHaveBeenCalledTimes(1);
+
+      const countCalls = (prisma.memberProfile.count as jest.Mock).mock.calls;
+      const findManyCalls = (prisma.memberProfile.findMany as jest.Mock).mock.calls;
+      for (const call of [...countCalls, ...findManyCalls]) {
+        const idFilter = call[0]?.where?.id;
+        expect(idFilter?.notIn).toBeUndefined();
+      }
+    });
+
+    it('GET /api/tree/unplaced: xử lý cursor không hợp lệ (400), dòng họ chưa có gốc (rỗng), và tách đúng hồ sơ branchId = null giữa Trưởng họ & Trưởng chi (PR 3B)', async () => {
+      const noBranchUnplacedId = 'aaaaaaaa-5555-4555-8555-555555555555';
+      const { controller, treeRepo } = createHarness({
+        profiles: [
+          ...extraProfiles,
+          {
+            id: noBranchUnplacedId,
+            clanId,
+            branchId: null,
+            accountId: null,
+            fullName: 'Chờ Xếp Chưa Phân Chi',
+            gender: Gender.FEMALE,
+            birthDate: null,
+            deathDate: null,
+            deathCalendar: null,
+            status: MemberStatus.ALIVE,
+            generation: null,
+            createdAt: new Date(now.getTime() + 104),
+          },
+        ],
+        relationships: extraRelationships,
+        branches: [...sampleBranches, { id: branch2Id, name: 'Chi Thứ' }],
+        clanRootProfileId: rootId,
+      });
+
+      // Cursor không tồn tại trong dòng họ -> 400 BadRequestException
+      await expect(
+        controller.getUnplaced(memberUser, {
+          cursor: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+        }),
+      ).rejects.toThrow('Con trỏ phân trang không hợp lệ');
+
+      // Trưởng họ thấy cả hồ sơ chưa phân chi (branchId = null)
+      const headRes = await controller.getUnplaced(memberUser, {});
+      expect(headRes.items.map((i) => i.id)).toContain(noBranchUnplacedId);
+
+      // Trưởng chi (kể cả khi role lặp branchId) chỉ thấy chi mình quản lý, không thấy hồ sơ branchId = null
+      const multiBranchHead: AuthUser = {
+        id: 'acc-multi-branch',
+        profileId: grandChildId,
+        clanId,
+        profileLinks: [{ clanId, profileId: grandChildId }],
+        roles: [
+          { type: RoleType.BRANCH_HEAD, clanId, branchId },
+          { type: RoleType.BRANCH_HEAD, clanId, branchId },
+          { type: RoleType.BRANCH_HEAD, clanId, branchId: branch2Id },
+        ],
+      };
+      const multiRes = await controller.getUnplaced(multiBranchHead, {});
+      expect(multiRes.items.map((i) => i.id)).not.toContain(noBranchUnplacedId);
+      expect(multiRes.items.map((i) => i.id).sort()).toEqual(
+        [clusterParentId, clusterChildId, waitingBranch2Id].sort(),
+      );
+      expect(treeRepo.listUnplacedProfiles).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          managedBranchIds: [branchId, branch2Id],
+        }),
+      );
+
+      // Dòng họ chưa có hồ sơ gốc -> trả rỗng an toàn
+      const emptyHarness = createHarness({ profiles: [], relationships: [], branches: [] });
+      await expect(emptyHarness.controller.getUnplaced(memberUser, {})).resolves.toEqual({
+        items: [],
+        nextCursor: null,
+      });
     });
   });
 });

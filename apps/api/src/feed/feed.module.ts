@@ -4,14 +4,34 @@ import { AuthModule } from '../auth/auth.module';
 import { MediaModule } from '../media/media.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { CommentService } from './comment.service';
 import { CommentsController } from './comments.controller';
+import { FeedContextService } from './feed-context.service';
 import { FeedController } from './feed.controller';
+import { FeedEmbedService } from './feed-embed.service';
+import { FeedMediaService } from './feed-media.service';
+import { FeedMentionService } from './feed-mention.service';
+import { FeedModerationService } from './feed-moderation.service';
 import { FeedService } from './feed.service';
+import { FeedShareService } from './feed-share.service';
+import { PostService } from './post.service';
+import { ReactionService } from './reaction.service';
 
 @Module({
   imports: [PrismaModule, AuthModule, AuditModule, MediaModule, NotificationsModule],
   controllers: [FeedController, CommentsController],
-  providers: [FeedService],
+  providers: [
+    FeedContextService,
+    FeedMediaService,
+    FeedEmbedService,
+    FeedMentionService,
+    FeedShareService,
+    ReactionService,
+    CommentService,
+    FeedModerationService,
+    PostService,
+    FeedService,
+  ],
   exports: [FeedService],
 })
 export class FeedModule {}

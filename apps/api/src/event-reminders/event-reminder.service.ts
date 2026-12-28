@@ -16,6 +16,7 @@ import {
   Prisma,
   RoleType,
 } from '@prisma/client';
+import { runAsLeader } from '../common/leader-lock';
 import {
   EVENT_SCHEDULE_PROVIDER,
   EventScheduleProvider,
@@ -269,6 +270,20 @@ function chunkArray<T>(items: T[], size: number): T[][] {
  *   vừa lắng nghe `EVENT_DOMAIN_EVENT_BUS` vừa quét định kỳ.
  * - Đăng ký bước kiểm tra trước khi gửi email cho `EmailOutboxService`.
  */
+const EVENT_REMINDER_SELECT = {
+  id: true,
+  clanId: true,
+  branchId: true,
+  title: true,
+  cancelled: true,
+  calendar: true,
+  originalDate: true,
+  solarDate: true,
+  recurringYearly: true,
+  location: true,
+  sourceProfileId: true,
+} satisfies Prisma.EventSelect;
+
 @Injectable()
 export class EventReminderService
   implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy
@@ -560,7 +575,10 @@ export class EventReminderService
       const txResult = await this.prisma.$transaction(async (tx) => {
         await acquireTxAdvisoryLock(tx, 'event_reminder', candidate.eventId);
 
-        const event = await tx.event.findUnique({ where: { id: candidate.eventId } });
+        const event = await tx.event.findUnique({
+          where: { id: candidate.eventId },
+          select: EVENT_REMINDER_SELECT,
+        });
         if (!event || event.cancelled) {
           return { created: 0, overflowRecipients: null as string[] | null };
         }
@@ -638,6 +656,10 @@ export class EventReminderService
     recipientIds: string[],
     now: Date,
   ): Promise<number> {
+    if (recipientIds.length === 0) {
+      return 0;
+    }
+
     let totalCreated = 0;
     const chunks = chunkArray(recipientIds, EVENT_REMINDER_MAX_RECIPIENTS_PER_TX);
 
@@ -645,7 +667,10 @@ export class EventReminderService
       const chunkCreated = await this.prisma.$transaction(async (tx) => {
         await acquireTxAdvisoryLock(tx, 'event_reminder', eventId);
 
-        const event = await tx.event.findUnique({ where: { id: eventId } });
+        const event = await tx.event.findUnique({
+          where: { id: eventId },
+          select: EVENT_REMINDER_SELECT,
+        });
         if (!event || event.cancelled) {
           return 0;
         }
@@ -982,7 +1007,9 @@ export class EventReminderService
 
     this.isRunning = true;
     try {
-      const summary = await this.runOnce(new Date());
+      const run = await runAsLeader(this.prisma, 'event_reminder', () => this.runOnce(new Date()));
+      if (!run) return;
+      const summary = run.result;
       if (
         summary.remindersCreated > 0 ||
         summary.reconciledCancelled > 0 ||
@@ -1012,7 +1039,10 @@ export class EventReminderService
     return new Date(anchorMs - EVENT_RECONCILE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
   }
 
-  private findOccurrenceOnDate(event: Event, dateKey: string) {
+  private findOccurrenceOnDate(
+    event: Pick<Event, 'calendar' | 'originalDate' | 'solarDate' | 'recurringYearly'>,
+    dateKey: string,
+  ) {
     const occurrences = projectOccurrencesInRange({
       calendar: event.calendar,
       originalDate: event.originalDate,

@@ -55,14 +55,36 @@ function makeInMemoryPrisma() {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => branches.get(where.id) ?? null),
     },
     memberProfile: {
-      findMany: jest.fn(async ({ where }: { where: any }) =>
-        profiles.filter((p) => {
-          if (where.clanId && p.clanId !== where.clanId) return false;
-          if (where.status && p.status !== where.status) return false;
-          if (where.branchId !== undefined && p.branchId !== where.branchId) return false;
-          if (where.deathDate?.not === null && p.deathDate === null) return false;
-          return true;
-        }),
+      findMany: jest.fn(
+        async ({
+          where,
+          cursor,
+          skip = 0,
+          take,
+        }: {
+          where: any;
+          cursor?: { id: string };
+          skip?: number;
+          take?: number;
+        }) => {
+          const filtered = profiles
+            .filter((p) => {
+              if (where.clanId && p.clanId !== where.clanId) return false;
+              if (where.status && p.status !== where.status) return false;
+              if (where.branchId !== undefined && p.branchId !== where.branchId) return false;
+              if (where.deathDate?.not === null && p.deathDate === null) return false;
+              return true;
+            })
+            .sort((a, b) => a.id.localeCompare(b.id));
+          let startIdx = 0;
+          if (cursor?.id) {
+            const cursorIdx = filtered.findIndex((p) => p.id === cursor.id);
+            if (cursorIdx === -1) return [];
+            startIdx = cursorIdx;
+          }
+          const from = startIdx + skip;
+          return take !== undefined ? filtered.slice(from, from + take) : filtered.slice(from);
+        },
       ),
     },
     event: {

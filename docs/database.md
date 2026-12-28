@@ -13,7 +13,7 @@ Dự án dùng **PostgreSQL 16**. Theo [ADR-0002](./adr/0002-account-profile-lin
 | Schema    | Vai trò                                                                                  | Nguồn tạo                                                             |
 | --------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `public`  | **Schema ứng dụng (chuẩn)** — NestJS kết nối qua Prisma `?schema=public`                 | `apps/api/prisma/migrations/`                                         |
-| `gia_pha` | Thiết kế tham khảo lịch sử (Báo cáo CSDL v1.2, tên tiếng Việt) — ứng dụng **không** dùng | `scripts/khoi_tao_database.sql`, `docs/sql/tao_csdl_gia_pha_v1_2.sql` |
+| `gia_pha` | Thiết kế tham khảo lịch sử (Báo cáo CSDL v1.2, tên tiếng Việt) — ứng dụng **không** dùng | `docs/archive/khoi_tao_database.sql`, `docs/sql/tao_csdl_gia_pha_v1_2.sql` |
 
 Quy ước của schema `public`:
 
@@ -25,7 +25,7 @@ Quy ước của schema `public`:
 
 ---
 
-## 2. Các bảng (32 model)
+## 2. Các bảng (35 model)
 
 | Model Prisma                                                           | Khái niệm (Báo cáo CSDL)     | Mục đích                                                                                                                               |
 | ---------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,11 +46,12 @@ Quy ước của schema `public`:
 | `RequestMessage`                                                       | `trao_doi_yeu_cau`           | Trao đổi/bổ sung minh chứng cho yêu cầu cập nhật                                                                                       |
 | `ApprovalDecision`                                                     | `quyet_dinh_duyet`           | Quyết định duyệt/từ chối (gia nhập, cập nhật phả hệ, đóng góp) — **chỉ-thêm**                                                          |
 | `AuditLog`                                                             | `nhat_ky_thay_doi`           | Nhật ký kiểm toán trước/sau — **chỉ-thêm**                                                                                             |
-| **Bảng tin, media, sự kiện, thông báo (7 bảng)**                       |                              |                                                                                                                                        |
+| **Bảng tin, media, sự kiện, thông báo (8 bảng)**                       |                              |                                                                                                                                        |
 | `Post`                                                                 | `bai_viet`                   | Bài viết toàn họ (`branchId = null`) hoặc trong chi                                                                                    |
 | `Attachment`                                                           | `tep_dinh_kem`               | Tệp đính kèm bài viết / yêu cầu đóng góp / giao dịch quỹ; liên kết tùy chọn `mediaAssetId` → `MediaAsset`                              |
 | `MediaAsset`                                                           | —                            | Kho tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) kiểm soát quyền theo dòng họ; dùng cho avatar, chân dung, đính kèm          |
 | `Comment`                                                              | `binh_luan`                  | Bình luận bài viết                                                                                                                     |
+| `CommentReaction`                                                      | —                            | Cảm xúc trên bình luận; mỗi tài khoản 1 cảm xúc / bình luận                                                                            |
 | `Reaction`                                                             | `cam_xuc`                    | Cảm xúc; mỗi tài khoản 1 cảm xúc / bài                                                                                                 |
 | `Event`                                                                | `su_kien`                    | Sự kiện toàn họ/chi, gồm lịch giỗ (`sourceProfileId`, `recurringYearly`)                                                               |
 | `Notification`                                                         | `thong_bao`                  | Thông báo trong app (`IN_APP`) hoặc email outbox (`EMAIL`), có `dedupeKey`, `attempts`, `nextAttemptAt`, `failedAt`, `lastError` (`sentAt` chỉ có nghĩa với `EMAIL`) |
@@ -74,7 +75,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ---
 
-## 3. Enum (19 enum)
+## 3. Enum (23 enum)
 
 | Enum                  | Giá trị                                                                                      | Ghi chú                                                                       |
 | --------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -90,13 +91,17 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | `VisibilityScope`     | `PRIVATE`, `BRANCH`, `CLAN`                                                                  | Mặc định `BRANCH`                                                             |
 | `RequestStatus`       | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`                                               | Dùng chung cho gia nhập, lời mời, cập nhật phả hệ, đóng góp                   |
 | `JoinRequestKind`     | `BY_ACCOUNT_CODE`, `BY_CLAN_CODE`                                                            |                                                                               |
+| `JoinRelationKind`    | `CHILD_OF`, `PARENT_OF`, `SPOUSE_OF`, `OTHER`                                                | Quan hệ người xin gia nhập khai báo                                           |
 | `ProfileRequestType`  | `ADD_CHILD`, `ADD_SPOUSE`, `MARK_DECEASED`, `EDIT_PROFILE`, `ADD_RELATIVE`, `REMOVE_PROFILE` |                                                                               |
 | `ContentStatus`       | `PUBLISHED`, `HIDDEN`, `DELETED`                                                             | Bài viết và bình luận                                                         |
+| `PostEmbedType`       | `NORMAL`, `MEMORIAL`, `EVENT`, `FUNDRAISING`, `SHARE`                                        | Loại nhúng/thẻ bài viết                                                       |
 | `NotificationChannel` | `IN_APP`, `EMAIL`                                                                            |                                                                               |
 | `FundScope`           | `CLAN`, `BRANCH`                                                                             |                                                                               |
 | `TransactionType`     | `INCOME`, `EXPENSE`                                                                          |                                                                               |
 | `ElectionStatus`      | `OPEN`, `CLOSED`, `CANCELLED`                                                                |                                                                               |
 | `VoteChoice`          | `AGREE`, `DISAGREE`, `ABSTAIN`                                                               |                                                                               |
+| `SupportTicketCategory` | `PROFILE_DATA`, `ACCOUNT_LINK`, `SYSTEM_ERROR`, `OTHER`                                    | Phân loại phiếu hỗ trợ kỹ thuật                                               |
+| `SupportTicketStatus` | `PENDING`, `CONFIRMED`, `IN_PROGRESS`, `NEEDS_FURTHER`, `RESOLVED`, `REJECTED`, `CANCELLED`  | Vòng đời phiếu hỗ trợ                                                         |
 
 ---
 
@@ -128,6 +133,9 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 20 | `20261225120000_support_tickets` | Enum `SupportTicketCategory`, `SupportTicketStatus`; bảng `SupportTicket`, `SupportTicketEntry` (UC-39) |
 | 21 | `20261226090000_account_session_version` | Thêm `Account.sessionVersion` (mặc định 0) để vô hiệu các phiên cũ khi đổi/đặt lại mật khẩu |
 | 22 | `20261227100000_add_missing_fk_indexes` | Bổ sung 19 FK index còn thiếu (đã đồng bộ kèm drift index và `MemberProfile.branch` `onDelete: Restrict` vào `schema.prisma`) |
+| 23 | `20261227150000_add_post_share_target_index` | Partial expression index `Post_clanId_share_targetPostId_published_idx` trên `Post("clanId", ("embedPayload"->>'targetPostId'))` cho bài chia sẻ `PUBLISHED` (PR 3B) |
+| 24 | `20261227160000_media_storage_purge` | Thêm `MediaAsset.storagePurgedAt` để xóa lại tệp còn sót trên kho lưu trữ; index `(status, createdAt)` và `(status, storagePurgedAt, updatedAt)` |
+| 25 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -154,6 +162,10 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `chk_campaign_target_positive`, `chk_campaign_dates` | `Campaign` | Mục tiêu dương; kết thúc sau bắt đầu | `20261225100000_fund_and_campaign` |
 | `chk_contribution_amount_positive` | `ContributionRequest` | Số tiền phải dương | `20261225110000_contribution_and_voucher_media` |
 | `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
+| `Post_clanId_share_targetPostId_published_idx` | `Post` | Partial expression index trên `("clanId", ("embedPayload"->>'targetPostId')) WHERE status = 'PUBLISHED' AND "embedType" = 'SHARE' AND "embedPayload"->>'targetPostId' IS NOT NULL` tối ưu đếm lượt chia sẻ bài viết | `20261227150000_add_post_share_target_index` |
+| `trg_audit_log_set_scope` | `AuditLog` | Tính `clanIds`, `branchIds` lúc ghi (hàm `fn_audit_log_scope`), ghi đè giá trị tự gán | `20261227170000_audit_log_scope` |
+
+**Phạm vi xem nhật ký (UC-40):** `clanIds`, `branchIds` được chốt tại lúc ghi. Nơi ghi nhật ký không cần truyền, nhưng phải ghi **sau** khi đã lưu dữ liệu liên quan trong cùng transaction. Thêm `entityType` mới thì phải có `clanId`/`branchId` trong `before`/`after`, hoặc thêm một nhánh vào `fn_audit_log_scope` bằng migration mới; nếu không, Trưởng họ và Trưởng chi sẽ không thấy dòng đó.
 
 **Lối thoát chỉ-thêm cho seed/test:** trong một transaction gọi `SELECT set_config('app.allow_append_only_purge', 'on', true)` (hoặc dùng helper `withAppendOnlyPurge` trong `apps/api/src/prisma/testing/append-only-purge.ts`) rồi mới xóa. Tham số `is_local = true` bảo đảm lối thoát tự động tắt khi kết thúc transaction. **Cấm dùng trong code nghiệp vụ.**
 
@@ -190,7 +202,7 @@ Các quy tắc **chưa** có ở DB (thực hiện ở tầng service khi làm u
 | Nội dung                                                                   | Báo cáo CSDL v1.2                             | Prisma (chuẩn)                                                                                                      |
 | -------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Khóa chính / tên                                                           | BIGINT, snake_case tiếng Việt                 | UUID, tên tiếng Anh                                                                                                 |
-| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 32 model, 19 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`; không có bảng riêng cho từng trường riêng tư) |
+| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 35 model, 23 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`...; không có bảng riêng cho từng trường riêng tư) |
 | `dong_ho.trang_thai`, `ho_so_goc_id`                                       | có                                            | không có (dòng họ tồn tại = đã khởi tạo)                                                                            |
 | Ảnh đại diện / ảnh chân dung                                               | cột đường dẫn trực tiếp                       | tách sang bảng `MediaAsset` (`Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId`)   |
 | Thông tin tự khai trên `Account`                                           | không có                                      | thêm `displayName`, `gender`, `birthDate` phục vụ đăng ký & đối chiếu khi duyệt gia nhập                            |
@@ -230,6 +242,6 @@ Dữ liệu mẫu (`apps/api/prisma/seed.ts`): dòng họ `CLAN-NGUYEN-DG`, 2 ch
 Chỉ dùng để đối chiếu thiết kế cũ trong DBeaver/pgAdmin, không phục vụ ứng dụng:
 
 ```bash
-docker compose exec -T db psql -U root -d giapha -f /docker-entrypoint-initdb.d/khoi_tao_database.sql
-docker compose exec -T db psql -U root -d giapha -f /workspace/db/seed_dev.sql
+docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha < docs/archive/khoi_tao_database.sql
+docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha < docs/archive/seed_dev.sql
 ```

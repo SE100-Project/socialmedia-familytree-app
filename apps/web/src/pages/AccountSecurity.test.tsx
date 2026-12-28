@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -20,7 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   session.user = null;
 });
-function openPage(path: string, tech = false) {
+async function openPage(path: string, tech = false) {
   if (path === '/account')
     session.user = {
       status: 'ACTIVE',
@@ -35,6 +34,15 @@ function openPage(path: string, tech = false) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  if (path === '/account') {
+    await screen.findByText('Cập nhật mật khẩu', undefined, { timeout: 5000 });
+  } else if (path.startsWith('/forgot-password')) {
+    await screen.findByRole(
+      'button',
+      { name: /Gửi liên kết đặt lại|Đặt lại mật khẩu/ },
+      { timeout: 5000 },
+    );
+  }
 }
 function fill(id: string, value: string) {
   fireEvent.change(document.getElementById(id)!, { target: { value } });
@@ -43,8 +51,8 @@ function click(label: string) {
   fireEvent.click(screen.getByText(label));
 }
 
-it('cho tài khoản chưa liên kết đổi mật khẩu và kiểm tra hai lỗi nhập liệu', () => {
-  openPage('/account');
+it('cho tài khoản chưa liên kết đổi mật khẩu và kiểm tra hai lỗi nhập liệu', async () => {
+  await openPage('/account');
   expect(screen.getByText('Đang hoạt động')).toBeTruthy();
   fill('sec-old-password', 'Example@123');
   fill('sec-new-password', 'Example@123');
@@ -58,7 +66,7 @@ it('Kỹ thuật viên có thể xác nhận tạo khóa, hiện, ẩn và đón
     .spyOn(authApi, 'setupTotp')
     .mockRejectedValueOnce(new ApiError('Mật khẩu hiện tại không chính xác', 400))
     .mockResolvedValue({ secret: 'DEMO', uri: 'otpauth://totp/demo', message: '' });
-  openPage('/account', true);
+  await openPage('/account', true);
   click('Thiết lập ứng dụng xác thực');
   expect(screen.getByRole('dialog')).toBeTruthy();
   click('Hủy');
@@ -95,7 +103,7 @@ it('xác thực lại sau khi hết hạn và hoàn tất đặt lại mật kh�
   vi.spyOn(authApi, 'resetPassword')
     .mockRejectedValueOnce(new ApiError('Mã đã hết hạn', 400))
     .mockResolvedValue({ success: true, message: 'Thành công' });
-  openPage('/forgot-password');
+  await openPage('/forgot-password');
   fireEvent.click(screen.getByLabelText('Google Authenticator'));
   async function submit() {
     fill('forgot-identifier', '0901000003');
@@ -120,7 +128,7 @@ it('khôi phục qua email: gửi yêu cầu rồi đặt mật khẩu bằng li
     expiresInMinutes: 15,
     message: 'Nếu tài khoản tồn tại, liên kết đã được gửi.',
   });
-  openPage('/forgot-password');
+  await openPage('/forgot-password');
   expect(document.getElementById('forgot-totp-code')).toBeNull();
   fill('forgot-identifier', '0901000003');
   click('Gửi liên kết đặt lại');
@@ -131,7 +139,7 @@ it('khôi phục qua email: gửi yêu cầu rồi đặt mật khẩu bằng li
   const reset = vi
     .spyOn(authApi, 'resetPassword')
     .mockResolvedValue({ success: true, message: 'Thành công' });
-  openPage('/forgot-password#token=abc123');
+  await openPage('/forgot-password#token=abc123');
   fill('reset-new-password', 'Example@123');
   fill('reset-confirm-password', 'Example@123');
   fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
@@ -166,6 +174,7 @@ it('mở liên kết #token=... khi đang ở sẵn /forgot-password vẫn chuy�
     </QueryClientProvider>,
   );
 
+  await screen.findByText('Gửi liên kết đặt lại', undefined, { timeout: 5000 });
   fill('forgot-identifier', '0901000003');
   click('Gửi liên kết đặt lại');
   await screen.findByText('Nếu tài khoản tồn tại, liên kết đã được gửi.');
@@ -191,7 +200,7 @@ it('đổi mật khẩu xong dùng token mới cho phiên hiện tại và khôn
     message: 'Đã đăng xuất thiết bị khác.',
     accessToken: 'token-moi',
   });
-  openPage('/account');
+  await openPage('/account');
   fill('sec-old-password', 'Example@123');
   fill('sec-new-password', 'Example@456');
   fill('sec-confirm-password', 'Example@456');

@@ -402,108 +402,138 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const deceasedProfiles = await this.prisma.memberProfile.findMany({
-      where: {
-        clanId,
-        status: MemberStatus.DECEASED,
-        deathDate: { not: null },
-        ...(targetBranchId ? { branchId: targetBranchId } : {}),
-      },
-      orderBy: [{ generation: 'asc' }, { createdAt: 'asc' }],
-    });
-
-    const profileIds = deceasedProfiles.map((p) => p.id);
-    const existingEvents = profileIds.length
-      ? await this.prisma.event.findMany({
-          where: { clanId, sourceProfileId: { in: profileIds } },
-          orderBy: { id: 'asc' },
-        })
-      : [];
-    const existingByProfileId = new Map<string, Event>();
-    for (const ev of existingEvents) {
-      if (ev.sourceProfileId && !existingByProfileId.has(ev.sourceProfileId)) {
-        existingByProfileId.set(ev.sourceProfileId, ev);
-      }
-    }
-
+    const MEMORIAL_SYNC_BATCH_SIZE = 200;
     let createdCount = 0;
     let updatedCount = 0;
     let skippedCount = 0;
     const events: SyncMemorialEventsResult['events'] = [];
+    let lastId: string | undefined;
 
-    for (const profile of deceasedProfiles) {
-      if (!profile.deathDate) continue;
-      const deathDateKey = toUtcDateKey(profile.deathDate);
-      const deathCalendar = profile.deathCalendar ?? CalendarType.SOLAR;
-      const existing = existingByProfileId.get(profile.id);
-      if (existing) {
-        const parsed = parseAndValidateOriginalDate(deathCalendar, deathDateKey, {
-          strictMonthLength: false,
-          fieldLabel: 'Ngày mất',
-        });
-        const occurrence = this.resolveMemorialOccurrence(
-          parsed.calendar,
-          parsed.canonical,
-          dto.targetYear,
-        );
-        const generatedTitle = `Ngày giỗ ${profile.fullName.trim()}`;
-        const nextTitle = existing.title.startsWith('Ngày giỗ ')
-          ? generatedTitle
-          : existing.title;
-        const existingSolarKey = existing.solarDate ? toUtcDateKey(existing.solarDate) : null;
+    while (true) {
+      const deceasedProfiles = await this.prisma.memberProfile.findMany({
+        where: {
+          clanId,
+          status: MemberStatus.DECEASED,
+          deathDate: { not: null },
+          ...(targetBranchId ? { branchId: targetBranchId } : {}),
+        },
+        select: {
+          id: true,
+          fullName: true,
+          branchId: true,
+          deathDate: true,
+          deathCalendar: true,
+        },
+        orderBy: { id: 'asc' },
+        ...(lastId ? { cursor: { id: lastId }, skip: 1 } : {}),
+        take: MEMORIAL_SYNC_BATCH_SIZE,
+      });
 
-        if (
-          existing.cancelled ||
-          (existing.title === nextTitle &&
-            existing.originalDate === parsed.canonical &&
-            existing.calendar === deathCalendar &&
-            existingSolarKey === occurrence.solarDate &&
-            existing.recurringYearly)
-        ) {
-          skippedCount++;
-          events.push({
-            id: existing.id,
-            sourceProfileId: existing.sourceProfileId,
-            title: existing.title,
-            calendar: existing.calendar,
-            originalDate: existing.originalDate,
-            solarDate: existingSolarKey,
-            action: 'SKIPPED',
-            fallbackRule: occurrence.fallbackRule,
-          });
-          continue;
+      if (deceasedProfiles.length === 0) {
+        break;
+      }
+
+      const profileIds = deceasedProfiles.map((p) => p.id);
+      const existingEvents = await this.prisma.event.findMany({
+        where: { clanId, sourceProfileId: { in: profileIds } },
+        select: {
+          id: true,
+          sourceProfileId: true,
+          title: true,
+          calendar: true,
+          originalDate: true,
+          solarDate: true,
+          recurringYearly: true,
+          cancelled: true,
+        },
+        orderBy: { id: 'asc' },
+      });
+      const existingByProfileId = new Map<string, (typeof existingEvents)[number]>();
+      for (const ev of existingEvents) {
+        if (ev.sourceProfileId && !existingByProfileId.has(ev.sourceProfileId)) {
+          existingByProfileId.set(ev.sourceProfileId, ev);
         }
       }
 
-      const res = await this.upsertMemorialForProfile({
-        clanId,
-        branchId: profile.branchId,
-        profileId: profile.id,
-        fullName: profile.fullName,
-        deathDate: deathDateKey,
-        deathCalendar,
-        actorId: user.id,
-        targetYear: dto.targetYear,
-        reason: dto.targetYear
-          ? `Đồng bộ lịch giỗ tự động cho năm ${dto.targetYear} (UC-15)`
-          : 'Đồng bộ lịch giỗ tự động cho hồ sơ đã mất (UC-15)',
-        skipIfCancelled: true,
-      });
+      for (const profile of deceasedProfiles) {
+        if (!profile.deathDate) continue;
+        const deathDateKey = toUtcDateKey(profile.deathDate);
+        const deathCalendar = profile.deathCalendar ?? CalendarType.SOLAR;
+        const existing = existingByProfileId.get(profile.id);
+        if (existing) {
+          const parsed = parseAndValidateOriginalDate(deathCalendar, deathDateKey, {
+            strictMonthLength: false,
+            fieldLabel: 'Ngày mất',
+          });
+          const occurrence = this.resolveMemorialOccurrence(
+            parsed.calendar,
+            parsed.canonical,
+            dto.targetYear,
+          );
+          const generatedTitle = `Ngày giỗ ${profile.fullName.trim()}`;
+          const nextTitle = existing.title.startsWith('Ngày giỗ ')
+            ? generatedTitle
+            : existing.title;
+          const existingSolarKey = existing.solarDate ? toUtcDateKey(existing.solarDate) : null;
 
-      if (res.action === 'CREATED') createdCount++;
-      else if (res.action === 'UPDATED') updatedCount++;
-      else skippedCount++;
+          if (
+            existing.cancelled ||
+            (existing.title === nextTitle &&
+              existing.originalDate === parsed.canonical &&
+              existing.calendar === deathCalendar &&
+              existingSolarKey === occurrence.solarDate &&
+              existing.recurringYearly)
+          ) {
+            skippedCount++;
+            events.push({
+              id: existing.id,
+              sourceProfileId: existing.sourceProfileId,
+              title: existing.title,
+              calendar: existing.calendar,
+              originalDate: existing.originalDate,
+              solarDate: existingSolarKey,
+              action: 'SKIPPED',
+              fallbackRule: occurrence.fallbackRule,
+            });
+            continue;
+          }
+        }
 
-      events.push({
-        id: res.event.id,
-        sourceProfileId: res.event.sourceProfileId,
-        title: res.event.title,
-        calendar: res.event.calendar,
-        originalDate: res.event.originalDate,
-        solarDate: res.event.solarDate ? toUtcDateKey(res.event.solarDate) : null,
-        action: res.action,
-        fallbackRule: res.occurrence.fallbackRule,
-      });
+        const res = await this.upsertMemorialForProfile({
+          clanId,
+          branchId: profile.branchId,
+          profileId: profile.id,
+          fullName: profile.fullName,
+          deathDate: deathDateKey,
+          deathCalendar,
+          actorId: user.id,
+          targetYear: dto.targetYear,
+          reason: dto.targetYear
+            ? `Đồng bộ lịch giỗ tự động cho năm ${dto.targetYear} (UC-15)`
+            : 'Đồng bộ lịch giỗ tự động cho hồ sơ đã mất (UC-15)',
+          skipIfCancelled: true,
+        });
+
+        if (res.action === 'CREATED') createdCount++;
+        else if (res.action === 'UPDATED') updatedCount++;
+        else skippedCount++;
+
+        events.push({
+          id: res.event.id,
+          sourceProfileId: res.event.sourceProfileId,
+          title: res.event.title,
+          calendar: res.event.calendar,
+          originalDate: res.event.originalDate,
+          solarDate: res.event.solarDate ? toUtcDateKey(res.event.solarDate) : null,
+          action: res.action,
+          fallbackRule: res.occurrence.fallbackRule,
+        });
+      }
+
+      if (deceasedProfiles.length < MEMORIAL_SYNC_BATCH_SIZE) {
+        break;
+      }
+      lastId = deceasedProfiles[deceasedProfiles.length - 1].id;
     }
 
     return {

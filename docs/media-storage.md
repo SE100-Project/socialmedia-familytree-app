@@ -10,7 +10,8 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
 
 1. **Xin URL tải lên (`POST /api/media/presign-upload`)**:
    - Client gửi `fileName`, `mimeType`, `sizeBytes` và tùy chọn `purpose` (`AVATAR` | `PORTRAIT` | `POST_MEDIA` | `VOUCHER`, mặc định `POST_MEDIA`).
-   - Server kiểm tra định dạng, giới hạn dung lượng và sự phù hợp với `purpose`.
+   - Server kiểm tra định dạng, giới hạn dung lượng và sự phù hợp với `purpose`. `fileName` được bỏ phần thư mục và ký tự ẩn trước khi lưu.
+   - Mỗi tài khoản có tối đa **100 tệp** và **2 GB** ở trạng thái `PENDING` trong 24 giờ; vượt thì trả `429 Too Many Requests`.
    - Server tạo bản ghi `MediaAsset` trạng thái `PENDING` với `storageKey` theo phạm vi (`clans/{clanId}/{YYYY-MM}/{id}.{ext}` hoặc `personal/{userId}/{YYYY-MM}/{id}.{ext}`) và trả về `mediaId`, `uploadUrl` (Presigned PUT URL).
 2. **Tải thẳng lên Object Storage (`PUT <uploadUrl>`)**:
    - Client gửi `HTTP PUT` trực tiếp tới `uploadUrl` với đúng `Content-Type` và `Content-Length` đã đăng ký.
@@ -38,7 +39,9 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
 
 ### Kiểm tra ảnh (`MediaKind.IMAGE`)
 - Khi xác nhận tải lên, server tải buffer ảnh từ Object Storage và đọc metadata bằng **`sharp`**.
-- Nếu tệp hỏng hoặc định dạng thực tế (`metadata.format`) không nằm trong `jpeg`, `png`, `webp` → server tự xóa object khỏi Object Storage và trả `400 Bad Request`.
+- Nếu tệp hỏng, bị cắt cụt, quá **40 triệu điểm ảnh** hoặc định dạng thực tế (`metadata.format`) không nằm trong `jpeg`, `png`, `webp` → từ chối.
+
+Mọi loại tệp bị từ chối ở bước này đều được chuyển sang `DELETED`, xóa object khỏi Object Storage và trả `400 Bad Request`.
 
 ### Kiểm tra chữ ký video (`MediaKind.VIDEO`)
 - Để tránh tải toàn bộ tệp video dung lượng lớn vào bộ nhớ API, server kiểm tra độ dài tối thiểu trước (`< 8` byte đối với `video/mp4`, `< 4` byte đối với `video/webm` → xóa object và trả `400 Bad Request` ngay mà không gọi `getObjectRange`), sau đó đọc tối đa **16 byte đầu tiên** qua `GetObjectCommand` với header `Range: bytes=0-<endInclusive>` (`endInclusive = Math.min(15, actualSize - 1)` qua `StorageClient.getObjectRange`):
@@ -54,7 +57,7 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
 - Áp dụng tự động cho ảnh hợp lệ trong bước `completeUpload`, xuất định dạng **`image/webp`** (`quality: 82`), tự động xoay theo hướng EXIF (`.rotate()`), lưu cùng đường dẫn với hậu tố `.thumb.webp`:
   - `AVATAR` và `PORTRAIT`: cắt vuông **`256 × 256 px`** (`fit: 'cover'`, `position: 'attention'`).
   - `POST_MEDIA`: thu gọn giữ tỉ lệ tối đa **`800 × 800 px`** (`fit: 'inside'`, `withoutEnlargement: true`).
-- Nếu bước tạo thumbnail gặp lỗi ngoài ý muốn, hệ thống chỉ ghi log cảnh báo và vẫn giữ ảnh gốc ở trạng thái `READY` (`thumbnailKey = null`).
+- Nếu tạo được thumbnail nhưng không lưu được lên Object Storage, hệ thống chỉ ghi log cảnh báo và vẫn giữ ảnh gốc ở trạng thái `READY` (`thumbnailKey = null`).
 - Video hiện chưa sinh thumbnail phía server.
 
 ---
@@ -71,7 +74,7 @@ Tất cả tệp media đều lưu trong **private bucket** (không mở public 
 ## 5. Quy tắc phân quyền truy cập & ràng buộc sử dụng
 
 1. **Phạm vi dòng họ (nội bộ gia tộc)**:
-   - Tệp gắn `clanId`: chỉ thành viên thuộc cùng dòng họ (`user.clanId === asset.clanId`) hoặc chính người tải lên mới được lấy URL đọc; thành viên dòng họ khác bị chặn `403 Forbidden`.
+   - Tệp gắn `clanId`: chỉ thành viên thuộc cùng dòng họ (họ chính `user.clanId`, hoặc bất kỳ họ nào có hồ sơ liên kết trong `profileLinks`) hoặc chính người tải lên mới được lấy URL đọc; thành viên dòng họ khác bị chặn `403 Forbidden`.
    - Tệp cá nhân (`clanId = null`, ví dụ người dùng chưa vào họ): chỉ chính `uploaderId` mới được truy cập (`403 Forbidden` với tài khoản khác).
 2. **Hồ sơ đã xóa mềm — `MemberStatus.REMOVED` (BR-13)**:
    - Nếu tệp là ảnh chân dung của hồ sơ `REMOVED` (`profilePortrait.status === REMOVED`) hoặc là ảnh đại diện của tài khoản gắn với hồ sơ `REMOVED` (`accountAvatar.profile.status === REMOVED`), API không bao giờ cấp URL đọc và trả `404 Not Found`.
@@ -113,12 +116,16 @@ Hệ thống tích hợp bộ dọn dẹp tự động `MediaCleanupService` (kh
 - **Chống xóa nhầm khi có thao tác đồng thời**:
   - Điều kiện SQL kiểm tra không còn tham chiếu được gom vào một hàm dùng chung `unreferencedMediaSql()` tại `apps/api/src/media/media-lock.ts` để bước lọc ứng viên và bước đánh dấu xóa không lệch nhau.
   - Bước chọn ứng viên loại sẵn các tệp đang tham chiếu (kể cả yêu cầu cập nhật hồ sơ `PENDING`) để không chiếm chỗ trong lô 100.
-  - Bước cập nhật sang `DELETED` chạy trong `prisma.$transaction`: trước tiên khóa các dòng ứng viên bằng `SELECT m."id" FROM "MediaAsset" m WHERE ... FOR UPDATE SKIP LOCKED` (bỏ qua dòng đang bị luồng gắn media giữ khóa `FOR SHARE` hoặc đang được lượt dọn khác xử lý), sau đó chạy `UPDATE "MediaAsset" m SET "status" = 'DELETED', "updatedAt" = now() WHERE m."id" = ANY(<lockedIds>) ... AND <unreferencedMediaSql()> RETURNING m."id", m."storageKey", m."thumbnailKey"`.
-  - Chỉ sau khi transaction commit, các dòng trả về từ `RETURNING` mới bị xóa object gốc và thumbnail khỏi Object Storage, đồng thời dùng trực tiếp cho số đếm và danh sách `ids` trong nhật ký kiểm toán. Lỗi khi xóa object chỉ ghi cảnh báo (`logger.warn`), không làm gián đoạn lô dọn dẹp.
+  - Bước cập nhật sang `DELETED` chạy trong `prisma.$transaction`: trước tiên khóa các dòng ứng viên bằng `SELECT m."id" FROM "MediaAsset" m WHERE ... FOR UPDATE SKIP LOCKED` (bỏ qua dòng đang bị luồng gắn media giữ khóa `FOR SHARE` hoặc đang được lượt dọn khác xử lý), sau đó chạy `UPDATE "MediaAsset" m SET "status" = 'DELETED', "updatedAt" = now() WHERE m."id" = ANY(<lockedIds>) ... AND <unreferencedMediaSql()> RETURNING m."id"`, dùng cho số đếm và danh sách `ids` trong nhật ký kiểm toán.
+- **Xóa object và xóa lại khi lỗi** (`purgeDeletedObjects`):
+  - Sau khi đánh dấu, mỗi lượt xóa object gốc và thumbnail của tối đa **300** dòng `DELETED` có `storagePurgedAt IS NULL`, xóa xong thì ghi `storagePurgedAt`. Tệp xóa không được giữ `NULL` và được thử lại ở lượt sau, kể cả tệp do người dùng tự xóa.
+  - Chỉ ghi `storagePurgedAt` khi URL tải lên chắc chắn đã hết hạn (10 phút từ `createdAt`), vì trước đó người dùng còn `PUT` lại được.
+  - Lỗi 3 tệp liên tiếp thì dừng, coi như Object Storage đang hỏng.
 - **Lưu ý hiệu năng**:
   - Subquery kiểm tra `ProfileUpdateRequest` ở trạng thái `PENDING` hiện chưa có index riêng theo cột `status` (bảng hiện chỉ có `@@index([branchId, status])`). Khi lượng bản ghi `ProfileUpdateRequest` tăng lớn, đề xuất bổ sung partial index theo `status = 'PENDING'` (ví dụ `CREATE INDEX ... ON "ProfileUpdateRequest" ("createdAt") WHERE "status" = 'PENDING'`) ở một migration sau (không thay đổi schema/migration trong PR này).
 - **Cấu hình chu kỳ (`MEDIA_CLEANUP_INTERVAL_MINUTES`)**:
   - Mặc định **`60` phút**. Đặt **`0`** để tắt lịch chạy nền; lịch cũng tự động không khởi chạy khi `NODE_ENV=test`.
+  - Khi chạy nhiều tiến trình API, chỉ một tiến trình dọn tại một thời điểm (`runAsLeader`).
   - Có cờ chống chạy chồng hai lượt nếu lượt trước chưa kết thúc và bắt mọi ngoại lệ ở mức `logger.warn` để không làm sập ứng dụng.
 - **Ghi nhật ký kiểm toán (`AuditLog`)**:
   - Khi một lượt dọn có ít nhất 1 tệp bị chuyển sang `DELETED`, hệ thống ghi một bản ghi audit:

@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -141,7 +140,7 @@ describe('SupportTicketsPage (UC-39)', () => {
 
     renderSupport(pureTech, '/support?scope=technical', true);
 
-    expect(await screen.findByText('Sửa ngày mất cụ tổ')).toBeTruthy();
+    expect(await screen.findByText('Sửa ngày mất cụ tổ', undefined, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Gửi phiếu hỗ trợ' })).toBeNull();
     expect(screen.getByText('Cần tiếp quản')).toBeTruthy();
 

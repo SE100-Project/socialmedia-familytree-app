@@ -418,12 +418,19 @@ export class ContributionService {
       },
     });
     for (const asset of assets) {
-      const inUse =
-        asset.accountAvatar ||
-        asset.profilePortrait ||
-        asset._count.attachments > 0 ||
-        (await tx.profileUpdateRequest.count({ where: pendingProfileRequestMediaWhere(asset.id) }));
-      if (inUse) {
+      if (asset.accountAvatar || asset.profilePortrait || asset._count.attachments > 0) {
+        throw new ConflictException(
+          'Tệp đang dùng làm ảnh đại diện, chân dung hoặc ảnh bài viết. Vui lòng tải biên lai lên riêng',
+        );
+      }
+    }
+    if (mediaIds.length > 0) {
+      const pendingProfileRefCount = await tx.profileUpdateRequest.count({
+        where: {
+          OR: mediaIds.map((id) => pendingProfileRequestMediaWhere(id)),
+        },
+      });
+      if (pendingProfileRefCount > 0) {
         throw new ConflictException(
           'Tệp đang dùng làm ảnh đại diện, chân dung hoặc ảnh bài viết. Vui lòng tải biên lai lên riêng',
         );

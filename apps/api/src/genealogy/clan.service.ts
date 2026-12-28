@@ -17,7 +17,7 @@ import { LoginRateLimitService } from '../auth/login-rate-limit.service';
 import { PolicyService } from '../auth/policy.service';
 import { isDevOrTestEnv } from '../common/runtime-env';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateClanDto, CreatorRelationToAncestor } from './dto';
+import { ClanStatsDto, CreateClanDto, CreatorRelationToAncestor } from './dto';
 import {
   acquireTxAdvisoryLock,
   AUDIT_ENTITY_TYPES,
@@ -336,6 +336,57 @@ export class ClanService {
       throw new NotFoundException('Không tìm thấy thông tin dòng họ');
     }
     return clan;
+  }
+
+  /**
+   * Thống kê tổng hợp nhẹ cho dòng họ hiện tại (PR 3B), thay thế việc tải danh sách hồ sơ ở FE.
+   * Gom `_count` và `_max.generation` trong 1 truy vấn `memberProfile.groupBy` (3 truy vấn song song,
+   * không tải danh sách bản ghi vào RAM).
+   */
+  async getCurrentClanStats(user: AuthUser): Promise<ClanStatsDto> {
+    const clanId = resolveMemberClanId(this.policy, user);
+    const [statusGroups, branchCount, relationshipCount] = await Promise.all([
+      this.prisma.memberProfile.groupBy({
+        by: ['status'],
+        where: { clanId },
+        _count: { _all: true },
+        _max: { generation: true },
+      }),
+      this.prisma.branch.count({ where: { clanId } }),
+      this.prisma.relationship.count({
+        where: { active: true, from: { clanId }, to: { clanId } },
+      }),
+    ]);
+
+    let aliveCount = 0;
+    let deceasedCount = 0;
+    let removedCount = 0;
+    let maxGeneration = 0;
+
+    for (const row of statusGroups) {
+      const count = row._count._all;
+      if (row.status === MemberStatus.ALIVE) {
+        aliveCount = count;
+      } else if (row.status === MemberStatus.DECEASED) {
+        deceasedCount = count;
+      } else if (row.status === MemberStatus.REMOVED) {
+        removedCount = count;
+      }
+      if (row._max.generation !== null && row._max.generation > maxGeneration) {
+        maxGeneration = row._max.generation;
+      }
+    }
+
+    return {
+      clanId,
+      totalProfiles: aliveCount + deceasedCount + removedCount,
+      aliveCount,
+      deceasedCount,
+      removedCount,
+      branchCount,
+      relationshipCount,
+      maxGeneration,
+    };
   }
 
   private setupCode(): string | null {

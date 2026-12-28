@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Lock } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import type { CalendarType, Gender } from '../../lib/genealogy-api';
 import { isClanHead, useMe } from '../../lib/me';
 import {
@@ -123,60 +124,26 @@ export function ProfileDetailDrawer({
   const viewerKey = `${user?.id ?? 'anon'}:${user?.clanId ?? 'none'}`;
   const panelRef = useRef<HTMLElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const previousProfileIdRef = useRef<string | null>(null);
+
+  useFocusTrap({
+    isOpen: Boolean(profileId),
+    containerRef: panelRef,
+    initialFocusRef: closeBtnRef,
+    onEscape: onClose,
+    lockScroll: true,
+  });
 
   useEffect(() => {
-    if (!profileId) return;
-    if (!previousFocusRef.current && document.activeElement instanceof HTMLElement) {
-      previousFocusRef.current = document.activeElement;
-    }
+    const prev = previousProfileIdRef.current;
+    previousProfileIdRef.current = profileId;
+    if (!profileId || !prev || prev === profileId) return;
     const rafId = window.requestAnimationFrame(() => {
       closeBtnRef.current?.focus();
     });
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onCloseRef.current();
-        return;
-      }
-      if (e.key === 'Tab' && panelRef.current) {
-        const focusables = Array.from(
-          panelRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (!panelRef.current.contains(document.activeElement)) {
-          e.preventDefault();
-          (e.shiftKey ? last : first).focus();
-          return;
-        }
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [profileId]);
-
-  useEffect(() => {
-    if (profileId) return;
-    if (previousFocusRef.current) {
-      previousFocusRef.current.focus();
-      previousFocusRef.current = null;
-    }
   }, [profileId]);
 
   const detailQuery = useQuery({
@@ -220,6 +187,7 @@ export function ProfileDetailDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-drawer-heading"
+        tabIndex={-1}
       >
         <header className="profile-drawer-header">
           <div className="profile-drawer-identity">

@@ -539,4 +539,44 @@ describePg('Quỹ và đợt huy động trên PostgreSQL (B1-14 / UC-28, UC-29)
     await expect(prisma.branch.delete({ where: { id: branchA } })).rejects.toThrow();
     expect((await call('headA', 'GET', `/funds/${fund.id}`)).body.balance).toBe(0);
   });
+
+  it('GET /funds/summary tổng hợp KPI đúng phạm vi hiển thị và bộ lọc scope/branchId (PR 3B)', async () => {
+    const clanFund = await createFund('clanHead', { scope: 'CLAN' });
+    const branchAFund = await createFund('headA', { scope: 'BRANCH', branchId: branchA });
+    await addTransaction(clanFund.id, 'INCOME', 1_000_000);
+    await addTransaction(clanFund.id, 'EXPENSE', 200_000);
+    await addTransaction(branchAFund.id, 'INCOME', 500_000);
+
+    const headSummary = await call('clanHead', 'GET', '/funds/summary');
+    expect(headSummary.status).toBe(200);
+    expect(headSummary.body).toMatchObject({
+      currency: 'VND',
+      totalIncome: expect.any(Number),
+      totalExpense: expect.any(Number),
+      balance: expect.any(Number),
+    });
+
+    const filteredBranchA = await call(
+      'clanHead',
+      'GET',
+      `/funds/summary?scope=BRANCH&branchId=${branchA}`,
+    );
+    expect(filteredBranchA.status).toBe(200);
+    expect(filteredBranchA.body.totalIncome).toBeGreaterThanOrEqual(500_000);
+
+    const memberBBranchA = await call(
+      'memberB',
+      'GET',
+      `/funds/summary?scope=BRANCH&branchId=${branchA}`,
+    );
+    expect(memberBBranchA.status).toBe(200);
+    expect(memberBBranchA.body).toEqual({
+      fundCount: 0,
+      currency: 'VND',
+      openingBalance: 0,
+      totalIncome: 0,
+      totalExpense: 0,
+      balance: 0,
+    });
+  });
 });

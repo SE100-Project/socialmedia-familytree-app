@@ -133,6 +133,7 @@ describe('ProfileUpdateRequestService.placeProfile Unit Tests (1.6)', () => {
         ),
       },
       profileUpdateRequest: {
+        findFirst: jest.fn(async () => null),
         findMany: jest.fn(async () => []),
         create: jest.fn(async ({ data }: any) => ({
           id: 'req-place-1',

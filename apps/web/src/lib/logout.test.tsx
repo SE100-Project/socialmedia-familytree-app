@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -26,6 +25,15 @@ async function flushUi(rounds = 6) {
     await act(async () => {
       await Promise.resolve();
       await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
+async function waitForCondition(fn: () => boolean, timeoutMs = 5000) {
+  const start = Date.now();
+  while (!fn() && Date.now() - start < timeoutMs) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
     });
   }
 }
@@ -157,6 +165,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
       logoutBtn!.click();
     });
     await flushUi();
+    await waitForCondition(() => (container.textContent ?? '').includes('Đăng nhập'));
 
     expect(logoutCalls).toBe(1);
     expect(tokenDuringLogoutCall).toBe(token);
@@ -214,6 +223,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
       logoutBtn!.click();
     });
     await flushUi();
+    await waitForCondition(() => (container.textContent ?? '').includes('Đăng nhập'));
 
     expect(logoutCalls).toBe(1);
     expect(getToken()).toBeNull();
@@ -253,6 +263,7 @@ describe('Web Logout Flow (UC-02 / FR-02 / NFR-02)', () => {
       logoutBtn!.click();
     });
     await flushUi();
+    await waitForCondition(() => (container.textContent ?? '').includes('Đăng nhập'));
 
     expect(authHeader).toBe(`Bearer ${token}`);
     expect(getToken()).toBeNull();

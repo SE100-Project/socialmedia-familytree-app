@@ -3293,6 +3293,8 @@ async function executeMockApi<T>(
     db.profileContacts[target.id] = existing;
     if (body.birthDate !== undefined) target.birthDate = body.birthDate;
     if (body.bio !== undefined) target.bio = body.bio;
+    const targetWithVersion = target as typeof target & { version?: number };
+    targetWithVersion.version = (targetWithVersion.version ?? 1) + 1;
     target.updatedAt = new Date().toISOString();
 
     const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);

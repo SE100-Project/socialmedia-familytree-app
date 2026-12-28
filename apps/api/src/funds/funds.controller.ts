@@ -20,6 +20,8 @@ import {
   CloseCampaignDto,
   CreateCampaignDto,
   CreateFundDto,
+  FundsSummaryDto,
+  FundsSummaryQueryDto,
   FundViewDto,
   ListCampaignsQueryDto,
   ListFundsQueryDto,
@@ -49,6 +51,13 @@ export class FundsController {
   @ApiResponse({ status: 409, description: 'Mã quỹ đã được dùng' })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateFundDto) {
     return this.funds.createFund(user, dto);
+  }
+
+  @Get('summary')
+  @ApiOperation({ summary: 'Tổng hợp KPI cho toàn bộ quỹ trong phạm vi được xem (PR 3B)' })
+  @ApiResponse({ status: 200, type: FundsSummaryDto })
+  summary(@CurrentUser() user: AuthUser, @Query() query: FundsSummaryQueryDto) {
+    return this.funds.getFundsSummary(user, query);
   }
 
   @Get(':id')

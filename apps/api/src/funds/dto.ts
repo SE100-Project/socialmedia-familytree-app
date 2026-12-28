@@ -89,6 +89,27 @@ export class ListFundsQueryDto extends CursorPaginationDto {
   branchId?: string;
 }
 
+export class FundsSummaryQueryDto {
+  @ApiPropertyOptional({ enum: FundScope })
+  @IsOptional()
+  @IsEnum(FundScope, { message: 'Phạm vi quỹ phải là CLAN hoặc BRANCH' })
+  scope?: FundScope;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
+  branchId?: string;
+}
+
+export class FundsSummaryDto {
+  @ApiProperty() fundCount: number;
+  @ApiProperty({ example: 'VND' }) currency: 'VND';
+  @ApiProperty() openingBalance: number;
+  @ApiProperty() totalIncome: number;
+  @ApiProperty() totalExpense: number;
+  @ApiProperty({ description: 'openingBalance + totalIncome − totalExpense' }) balance: number;
+}
+
 export class CreateCampaignDto {
   @ApiProperty()
   @IsUUID('all', { message: 'fundId phải là UUID hợp lệ' })

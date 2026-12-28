@@ -20,8 +20,8 @@ HƯỚNG DẪN SỬ DỤNG:
     Trên Windows:     .\scripts\chay_khoi_tao_db.ps1
     Trên Linux/macOS: ./scripts/chay_khoi_tao_db.sh
 - Cách 3 (Lệnh Docker trực tiếp):
-    docker compose exec -T db psql -U root -d giapha -f /docker-entrypoint-initdb.d/khoi_tao_database.sql
-    (hoặc pipe file: Get-Content scripts/khoi_tao_database.sql -Raw | docker compose exec -T db psql -U root -d giapha)
+    docker compose exec -T db psql -U giapha -d giapha -f /docker-entrypoint-initdb.d/khoi_tao_database.sql
+    (hoặc pipe file: Get-Content docs/archive/khoi_tao_database.sql -Raw | docker compose exec -T db psql -U giapha -d giapha)
 ================================================================================
 */
 
@@ -576,7 +576,7 @@ LEFT JOIN cam_xuc x ON x.bai_viet_id=b.id
 WHERE b.trang_thai='DA_XUAT_BAN'
 GROUP BY b.id,b.dong_ho_id,b.chi_id,b.tao_luc;
 
--- DỮ LIỆU MẪU (SEED DATA) ĐÃ ĐƯỢC TÁCH RA FILE db/seed_dev.sql
+-- DỮ LIỆU MẪU (SEED DATA) ĐÃ ĐƯỢC TÁCH RA FILE docs/archive/seed_dev.sql
 
 COMMIT;
 

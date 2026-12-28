@@ -176,12 +176,12 @@ export function ProfilePrivacyDrawer({
         return { changed: false };
       }
 
-      // Chạy tuần tự: lưu hồ sơ trước để tránh partial failure khi 400/409
+      // Chạy tuần tự: lưu hồ sơ trước và cập nhật cache version ngay để tránh 409 nhầm nếu PUT privacy lỗi
       if (profileChanged) {
         if (typeof loadedDetail.version !== 'number') {
           throw new Error('Thiếu phiên bản hồ sơ, vui lòng tải lại trước khi lưu.');
         }
-        await profileDetailApi.updateMyProfile({
+        const updatedProfile = await profileDetailApi.updateMyProfile({
           expectedVersion: loadedDetail.version,
           phone: normalizedPhone,
           email: normalizedEmail,
@@ -189,6 +189,10 @@ export function ProfilePrivacyDrawer({
           hometown: normalizedHometown,
           bio: normalizedBio,
         });
+        queryClient.setQueryData<ProfileDetailView | undefined>(
+          ['profile-detail', 'c15-drawer', profileId],
+          (old) => (old ? { ...old, ...updatedProfile } : updatedProfile),
+        );
       }
 
       if (privacyChanged) {

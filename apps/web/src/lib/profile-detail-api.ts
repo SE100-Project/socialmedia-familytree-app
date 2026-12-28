@@ -353,6 +353,7 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     deathDate: target.deathDate,
     deathCalendar: target.deathCalendar,
     bio: target.bio,
+    version: (target as { version?: number }).version ?? 1,
     hasAccount: hasLinkedAccount,
     contact: {
       phone,

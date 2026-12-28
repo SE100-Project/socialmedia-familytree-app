@@ -111,8 +111,8 @@ function CommentItemRow({
   const [reactionOpen, setReactionOpen] = useState(false);
 
   const effectiveDepth = comment.depth ?? depth;
-  const isDeleted = Boolean(comment.isDeleted || comment.status === 'DELETED');
   const isHidden = comment.status === 'HIDDEN';
+  const isDeleted = !isHidden && Boolean(comment.isDeleted || comment.status === 'DELETED');
   const canReply = canInteract && !isDeleted && !isHidden && effectiveDepth < MAX_REPLY_DEPTH;
   const replyCount = comment.replyCount ?? 0;
 

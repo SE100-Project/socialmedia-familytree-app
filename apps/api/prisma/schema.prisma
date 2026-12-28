@@ -1,6 +1,6 @@
 // Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 35 model trên schema public.
 // Quy ước: tên model/field tiếng Anh, chú thích tiếng Việt; ánh xạ khái niệm với Báo cáo CSDL xem docs/database.md.
-// Partial unique index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
+// Partial/expression index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
 
 generator client {
   provider = "prisma-client-js"
@@ -468,9 +468,16 @@ model AuditLog {
   actorId    String?
   reason     String?
   at         DateTime @default(now())
+  /// Dòng họ / chi được xem dòng này (UC-40), do trigger trg_audit_log_set_scope tính lúc ghi. Không tự gán.
+  clanIds    String[] @default([])
+  branchIds  String[] @default([])
 
   @@index([entityType, entityId])
-  @@index([at])
+  @@index([at, id])
+  @@index([actorId, at])
+  @@index([action, at])
+  @@index([clanIds], type: Gin)
+  @@index([branchIds], type: Gin)
 }
 
 // ───────── NHÓM 3: BẢNG TIN, SỰ KIỆN VÀ THÔNG BÁO (6 BẢNG) ─────────
@@ -499,6 +506,9 @@ model Post {
 
   @@index([clanId, status, pinned, createdAt, id])
   @@index([authorId])
+  // Partial expression index "Post_clanId_share_targetPostId_published_idx" trên
+  // ("clanId", ("embedPayload"->>'targetPostId')) WHERE embedType='SHARE' AND status='PUBLISHED':
+  // xem apps/api/prisma/migrations/20261227150000_add_post_share_target_index/migration.sql.
 }
 
 /// 3.16 Bảng tep_dinh_kem
@@ -544,6 +554,8 @@ model MediaAsset {
   durationSec  Int?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
+  /// Thời điểm đã xóa xong tệp khỏi kho lưu trữ. Dòng DELETED còn NULL sẽ được lượt dọn xóa lại.
+  storagePurgedAt DateTime?
 
   clan            Clan?          @relation(fields: [clanId], references: [id], onDelete: SetNull)
   uploader        Account        @relation("MediaUploader", fields: [uploaderId], references: [id], onDelete: Restrict)
@@ -554,6 +566,8 @@ model MediaAsset {
 
   @@index([clanId, createdAt])
   @@index([uploaderId, status])
+  @@index([status, createdAt])
+  @@index([status, storagePurgedAt, updatedAt])
 }
 
 /// 3.17 Bảng binh_luan
@@ -658,6 +672,7 @@ model Notification {
   account Account @relation(fields: [accountId], references: [id])
 
   @@index([accountId, read])
+  @@index([channel, accountId, read, createdAt])
 }
 
 // ───────── NHÓM 4: KẾ NHIỆM VÀ TÀI CHÍNH (8 BẢNG) ─────────
