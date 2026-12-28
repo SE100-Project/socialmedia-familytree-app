@@ -23,6 +23,7 @@ import { ReceivedInvitations } from '../components/Invitations';
 import { useQuery } from '@tanstack/react-query';
 import { Button, FormField, Input, Modal, StatusBadge, useToast } from '../components/ui';
 import { ApiError, isMockMode } from '../lib/api';
+import { getTodayVietnamDateKey } from '../lib/date';
 import {
   genealogyApi,
   JOIN_RELATION_LABELS,
@@ -1362,7 +1363,7 @@ export function OnboardingPage() {
                                   id={`init-intermediate-birth-${row.key}`}
                                   type="date"
                                   value={row.birthDate}
-                                  max={new Date().toISOString().slice(0, 10)}
+                                  max={getTodayVietnamDateKey()}
                                   onChange={(e) => {
                                     const val = e.target.value;
                                     setIntermediates((prev) =>

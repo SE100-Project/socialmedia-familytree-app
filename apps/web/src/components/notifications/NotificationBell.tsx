@@ -21,6 +21,7 @@ import {
   formatNotificationDateTime,
   formatNotificationRelativeTime,
   getNotificationCategory,
+  getNotificationInvalidationKeys,
   getNotificationVisualKind,
   NOTIFICATION_QUERY_KEYS,
   notificationsApi,
@@ -193,6 +194,10 @@ export function NotificationBell() {
     }
     setOpen(false);
     if (target) {
+      const keys = getNotificationInvalidationKeys(target.to);
+      for (const queryKey of keys) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
       navigate(target.to);
     }
   }

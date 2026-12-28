@@ -290,6 +290,8 @@ export function SendInvitation({ userId }: { userId: string }) {
             queryClient.invalidateQueries({ queryKey: ['tree-unplaced'] }),
             queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
             queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+            queryClient.invalidateQueries({ queryKey: ['profile-detail'] }),
+            queryClient.invalidateQueries({ queryKey: ['relationships'] }),
           ]);
         }}
       />

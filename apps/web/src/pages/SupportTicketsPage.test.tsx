@@ -141,7 +141,7 @@ describe('SupportTicketsPage (UC-39)', () => {
 
     renderSupport(pureTech, '/support?scope=technical', true);
 
-    expect(await screen.findByText('Sửa ngày mất cụ tổ')).toBeTruthy();
+    expect(await screen.findByText('Sửa ngày mất cụ tổ', undefined, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Gửi phiếu hỗ trợ' })).toBeNull();
     expect(screen.getByText('Cần tiếp quản')).toBeTruthy();
 

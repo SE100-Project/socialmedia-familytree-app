@@ -2,6 +2,7 @@ import { Pencil, UserRound } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Button, FormField, Input, useToast } from '../ui';
 import { authApi, type PersonalGender } from '../../lib/auth-api';
+import { getTodayVietnamDateKey } from '../../lib/date';
 import { useMe } from '../../lib/me';
 import { validateDisplayName } from '../../lib/authValidation';
 import { validateBirthDate } from '../../pages/RegisterPage';
@@ -177,7 +178,7 @@ export function PersonalInfoCard() {
                 id="personal-birthdate"
                 type="date"
                 min="1900-01-01"
-                max={new Date().toISOString().slice(0, 10)}
+                max={getTodayVietnamDateKey()}
                 value={birthDate}
                 hasError={Boolean(errors.birthDate)}
                 aria-invalid={Boolean(errors.birthDate)}

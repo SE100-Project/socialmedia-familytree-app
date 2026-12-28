@@ -15,6 +15,7 @@ import {
   tabPanelProps,
   useToast,
 } from '../components/ui';
+import { getTodayVietnamDateKey } from '../lib/date';
 import {
   computeExpectedGeneration,
   fetchAllBranches,
@@ -156,6 +157,7 @@ export function JoinRequestsPage() {
       }),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: canReview,
+    refetchOnMount: 'always',
   });
   const branchesQuery = useQuery({
     queryKey: ['branches', 'all'],
@@ -328,6 +330,8 @@ export function JoinRequestsPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['join-requests'] }),
         queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+        queryClient.invalidateQueries({ queryKey: ['profile-detail'] }),
+        queryClient.invalidateQueries({ queryKey: ['relationships'] }),
         queryClient.invalidateQueries({ queryKey: ['branches'] }),
         queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
         queryClient.invalidateQueries({ queryKey: ['tree-unplaced'] }),
@@ -1034,7 +1038,7 @@ export function JoinRequestsPage() {
                       id="join-new-profile-birthdate"
                       type="date"
                       value={newProfileBirthDate}
-                      max={new Date().toISOString().slice(0, 10)}
+                      max={getTodayVietnamDateKey()}
                       onChange={(event) => setNewProfileBirthDate(event.target.value)}
                     />
                   </FormField>

@@ -17,6 +17,7 @@ import { Button, FormField, Input } from '../components/ui';
 import { useOptionalToast } from '../components/ui/Toast';
 import { ApiError, api, setToken } from '../lib/api';
 import { authApi, type PersonalGender, type RegisterOtpRequestResponse } from '../lib/auth-api';
+import { getTodayVietnamDateKey } from '../lib/date';
 import {
   formatAuthError,
   normalizePhone,
@@ -44,14 +45,10 @@ const GENDER_OPTIONS: Array<{ value: PersonalGender; label: string }> = [
   { value: 'OTHER', label: 'Khác' },
 ];
 
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 export function validateBirthDate(value: string): string | undefined {
   if (!value) return undefined;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'Ngày sinh không hợp lệ';
-  if (value > todayIso()) return 'Ngày sinh không được ở tương lai';
+  if (value > getTodayVietnamDateKey()) return 'Ngày sinh không được ở tương lai';
   if (Number(value.slice(0, 4)) < 1900) return 'Năm sinh phải từ 1900 trở về sau';
   return undefined;
 }
@@ -507,7 +504,7 @@ export function RegisterPage() {
                 ref={birthRef}
                 id="register-birthdate"
                 type="date"
-                max={todayIso()}
+                max={getTodayVietnamDateKey()}
                 min="1900-01-01"
                 value={birthDate}
                 hasError={Boolean(fieldErrors.birthDate)}
