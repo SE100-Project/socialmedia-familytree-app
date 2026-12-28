@@ -9,6 +9,7 @@ import { DEFAULT_WEB_ORIGIN, parseWebOrigins } from './common/web-origins';
 
 /** Cấu hình HTTP dùng chung cho máy chủ thật và kiểm thử. */
 export function configureApp(app: NestExpressApplication): void {
+  app.disable('x-powered-by');
   app.use(requestContext);
 
   // NFR-02: Chỉ tin X-Forwarded-For từ proxy được cấu hình qua TRUST_PROXY; mặc định dùng IP kết nối trực tiếp

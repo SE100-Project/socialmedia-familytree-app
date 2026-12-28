@@ -1,0 +1,53 @@
+name: Demo uptime
+
+on:
+  schedule:
+    # 3 giờ một lần, không dày hơn: mỗi lần gọi đánh thức API và CSDL, dùng vào hạn mức giờ chạy miễn phí
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - .github/workflows/demo-uptime.yml
+      - scripts/check-deploy.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WEB_URL: https://socialmedia-familytree-app.vercel.app
+
+jobs:
+  check:
+    name: Kiểm tra bản demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Kiểm tra web, API và CSDL
+        id: check
+        run: |
+          set -o pipefail
+          bash scripts/check-deploy.sh "$WEB_URL" | tee "$RUNNER_TEMP/report.txt"
+
+      # Một sự cố một issue: người theo dõi kho mã nhận email khi issue được mở và khi được đóng
+      - name: Mở hoặc đóng issue báo sự cố
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OUTCOME: ${{ steps.check.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/report-demo-incident.sh "$OUTCOME" "$RUNNER_TEMP/report.txt"

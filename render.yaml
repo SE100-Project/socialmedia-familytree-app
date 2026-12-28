@@ -1,12 +1,16 @@
+# Cách triển khai, đặt biến và quay lại bản cũ: docs/deployment.md
 services:
   - type: web
     name: giapha-api
     runtime: node
     plan: free
     branch: develop
+    # Chỉ triển khai khi CI của commit đã đạt
+    autoDeployTrigger: checksPass
     buildCommand: pnpm install --frozen-lockfile && pnpm --filter api exec prisma generate && pnpm --filter api build
     startCommand: pnpm --filter api exec prisma migrate deploy && pnpm --filter api start
-    healthCheckPath: /api/health
+    # Không kiểm tra CSDL ở đây: CSDL gián đoạn thì Render sẽ khởi động lại API liên tục dù API không hỏng
+    healthCheckPath: /api/health/live
     envVars:
       - key: NODE_ENV
         value: production
@@ -24,6 +28,11 @@ services:
         sync: false
       - key: WEB_ORIGIN
         sync: false
+      # Số chặng proxy từ người dùng tới API; cách xác định ở docs/deployment.md
+      - key: TRUST_PROXY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: STORAGE_ENDPOINT
         sync: false
       - key: STORAGE_PUBLIC_ENDPOINT
@@ -40,6 +49,7 @@ services:
         value: "true"
       - key: NOTIFICATION_STREAM_POLL_MS
         value: "2000"
+      # Gói miễn phí chặn cổng SMTP nên email phải gửi qua Resend; EMAIL_FROM thuộc tên miền đã xác minh
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM

@@ -12,6 +12,12 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const storage = new AsyncLocalStorage<{ requestId: string }>();
 const logger = new Logger('HTTP');
 
+/** Số địa chỉ trong `X-Forwarded-For`: cho biết phải đặt `TRUST_PROXY` bằng mấy mà không ghi địa chỉ IP. */
+function countForwardedHops(req: Request): number {
+  const header = req.headers['x-forwarded-for'];
+  return header === undefined ? 0 : String(header).split(',').length;
+}
+
 /** Mã của yêu cầu HTTP đang xử lý, `undefined` với tác vụ nền. */
 export function currentRequestId(): string | undefined {
   return storage.getStore()?.requestId;
@@ -30,6 +36,7 @@ export function requestContext(req: Request, res: Response, next: NextFunction):
   storage.run({ requestId }, () => {
     if (!isDevOrTestEnv() && !req.path.startsWith('/api/health')) {
       const startedAt = performance.now();
+      const forwardedHops = countForwardedHops(req);
       res.once('close', () => {
         storage.run({ requestId }, () =>
           logger.log({
@@ -38,6 +45,7 @@ export function requestContext(req: Request, res: Response, next: NextFunction):
             route: (req.route as { path?: string } | undefined)?.path ?? 'unmatched',
             statusCode: res.statusCode,
             durationMs: Math.round(performance.now() - startedAt),
+            ...(forwardedHops > 0 ? { forwardedHops } : {}),
             ...(res.writableFinished ? {} : { aborted: true }),
           }),
         );

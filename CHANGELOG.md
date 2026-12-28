@@ -4,6 +4,25 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-28] - Triển khai và giám sát bản demo (B1-18)
+
+### Cần làm trên Render sau khi merge
+
+- Đặt `EMAIL_FROM` thuộc tên miền đã xác minh trên Resend, `TRUST_PROXY` và `GOOGLE_CLIENT_ID`; đổi Health Check Path thành `/api/health/live` và Auto-Deploy thành chờ CI đạt. Cách làm: [docs/deployment.md](docs/deployment.md).
+
+### API & Web
+
+- Email khôi phục mật khẩu và email thông báo gửi được qua Resend như mã đăng ký; gói miễn phí của Render chặn cổng SMTP. Gửi lại sau khi mất kết nối không tạo thư trùng.
+- Có cả SMTP và `RESEND_API_KEY` mà thiếu `EMAIL_FROM` thì mã đăng ký gửi qua SMTP (trước đây vẫn gửi qua Resend).
+- `GET /api/health/live` trả thêm commit đang chạy trên Render; log mỗi yêu cầu có số chặng proxy `forwardedHops`; bỏ header `X-Powered-By`.
+- Vercel gửi các header bảo mật như bản nginx; tệp cũ trong `/assets/` không còn thì trả `404` thay vì trang chủ.
+
+### Giám sát
+
+- Workflow `Demo uptime` kiểm tra demo 3 giờ một lần, tự mở và đóng issue khi gián đoạn. `scripts/check-deploy.sh` dùng để kiểm tra sau khi triển khai hoặc quay lại bản cũ.
+
+---
+
 ## [2026-12-27] - Docker cho máy chủ thật và kiểm tra tự động (PR 1D)
 
 ### Docker
