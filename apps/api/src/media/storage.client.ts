@@ -6,8 +6,20 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+
+const CONNECTION_TIMEOUT_MS = 3_000;
+const DEFAULT_IDLE_TIMEOUT_MS = 15_000;
+const MAX_ATTEMPTS = 2;
+
+export const STORAGE_IDLE_TIMEOUT_MS = Symbol('STORAGE_IDLE_TIMEOUT_MS');
 
 export interface StorageObjectMetadata {
   contentLength: number | null;
@@ -25,7 +37,12 @@ export class StorageClient {
   private readonly internalClient: S3Client | null;
   private readonly publicClient: S3Client | null;
 
-  constructor(private readonly config: ConfigService) {
+  constructor(
+    private readonly config: ConfigService,
+    @Optional()
+    @Inject(STORAGE_IDLE_TIMEOUT_MS)
+    idleTimeoutMs: number = DEFAULT_IDLE_TIMEOUT_MS,
+  ) {
     const endpoint = this.config.get<string>('STORAGE_ENDPOINT')?.trim();
     const publicEndpoint = this.config.get<string>('STORAGE_PUBLIC_ENDPOINT')?.trim() || endpoint;
     const region = this.config.get<string>('STORAGE_REGION')?.trim() || 'us-east-1';
@@ -53,6 +70,12 @@ export class StorageClient {
       // Tránh AWS SDK v3.729+ tự gắn x-amz-checksum-crc32 vào Presigned PUT URL gây lỗi 403/CORS với MinIO & Cloudflare R2
       requestChecksumCalculation: 'WHEN_REQUIRED' as const,
       responseChecksumValidation: 'WHEN_REQUIRED' as const,
+      // Mặc định SDK chờ vô hạn: kho lưu trữ bị treo thì yêu cầu của người dùng cũng treo theo
+      maxAttempts: MAX_ATTEMPTS,
+      requestHandler: {
+        connectionTimeout: CONNECTION_TIMEOUT_MS,
+        socketTimeout: idleTimeoutMs,
+      },
     };
     this.internalClient = new S3Client({
       ...baseOptions,
@@ -176,7 +199,8 @@ export class StorageClient {
     );
   }
 
-  async deleteObject(key: string): Promise<void> {
+  /** Không ném lỗi. Trả `false` khi chưa xóa được để nơi gọi biết mà xóa lại sau. */
+  async deleteObject(key: string): Promise<boolean> {
     try {
       await this.requireInternal().send(
         new DeleteObjectCommand({
@@ -184,8 +208,10 @@ export class StorageClient {
           Key: key,
         }),
       );
+      return true;
     } catch (err) {
       this.logger.warn(`Không xóa được object ${key}: ${(err as Error).message}`);
+      return false;
     }
   }
 }

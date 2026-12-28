@@ -35,7 +35,7 @@ Tài liệu tổng hợp các nguồn tài nguyên chính thức của dự án 
 - [CONTRIBUTING.md](../CONTRIBUTING.md): Quy ước nhánh (`main` / `develop` / `feature/*`), Conventional Commits, Pull Request và Definition of Done.
 - [docs/architecture.md](./architecture.md): Kiến trúc Modular Monolith, ánh xạ Use Case → Module và nguyên tắc phân quyền NFR-01.
 - [docs/api-conventions.md](./api-conventions.md): Quy ước `/api`, chuẩn phản hồi lỗi, phân trang cursor và hợp đồng `GET /api/auth/me`.
-- [docs/database.md](./database.md) & [docs/db-review.md](./db-review.md): Thiết kế CSDL theo Prisma schema `public`, 32 model (nguồn chuẩn, ADR-0002); CSDL v1.2 là tài liệu thiết kế gốc và báo cáo rà soát.
+- [docs/database.md](./database.md) & [docs/db-review.md](./db-review.md): Thiết kế CSDL theo Prisma schema `public`, 35 model (nguồn chuẩn, ADR-0002); CSDL v1.2 là tài liệu thiết kế gốc và báo cáo rà soát.
 - [docs/setup.md](./setup.md) & [docs/docker.md](./docker.md): Hướng dẫn cài đặt môi trường Docker / PostgreSQL / Mailpit / API / Web.
 - [docs/adr/0001-tech-stack.md](./adr/0001-tech-stack.md): ADR lựa chọn tech stack.
 - [docs/adr/0002-account-profile-link-and-roles.md](./adr/0002-account-profile-link-and-roles.md): ADR chốt liên kết Tài khoản ↔ Hồ sơ, phạm vi dòng họ và `RoleType`.

@@ -2,12 +2,15 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { HttpExceptionFilter } from './common/http-exception.filter';
+import { REQUEST_ID_HEADER, requestContext } from './common/request-context';
 import { isDevOrTestEnv } from './common/runtime-env';
 import { parseTrustProxy } from './common/trust-proxy';
 import { DEFAULT_WEB_ORIGIN, parseWebOrigins } from './common/web-origins';
 
 /** Cấu hình HTTP dùng chung cho máy chủ thật và kiểm thử. */
 export function configureApp(app: NestExpressApplication): void {
+  app.use(requestContext);
+
   // NFR-02: Chỉ tin X-Forwarded-For từ proxy được cấu hình qua TRUST_PROXY; mặc định dùng IP kết nối trực tiếp
   if (process.env.TRUST_PROXY?.trim().toLowerCase() === 'true') {
     new Logger('Bootstrap').warn(
@@ -22,6 +25,7 @@ export function configureApp(app: NestExpressApplication): void {
     origin: (webOrigins.length > 0 ? webOrigins : [DEFAULT_WEB_ORIGIN]).map(
       (value) => new URL(value).origin,
     ),
+    exposedHeaders: [REQUEST_ID_HEADER],
   });
 
   // whitelist: bỏ field lạ; forbidNonWhitelisted: báo lỗi nếu client gửi field không khai báo (NFR-08)

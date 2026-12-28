@@ -28,9 +28,23 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
 
+/**
+ * Tên tệp do người dùng đặt: bỏ phần thư mục và các ký tự không nhìn thấy
+ * (xuống dòng, đổi chiều chữ để giả đuôi tệp). Tên trên kho lưu trữ do máy chủ tự sinh.
+ */
+export function sanitizeFileName(name: string): string {
+  return name
+    .normalize('NFC')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .split(/[\\/]/)
+    .pop()!
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export class PresignUploadDto {
   @ApiProperty({ example: 'chan-dung-ong-noi.jpg', description: 'Tên tệp gốc' })
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(({ value }) => (typeof value === 'string' ? sanitizeFileName(value) : value))
   @IsString({ message: 'Tên tệp phải là chuỗi văn bản' })
   @IsNotEmpty({ message: 'Vui lòng cung cấp tên tệp' })
   @MaxLength(200, { message: 'Tên tệp không vượt quá 200 ký tự' })

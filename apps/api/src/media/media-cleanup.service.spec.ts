@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   Gender,
   MediaKind,
   MediaStatus,
   MemberStatus,
+  PrismaClient,
   ProfileRequestType,
   RequestStatus,
 } from '@prisma/client';
 import { AuditModule } from '../audit/audit.module';
+import { AuditService } from '../audit/audit.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaCleanupService } from './media-cleanup.service';
@@ -23,9 +25,12 @@ describe('MediaCleanupService Integration Test (B1-13)', () => {
   let prisma: PrismaService;
 
   const deletedKeys: string[] = [];
+  const failingKeys = new Set<string>();
   const mockStorage = {
     deleteObject: jest.fn(async (key: string) => {
+      if (failingKeys.has(key)) return false;
       deletedKeys.push(key);
+      return true;
     }),
   };
 
@@ -429,6 +434,128 @@ describe('MediaCleanupService Integration Test (B1-13)', () => {
       key.startsWith(`${testKeyPrefix}/`),
     );
     expect(deletedTestKeysAfterSecond).toHaveLength(deletedTestKeysBeforeSecond);
+  });
+
+  describe('xóa lại tệp còn sót trên kho lưu trữ', () => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60 * 1000);
+
+    async function createDeleted(name: string, createdAt: Date) {
+      const storageKey = `${testKeyPrefix}/${name}.jpg`;
+      const asset = await prisma.mediaAsset.create({
+        data: {
+          clanId,
+          uploaderId: accountId,
+          kind: MediaKind.IMAGE,
+          status: MediaStatus.DELETED,
+          storageKey,
+          fileName: `${name}.jpg`,
+          mimeType: 'image/jpeg',
+          sizeBytes: 10240,
+          createdAt,
+        },
+      });
+      createdMediaIds.push(asset.id);
+      return asset;
+    }
+
+    const purgedAt = async (id: string) =>
+      (await prisma.mediaAsset.findUniqueOrThrow({ where: { id } })).storagePurgedAt;
+
+    it('kho lỗi thì lượt sau xóa lại, xóa xong thì không đụng tới nữa', async () => {
+      const asset = await createDeleted('retry', minutesAgo(60));
+
+      failingKeys.add(asset.storageKey);
+      await cleanupService.purgeDeletedObjects();
+      expect(await purgedAt(asset.id)).toBeNull();
+
+      failingKeys.clear();
+      await cleanupService.purgeDeletedObjects();
+      expect(await purgedAt(asset.id)).not.toBeNull();
+
+      await cleanupService.purgeDeletedObjects();
+      expect(deletedKeys.filter((key) => key === asset.storageKey)).toHaveLength(1);
+    });
+
+    it('chờ URL tải lên hết hạn rồi mới chốt là đã xóa', async () => {
+      const asset = await createDeleted('early', minutesAgo(3));
+
+      await cleanupService.purgeDeletedObjects();
+      expect(deletedKeys).not.toContain(asset.storageKey);
+
+      await cleanupService.purgeDeletedObjects(new Date(Date.now() + 10 * 60 * 1000));
+      expect(deletedKeys).toContain(asset.storageKey);
+      expect(await purgedAt(asset.id)).not.toBeNull();
+    });
+
+    it('kho hỏng hẳn thì dừng sớm và nhường lượt sau cho tệp khác', async () => {
+      const assets = [];
+      for (let i = 0; i < 5; i += 1) assets.push(await createDeleted(`down-${i}`, minutesAgo(60)));
+      const ids = assets.map((asset) => asset.id);
+      // Đưa 5 tệp lên đầu hàng để không lẫn với dữ liệu của test khác
+      for (const [i, id] of ids.entries()) {
+        await prisma.mediaAsset.update({ where: { id }, data: { updatedAt: new Date(i + 1) } });
+      }
+      assets.forEach((asset) => failingKeys.add(asset.storageKey));
+
+      mockStorage.deleteObject.mockClear();
+      await cleanupService.purgeDeletedObjects();
+      expect(mockStorage.deleteObject).toHaveBeenCalledTimes(3);
+
+      const queue = await prisma.mediaAsset.findMany({
+        where: { id: { in: ids } },
+        orderBy: { updatedAt: 'asc' },
+        select: { id: true },
+      });
+      expect(queue.slice(0, 2).map((row) => row.id)).toEqual(ids.slice(3));
+      failingKeys.clear();
+    });
+  });
+
+  it('phiên CSDL ở múi giờ Việt Nam vẫn dọn đúng mốc 24 giờ', async () => {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('options', '-c TimeZone=Asia/Ho_Chi_Minh');
+    const tzPrisma = new PrismaClient({ datasourceUrl: url.toString() });
+    const tzCleanup = new MediaCleanupService(
+      tzPrisma as unknown as PrismaService,
+      mockStorage as unknown as StorageClient,
+      new ConfigService(),
+      new AuditService(tzPrisma as unknown as PrismaService),
+    );
+    const createPending = async (name: string, ageHours: number) => {
+      const asset = await prisma.mediaAsset.create({
+        data: {
+          clanId,
+          uploaderId: accountId,
+          kind: MediaKind.IMAGE,
+          status: MediaStatus.PENDING,
+          storageKey: `${testKeyPrefix}/tz-${name}.jpg`,
+          fileName: `tz-${name}.jpg`,
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+          createdAt: new Date(Date.now() - ageHours * 60 * 60 * 1000),
+        },
+      });
+      createdMediaIds.push(asset.id);
+      return asset.id;
+    };
+
+    try {
+      const [zone] = await tzPrisma.$queryRaw<Array<{ TimeZone: string }>>`SHOW TIME ZONE`;
+      expect(zone.TimeZone).toBe('Asia/Ho_Chi_Minh');
+      // Lệch 7 giờ thì tệp 20 giờ tuổi đã bị coi là quá hạn
+      const recentId = await createPending('moi', 20);
+      const oldId = await createPending('cu', 25);
+
+      await tzCleanup.cleanupOrphans();
+
+      const recent = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: recentId } });
+      const old = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: oldId } });
+      expect(recent.status).toBe(MediaStatus.PENDING);
+      expect(old.status).toBe(MediaStatus.DELETED);
+      expect(Math.abs(old.updatedAt.getTime() - Date.now())).toBeLessThan(60_000);
+    } finally {
+      await tzPrisma.$disconnect();
+    }
   });
 
   it('tuần tự hóa giữa lockMediaForAttach (FOR SHARE) và cleanupOrphans (FOR UPDATE SKIP LOCKED)', async () => {

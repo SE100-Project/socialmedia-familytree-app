@@ -5,10 +5,15 @@ import { BrowserRouter } from 'react-router-dom';
 import './styles/global.css';
 import { App } from './App';
 import { ErrorBoundary } from './components/ui';
+import { registerChunkPreloadRecovery, resetFailedLazyRoutes } from './lib/lazy-route';
+
+registerChunkPreloadRecovery();
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
       retry: 1,
       refetchOnWindowFocus: false,
     },
@@ -17,7 +22,7 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary variant="page">
+    <ErrorBoundary variant="page" onReset={resetFailedLazyRoutes}>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <App />

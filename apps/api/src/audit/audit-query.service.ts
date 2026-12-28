@@ -87,9 +87,8 @@ export class AuditQueryService {
   /**
    * UC-40 (FR-46, NFR-01, NFR-10): Tra cứu nhật ký thay đổi có bộ lọc & phân trang cursor.
    * - Hợp nhất phạm vi của toàn bộ vai trò người dùng đang giữ (CLAN_HEAD / BRANCH_HEAD / TECH_SUPPORT) bằng OR.
-   * - Đẩy lọc phạm vi xuống SQL EXISTS (không tải danh sách MemberProfile.id vào RAM).
-   * - Khớp đầy đủ các log thực tế kể cả khi JSON before/after không chứa clanId/branchId
-   *   (RELATIONSHIP, JOIN_REQUEST, PROFILE_UPDATE_REQUEST, INVITATION, ACCOUNT LOCK_ACCOUNT, ROLE_ASSIGNMENT...).
+   * - Lọc phạm vi bằng cột clanIds / branchIds được chốt lúc ghi nhật ký, kể cả khi JSON before/after
+   *   không chứa clanId/branchId (RELATIONSHIP, JOIN_REQUEST, INVITATION, ACCOUNT LOCK_ACCOUNT...).
    * - Redact đệ quy mọi trường nhạy cảm trong before/after trước khi trả về.
    */
   async listAuditLogs(user: AuthUser, query: ListAuditLogsQueryDto) {
@@ -138,13 +137,7 @@ export class AuditQueryService {
         return { items: [], nextCursor: null };
       }
       whereClauses.push(
-        Prisma.sql`(
-          al."at" < (SELECT c."at" FROM "AuditLog" c WHERE c."id" = ${cursorId})
-          OR (
-            al."at" = (SELECT c."at" FROM "AuditLog" c WHERE c."id" = ${cursorId})
-            AND al."id" < ${cursorId}
-          )
-        )`,
+        Prisma.sql`(al."at", al."id") < ((SELECT c."at" FROM "AuditLog" c WHERE c."id" = ${cursorId}), ${cursorId})`,
       );
     }
 
@@ -179,7 +172,7 @@ export class AuditQueryService {
 
   /**
    * UC-40: Xem chi tiết một bản ghi nhật ký thay đổi (tối ưu O(1): kiểm tra quyền cơ bản -> findUnique 404 ->
-   * kiểm tra phạm vi trực tiếp trên đúng 1 bản ghi bằng SQL EXISTS -> redact trường nhạy cảm).
+   * kiểm tra giao phạm vi clanIds/branchIds ngay trên bản ghi vừa đọc -> loại 2 cột nội bộ & redact trường nhạy cảm).
    */
   async getAuditLogById(user: AuthUser, id: string) {
     // 1. Kiểm tra quyền cơ bản (không truy vấn DB nếu user không có vai trò quản lý / KTV)
@@ -193,20 +186,14 @@ export class AuditQueryService {
       throw new NotFoundException('Bản ghi nhật ký thay đổi không tồn tại');
     }
 
-    // 3. Đánh giá phạm vi trên đúng 1 dòng AuditLog theo PK index (không tải toàn bộ chi/hồ sơ vào RAM)
-    const scopeSql = this.buildCombinedRoleScopeSql(roles);
-    const matched = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      SELECT al."id"
-      FROM "AuditLog" al
-      WHERE al."id" = ${id} AND (${scopeSql})
-      LIMIT 1
-    `);
-    if (matched.length === 0) {
+    // 3. Đánh giá phạm vi trực tiếp từ clanIds/branchIds đã được trigger chốt lúc ghi (không tốn thêm round-trip DB)
+    if (!this.isRowInAuditScope(row, roles)) {
       throw new ForbiddenException('Bạn không có quyền xem bản ghi nhật ký ngoài phạm vi quản lý');
     }
 
-    const actorMap = await this.loadActorSummaryMap([row.actorId]);
-    return this.formatAuditRow(row, actorMap);
+    const { clanIds: _clanIds, branchIds: _branchIds, ...publicRow } = row;
+    const actorMap = await this.loadActorSummaryMap([publicRow.actorId]);
+    return this.formatAuditRow(publicRow, actorMap);
   }
 
   // ───────── HELPER METHODS ─────────
@@ -286,6 +273,32 @@ export class AuditQueryService {
     return this.buildCombinedRoleScopeSql(roles);
   }
 
+  private isRowInAuditScope(
+    row: { entityType: string; clanIds: string[]; branchIds: string[] },
+    roles: ExtractedAuditRoles,
+  ): boolean {
+    if (
+      roles.managedClanIds.length > 0 &&
+      row.clanIds.some((clanId) => roles.managedClanIds.includes(clanId))
+    ) {
+      return true;
+    }
+    if (
+      roles.managedBranchIds.length > 0 &&
+      row.branchIds.some((branchId) => roles.managedBranchIds.includes(branchId))
+    ) {
+      return true;
+    }
+    if (
+      roles.techClanIds.length > 0 &&
+      (TECH_SUPPORT_AUDIT_ENTITY_TYPES as readonly string[]).includes(row.entityType) &&
+      row.clanIds.some((clanId) => roles.techClanIds.includes(clanId))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   private buildCombinedRoleScopeSql(roles: ExtractedAuditRoles): Prisma.Sql {
     const predicates: Prisma.Sql[] = [];
     if (roles.managedClanIds.length > 0) {
@@ -302,163 +315,13 @@ export class AuditQueryService {
       : Prisma.sql`(${Prisma.join(predicates, ' OR ')})`;
   }
 
+  /** `clanIds` / `branchIds` do trigger trg_audit_log_set_scope tính sẵn lúc ghi, lọc được bằng index GIN. */
   private buildClanScopeSql(clanIds: string[]): Prisma.Sql {
-    return Prisma.sql`(
-      al."after"->>'clanId' = ANY(${clanIds}::text[])
-      OR al."before"->>'clanId' = ANY(${clanIds}::text[])
-      OR EXISTS (
-        SELECT 1 FROM "Branch" b
-        WHERE b."clanId" = ANY(${clanIds}::text[])
-          AND (b."id" = al."after"->>'branchId' OR b."id" = al."before"->>'branchId')
-      )
-      OR (al."entityType" = 'CLAN' AND al."entityId" = ANY(${clanIds}::text[]))
-      OR (al."entityType" = 'BRANCH' AND EXISTS (
-        SELECT 1 FROM "Branch" b
-        WHERE b."id" = al."entityId" AND b."clanId" = ANY(${clanIds}::text[])
-      ))
-      OR (al."entityType" = 'MEMBER_PROFILE' AND EXISTS (
-        SELECT 1 FROM "MemberProfile" mp
-        WHERE mp."id" = al."entityId" AND mp."clanId" = ANY(${clanIds}::text[])
-      ))
-      OR (al."entityType" = 'PRIVACY_SETTING' AND EXISTS (
-        SELECT 1
-        FROM "PrivacySetting" ps
-        JOIN "MemberProfile" mp ON mp."id" = ps."profileId"
-        WHERE ps."id" = al."entityId" AND mp."clanId" = ANY(${clanIds}::text[])
-      ))
-      OR (al."entityType" = 'RELATIONSHIP' AND (
-        EXISTS (
-          SELECT 1
-          FROM "Relationship" r
-          JOIN "MemberProfile" mp_from ON mp_from."id" = r."fromId"
-          JOIN "MemberProfile" mp_to ON mp_to."id" = r."toId"
-          WHERE r."id" = al."entityId"
-            AND (mp_from."clanId" = ANY(${clanIds}::text[]) OR mp_to."clanId" = ANY(${clanIds}::text[]))
-        )
-        OR EXISTS (
-          SELECT 1 FROM "MemberProfile" mp
-          WHERE mp."clanId" = ANY(${clanIds}::text[])
-            AND mp."id" IN (
-              al."after"->>'fromId',
-              al."after"->>'toId',
-              al."before"->>'fromId',
-              al."before"->>'toId'
-            )
-        )
-      ))
-      OR (al."entityType" = 'JOIN_REQUEST' AND EXISTS (
-        SELECT 1
-        FROM "JoinRequest" jr
-        LEFT JOIN "Branch" b ON b."id" = jr."targetBranchId"
-        LEFT JOIN "MemberProfile" mp ON mp."id" = jr."targetProfileId"
-        LEFT JOIN "Clan" c ON UPPER(BTRIM(c."clanCode")) = UPPER(BTRIM(jr."referenceCode"))
-        WHERE jr."id" = al."entityId"
-          AND (
-            jr."targetClanId" = ANY(${clanIds}::text[])
-            OR b."clanId" = ANY(${clanIds}::text[])
-            OR mp."clanId" = ANY(${clanIds}::text[])
-            OR c."id" = ANY(${clanIds}::text[])
-          )
-      ))
-      OR (al."entityType" = 'PROFILE_UPDATE_REQUEST' AND EXISTS (
-        SELECT 1 FROM "ProfileUpdateRequest" pur
-        WHERE pur."id" = al."entityId" AND pur."clanId" = ANY(${clanIds}::text[])
-      ))
-      OR (al."entityType" = 'INVITATION' AND EXISTS (
-        SELECT 1
-        FROM "Invitation" inv
-        JOIN "MemberProfile" mp ON mp."id" = inv."targetProfileId"
-        WHERE inv."id" = al."entityId" AND mp."clanId" = ANY(${clanIds}::text[])
-      ))
-      OR (al."entityType" = 'ROLE_ASSIGNMENT' AND EXISTS (
-        SELECT 1 FROM "RoleAssignment" ra
-        WHERE ra."id" = al."entityId" AND ra."clanId" = ANY(${clanIds}::text[])
-      ))
-      OR (al."entityType" = 'ACCOUNT' AND (
-        EXISTS (
-          SELECT 1 FROM "MemberProfile" mp
-          WHERE mp."clanId" = ANY(${clanIds}::text[])
-            AND (
-              mp."id" = al."after"->>'triggerProfileId'
-              OR mp."id" = al."before"->>'triggerProfileId'
-              OR mp."accountId" = al."entityId"
-            )
-        )
-        OR EXISTS (
-          SELECT 1 FROM "AccountProfileLink" apl
-          WHERE apl."accountId" = al."entityId" AND apl."clanId" = ANY(${clanIds}::text[])
-        )
-        OR EXISTS (
-          SELECT 1 FROM "RoleAssignment" ra
-          WHERE ra."accountId" = al."entityId" AND ra."clanId" = ANY(${clanIds}::text[])
-        )
-      ))
-    )`;
+    return Prisma.sql`al."clanIds" && ${clanIds}::text[]`;
   }
 
   private buildBranchScopeSql(branchIds: string[]): Prisma.Sql {
-    return Prisma.sql`(
-      al."after"->>'branchId' = ANY(${branchIds}::text[])
-      OR al."before"->>'branchId' = ANY(${branchIds}::text[])
-      OR (al."entityType" = 'BRANCH' AND al."entityId" = ANY(${branchIds}::text[]))
-      OR (al."entityType" = 'MEMBER_PROFILE' AND EXISTS (
-        SELECT 1 FROM "MemberProfile" mp
-        WHERE mp."id" = al."entityId" AND mp."branchId" = ANY(${branchIds}::text[])
-      ))
-      OR (al."entityType" = 'PRIVACY_SETTING' AND EXISTS (
-        SELECT 1
-        FROM "PrivacySetting" ps
-        JOIN "MemberProfile" mp ON mp."id" = ps."profileId"
-        WHERE ps."id" = al."entityId" AND mp."branchId" = ANY(${branchIds}::text[])
-      ))
-      OR (al."entityType" = 'RELATIONSHIP' AND (
-        EXISTS (
-          SELECT 1
-          FROM "Relationship" r
-          JOIN "MemberProfile" mp_from ON mp_from."id" = r."fromId"
-          JOIN "MemberProfile" mp_to ON mp_to."id" = r."toId"
-          WHERE r."id" = al."entityId"
-            AND (mp_from."branchId" = ANY(${branchIds}::text[]) OR mp_to."branchId" = ANY(${branchIds}::text[]))
-        )
-        OR EXISTS (
-          SELECT 1 FROM "MemberProfile" mp
-          WHERE mp."branchId" = ANY(${branchIds}::text[])
-            AND mp."id" IN (
-              al."after"->>'fromId',
-              al."after"->>'toId',
-              al."before"->>'fromId',
-              al."before"->>'toId'
-            )
-        )
-      ))
-      OR (al."entityType" = 'JOIN_REQUEST' AND EXISTS (
-        SELECT 1 FROM "JoinRequest" jr
-        WHERE jr."id" = al."entityId" AND jr."targetBranchId" = ANY(${branchIds}::text[])
-      ))
-      OR (al."entityType" = 'PROFILE_UPDATE_REQUEST' AND EXISTS (
-        SELECT 1 FROM "ProfileUpdateRequest" pur
-        WHERE pur."id" = al."entityId" AND pur."branchId" = ANY(${branchIds}::text[])
-      ))
-      OR (al."entityType" = 'INVITATION' AND EXISTS (
-        SELECT 1
-        FROM "Invitation" inv
-        JOIN "MemberProfile" mp ON mp."id" = inv."targetProfileId"
-        WHERE inv."id" = al."entityId" AND mp."branchId" = ANY(${branchIds}::text[])
-      ))
-      OR (al."entityType" = 'ROLE_ASSIGNMENT' AND EXISTS (
-        SELECT 1 FROM "RoleAssignment" ra
-        WHERE ra."id" = al."entityId" AND ra."branchId" = ANY(${branchIds}::text[])
-      ))
-      OR (al."entityType" = 'ACCOUNT' AND EXISTS (
-        SELECT 1 FROM "MemberProfile" mp
-        WHERE mp."branchId" = ANY(${branchIds}::text[])
-          AND (
-            mp."id" = al."after"->>'triggerProfileId'
-            OR mp."id" = al."before"->>'triggerProfileId'
-            OR mp."accountId" = al."entityId"
-          )
-      ))
-    )`;
+    return Prisma.sql`al."branchIds" && ${branchIds}::text[]`;
   }
 
   /**
@@ -469,34 +332,7 @@ export class AuditQueryService {
     const allowedEntityTypes = [...TECH_SUPPORT_AUDIT_ENTITY_TYPES];
     return Prisma.sql`(
       al."entityType" = ANY(${allowedEntityTypes}::text[])
-      AND (
-        al."after"->>'clanId' = ANY(${techClanIds}::text[])
-        OR al."before"->>'clanId' = ANY(${techClanIds}::text[])
-        OR (al."entityType" = 'CLAN' AND al."entityId" = ANY(${techClanIds}::text[]))
-        OR (al."entityType" = 'ROLE_ASSIGNMENT' AND EXISTS (
-          SELECT 1 FROM "RoleAssignment" ra
-          WHERE ra."id" = al."entityId" AND ra."clanId" = ANY(${techClanIds}::text[])
-        ))
-        OR (al."entityType" = 'ACCOUNT' AND (
-          EXISTS (
-            SELECT 1 FROM "MemberProfile" mp
-            WHERE mp."clanId" = ANY(${techClanIds}::text[])
-              AND (
-                mp."id" = al."after"->>'triggerProfileId'
-                OR mp."id" = al."before"->>'triggerProfileId'
-                OR mp."accountId" = al."entityId"
-              )
-          )
-          OR EXISTS (
-            SELECT 1 FROM "AccountProfileLink" apl
-            WHERE apl."accountId" = al."entityId" AND apl."clanId" = ANY(${techClanIds}::text[])
-          )
-          OR EXISTS (
-            SELECT 1 FROM "RoleAssignment" ra
-            WHERE ra."accountId" = al."entityId" AND ra."clanId" = ANY(${techClanIds}::text[])
-          )
-        ))
-      )
+      AND ${this.buildClanScopeSql(techClanIds)}
     )`;
   }
 

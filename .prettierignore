@@ -1,4 +1,9 @@
 node_modules
 dist
+coverage
 pnpm-lock.yaml
 apps/api/prisma/migrations
+.tmp
+.superpowers
+.github/modernize
+docs/archive

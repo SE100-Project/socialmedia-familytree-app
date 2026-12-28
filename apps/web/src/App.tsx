@@ -21,7 +21,7 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { FormEvent, lazy, Suspense, type ReactNode, useState } from 'react';
+import { FormEvent, Suspense, type ReactNode, useEffect, useState } from 'react';
 import {
   Link,
   NavLink,
@@ -45,6 +45,7 @@ import {
 } from './components/ui';
 import { useOptionalToast } from './components/ui/Toast';
 import { getInitials } from './lib/text';
+import { lazyRoute, resetFailedLazyRoutes } from './lib/lazy-route';
 import { isMockMode } from './lib/api';
 import {
   canViewAuditLogs,
@@ -58,29 +59,63 @@ import {
   useMe,
   type Me,
 } from './lib/me';
-import { AccountSecurityPage } from './pages/AccountSecurityPage';
-import { AuditLogsPage } from './pages/AuditLogsPage';
-import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { BranchesPage } from './pages/genealogy/BranchesPage';
-import { FamilyTreePage } from './pages/genealogy/FamilyTreePage';
-import { ProfilesPage } from './pages/genealogy/ProfilesPage';
-import { RelationshipsPage } from './pages/genealogy/RelationshipsPage';
-import { UpdateRequestsPage } from './pages/genealogy/UpdateRequestsPage';
-import { FundsPage } from './pages/FundsPage';
-import { HomePage } from './pages/HomePage';
-import { JoinRequestsPage } from './pages/JoinRequestsPage';
-import { LoginPage } from './pages/LoginPage';
-import { NotFoundPage } from './pages/NotFoundPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { SuccessionPage } from './pages/SuccessionPage';
-import { SupportTicketsPage } from './pages/SupportTicketsPage';
-import { TechDashboardPage } from './pages/TechDashboardPage';
+const AccountSecurityPage = lazyRoute(() =>
+  import('./pages/AccountSecurityPage').then((m) => ({ default: m.AccountSecurityPage })),
+);
+const AuditLogsPage = lazyRoute(() =>
+  import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })),
+);
+const ForgotPasswordPage = lazyRoute(() =>
+  import('./pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })),
+);
+const BranchesPage = lazyRoute(() =>
+  import('./pages/genealogy/BranchesPage').then((m) => ({ default: m.BranchesPage })),
+);
+const FamilyTreePage = lazyRoute(() =>
+  import('./pages/genealogy/FamilyTreePage').then((m) => ({ default: m.FamilyTreePage })),
+);
+const ProfilesPage = lazyRoute(() =>
+  import('./pages/genealogy/ProfilesPage').then((m) => ({ default: m.ProfilesPage })),
+);
+const RelationshipsPage = lazyRoute(() =>
+  import('./pages/genealogy/RelationshipsPage').then((m) => ({ default: m.RelationshipsPage })),
+);
+const UpdateRequestsPage = lazyRoute(() =>
+  import('./pages/genealogy/UpdateRequestsPage').then((m) => ({ default: m.UpdateRequestsPage })),
+);
+const FundsPage = lazyRoute(() =>
+  import('./pages/FundsPage').then((m) => ({ default: m.FundsPage })),
+);
+const HomePage = lazyRoute(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const JoinRequestsPage = lazyRoute(() =>
+  import('./pages/JoinRequestsPage').then((m) => ({ default: m.JoinRequestsPage })),
+);
+const LoginPage = lazyRoute(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const NotFoundPage = lazyRoute(() =>
+  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
+);
+const NotificationsPage = lazyRoute(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })),
+);
+const OnboardingPage = lazyRoute(() =>
+  import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
+);
+const RegisterPage = lazyRoute(() =>
+  import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })),
+);
+const SuccessionPage = lazyRoute(() =>
+  import('./pages/SuccessionPage').then((m) => ({ default: m.SuccessionPage })),
+);
+const SupportTicketsPage = lazyRoute(() =>
+  import('./pages/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage })),
+);
+const TechDashboardPage = lazyRoute(() =>
+  import('./pages/TechDashboardPage').then((m) => ({ default: m.TechDashboardPage })),
+);
 
 // Chỉ tải trang xem trước UI Kit ở môi trường phát triển để không đóng gói `mocks/data.ts` vào bản production.
 const UiKitPreviewPage = import.meta.env.DEV
-  ? lazy(() => import('./pages/UiKitPreviewPage').then((m) => ({ default: m.UiKitPreviewPage })))
+  ? lazyRoute(() => import('./pages/UiKitPreviewPage').then((m) => ({ default: m.UiKitPreviewPage })))
   : null;
 
 type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
@@ -107,8 +142,16 @@ const ONBOARDING_NAV_ITEMS: NavItem[] = [
 
 function RouteErrorBoundary({ title, children }: { title: string; children: ReactNode }) {
   const location = useLocation();
+  useEffect(() => {
+    resetFailedLazyRoutes();
+  }, [location.pathname]);
   return (
-    <ErrorBoundary variant="section" resetKey={location.pathname} title={title}>
+    <ErrorBoundary
+      variant="section"
+      resetKey={location.pathname}
+      onReset={resetFailedLazyRoutes}
+      title={title}
+    >
       {children}
     </ErrorBoundary>
   );
@@ -392,7 +435,11 @@ function AppShell() {
       </header>
 
       <main className="app-main">
-        <Outlet />
+        <RouteErrorBoundary title="Không thể hiển thị trang này">
+          <Suspense fallback={<Spinner fullPage />}>
+            <Outlet />
+          </Suspense>
+        </RouteErrorBoundary>
       </main>
 
       <nav className="app-mobile-nav" aria-label="Điều hướng di động">
@@ -483,7 +530,8 @@ export function App() {
   return (
     <ToastProvider>
       <MeProvider>
-        <Routes>
+        <Suspense fallback={<Spinner fullPage />}>
+          <Routes>
           <Route
             path="/login"
             element={
@@ -567,7 +615,8 @@ export function App() {
             <Route path="/join-requests" element={<JoinRequestsPage />} />
           </Route>
           <Route path="*" element={<NotFoundPage />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </MeProvider>
     </ToastProvider>
   );

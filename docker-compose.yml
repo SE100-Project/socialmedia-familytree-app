@@ -94,6 +94,7 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-172.30.0.20}
       # Khi có RESEND_API_KEY, mã đăng ký gửi qua Resend thay cho Mailpit
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
       SMTP_FROM: Gia phả <no-reply@giapha.local>

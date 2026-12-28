@@ -23,9 +23,9 @@ copy .env.docker.example .env.docker
 Mở `.env.docker` và kiểm tra:
 
 ```env
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=root
-POSTGRES_DB=socialmedia_familytree_db
+POSTGRES_USER=giapha
+POSTGRES_PASSWORD=giapha
+POSTGRES_DB=giapha
 DB_PORT=5432
 ```
 
@@ -55,11 +55,11 @@ Kết quả mong đợi: cột `Status` hiển thị `healthy`.
 Chạy lần lượt hai lệnh sau (dùng **Command Prompt**, không phải PowerShell):
 
 ```cmd
-type scripts\khoi_tao_database.sql | docker compose --env-file .env.docker exec -T db psql -U postgres -d socialmedia_familytree_db
+type docs\archive\khoi_tao_database.sql | docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha
 ```
 
 ```cmd
-type db\seed_dev.sql | docker compose --env-file .env.docker exec -T db psql -U postgres -d socialmedia_familytree_db
+type docs\archive\seed_dev.sql | docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha
 ```
 
 Sau khi chạy xong sẽ có schema `gia_pha` với 29 bảng và dữ liệu mẫu 3 thế hệ.
@@ -75,12 +75,12 @@ Mở pgAdmin → right-click **Servers** → **Register** → **Server**:
 | Name | `Gia pha Dev` |
 | Host | `localhost` |
 | Port | Theo `DB_PORT` trong `.env.docker` |
-| Database | `socialmedia_familytree_db` |
-| Username | `postgres` |
-| Password | `root` |
+| Database | `giapha` |
+| Username | `giapha` |
+| Password | `giapha` |
 
 Sau khi kết nối, vào:  
-`Databases → socialmedia_familytree_db → Schemas → gia_pha → Tables`
+`Databases → giapha → Schemas → gia_pha → Tables`
 
 ---
 
@@ -105,7 +105,7 @@ docker compose --env-file .env.docker ps
 docker compose --env-file .env.docker logs -f db
 
 :: Mở psql trực tiếp trong container
-docker compose --env-file .env.docker exec db psql -U postgres -d socialmedia_familytree_db
+docker compose --env-file .env.docker exec db psql -U giapha -d giapha
 
 :: Dừng container, GIỮ dữ liệu
 docker compose --env-file .env.docker down
@@ -150,7 +150,7 @@ Khi log API hiện `Application is running on: http://[::1]:3000` là sẵn sàn
 
 ## 9. Khi có thay đổi schema từ teammate
 
-Sau khi `git pull`, nếu có file migration mới trong `apps/api/prisma/migrations/` hoặc thay đổi `scripts/khoi_tao_database.sql`:
+Sau khi `git pull`, nếu có file migration mới trong `apps/api/prisma/migrations/` hoặc thay đổi `docs/archive/khoi_tao_database.sql`:
 
 **Schema `public` (Prisma — ứng dụng):** tự động apply khi khởi động container `api`.
 
@@ -160,8 +160,8 @@ Sau khi `git pull`, nếu có file migration mới trong `apps/api/prisma/migrat
 docker compose --env-file .env.docker down -v
 docker compose --env-file .env.docker up -d db
 
-type scripts\khoi_tao_database.sql | docker compose --env-file .env.docker exec -T db psql -U postgres -d socialmedia_familytree_db
-type db\seed_dev.sql | docker compose --env-file .env.docker exec -T db psql -U postgres -d socialmedia_familytree_db
+type docs\archive\khoi_tao_database.sql | docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha
+type docs\archive\seed_dev.sql | docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha
 ```
 
 ---
