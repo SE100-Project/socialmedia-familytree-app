@@ -53,6 +53,8 @@ Thumbs.db
 # Coverage / Testing
 coverage/
 .nyc_output/
+playwright-report/
+test-results/
 
 # Scratch and temporary work
 .tmp/

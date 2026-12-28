@@ -655,6 +655,15 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
       }
     }
     vi.stubGlobal('FileReader', MockFileReader);
+    // happy-dom có <video> và URL.createObjectURL nhưng không phát loadedmetadata/error -> tránh chờ timeout 5s
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      const el = origCreateElement(tag);
+      if (tag === 'video') {
+        queueMicrotask(() => el.onerror?.(new Event('error')));
+      }
+      return el;
+    }) as typeof document.createElement);
     try {
       const okImg = new File(['img'], 'photo.jpg', { type: 'image/jpeg' });
       const okVideo = new File(['vid'], 'clip.mp4', { type: 'video/mp4' });
@@ -724,6 +733,7 @@ describe('Web Mock API - Stage 1 Vertical Flow (UC-01, UC-02, UC-07, UC-08, UC-1
         ),
       ).rejects.toMatchObject({ status: 400 });
     } finally {
+      vi.restoreAllMocks();
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     }
