@@ -41,6 +41,8 @@ import {
   ReactionKindDto,
   resolveCategoryLabel,
   ResolvedMentionDto,
+  SHARE_TARGET_TYPES,
+  ShareTargetTypeDto,
 } from './dto';
 
 export const ANONYMOUS_AUTHOR_NAME = 'Khuyết danh';
@@ -51,6 +53,26 @@ export const MASKED_COMMENT_AUTHOR_NAME = 'Đã ẩn';
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MENTION_TOKEN_REGEX =
   /@\[[^\]]{1,120}\]\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+
+export function resolveStoredShareTargetType(
+  raw: Record<string, unknown> | null,
+): ShareTargetTypeDto {
+  const declared = raw?.targetType;
+  if (
+    typeof declared === 'string' &&
+    (SHARE_TARGET_TYPES as readonly string[]).includes(declared)
+  ) {
+    return declared as ShareTargetTypeDto;
+  }
+  const hasUuid = (field: string) => {
+    const val = raw?.[field];
+    return typeof val === 'string' && UUID_REGEX.test(val.trim());
+  };
+  if (hasUuid('targetProfileId')) return 'PROFILE';
+  if (hasUuid('targetEventId')) return 'EVENT';
+  if (hasUuid('targetCampaignId')) return 'FUNDRAISING';
+  return 'POST';
+}
 
 export const POST_ATTACHMENT_MEDIA_SELECT = {
   id: true,

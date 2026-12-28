@@ -12,7 +12,7 @@ import {
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { PostVisibilityTarget } from '../notifications/post-visibility.helper';
 import { PrismaService } from '../prisma/prisma.service';
-import { resolveCategoryLabel, SHARE_TARGET_TYPES, ShareTargetTypeDto } from './dto';
+import { resolveCategoryLabel, ShareTargetTypeDto } from './dto';
 import {
   ANONYMOUS_AUTHOR_NAME,
   AvatarViewerContext,
@@ -20,6 +20,7 @@ import {
   FeedContextService,
   FeedViewerScope,
   MentionHydrator,
+  resolveStoredShareTargetType as resolveStoredShareTargetTypeHelper,
   SAFE_AUTHOR_SELECT,
   UUID_REGEX,
 } from './feed-context.service';
@@ -74,17 +75,7 @@ export class FeedEmbedService {
   }
 
   resolveStoredShareTargetType(raw: Record<string, unknown> | null): ShareTargetTypeDto {
-    const declared = raw?.targetType;
-    if (
-      typeof declared === 'string' &&
-      (SHARE_TARGET_TYPES as readonly string[]).includes(declared)
-    ) {
-      return declared as ShareTargetTypeDto;
-    }
-    if (this.readStoredUuid(raw, 'targetProfileId')) return 'PROFILE';
-    if (this.readStoredUuid(raw, 'targetEventId')) return 'EVENT';
-    if (this.readStoredUuid(raw, 'targetCampaignId')) return 'FUNDRAISING';
-    return 'POST';
+    return resolveStoredShareTargetTypeHelper(raw);
   }
 
   /**

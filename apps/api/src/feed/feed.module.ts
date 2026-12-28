@@ -11,6 +11,7 @@ import { FeedEmbedService } from './feed-embed.service';
 import { FeedMediaService } from './feed-media.service';
 import { FeedMentionService } from './feed-mention.service';
 import { FeedService } from './feed.service';
+import { FeedShareService } from './feed-share.service';
 
 @Module({
   imports: [PrismaModule, AuthModule, AuditModule, MediaModule, NotificationsModule],
@@ -20,6 +21,7 @@ import { FeedService } from './feed.service';
     FeedMediaService,
     FeedEmbedService,
     FeedMentionService,
+    FeedShareService,
     FeedService,
   ],
   exports: [FeedService],
