@@ -292,6 +292,7 @@ export function SendInvitation({ userId }: { userId: string }) {
             queryClient.invalidateQueries({ queryKey: ['profiles'] }),
             queryClient.invalidateQueries({ queryKey: ['profile-detail'] }),
             queryClient.invalidateQueries({ queryKey: ['relationships'] }),
+            queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
           ]);
         }}
       />
@@ -321,7 +322,10 @@ export function ReceivedInvitations({
     onSuccess: async (_, input) => {
       if (input.decision === 'accept') {
         toast.show('success', 'Đã gia nhập dòng họ.');
-        await client.invalidateQueries({ queryKey: ['profiles'] });
+        await Promise.all([
+          client.invalidateQueries({ queryKey: ['profiles'] }),
+          client.invalidateQueries({ queryKey: ['clan', 'stats'] }),
+        ]);
         await onAccepted();
       } else {
         toast.show('success', 'Đã từ chối lời mời.');

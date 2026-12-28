@@ -797,6 +797,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             queryClient.invalidateQueries({ queryKey: ['profiles'] }),
             queryClient.invalidateQueries({ queryKey: ['profile-detail'] }),
             queryClient.invalidateQueries({ queryKey: ['relationships'] }),
+            queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
           ]);
         }}
       />

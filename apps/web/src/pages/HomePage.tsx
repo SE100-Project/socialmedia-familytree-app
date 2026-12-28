@@ -324,7 +324,8 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
         consecutiveErrors: consecutiveFeedErrorsRef.current[apiScopeParam] ?? 1,
       }),
     refetchOnWindowFocus: true,
-    refetchOnMount: true,
+    refetchOnMount: (query) =>
+      Date.now() - query.state.dataUpdatedAt > 30_000 ? 'always' : true,
   });
 
   const requestFeedMediaRefresh = useCallback(
@@ -476,6 +477,19 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
     () => feedQuery.data?.pages.flatMap((page) => page.items) ?? [],
     [feedQuery.data],
   );
+
+  const loadedPostIds = useMemo(
+    () => new Set(loadedPosts.map((post) => post.id)),
+    [loadedPosts],
+  );
+
+  const unloadedSavedCount = useMemo(() => {
+    let count = 0;
+    for (const id of savedPostIds) {
+      if (!loadedPostIds.has(id)) count += 1;
+    }
+    return count;
+  }, [savedPostIds, loadedPostIds]);
 
   const visiblePosts =
     scopeFilter === 'SAVED' ? loadedPosts.filter((post) => savedPostIds.has(post.id)) : loadedPosts;
@@ -1162,11 +1176,47 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
               </div>
             </div>
           ) : visiblePosts.length === 0 ? (
-            <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-              {scopeFilter === 'SAVED'
-                ? 'Bạn chưa lưu bài viết nào. Bấm nút Lưu bài để xem lại sau trên trình duyệt này.'
-                : 'Chưa có bài viết nào trong phạm vi này. Hãy chia sẻ tin đầu tiên cùng gia đình!'}
-            </div>
+            scopeFilter === 'SAVED' && savedPostIds.size > 0 ? (
+              <div
+                className="card stack-sm"
+                style={{ textAlign: 'center', color: 'var(--text-secondary)', alignItems: 'center' }}
+              >
+                <p style={{ margin: 0 }}>
+                  {feedQuery.hasNextPage
+                    ? 'Các bài viết bạn đã lưu nằm ở những trang cũ hơn chưa tải tới.'
+                    : 'Không tìm thấy bài viết đã lưu trong danh sách hiện có (có thể bài đã bị ẩn hoặc xóa).'}
+                </p>
+                {feedQuery.hasNextPage && (
+                  <>
+                    {feedQuery.isFetchNextPageError && (
+                      <p
+                        role="alert"
+                        style={{
+                          margin: 0,
+                          fontSize: '0.85rem',
+                          color: 'var(--danger, #b91c1c)',
+                        }}
+                      >
+                        {formatFeedError(feedQuery.error)}
+                      </p>
+                    )}
+                    <Button
+                      variant="secondary"
+                      isLoading={feedQuery.isFetchingNextPage}
+                      onClick={() => void feedQuery.fetchNextPage()}
+                    >
+                      Tải thêm bài viết
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
+                {scopeFilter === 'SAVED'
+                  ? 'Bạn chưa lưu bài viết nào. Bấm nút Lưu bài trên bất kỳ bài viết nào để xem lại sau.'
+                  : 'Chưa có bài viết nào trong phạm vi này. Hãy chia sẻ tin đầu tiên cùng gia đình!'}
+              </div>
+            )
           ) : (
             <>
               {visiblePosts.map((post) => {
@@ -1354,33 +1404,34 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
               );
             })}
 
-            {feedQuery.hasNextPage && scopeFilter !== 'SAVED' && (
-              <div
-                ref={setLoadMoreSentinel}
-                className="stack-xs"
-                style={{ textAlign: 'center', alignItems: 'center' }}
-              >
-                {feedQuery.isFetchNextPageError && (
-                  <p
-                    role="alert"
-                    style={{
-                      margin: 0,
-                      fontSize: '0.85rem',
-                      color: 'var(--danger, #b91c1c)',
-                    }}
-                  >
-                    {formatFeedError(feedQuery.error)}
-                  </p>
-                )}
-                <Button
-                  variant="secondary"
-                  isLoading={feedQuery.isFetchingNextPage}
-                  onClick={() => void feedQuery.fetchNextPage()}
+            {feedQuery.hasNextPage &&
+              (scopeFilter !== 'SAVED' || unloadedSavedCount > 0) && (
+                <div
+                  ref={scopeFilter !== 'SAVED' ? setLoadMoreSentinel : undefined}
+                  className="stack-xs"
+                  style={{ textAlign: 'center', alignItems: 'center' }}
                 >
-                  Xem thêm bài viết
-                </Button>
-              </div>
-            )}
+                  {feedQuery.isFetchNextPageError && (
+                    <p
+                      role="alert"
+                      style={{
+                        margin: 0,
+                        fontSize: '0.85rem',
+                        color: 'var(--danger, #b91c1c)',
+                      }}
+                    >
+                      {formatFeedError(feedQuery.error)}
+                    </p>
+                  )}
+                  <Button
+                    variant="secondary"
+                    isLoading={feedQuery.isFetchingNextPage}
+                    onClick={() => void feedQuery.fetchNextPage()}
+                  >
+                    {scopeFilter === 'SAVED' ? 'Tải thêm bài viết' : 'Xem thêm bài viết'}
+                  </Button>
+                </div>
+              )}
           </>
         )}
         </div>

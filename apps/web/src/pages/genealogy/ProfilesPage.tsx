@@ -282,7 +282,10 @@ export function ProfilesPage() {
     },
     onError: async (err: Error) => {
       if (err instanceof ApiError && err.status === 409) {
-        await queryClient.invalidateQueries({ queryKey: ['profiles'] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+          queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
+        ]);
         setConflictDetected(true);
         setFormError(
           `Xung đột dữ liệu: ${err.message}. Nhấn "Tải lại phiên bản mới nhất" nếu hồ sơ vừa thay đổi.`,
