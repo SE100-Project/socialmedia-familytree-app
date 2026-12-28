@@ -76,6 +76,9 @@ function shortenId(id: string): string {
 }
 
 function getErrorMessage(err: unknown): string {
+  if (err instanceof TypeError || (err instanceof Error && err.message === 'Failed to fetch')) {
+    return 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại mạng.';
+  }
   if (err instanceof ApiError) return err.message;
   if (err instanceof Error && err.message) return err.message;
   return 'Không thể tải dữ liệu báo cáo. Vui lòng thử lại.';
@@ -238,12 +241,14 @@ export function ReportsPage() {
     setContribFrom(range.from);
     setContribTo(range.to);
     setContribPreset(preset);
+    setSelectedContributor(null);
   }, []);
 
   const handleClearContributionDates = useCallback(() => {
     setContribFrom('');
     setContribTo('');
     setContribPreset(null);
+    setSelectedContributor(null);
   }, []);
 
   const handleContribFundChange = useCallback((nextFundId: string) => {
@@ -659,6 +664,7 @@ export function ReportsPage() {
                       onChange={(e) => {
                         setContribFrom(e.target.value);
                         setContribPreset(null);
+                        setSelectedContributor(null);
                       }}
                     />
                   </div>
@@ -675,6 +681,7 @@ export function ReportsPage() {
                       onChange={(e) => {
                         setContribTo(e.target.value);
                         setContribPreset(null);
+                        setSelectedContributor(null);
                       }}
                     />
                   </div>
@@ -749,7 +756,13 @@ export function ReportsPage() {
                       ) : (
                         <Download size={16} aria-hidden="true" />
                       )}
-                      <span>{contribExporting ? 'Đang xuất…' : 'Xuất CSV'}</span>
+                      <span>
+                        {contribExporting
+                          ? 'Đang xuất…'
+                          : selectedContributor
+                            ? `Xuất CSV (${selectedContributor.name})`
+                            : 'Xuất CSV'}
+                      </span>
                     </Button>
                   </div>
                 </div>
@@ -1056,9 +1069,9 @@ export function ReportsPage() {
             <span className="rp-empty-icon" aria-hidden="true">
               <Users size={24} />
             </span>
-            <h2 className="rp-empty-title">Báo cáo nhân khẩu và biến động đang chờ API</h2>
+            <h2 className="rp-empty-title">Báo cáo nhân khẩu và biến động sắp có</h2>
             <p className="rp-empty-desc">
-              Dịch vụ thống kê nhân khẩu phía máy chủ chưa được triển khai. Khi hoàn tất, mục này sẽ tổng hợp số hồ sơ chính thức tách biệt khỏi tài khoản, không tính các đề nghị đang chờ duyệt.
+              Tính năng thống kê nhân khẩu đang được hoàn thiện. Khi ra mắt, mục này sẽ tổng hợp số hồ sơ chính thức tách biệt khỏi tài khoản, không tính các đề nghị đang chờ duyệt.
             </p>
             <ul className="rp-pending-list" aria-label="Các chỉ số dự kiến">
               <li className="rp-pending-tag">Phân bố theo thế hệ</li>
@@ -1084,9 +1097,9 @@ export function ReportsPage() {
             <span className="rp-empty-icon" aria-hidden="true">
               <Activity size={24} />
             </span>
-            <h2 className="rp-empty-title">Thống kê tương tác cộng đồng đang chờ API</h2>
+            <h2 className="rp-empty-title">Thống kê tương tác cộng đồng sắp có</h2>
             <p className="rp-empty-desc">
-              Dịch vụ thống kê bài viết, bình luận và cảm xúc theo tháng chưa được triển khai phía máy chủ. Khi sẵn sàng, trang sẽ hiển thị biểu đồ xu hướng theo đúng phạm vi quyền xem.
+              Tính năng thống kê bài viết, bình luận và cảm xúc theo tháng đang được hoàn thiện. Khi ra mắt, trang sẽ hiển thị biểu đồ xu hướng theo đúng phạm vi quyền xem.
             </p>
             <ul className="rp-pending-list" aria-label="Các chỉ số dự kiến">
               <li className="rp-pending-tag">Bài viết mới theo tháng</li>

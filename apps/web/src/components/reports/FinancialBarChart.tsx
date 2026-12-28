@@ -39,7 +39,7 @@ export function FinancialBarChart({ funds }: FinancialBarChartProps) {
             So sánh thu, chi và số dư từng quỹ
           </h2>
           <p className="rp-card-subtitle">
-            Mỗi quỹ hiển thị độc lập trong kỳ đã chọn, không cộng gộp giữa các quỹ.
+            So sánh trực quan tổng thu, tổng chi và số dư cuối kỳ của từng quỹ.
           </p>
         </div>
         <div className="rp-legend" aria-hidden="true">

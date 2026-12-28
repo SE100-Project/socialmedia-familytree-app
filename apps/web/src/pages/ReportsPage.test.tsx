@@ -291,23 +291,49 @@ describe('ReportsPage', () => {
     });
     expect(screen.getByText('Đang lọc: Nguyễn Văn An')).toBeTruthy();
 
-    // Xuất CSV đóng góp
-    fireEvent.click(screen.getByRole('button', { name: 'Xuất CSV' }));
+    // Xuất CSV đóng góp theo người đang lọc
+    const exportSelectedBtn = screen.getByRole('button', {
+      name: 'Xuất CSV (Nguyễn Văn An)',
+    });
+    fireEvent.click(exportSelectedBtn);
     await waitFor(() => {
       expect(exportSpy).toHaveBeenCalledWith(
         expect.objectContaining({ groupBy: 'person', contributorId: 'p-an' }),
       );
     });
+
+    // Đổi kỳ đóng góp tự động bỏ lọc người và trả nhãn nút về Xuất CSV
+    fireEvent.click(screen.getByRole('button', { name: 'Tháng này' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Đang lọc: Nguyễn Văn An')).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'Xuất CSV' })).toBeTruthy();
   });
 
-  it('hiển thị rõ trạng thái chờ API ở tab Nhân khẩu và Tương tác', () => {
+  it('hiển thị thông báo tiếng Việt thân thiện khi mất mạng (TypeError Failed to fetch)', async () => {
+    session.user = clanHead;
+    vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(reportsApi, 'getFinancialReport').mockRejectedValue(
+      new TypeError('Failed to fetch'),
+    );
+
+    renderPage('/reports');
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Không thể kết nối đến máy chủ\. Vui lòng kiểm tra lại mạng\./),
+      ).toBeTruthy();
+    });
+  });
+
+  it('hiển thị rõ trạng thái sắp có ở tab Nhân khẩu và Tương tác', () => {
     session.user = clanHead;
     vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
 
     renderPage('/reports?tab=demographics');
-    expect(screen.getByText('Báo cáo nhân khẩu và biến động đang chờ API')).toBeTruthy();
+    expect(screen.getByText('Báo cáo nhân khẩu và biến động sắp có')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Tương tác' }));
-    expect(screen.getByText('Thống kê tương tác cộng đồng đang chờ API')).toBeTruthy();
+    expect(screen.getByText('Thống kê tương tác cộng đồng sắp có')).toBeTruthy();
   });
 });
