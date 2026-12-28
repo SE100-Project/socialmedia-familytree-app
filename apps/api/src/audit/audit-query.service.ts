@@ -172,7 +172,7 @@ export class AuditQueryService {
 
   /**
    * UC-40: Xem chi tiết một bản ghi nhật ký thay đổi (tối ưu O(1): kiểm tra quyền cơ bản -> findUnique 404 ->
-   * kiểm tra phạm vi trên đúng 1 bản ghi -> redact trường nhạy cảm).
+   * kiểm tra giao phạm vi clanIds/branchIds ngay trên bản ghi vừa đọc -> loại 2 cột nội bộ & redact trường nhạy cảm).
    */
   async getAuditLogById(user: AuthUser, id: string) {
     // 1. Kiểm tra quyền cơ bản (không truy vấn DB nếu user không có vai trò quản lý / KTV)
@@ -181,26 +181,19 @@ export class AuditQueryService {
     // 2. Tra cứu trực tiếp bản ghi theo PK -> trả 404 ngay nếu không tồn tại
     const row = await this.prisma.auditLog.findUnique({
       where: { id },
-      omit: { clanIds: true, branchIds: true },
     });
     if (!row) {
       throw new NotFoundException('Bản ghi nhật ký thay đổi không tồn tại');
     }
 
-    // 3. Đánh giá phạm vi trên đúng 1 dòng AuditLog theo PK index (không tải toàn bộ chi/hồ sơ vào RAM)
-    const scopeSql = this.buildCombinedRoleScopeSql(roles);
-    const matched = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      SELECT al."id"
-      FROM "AuditLog" al
-      WHERE al."id" = ${id} AND (${scopeSql})
-      LIMIT 1
-    `);
-    if (matched.length === 0) {
+    // 3. Đánh giá phạm vi trực tiếp từ clanIds/branchIds đã được trigger chốt lúc ghi (không tốn thêm round-trip DB)
+    if (!this.isRowInAuditScope(row, roles)) {
       throw new ForbiddenException('Bạn không có quyền xem bản ghi nhật ký ngoài phạm vi quản lý');
     }
 
-    const actorMap = await this.loadActorSummaryMap([row.actorId]);
-    return this.formatAuditRow(row, actorMap);
+    const { clanIds: _clanIds, branchIds: _branchIds, ...publicRow } = row;
+    const actorMap = await this.loadActorSummaryMap([publicRow.actorId]);
+    return this.formatAuditRow(publicRow, actorMap);
   }
 
   // ───────── HELPER METHODS ─────────
@@ -278,6 +271,32 @@ export class AuditQueryService {
     }
 
     return this.buildCombinedRoleScopeSql(roles);
+  }
+
+  private isRowInAuditScope(
+    row: { entityType: string; clanIds: string[]; branchIds: string[] },
+    roles: ExtractedAuditRoles,
+  ): boolean {
+    if (
+      roles.managedClanIds.length > 0 &&
+      row.clanIds.some((clanId) => roles.managedClanIds.includes(clanId))
+    ) {
+      return true;
+    }
+    if (
+      roles.managedBranchIds.length > 0 &&
+      row.branchIds.some((branchId) => roles.managedBranchIds.includes(branchId))
+    ) {
+      return true;
+    }
+    if (
+      roles.techClanIds.length > 0 &&
+      (TECH_SUPPORT_AUDIT_ENTITY_TYPES as readonly string[]).includes(row.entityType) &&
+      row.clanIds.some((clanId) => roles.techClanIds.includes(clanId))
+    ) {
+      return true;
+    }
+    return false;
   }
 
   private buildCombinedRoleScopeSql(roles: ExtractedAuditRoles): Prisma.Sql {

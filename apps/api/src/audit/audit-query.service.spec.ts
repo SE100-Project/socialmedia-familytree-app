@@ -744,6 +744,21 @@ describe('AuditQueryService Integration Test (UC-40 / FR-46 / NFR-01 / NFR-10)',
       expect(item).not.toHaveProperty('clanIds');
       expect(item).not.toHaveProperty('branchIds');
     }
+
+    // ESCALATE_JOIN_REQUEST đặt targetBranchId về NULL trước lúc ghi log, nhưng payload before vẫn giữ targetBranchId
+    const escalatedJoinLog = await createLog({
+      entityType: 'JOIN_REQUEST',
+      entityId: '00000000-0000-4000-8000-000000009999',
+      action: 'ESCALATE_JOIN_REQUEST',
+      before: { targetBranchId: branchTruongId },
+      after: { targetBranchId: null },
+    });
+    expect(escalatedJoinLog.branchIds).toEqual([branchTruongId]);
+    expect(escalatedJoinLog.clanIds).toEqual([clanId]);
+    const escalatedDetail = await queryService.getAuditLogById(branchHeadUser, escalatedJoinLog.id);
+    expect(escalatedDetail.id).toBe(escalatedJoinLog.id);
+    expect(escalatedDetail).not.toHaveProperty('clanIds');
+    expect(escalatedDetail).not.toHaveProperty('branchIds');
   });
 
   it('phân trang không sót, không lặp khi nhiều dòng có cùng thời điểm', async () => {

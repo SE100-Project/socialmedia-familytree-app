@@ -46,6 +46,7 @@ BEGIN
 
     WHEN 'JOIN_REQUEST' THEN
       -- Hồ sơ đích và mã gia phả chỉ cho biết dòng họ; chi xử lý là targetBranchId
+      -- (khi ESCALATE_JOIN_REQUEST, targetBranchId được đặt về NULL trước lúc ghi log nên đọc thêm từ before/after)
       clan_ids := clan_ids || ARRAY(
         SELECT unnest(ARRAY[jr."targetClanId", mp."clanId", c."id"])
         FROM "JoinRequest" jr
@@ -53,9 +54,9 @@ BEGIN
         LEFT JOIN "Clan" c ON UPPER(BTRIM(c."clanCode")) = UPPER(BTRIM(jr."referenceCode"))
         WHERE jr."id" = p_entity_id
       );
-      branch_ids := branch_ids || ARRAY(
-        SELECT "targetBranchId" FROM "JoinRequest" WHERE "id" = p_entity_id
-      );
+      branch_ids := branch_ids
+        || ARRAY[p_after->>'targetBranchId', p_before->>'targetBranchId']
+        || ARRAY(SELECT "targetBranchId" FROM "JoinRequest" WHERE "id" = p_entity_id);
 
     WHEN 'PROFILE_UPDATE_REQUEST' THEN
       clan_ids   := clan_ids   || ARRAY(SELECT "clanId"   FROM "ProfileUpdateRequest" WHERE "id" = p_entity_id);
@@ -80,15 +81,28 @@ BEGIN
       NULL; -- Loại khác luôn ghi clanId / branchId trong before / after
   END CASE;
 
-  clan_ids   := clan_ids   || ARRAY(SELECT "clanId"   FROM "MemberProfile" WHERE "id" = ANY(v_profiles));
-  branch_ids := branch_ids || ARRAY(SELECT "branchId" FROM "MemberProfile" WHERE "id" = ANY(v_profiles));
+  v_profiles := ARRAY(
+    SELECT DISTINCT x FROM unnest(v_profiles) AS x WHERE x IS NOT NULL AND x <> ''
+  );
+  IF cardinality(v_profiles) > 0 THEN
+    clan_ids   := clan_ids   || ARRAY(SELECT "clanId"   FROM "MemberProfile" WHERE "id" = ANY(v_profiles));
+    branch_ids := branch_ids || ARRAY(SELECT "branchId" FROM "MemberProfile" WHERE "id" = ANY(v_profiles));
+  END IF;
+
+  -- Bỏ NULL, chuỗi rỗng và trùng lặp trên branch_ids trước khi tra bảng Branch
+  branch_ids := ARRAY(
+    SELECT DISTINCT x FROM unnest(branch_ids) AS x WHERE x IS NOT NULL AND x <> '' ORDER BY x
+  );
 
   -- Trưởng họ xem được mọi chi trong họ
-  clan_ids := clan_ids || ARRAY(SELECT "clanId" FROM "Branch" WHERE "id" = ANY(branch_ids));
+  IF cardinality(branch_ids) > 0 THEN
+    clan_ids := clan_ids || ARRAY(SELECT "clanId" FROM "Branch" WHERE "id" = ANY(branch_ids));
+  END IF;
 
-  -- Bỏ NULL và trùng lặp
-  clan_ids   := ARRAY(SELECT DISTINCT x FROM unnest(clan_ids)   AS x WHERE x IS NOT NULL ORDER BY x);
-  branch_ids := ARRAY(SELECT DISTINCT x FROM unnest(branch_ids) AS x WHERE x IS NOT NULL ORDER BY x);
+  -- Bỏ NULL, chuỗi rỗng và trùng lặp
+  clan_ids := ARRAY(
+    SELECT DISTINCT x FROM unnest(clan_ids) AS x WHERE x IS NOT NULL AND x <> '' ORDER BY x
+  );
 END $$;
 
 CREATE OR REPLACE FUNCTION fn_audit_log_set_scope()
