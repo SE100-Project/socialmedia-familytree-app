@@ -85,6 +85,8 @@ Project đã thiết lập thư mục migration Prisma tại `apps/api/prisma/mi
 
 ## Image cho máy chủ thật
 
+Bản demo hiện chạy trên Vercel và Render, không dùng các image này: xem [deployment.md](./deployment.md).
+
 `docker-compose.yml` chỉ dành cho máy phát triển. Máy chủ thật dùng ba image, đều không chạy bằng quyền root, build từ thư mục gốc:
 
 ```powershell

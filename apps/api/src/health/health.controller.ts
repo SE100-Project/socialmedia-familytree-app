@@ -9,10 +9,12 @@ export const DATABASE_CHECK_TIMEOUT_MS = 2_000;
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** `commit` do Render cung cấp, dùng để biết bản nào đang chạy sau khi triển khai hoặc quay lại bản cũ. */
   @Get('live')
   @ApiOperation({ summary: 'Tiến trình API còn chạy (không kiểm tra CSDL)' })
   live() {
-    return { status: 'ok' };
+    const commit = process.env.RENDER_GIT_COMMIT?.trim().slice(0, 7);
+    return { status: 'ok', ...(commit ? { commit } : {}) };
   }
 
   /** `/health` giữ lại cho giao diện web và Docker, trả lời giống `/health/ready` (NFR-05). */

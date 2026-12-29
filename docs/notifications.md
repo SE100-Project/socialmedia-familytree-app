@@ -170,19 +170,19 @@ async function readNotificationStream(
 - **Quy trình `processBatch(now)`:**
   - Dùng đồng hồ đơn điệu neo tại mốc đầu `now` (`thời điểm thực tế = now + thời gian đơn điệu đã trôi`) để `sentAt`, `failedAt`, hạn giữ và lịch backoff phản ánh đúng thời điểm xử lý từng dòng. Mọi tham số thời gian trong SQL thô đều ép chuẩn UTC (`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`) để không bị lệch múi giờ phiên PostgreSQL.
   1. Thu hồi các dòng quá hạn giữ ở lần thử cuối (`attempts >= 5`, `sentAt IS NULL`, `failedAt IS NULL`, `nextAttemptAt <= now`) → đặt `failedAt`, `lastError = 'ATTEMPTS_EXHAUSTED'`.
-  2. Vòng lặp tối đa **20** lượt, mỗi lượt nhận **từng dòng một** bằng một câu SQL nguyên tử dùng CTE `MATERIALIZED` (`WITH picked AS MATERIALIZED (SELECT "id" ... ORDER BY "createdAt" ASC, "id" ASC LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE "Notification" AS n SET "attempts" = n."attempts" + 1, "nextAttemptAt" = leaseUntil FROM picked WHERE n."id" = picked."id" RETURNING n."id", n."accountId", n."type", n."content", n."refId", n."dedupeKey", n."attempts"`), nhằm tránh kế hoạch `Nested Loop Semi Join` của PostgreSQL đánh giá lại `LIMIT 1` cho từng dòng ngoài; loại trừ các ID đã xử lý trong cùng lượt `processBatch` và dừng ngay khi hết dòng. Câu lệnh commit xong rồi mới gọi SMTP, **không giữ transaction khi gọi mạng**.
+  2. Vòng lặp tối đa **20** lượt, mỗi lượt nhận **từng dòng một** bằng một câu SQL nguyên tử dùng CTE `MATERIALIZED` (`WITH picked AS MATERIALIZED (SELECT "id" ... ORDER BY "createdAt" ASC, "id" ASC LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE "Notification" AS n SET "attempts" = n."attempts" + 1, "nextAttemptAt" = leaseUntil FROM picked WHERE n."id" = picked."id" RETURNING n."id", n."accountId", n."type", n."content", n."refId", n."dedupeKey", n."attempts"`), nhằm tránh kế hoạch `Nested Loop Semi Join` của PostgreSQL đánh giá lại `LIMIT 1` cho từng dòng ngoài; loại trừ các ID đã xử lý trong cùng lượt `processBatch` và dừng ngay khi hết dòng. Câu lệnh commit xong rồi mới gửi email, **không giữ transaction khi gọi mạng**.
   3. Xử lý độc lập từng email (mọi cập nhật trạng thái sau khi nhận đều dùng `updateMany` có điều kiện `{ id, attempts: row.attempts, sentAt: null, failedAt: null }` để worker cũ hoàn tất muộn không ghi đè worker đã nhận lại):
      - Đọc lại `Account`: nếu không còn `ACTIVE`, mất email hoặc không vượt qua kiểm tra một địa chỉ hợp lệ (`isEmail`) → đặt `failedAt`, `lastError = 'SKIPPED_RECIPIENT'`.
-     - Với `INVITATION_RECEIVED`: đọc lại `Invitation` theo `refId`; nếu không tồn tại hoặc không còn `PENDING` → đặt `failedAt`, `lastError = 'SKIPPED_STALE'`, không gọi SMTP.
+     - Với `INVITATION_RECEIVED`: đọc lại `Invitation` theo `refId`; nếu không tồn tại hoặc không còn `PENDING` → đặt `failedAt`, `lastError = 'SKIPPED_STALE'`, không gửi.
      - Chạy các bước kiểm tra mở rộng đăng ký qua `registerPreSendCheck(types, check)`. Với các loại `EVENT_*`, nếu **chưa có** bước kiểm tra nào đăng ký thì coi như lỗi tạm (`PRE_SEND_CHECK_MISSING`) và đi theo nhánh thử lại, không gửi email. Các mã bỏ qua bổ sung:
        - `SKIPPED_EVENT_CHANGED`: khóa sai định dạng, sự kiện không còn tồn tại, đã hủy (đối với nhắc/đổi ngày), không còn diễn ra đúng ngày trong khóa, email nhắc chờ qua ngày mới (giờ Việt Nam khác ngày mốc nhắc), hoặc hồ sơ nguồn đã `REMOVED` (áp dụng cho cả ba loại `EVENT_REMINDER`, `EVENT_CANCELLED`, `EVENT_RESCHEDULED`).
        - `SKIPPED_SCOPE`: người nhận không còn thuộc tập `resolveEventRecipients` hiện tại (ví dụ sự kiện thu hẹp từ toàn họ sang chi nhánh, hồ sơ đổi trạng thái, vai trò hết hạn).
-     - Gửi văn bản thuần qua `MailTransport` (`disableFileAccess: true`, `disableUrlAccess: true`, timeout kết nối/socket 10 giây, **giới hạn tổng thời gian gửi 60 giây** nhỏ hơn hạn giữ 5 phút — quá hạn sẽ đóng/bỏ transporter hiện tại và ném `MailTransportError('SMTP_SEND_TIMEOUT')`, `to: { name: '', address }`, `messageId: <{notification.id}@giapha.local>`). Nội dung gồm `content` kèm đường dẫn trang chủ `WEB_ORIGIN` (chỉ origin, không tự ghép route).
-     - Tách riêng khối gửi SMTP và khối ghi `sentAt`: khi SMTP đã nhận thư, thử ghi `sentAt` tối đa **3 lần** cách nhau ngắn; nếu DB vẫn lỗi sẽ ghi `logger.error` kèm `id` và **không** rơi vào nhánh lỗi gửi/backoff hay đổi `nextAttemptAt`.
-     - Khi gửi SMTP thất bại → lưu mã lỗi ngắn (tối đa 200 ký tự, không chứa địa chỉ email) vào `lastError`; lùi `nextAttemptAt` theo lịch **1, 5, 15, 60 phút** tính từ thời điểm lỗi cho các lần thử 1..4; lần thứ 5 lỗi → đặt `failedAt` và ngừng thử lại.
+     - Gửi văn bản thuần qua `MailTransport`: Resend bằng HTTPS khi có `RESEND_API_KEY` và `EMAIL_FROM`, ngược lại SMTP (`disableFileAccess: true`, `disableUrlAccess: true`, timeout kết nối/socket 10 giây, **giới hạn tổng thời gian gửi 60 giây** nhỏ hơn hạn giữ 5 phút — quá hạn sẽ đóng/bỏ transporter hiện tại và ném `MailTransportError('MAIL_SEND_TIMEOUT')`, `to: { name: '', address }`, `messageId: <{notification.id}@giapha.local>`). Nội dung gồm `content` kèm đường dẫn trang chủ `WEB_ORIGIN` (chỉ origin, không tự ghép route).
+     - Tách riêng khối gửi email và khối ghi `sentAt`: khi thư đã được nhận, thử ghi `sentAt` tối đa **3 lần** cách nhau ngắn; nếu DB vẫn lỗi sẽ ghi `logger.error` kèm `id` và **không** rơi vào nhánh lỗi gửi/backoff hay đổi `nextAttemptAt`.
+     - Khi gửi thất bại → lưu mã lỗi ngắn (ví dụ `RESEND_403`; tối đa 200 ký tự, không chứa địa chỉ email) vào `lastError`; lùi `nextAttemptAt` theo lịch **1, 5, 15, 60 phút** tính từ thời điểm lỗi cho các lần thử 1..4; lần thứ 5 lỗi → đặt `failedAt` và ngừng thử lại.
 
 ### Giới hạn phân phối "ít nhất một lần" (At-least-once delivery)
-Do gọi SMTP nằm ngoài transaction CSDL để tránh giữ khóa dài hạn, nếu tiến trình dừng đột ngột **sau khi** máy chủ SMTP đã chấp nhận thư nhưng **trước khi** cập nhật `sentAt` vào PostgreSQL, dòng email đó có thể được worker khác nhận lại khi hết hạn giữ 5 phút (trừ khi đã ở lần thử thứ 5). Để giảm thiểu trùng lặp hiển thị ở hộp thư người nhận, mọi lần gửi của cùng một thông báo đều giữ nguyên `Message-ID: <{notification.id}@giapha.local>`.
+Do gọi SMTP nằm ngoài transaction CSDL để tránh giữ khóa dài hạn, nếu tiến trình dừng đột ngột **sau khi** máy chủ SMTP đã chấp nhận thư nhưng **trước khi** cập nhật `sentAt` vào PostgreSQL, dòng email đó có thể được worker khác nhận lại khi hết hạn giữ 5 phút (trừ khi đã ở lần thử thứ 5). Để giảm thiểu trùng lặp hiển thị ở hộp thư người nhận, mọi lần gửi của cùng một thông báo đều giữ nguyên `Message-ID: <{notification.id}@giapha.local>`. Gửi qua Resend thì kèm `Idempotency-Key` cố định cho từng thư nên Resend không gửi trùng trong 24 giờ.
 
 ---
 
@@ -219,7 +219,8 @@ Module `apps/api/src/event-reminders/` tích hợp `EventsModule` và `Notificat
 
 | Biến | Mặc định | Mô tả |
 |---|---|---|
-| `SMTP_HOST` | *(trống)* | Máy chủ SMTP. Nếu thiếu `SMTP_HOST`, `SMTP_PORT` hoặc `SMTP_FROM`, `MailTransport.isConfigured()` trả `false` và hệ thống sẽ không tạo dòng `EMAIL`. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | *(trống)* | Có đủ hai biến và `EMAIL_FROM` thuộc tên miền đã xác minh trên Resend thì mọi email gửi qua Resend, không dùng SMTP. |
+| `SMTP_HOST` | *(trống)* | Máy chủ SMTP. Nếu không dùng Resend và thiếu `SMTP_HOST`, `SMTP_PORT` hoặc `SMTP_FROM`, `MailTransport.isConfigured()` trả `false` và hệ thống sẽ không tạo dòng `EMAIL`. |
 | `SMTP_PORT` | *(trống)* | Cổng SMTP hợp lệ (`1`–`65535`; dev với Mailpit là `1025`). |
 | `SMTP_FROM` | *(trống)* | Địa chỉ người gửi hiển thị (VD: `Gia phả <no-reply@giapha.local>`). |
 | `SMTP_USER` | *(tùy chọn)* | Tên đăng nhập SMTP (để trống với Mailpit cục bộ). |
@@ -264,7 +265,7 @@ await this.notifications.notifyInTx(tx, {
 
 - `resolveApproverIds` chỉ tính các tài khoản đang `ACTIVE` (cùng điều kiện vai trò còn hiệu lực `validTo` là `null` hoặc `> now` và loại trừ người gửi theo BR-12); nếu Trưởng chi bị khóa (`LOCKED`) hoặc hết hạn thì tự động chuyển sang Trưởng họ đang `ACTIVE`.
 - Khóa chống trùng lặp có dạng `"{type}:{dedupeScope}:{accountId}:{channel}"` và ghi bằng `createMany({ skipDuplicates: true })`, đảm bảo gọi lặp không làm hỏng transaction đang mở.
-- Khi cần gửi thông báo kèm email (ví dụ kết quả phê duyệt quan trọng), truyền `email: true`. Hệ thống tự động bỏ qua tạo dòng `EMAIL` nếu SMTP chưa cấu hình hoặc tài khoản không có email.
+- Khi cần gửi thông báo kèm email (ví dụ kết quả phê duyệt quan trọng), truyền `email: true`. Hệ thống tự động bỏ qua tạo dòng `EMAIL` nếu chưa cấu hình gửi email hoặc tài khoản không có email.
 - Tham số tùy chọn `createdAt?: Date` của `notifyInTx` cho phép ấn định cùng một mốc thời gian tạo cho mọi dòng `IN_APP` và `EMAIL` sinh ra (khi bỏ trống sẽ dùng thời gian mặc định của CSDL); dùng trong `reconcileSingleEvent` để bảo toàn thứ tự đọc dòng mới nhất.
 
 ### 6.1. Thông báo gộp cho bảng tin (B3-15, B3-16)

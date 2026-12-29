@@ -1,10 +1,22 @@
-import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
+import { isDevOrTestEnv } from '../common/runtime-env';
 import { isSingleValidEmail } from './notification.types';
 
 const SMTP_SOCKET_TIMEOUT_MS = 10_000;
+const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+/** Địa chỉ dùng thử của Resend: chỉ gửi được tới email của chủ tài khoản Resend. */
+const RESEND_TRIAL_FROM = 'Gia Pha So <onboarding@resend.dev>';
 export const DEFAULT_SMTP_SEND_TIMEOUT_MS = 60_000;
 export const MAIL_SEND_TIMEOUT_MS = Symbol('MAIL_SEND_TIMEOUT_MS');
 
@@ -38,13 +50,20 @@ interface SmtpConfig {
   pass?: string;
 }
 
+type MailChannel =
+  | { kind: 'resend'; apiKey: string; from: string; trial: boolean }
+  | { kind: 'smtp'; smtp: SmtpConfig };
+
 /**
- * Lớp bọc Nodemailer chỉ gửi email văn bản thuần, tắt truy cập file/URL,
- * timeout kết nối và socket 10 giây, giới hạn tổng thời gian mỗi lần gửi 60 giây,
- * không ghi địa chỉ email hay mật khẩu ra log.
+ * Nơi duy nhất gửi email của hệ thống, chỉ gửi văn bản thuần và không ghi địa chỉ email hay khóa ra log.
+ * - Có RESEND_API_KEY và EMAIL_FROM: gửi qua Resend bằng HTTPS (gói miễn phí của Render chặn cổng SMTP).
+ * - Có SMTP_HOST/SMTP_PORT/SMTP_FROM: gửi qua Nodemailer, timeout kết nối và socket 10 giây.
+ * - Chỉ có RESEND_API_KEY: gửi bằng địa chỉ dùng thử của Resend.
+ * Tổng thời gian mỗi lần gửi tối đa 60 giây.
  */
 @Injectable()
-export class MailTransport implements OnModuleDestroy {
+export class MailTransport implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(MailTransport.name);
   private transporter: Transporter | null = null;
   private cachedConfigKey: string | null = null;
   private readonly defaultSendTimeoutMs: number;
@@ -59,22 +78,34 @@ export class MailTransport implements OnModuleDestroy {
         : DEFAULT_SMTP_SEND_TIMEOUT_MS;
   }
 
-  /**
-   * Trả về true khi cấu hình SMTP tối thiểu (SMTP_HOST, SMTP_PORT hợp lệ, SMTP_FROM) đã sẵn sàng.
-   */
+  onModuleInit(): void {
+    if (isDevOrTestEnv() || this.isConfigured()) return;
+    this.logger.warn(
+      this.hasChannel()
+        ? 'EMAIL_FROM chưa dùng tên miền đã xác minh trên Resend: chỉ gửi được mã đăng ký tới email của chủ tài khoản Resend.'
+        : 'Chưa cấu hình gửi email (RESEND_API_KEY và EMAIL_FROM, hoặc SMTP_*): không nhận đăng ký mới, không gửi email.',
+    );
+  }
+
+  /** Gửi được email tới mọi người dùng. */
   isConfigured(): boolean {
-    return this.resolveSmtpConfig() !== null;
+    const channel = this.resolveChannel();
+    return channel !== null && !(channel.kind === 'resend' && channel.trial);
+  }
+
+  /** Có kênh để thử gửi, kể cả địa chỉ dùng thử của Resend. Chỉ dùng khi người gọi báo ngay được lỗi gửi. */
+  hasChannel(): boolean {
+    return this.resolveChannel() !== null;
   }
 
   /**
    * Gửi một email văn bản thuần đến đúng một địa chỉ đã kiểm tra bằng isEmail.
-   * Quá giới hạn tổng thời gian (mặc định 60 giây) sẽ đóng/bỏ transporter hiện tại
-   * và ném MailTransportError('SMTP_SEND_TIMEOUT').
+   * Quá thời gian thì ném MailTransportError('SMTP_SEND_TIMEOUT') hoặc ('RESEND_SEND_TIMEOUT').
    */
   async send(input: SendPlainTextMailInput, options?: SendPlainTextMailOptions): Promise<void> {
-    const smtp = this.resolveSmtpConfig();
-    if (!smtp) {
-      throw new MailTransportError('SMTP_NOT_CONFIGURED', 'Chưa cấu hình máy chủ SMTP');
+    const channel = this.resolveChannel();
+    if (!channel) {
+      throw new MailTransportError('MAIL_NOT_CONFIGURED', 'Chưa cấu hình gửi email');
     }
 
     const trimmedTo = typeof input.to === 'string' ? input.to.trim() : '';
@@ -92,13 +123,70 @@ export class MailTransport implements OnModuleDestroy {
         ? options.timeoutMs
         : this.defaultSendTimeoutMs;
 
+    const message = { ...input, to: trimmedTo };
+    if (channel.kind === 'resend') {
+      await this.sendViaResend(channel, message, effectiveTimeoutMs);
+    } else {
+      await this.sendViaSmtp(channel.smtp, message, effectiveTimeoutMs);
+    }
+  }
+
+  private async sendViaResend(
+    channel: { apiKey: string; from: string },
+    message: SendPlainTextMailInput,
+    timeoutMs: number,
+  ): Promise<void> {
+    const body = JSON.stringify({
+      from: channel.from,
+      to: [message.to],
+      subject: message.subject,
+      text: message.text,
+    });
+    // Gửi lại cùng một thư (mất phản hồi, quá giờ) thì Resend nhận ra và không gửi trùng trong 24 giờ
+    const idempotencyKey = createHash('sha256')
+      .update(message.messageId)
+      .update(body)
+      .digest('hex');
+
+    let res: Response;
+    try {
+      res = await fetch(RESEND_EMAILS_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${channel.apiKey}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      throw (err as { name?: unknown } | null)?.name === 'TimeoutError'
+        ? new MailTransportError(
+            'RESEND_SEND_TIMEOUT',
+            'Quá thời gian tối đa khi gửi email qua Resend',
+          )
+        : new MailTransportError('RESEND_NETWORK_ERROR', 'Không kết nối được tới Resend');
+    }
+    // Không đọc nội dung phản hồi vì có thể chứa địa chỉ người nhận
+    await res.body?.cancel().catch(() => undefined);
+    if (!res.ok) {
+      throw new MailTransportError(`RESEND_${res.status}`, 'Resend từ chối gửi email');
+    }
+  }
+
+  private async sendViaSmtp(
+    smtp: SmtpConfig,
+    message: SendPlainTextMailInput,
+    timeoutMs: number,
+  ): Promise<void> {
     const transporter = this.getOrCreateTransporter(smtp);
     const sendPromise = transporter.sendMail({
       from: smtp.from,
-      to: { name: '', address: trimmedTo },
-      subject: input.subject,
-      text: input.text,
-      messageId: input.messageId,
+      to: { name: '', address: message.to },
+      subject: message.subject,
+      text: message.text,
+      messageId: message.messageId,
       disableFileAccess: true,
       disableUrlAccess: true,
     });
@@ -119,7 +207,7 @@ export class MailTransport implements OnModuleDestroy {
                 'Quá thời gian tối đa khi gửi email qua SMTP',
               ),
             );
-          }, effectiveTimeoutMs);
+          }, timeoutMs);
           timeoutHandle.unref();
         }),
       ]);
@@ -150,6 +238,20 @@ export class MailTransport implements OnModuleDestroy {
 
   onModuleDestroy(): void {
     this.discardTransporter();
+  }
+
+  private resolveChannel(): MailChannel | null {
+    const apiKey = this.readTrimmed('RESEND_API_KEY');
+    const from = this.readTrimmed('EMAIL_FROM');
+    const verifiedFrom = from !== '' && !/@resend\.dev>?$/i.test(from);
+    if (apiKey && verifiedFrom) {
+      return { kind: 'resend', apiKey, from, trial: false };
+    }
+    const smtp = this.resolveSmtpConfig();
+    if (smtp) {
+      return { kind: 'smtp', smtp };
+    }
+    return apiKey ? { kind: 'resend', apiKey, from: from || RESEND_TRIAL_FROM, trial: true } : null;
   }
 
   private resolveSmtpConfig(): SmtpConfig | null {

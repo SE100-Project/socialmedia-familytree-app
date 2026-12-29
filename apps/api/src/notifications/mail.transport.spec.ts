@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import nodemailer from 'nodemailer';
 import { MailTransport, MailTransportError } from './mail.transport';
@@ -125,7 +126,7 @@ describe('MailTransport (UC-27)', () => {
     expect(sendMailMock).not.toHaveBeenCalled();
   });
 
-  it('send() báo SMTP_NOT_CONFIGURED khi chưa cấu hình SMTP', async () => {
+  it('send() báo lỗi khi chưa cấu hình kênh gửi nào', async () => {
     const transport = new MailTransport(makeConfig({}));
     await expect(
       transport.send({
@@ -194,5 +195,123 @@ describe('MailTransport (UC-27)', () => {
 
     transport.onModuleDestroy();
     expect(secondClose).toHaveBeenCalledTimes(1);
+  });
+
+  describe('Resend qua HTTPS', () => {
+    const RESEND = {
+      RESEND_API_KEY: 'khoa-thu-nghiem',
+      EMAIL_FROM: 'Gia phả <no-reply@giapha.example>',
+    };
+    const SMTP = { SMTP_HOST: 'localhost', SMTP_PORT: 1025, SMTP_FROM: 'a@giapha.local' };
+    const MESSAGE = {
+      to: 'member@example.com',
+      subject: '[Gia phả] Thông báo',
+      text: 'Nội dung thuần túy',
+      messageId: '<notif-1@giapha.local>',
+    };
+    let fetchMock: jest.SpyInstance<Promise<Response>, Parameters<typeof fetch>>;
+
+    beforeEach(() => {
+      fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"id":"1"}'));
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    const keyOf = (call: number) =>
+      (fetchMock.mock.calls[call][1]!.headers as Record<string, string>)['Idempotency-Key'];
+
+    it('có tên miền gửi đã xác minh thì dùng Resend, kể cả khi SMTP cũng được cấu hình', async () => {
+      const transport = new MailTransport(makeConfig({ ...SMTP, ...RESEND }));
+      expect(transport.isConfigured()).toBe(true);
+      await transport.send(MESSAGE);
+
+      expect(sendMailMock).not.toHaveBeenCalled();
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('https://api.resend.com/emails');
+      expect(init!.headers).toMatchObject({ Authorization: 'Bearer khoa-thu-nghiem' });
+      expect(JSON.parse(init!.body as string)).toEqual({
+        from: RESEND.EMAIL_FROM,
+        to: ['member@example.com'],
+        subject: MESSAGE.subject,
+        text: MESSAGE.text,
+      });
+    });
+
+    it('gửi lại cùng một thư giữ nguyên khóa chống trùng, đổi người nhận hoặc thư thì đổi khóa', async () => {
+      const transport = new MailTransport(makeConfig(RESEND));
+      for (const change of [{}, {}, { to: 'other@example.com' }, { messageId: '<2@giapha.local>' }]) {
+        fetchMock.mockResolvedValueOnce(new Response('{}'));
+        await transport.send({ ...MESSAGE, ...change });
+      }
+      expect(keyOf(1)).toBe(keyOf(0));
+      expect(new Set([0, 2, 3].map(keyOf)).size).toBe(3);
+    });
+
+    it.each([
+      ['chỉ có khóa', undefined],
+      ['địa chỉ dùng thử', 'Gia Pha So <onboarding@resend.dev>'],
+    ])('%s: chưa coi là gửi được cho mọi người, ưu tiên SMTP nếu có', async (_name, from) => {
+      const trial = { RESEND_API_KEY: 'khoa-thu-nghiem', EMAIL_FROM: from };
+      const transport = new MailTransport(makeConfig(trial));
+      expect(transport.isConfigured()).toBe(false);
+      expect(transport.hasChannel()).toBe(true);
+      await transport.send(MESSAGE);
+      expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string).from).toContain('@resend.dev');
+
+      sendMailMock.mockResolvedValue({});
+      const withSmtp = new MailTransport(makeConfig({ ...SMTP, ...trial }));
+      expect(withSmtp.isConfigured()).toBe(true);
+      await withSmtp.send(MESSAGE);
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('khóa chỉ có khoảng trắng coi như chưa cấu hình', () => {
+      const transport = new MailTransport(makeConfig({ ...RESEND, RESEND_API_KEY: '   ' }));
+      expect(transport.hasChannel()).toBe(false);
+    });
+
+    it('bị từ chối, mất mạng, quá giờ: báo mã lỗi ngắn, không kèm địa chỉ người nhận hay khóa', async () => {
+      const transport = new MailTransport(makeConfig(RESEND));
+      const failure = async (timeoutMs?: number) => {
+        const err = await transport.send(MESSAGE, { timeoutMs }).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(MailTransportError);
+        expect(JSON.stringify([err, String(err)])).not.toMatch(/member@example|khoa-thu-nghiem/);
+        return (err as MailTransportError).code;
+      };
+
+      fetchMock.mockResolvedValueOnce(
+        new Response('{"message":"member@example.com bị từ chối"}', { status: 403 }),
+      );
+      await expect(failure()).resolves.toBe('RESEND_403');
+
+      fetchMock.mockRejectedValueOnce(new TypeError('fetch failed member@example.com'));
+      await expect(failure()).resolves.toBe('RESEND_NETWORK_ERROR');
+
+      fetchMock.mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason));
+          }),
+      );
+      await expect(failure(20)).resolves.toBe('RESEND_SEND_TIMEOUT');
+    });
+
+    it('máy chủ thật cảnh báo lúc khởi động khi chưa gửi được cho mọi người', () => {
+      const previous = process.env.NODE_ENV;
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        process.env.NODE_ENV = 'production';
+        new MailTransport(makeConfig(RESEND)).onModuleInit();
+        expect(warn).not.toHaveBeenCalled();
+        new MailTransport(makeConfig({ RESEND_API_KEY: 'khoa-thu-nghiem' })).onModuleInit();
+        new MailTransport(makeConfig({})).onModuleInit();
+        expect(warn.mock.calls.map(([message]) => message)).toEqual([
+          expect.stringContaining('tên miền đã xác minh'),
+          expect.stringContaining('Chưa cấu hình gửi email'),
+        ]);
+      } finally {
+        process.env.NODE_ENV = previous;
+      }
+    });
   });
 });
