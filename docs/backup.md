@@ -32,6 +32,8 @@ CREATE ROLE giapha_sao_luu LOGIN PASSWORD '<mật khẩu ngẫu nhiên>';
 GRANT USAGE ON SCHEMA public TO giapha_sao_luu;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO giapha_sao_luu;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO giapha_sao_luu;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO giapha_sao_luu;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO giapha_sao_luu;
 ```
 
 2. Tạo bucket riêng tư để cất bản sao lưu, kèm một khóa chỉ dùng được cho bucket đó. Kho ảnh của ứng dụng chỉ cần thêm một khóa chỉ đọc.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -12,6 +12,7 @@ import {
   openBackupStore,
   pgEnv,
   planPrune,
+  readManifest,
   requireDatabaseUrl,
   s3ConfigFromEnv,
 } from './lib.mjs';
@@ -108,6 +109,25 @@ test('dọn bản cũ: giữ tệp còn dùng, không đụng bản đang chạy
   assert.deepEqual(plan.files, ['files/b']);
 });
 
+test('không có bản sao lưu nào hoàn chỉnh thì không dọn gì', () => {
+  assert.deepEqual(
+    planPrune({
+      snapshotKeys: ['snapshots/20261228T000000Z/db.dump'],
+      fileKeys: ['files/a'],
+      keep: 14,
+      keptManifests: [],
+    }),
+    { snapshots: [], files: [] },
+  );
+});
+
+test('từ chối mã bản sao lưu sai định dạng trước khi đọc kho', async () => {
+  const store = { get: () => assert.fail('không được đọc kho') };
+  for (const id of ['../files', '2026-12-28', '20261228T142442Z/..']) {
+    await assert.rejects(readManifest(store, id), /không hợp lệ.*--list/);
+  }
+});
+
 test('đối chiếu bắt được mọi kiểu lệch', () => {
   const expected = {
     tables: { A: { rows: 2, hash: 'x' }, B: { rows: 1, hash: 'y' }, C: { rows: 0, hash: 'z' } },
@@ -145,6 +165,10 @@ test('thư mục sao lưu: ghi, đọc, liệt kê và chặn khóa thoát ra ng
     await store.delete('files/clans/1/a.pdf');
     assert.equal(await store.size('files/clans/1/a.pdf'), null);
     await assert.rejects(store.put('files/../../ngoai', Buffer.from('')), /không hợp lệ/);
+    // Ghi lỗi (ở đây tên đích đang là thư mục) thì không để lại tệp tạm
+    await mkdir(path.join(root, 'files/trung-ten'));
+    await assert.rejects(store.put('files/trung-ten', Buffer.from('abc')));
+    assert.equal((await store.list('files/')).size, 0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

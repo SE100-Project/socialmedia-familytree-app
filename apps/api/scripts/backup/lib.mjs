@@ -179,8 +179,14 @@ export class LocalStore {
   async put(key, body) {
     const target = this.resolve(key);
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(`${target}.tmp`, body);
-    await rename(`${target}.tmp`, target);
+    const temporary = `${target}.tmp`;
+    try {
+      await writeFile(temporary, body);
+      await rename(temporary, target);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
   }
 
   async delete(key) {
@@ -305,6 +311,9 @@ export function completeSnapshotIds(keys) {
 }
 
 export async function readManifest(store, id) {
+  if (!SNAPSHOT_ID.test(id)) {
+    throw new BackupError(`Mã bản sao lưu không hợp lệ: ${id}. Dùng --list để xem các mã đang có.`);
+  }
   const object = await store.get(manifestKey(id));
   if (!object) throw new BackupError(`Không tìm thấy bản sao lưu ${id}.`);
   const manifest = JSON.parse(object.body.toString('utf8'));
@@ -319,6 +328,8 @@ export async function readManifest(store, id) {
 /** Chọn những gì được xóa sau khi giữ lại `keep` bản mới nhất. Bản dở dang chỉ xóa khi đã cũ hơn bản được giữ. */
 export function planPrune({ snapshotKeys, fileKeys, keep, keptManifests }) {
   const complete = completeSnapshotIds(snapshotKeys);
+  // Không có bản nào để đối chiếu thì mọi tệp đều trông như thừa, nên không xóa gì
+  if (complete.length === 0) return { snapshots: [], files: [] };
   const kept = new Set(complete.slice(-keep));
   const oldestKept = [...kept][0];
   const snapshots = [...snapshotKeys].filter((key) => {

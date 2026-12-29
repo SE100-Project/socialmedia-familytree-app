@@ -45,8 +45,11 @@ function startContainer(name, port, args) {
   return docker('port', `${RUN_ID}-${name}`, String(port)).split('\n')[0].split(':').at(-1);
 }
 
-async function waitFor(label, probe, seconds = 60) {
+const hasExited = (child) => child.exitCode !== null || child.signalCode !== null;
+
+async function waitFor(label, probe, stopped = () => false, seconds = 60) {
   for (let i = 0; i < seconds * 2; i += 1) {
+    if (stopped()) throw new Error(`${label} đã dừng`);
     if (await probe().catch(() => false)) return;
     await sleep(500);
   }
@@ -83,10 +86,13 @@ async function freePort() {
 let api = null;
 async function stopApi() {
   if (!api) return;
-  const closed = new Promise((resolve) => api.child.on('close', resolve));
-  api.child.kill();
-  await closed;
+  const { child } = api;
   api = null;
+  // Tiến trình đã thoát thì không phát lại 'close', chờ sẽ treo và bỏ sót bước xóa container
+  if (hasExited(child)) return;
+  const closed = new Promise((resolve) => child.once('close', resolve));
+  child.kill();
+  await closed;
 }
 
 /** Tắt email và lượt dọn tệp, đúng như hướng dẫn mở bản phục hồi trong docs/backup.md. */
@@ -114,10 +120,11 @@ async function startApi(databaseUrl, storage) {
   api = { child };
   const base = `http://127.0.0.1:${port}/api`;
   try {
-    await waitFor('API', async () => {
-      if (child.exitCode !== null) throw new Error('API đã dừng');
-      return (await fetch(`${base}/health`)).ok;
-    });
+    await waitFor(
+      'API',
+      async () => (await fetch(`${base}/health`)).ok,
+      () => hasExited(child),
+    );
   } catch (error) {
     throw new Error(`${error.message}\n${log.slice(-2000)}`);
   }

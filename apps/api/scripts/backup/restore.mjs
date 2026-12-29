@@ -107,7 +107,9 @@ await runMain(async () => {
     },
   });
 
-  const store = openBackupStore(env);
+  const targetConfig =
+    options.list || options['skip-files'] ? null : s3ConfigFromEnv(env, 'RESTORE_STORAGE_');
+  const store = openBackupStore(env, targetConfig);
   const ids = completeSnapshotIds((await store.list('snapshots/')).keys());
   if (options.list) {
     console.log(ids.length > 0 ? ids.join('\n') : 'Chưa có bản sao lưu nào.');
@@ -117,7 +119,6 @@ await runMain(async () => {
   if (!id) throw new BackupError('Chưa có bản sao lưu nào.');
 
   const databaseUrl = requireDatabaseUrl(env, 'RESTORE_DATABASE_URL');
-  const targetConfig = options['skip-files'] ? null : s3ConfigFromEnv(env, 'RESTORE_STORAGE_');
   const manifest = await readManifest(store, id);
   if (!options['skip-files'] && manifest.files.length > 0 && !targetConfig) {
     throw new BackupError(

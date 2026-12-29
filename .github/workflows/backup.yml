@@ -82,7 +82,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U root -d phuc_hoi"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
@@ -107,6 +107,7 @@ jobs:
         run: pnpm install --frozen-lockfile --filter api && pnpm --filter api exec prisma generate
 
       - name: Sao lưu CSDL và tệp
+        id: backup
         run: pnpm --filter api backup
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -124,7 +125,7 @@ jobs:
 
       # Chạy cả khi bước trên báo thiếu tệp: bản sao lưu vẫn đã được lưu và vẫn cần kiểm tra
       - name: Phục hồi thử CSDL từ bản vừa lưu
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.backup.outcome != 'skipped' }}
         run: pnpm --filter api backup:restore --skip-files
         env:
           RESTORE_DATABASE_URL: postgresql://root:root@localhost:5432/phuc_hoi
