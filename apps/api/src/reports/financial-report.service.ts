@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { FundScope, Prisma, TransactionType } from '@prisma/client';
+import { FundScope, Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
-import { toMoneyNumber } from '../funds/fund-ledger';
+import {
+  computeFundPeriodBreakdown,
+  sumFundTransactionsByType,
+  toMoneyNumber,
+} from '../funds/fund-ledger';
 import { PrismaService } from '../prisma/prisma.service';
 import { toCsv } from './csv';
 import { FinancialReportDto, FinancialReportQueryDto } from './dto';
@@ -12,8 +16,6 @@ import {
   REPORT_AUDIT_ENTITY_TYPE,
   ReportScopeService,
 } from './report-scope.service';
-
-const ZERO = new Prisma.Decimal(0);
 
 /** UC-34: tổng thu, tổng chi và số dư của từng quỹ trong một kỳ, tính từ sổ giao dịch (FR-38, FR-40). */
 @Injectable()
@@ -29,11 +31,7 @@ export class FinancialReportService {
   }
 
   async exportCsv(user: AuthUser, query: FinancialReportQueryDto): Promise<ReportFile> {
-    const { clanId, branchId, report } = await this.build(
-      user,
-      query,
-      'EXPORT_FINANCIAL_REPORT',
-    );
+    const { clanId, branchId, report } = await this.build(user, query, 'EXPORT_FINANCIAL_REPORT');
     await this.audit.log({
       actorId: user.id,
       action: 'EXPORT_FINANCIAL_REPORT',
@@ -99,9 +97,9 @@ export class FinancialReportService {
         const inPeriod = { gte: start, lte: end };
         return {
           funds,
-          before: await this.sumByFund(tx, fundIds, { occurredAt: { lt: start } }),
-          during: await this.sumByFund(tx, fundIds, { occurredAt: inPeriod }),
-          reversals: await this.sumByFund(tx, fundIds, {
+          before: await sumFundTransactionsByType(tx, fundIds, { occurredAt: { lt: start } }),
+          during: await sumFundTransactionsByType(tx, fundIds, { occurredAt: inPeriod }),
+          reversals: await sumFundTransactionsByType(tx, fundIds, {
             occurredAt: inPeriod,
             reversesId: { not: null },
           }),
@@ -116,49 +114,23 @@ export class FinancialReportService {
       generatedAt: new Date().toISOString(),
       currency: 'VND',
       funds: funds.map((fund) => {
-        const { INCOME, EXPENSE } = TransactionType;
-        const opening = fund.openingBalance
-          .plus(before(fund.id, INCOME).amount)
-          .minus(before(fund.id, EXPENSE).amount);
-        const income = during(fund.id, INCOME);
-        const expense = during(fund.id, EXPENSE);
+        const breakdown = computeFundPeriodBreakdown(fund, { before, during, reversals });
         return {
           fundId: fund.id,
           code: fund.code,
           name: fund.name,
           scope: fund.scope,
           branchName: fund.branch?.name ?? null,
-          openingBalance: toMoneyNumber(opening),
-          totalIncome: toMoneyNumber(income.amount),
-          incomeFromReversals: toMoneyNumber(reversals(fund.id, INCOME).amount),
-          totalExpense: toMoneyNumber(expense.amount),
-          expenseFromReversals: toMoneyNumber(reversals(fund.id, EXPENSE).amount),
-          closingBalance: toMoneyNumber(opening.plus(income.amount).minus(expense.amount)),
-          transactionCount: income.count + expense.count,
+          openingBalance: toMoneyNumber(breakdown.openingBalance),
+          totalIncome: toMoneyNumber(breakdown.totalIncome),
+          incomeFromReversals: toMoneyNumber(breakdown.incomeFromReversals),
+          totalExpense: toMoneyNumber(breakdown.totalExpense),
+          expenseFromReversals: toMoneyNumber(breakdown.expenseFromReversals),
+          closingBalance: toMoneyNumber(breakdown.closingBalance),
+          transactionCount: breakdown.transactionCount,
         };
       }),
     };
     return { clanId, branchId, report };
-  }
-
-  /** Cộng giao dịch theo quỹ và loại ngay ở CSDL; quỹ không có giao dịch nào trả về 0. */
-  private async sumByFund(
-    tx: Prisma.TransactionClient,
-    fundIds: string[],
-    where: Prisma.FundTransactionWhereInput,
-  ) {
-    const rows =
-      fundIds.length === 0
-        ? []
-        : await tx.fundTransaction.groupBy({
-            by: ['fundId', 'type'],
-            where: { ...where, fundId: { in: fundIds } },
-            _sum: { amount: true },
-            _count: { _all: true },
-          });
-    return (fundId: string, type: TransactionType) => {
-      const row = rows.find((item) => item.fundId === fundId && item.type === type);
-      return { amount: row?._sum.amount ?? ZERO, count: row?._count._all ?? 0 };
-    };
   }
 }

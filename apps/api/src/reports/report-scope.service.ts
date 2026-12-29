@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { FundAccessService } from '../funds/fund-access.service';
-import { parseStrictIsoDate } from '../genealogy/genealogy.helpers';
+import { parseVietnamDateRange } from '../funds/fund-ledger';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -26,15 +26,8 @@ export interface ReportPeriod {
 
 /** Kỳ báo cáo theo ngày Việt Nam, tính cả ngày đầu và ngày cuối. */
 export function parseReportPeriod(from?: string, to?: string): ReportPeriod {
-  if (from) parseStrictIsoDate(from, 'Ngày đầu kỳ');
-  if (to) parseStrictIsoDate(to, 'Ngày cuối kỳ');
-  if (from && to && from > to) {
-    throw new BadRequestException('Ngày đầu kỳ không được sau ngày cuối kỳ');
-  }
-  return {
-    start: from ? new Date(`${from}T00:00:00.000+07:00`) : undefined,
-    end: to ? new Date(`${to}T23:59:59.999+07:00`) : undefined,
-  };
+  const { start, end } = parseVietnamDateRange(from, to);
+  return { start, end };
 }
 
 /**
