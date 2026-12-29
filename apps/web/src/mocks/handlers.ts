@@ -56,6 +56,7 @@ import {
   type UnplacedProfileItem,
 } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
+import { buildMockFundLedger, buildMockFundSummary } from './fund-ledger';
 
 function paginate<R extends { id: string }>(rows: R[], url: URL) {
   const cursor = url.searchParams.get('cursor');
@@ -1365,6 +1366,22 @@ async function executeMockApi<T>(
       };
       db.funds.unshift(created);
       return toFundView(created) as T;
+    }
+
+    const fundLedgerSubMatch = pathname.match(/^\/funds\/([^/]+)\/(summary|ledger)$/);
+    if (fundLedgerSubMatch && method === 'GET') {
+      const id = decodeURIComponent(fundLedgerSubMatch[1]);
+      const found = db.funds.find(
+        (f) => f.id === id && f.clanId === user.clanId && canViewBranch(f.branchId),
+      );
+      if (!found) throw new ApiError('Không tìm thấy quỹ', 404);
+      const fundTxs = db.fundTransactions.filter(
+        (t) => t.fundId === found.id && t.clanId === user.clanId,
+      );
+      if (fundLedgerSubMatch[2] === 'summary') {
+        return buildMockFundSummary(toFundView(found), fundTxs, url.searchParams) as T;
+      }
+      return buildMockFundLedger(toFundView(found), fundTxs, db.contributions, url.searchParams) as T;
     }
 
     const fundByIdMatch = pathname.match(/^\/funds\/([^/]+)$/);
