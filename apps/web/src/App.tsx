@@ -50,6 +50,9 @@ const NewUpdateRequestPage = lazyRoute(() =>
 const FundsPage = lazyRoute(() =>
   import('./pages/FundsPage').then((m) => ({ default: m.FundsPage })),
 );
+const CampaignFormPage = lazyRoute(() =>
+  import('./pages/CampaignFormPage').then((m) => ({ default: m.CampaignFormPage })),
+);
 const HomePage = lazyRoute(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const InvitationsPage = lazyRoute(() =>
   import('./pages/InvitationsPage').then((m) => ({ default: m.InvitationsPage })),
@@ -257,6 +260,22 @@ export function App() {
                 element={
                   <RouteErrorBoundary title="Không thể hiển thị quỹ dòng họ">
                     <FundsPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/funds/campaigns/new"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị biểu mẫu đợt vận động">
+                    <CampaignFormPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/funds/campaigns/:id/edit"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị biểu mẫu đợt vận động">
+                    <CampaignFormPage />
                   </RouteErrorBoundary>
                 }
               />

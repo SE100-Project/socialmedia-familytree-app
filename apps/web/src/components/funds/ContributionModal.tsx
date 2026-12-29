@@ -1,10 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Info } from 'lucide-react';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError } from '../../lib/api';
 import {
   formatIsoDateVi,
-  formatVnd,
   FUND_QUERY_KEYS,
   fundsApi,
   getTodayVietnamDateKey,
@@ -14,14 +11,19 @@ import {
   type ContributionFormErrors,
   type ContributionView,
 } from '../../lib/funds-api';
-import { Button, FormField, Input, Modal, useToast } from '../ui';
+import { useLanguage, useT } from '../../lib/i18n';
+import { translateServerMessage } from '../../lib/i18n/server-messages';
+import { Button, Dialog, FormField, HelpTip, Input, useToast } from '../ui';
+import { formatFundError } from './fund-format';
+import { MoneyInput } from './MoneyInput';
 import { VoucherUploader, type UploadedVoucherItem } from './VoucherUploader';
+import './funds.css';
 
-const AMOUNT_PRESETS: Array<{ label: string; value: string }> = [
-  { label: '200 nghìn', value: '200000' },
-  { label: '500 nghìn', value: '500000' },
-  { label: '1 triệu', value: '1000000' },
-  { label: '2 triệu', value: '2000000' },
+const AMOUNT_PRESETS: Array<{ labelVi: string; labelEn: string; value: string }> = [
+  { labelVi: '200 nghìn', labelEn: '200K', value: '200000' },
+  { labelVi: '500 nghìn', labelEn: '500K', value: '500000' },
+  { labelVi: '1 triệu', labelEn: '1M', value: '1000000' },
+  { labelVi: '2 triệu', labelEn: '2M', value: '2000000' },
 ];
 
 interface ContributionModalProps {
@@ -55,6 +57,8 @@ export function ContributionModal({
 }: ContributionModalProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const t = useT();
+  const language = useLanguage();
 
   const openCampaigns = useMemo(
     () => campaigns.filter((c) => c.status === 'OPEN' || c.status === 'ENDED'),
@@ -134,7 +138,7 @@ export function ContributionModal({
     onSuccess: (created) => {
       toast.show(
         'success',
-        'Đã gửi yêu cầu ghi nhận đóng góp. Khoản tiền sẽ cộng vào sổ quỹ sau khi được đối chiếu.',
+        t('Đã gửi khai báo đóng góp. Khoản tiền sẽ cộng vào sổ quỹ sau khi được đối chiếu.'),
       );
       void queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.contributionsRoot() });
       onCreated?.(created);
@@ -142,17 +146,23 @@ export function ContributionModal({
     },
     onError: (err) => {
       if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
-      if (err instanceof ApiError) {
-        setSubmitError(err.message);
-      } else {
-        setSubmitError(
-          err instanceof Error && err.message
-            ? err.message
-            : 'Không thể gửi yêu cầu đóng góp. Vui lòng thử lại.',
-        );
-      }
+      setSubmitError(formatFundError(err));
     },
   });
+
+  function validateField(field: keyof ContributionFormErrors) {
+    const readyMediaIds = receipts
+      .filter((item) => item.status === 'ready' && item.mediaId)
+      .map((item) => item.mediaId!);
+    const check = validateContributionForm(
+      { campaignId, amount, transferredDate, transferContent, receiptMediaIds: readyMediaIds },
+      {
+        campaignStartDate: selectedCampaign?.startDate ?? null,
+        campaignEndDate: selectedCampaign?.endDate ?? null,
+      },
+    );
+    setErrors((prev) => ({ ...prev, [field]: check.errors[field] }));
+  }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -165,22 +175,27 @@ export function ContributionModal({
     if (!mutation.isPending) mutation.mutate();
   }
 
-  const parsedPreviewAmount = /^\d+$/.test(amount.trim()) ? Number(amount.trim()) : null;
   const maxDate = (() => {
     const today = getTodayVietnamDateKey();
     const end = selectedCampaign?.endDate?.slice(0, 10);
     return end && end < today ? end : today;
   })();
 
+  const showDateRangeHint = Boolean(
+    selectedCampaign && (errors.transferredDate || selectedCampaign.status === 'ENDED'),
+  );
+
   return (
-    <Modal
+    <Dialog
       isOpen={isOpen}
       onClose={() => !mutation.isPending && onClose()}
-      title="Gửi ghi nhận đóng góp"
+      title={t('Khai báo đóng góp')}
+      size="md"
+      mobile="full"
       footer={
-        <div className="funds-modal-footer">
-          <Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>
-            Hủy
+        <div className="fd-dlg-footer">
+          <Button type="button" variant="secondary" disabled={mutation.isPending} onClick={onClose}>
+            {t('Hủy')}
           </Button>
           <Button
             variant="primary"
@@ -189,36 +204,34 @@ export function ContributionModal({
             disabled={isUploading || openCampaigns.length === 0}
             isLoading={mutation.isPending}
           >
-            Gửi yêu cầu đối chiếu
+            {t('Gửi khai báo')}
           </Button>
         </div>
       }
     >
-      <form id="contribution-form" onSubmit={handleSubmit} noValidate className="stack-md">
-        <div className="funds-notice-banner" role="note">
-          <Info size={16} aria-hidden="true" className="funds-notice-icon" />
-          <span>
-            Ứng dụng không thu tiền trực tiếp và không gắn mã QR cá nhân. Vui lòng khai báo khoản
-            đã chuyển ngoài hệ thống kèm biên lai để người quản lý quỹ đối chiếu.
-          </span>
-        </div>
-
+      <form id="contribution-form" onSubmit={handleSubmit} noValidate className="fd-dlg-form">
         {submitError && (
           <div className="alert alert-error" role="alert">
-            {submitError}
+            {translateServerMessage(t, submitError)}
           </div>
         )}
 
         <FormField
-          label="Đợt huy động"
+          label={t('Góp cho')}
           htmlFor="contrib-campaign"
           errorId="contrib-campaign-error"
           required
-          error={errors.campaignId}
+          error={errors.campaignId ? t(errors.campaignId) : undefined}
+          help={{
+            label: t('Giải thích cách khai báo đóng góp'),
+            text: t(
+              'Bạn chuyển tiền ngoài ứng dụng. Người giữ quỹ đối chiếu xong thì khoản góp mới được cộng vào quỹ.',
+            ),
+          }}
         >
           <select
             id="contrib-campaign"
-            className={`ui-input${errors.campaignId ? ' has-error' : ''}`}
+            className={`select-input${errors.campaignId ? ' has-error' : ''}`}
             value={campaignId}
             aria-invalid={Boolean(errors.campaignId)}
             aria-describedby={errors.campaignId ? 'contrib-campaign-error' : undefined}
@@ -243,120 +256,100 @@ export function ContributionModal({
               if (errors.campaignId) setErrors((prev) => ({ ...prev, campaignId: undefined }));
             }}
           >
-            <option value="">Chọn đợt huy động</option>
+            <option value="">{t('Chọn đợt vận động')}</option>
             {openCampaigns.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name} — {c.fundName}
+                {c.name} ({c.fundName})
               </option>
             ))}
           </select>
-          {selectedCampaign && (
-            <span className="ui-field-hint">
-              Thời gian hợp lệ: {formatIsoDateVi(selectedCampaign.startDate)} –{' '}
-              {formatIsoDateVi(selectedCampaign.endDate)}
-              {selectedCampaign.status === 'ENDED'
-                ? ' (đợt đã hết hạn nhưng vẫn nhận khai báo cho khoản chuyển trong hạn).'
-                : '.'}
-            </span>
-          )}
         </FormField>
 
-        <FormField
-          label="Số tiền đã chuyển (VNĐ)"
-          htmlFor="contrib-amount"
-          errorId="contrib-amount-error"
-          required
-          error={errors.amount}
-        >
-          <Input
-            id="contrib-amount"
-            inputMode="numeric"
-            value={amount}
-            hasError={Boolean(errors.amount)}
-            aria-describedby={errors.amount ? 'contrib-amount-error' : undefined}
-            placeholder="VD: 500000"
-            onChange={(e) => {
-              const digits = e.target.value.replace(/[^\d]/g, '');
-              setAmount(digits);
-              if (errors.amount) setErrors((prev) => ({ ...prev, amount: undefined }));
-            }}
-            onBlur={() => {
-              const readyMediaIds = receipts
-                .filter((item) => item.status === 'ready' && item.mediaId)
-                .map((item) => item.mediaId!);
-              const check = validateContributionForm(
-                { campaignId, amount, transferredDate, transferContent, receiptMediaIds: readyMediaIds },
-                {
-                  campaignStartDate: selectedCampaign?.startDate ?? null,
-                  campaignEndDate: selectedCampaign?.endDate ?? null,
-                },
-              );
-              setErrors((prev) => ({ ...prev, amount: check.errors.amount }));
-            }}
-          />
-          <div className="funds-preset-row">
-            {AMOUNT_PRESETS.map((preset) => (
-              <button
-                key={preset.value}
-                type="button"
-                className={`funds-preset-chip${amount === preset.value ? ' is-active' : ''}`}
-                onClick={() => {
-                  setAmount(preset.value);
-                  if (errors.amount) setErrors((prev) => ({ ...prev, amount: undefined }));
-                }}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-          {parsedPreviewAmount != null && parsedPreviewAmount > 0 && (
-            <span className="ui-field-hint">Xem trước: {formatVnd(parsedPreviewAmount)}</span>
-          )}
-        </FormField>
+        <div className="fd-dlg-row">
+          <FormField
+            label={t('Số tiền')}
+            htmlFor="contrib-amount"
+            errorId="contrib-amount-error"
+            required
+            error={errors.amount ? t(errors.amount) : undefined}
+          >
+            <MoneyInput
+              id="contrib-amount"
+              value={amount}
+              hasError={Boolean(errors.amount)}
+              disabled={mutation.isPending}
+              aria-describedby={errors.amount ? 'contrib-amount-error' : undefined}
+              placeholder="500.000"
+              onChange={(digits) => {
+                setAmount(digits);
+                if (errors.amount) setErrors((prev) => ({ ...prev, amount: undefined }));
+              }}
+              onBlur={() => validateField('amount')}
+            />
+          </FormField>
+
+          <FormField
+            label={t('Ngày chuyển')}
+            htmlFor="contrib-date"
+            errorId="contrib-date-error"
+            required
+            error={errors.transferredDate ? t(errors.transferredDate) : undefined}
+            hint={
+              showDateRangeHint && selectedCampaign
+                ? selectedCampaign.status === 'ENDED'
+                  ? t('Thời gian hợp lệ: {start} – {end} (đợt đã hết hạn).', {
+                      start: formatIsoDateVi(selectedCampaign.startDate),
+                      end: formatIsoDateVi(selectedCampaign.endDate),
+                    })
+                  : t('Thời gian hợp lệ: {start} – {end}.', {
+                      start: formatIsoDateVi(selectedCampaign.startDate),
+                      end: formatIsoDateVi(selectedCampaign.endDate),
+                    })
+                : undefined
+            }
+          >
+            <Input
+              id="contrib-date"
+              type="date"
+              max={maxDate}
+              min={selectedCampaign?.startDate?.slice(0, 10) ?? undefined}
+              value={transferredDate}
+              hasError={Boolean(errors.transferredDate)}
+              aria-describedby={errors.transferredDate ? 'contrib-date-error' : undefined}
+              onChange={(e) => {
+                setTransferredDate(e.target.value);
+                if (errors.transferredDate) {
+                  setErrors((prev) => ({ ...prev, transferredDate: undefined }));
+                }
+              }}
+              onBlur={() => validateField('transferredDate')}
+            />
+          </FormField>
+        </div>
+
+        <div className="fd-preset-row" aria-label={t('Gợi ý số tiền')}>
+          {AMOUNT_PRESETS.map((preset) => (
+            <button
+              key={preset.value}
+              type="button"
+              disabled={mutation.isPending}
+              className={`fd-preset-chip${amount === preset.value ? ' is-active' : ''}`}
+              onClick={() => {
+                setAmount(preset.value);
+                if (errors.amount) setErrors((prev) => ({ ...prev, amount: undefined }));
+              }}
+            >
+              {language === 'en' ? preset.labelEn : preset.labelVi}
+            </button>
+          ))}
+        </div>
 
         <FormField
-          label="Ngày chuyển tiền"
-          htmlFor="contrib-date"
-          errorId="contrib-date-error"
-          required
-          error={errors.transferredDate}
-        >
-          <Input
-            id="contrib-date"
-            type="date"
-            max={maxDate}
-            min={selectedCampaign?.startDate?.slice(0, 10) ?? undefined}
-            value={transferredDate}
-            hasError={Boolean(errors.transferredDate)}
-            aria-describedby={errors.transferredDate ? 'contrib-date-error' : undefined}
-            onChange={(e) => {
-              setTransferredDate(e.target.value);
-              if (errors.transferredDate) {
-                setErrors((prev) => ({ ...prev, transferredDate: undefined }));
-              }
-            }}
-            onBlur={() => {
-              const readyMediaIds = receipts
-                .filter((item) => item.status === 'ready' && item.mediaId)
-                .map((item) => item.mediaId!);
-              const check = validateContributionForm(
-                { campaignId, amount, transferredDate, transferContent, receiptMediaIds: readyMediaIds },
-                {
-                  campaignStartDate: selectedCampaign?.startDate ?? null,
-                  campaignEndDate: selectedCampaign?.endDate ?? null,
-                },
-              );
-              setErrors((prev) => ({ ...prev, transferredDate: check.errors.transferredDate }));
-            }}
-          />
-        </FormField>
-
-        <FormField
-          label="Nội dung chuyển tiền"
+          label={t('Nội dung chuyển khoản')}
           htmlFor="contrib-content"
           errorId="contrib-content-error"
           required
-          error={errors.transferContent}
+          error={errors.transferContent ? t(errors.transferContent) : undefined}
         >
           <textarea
             id="contrib-content"
@@ -366,40 +359,28 @@ export function ContributionModal({
             value={transferContent}
             aria-invalid={Boolean(errors.transferContent)}
             aria-describedby={errors.transferContent ? 'contrib-content-error' : undefined}
-            placeholder="VD: Nguyen Van A ung ho khuyen hoc 2027"
+            placeholder={t('VD: Nguyen Van A ung ho khuyen hoc 2027')}
             onChange={(e) => {
               setTransferContent(e.target.value);
               if (errors.transferContent) {
                 setErrors((prev) => ({ ...prev, transferContent: undefined }));
               }
             }}
-            onBlur={() => {
-              const readyMediaIds = receipts
-                .filter((item) => item.status === 'ready' && item.mediaId)
-                .map((item) => item.mediaId!);
-              const check = validateContributionForm(
-                { campaignId, amount, transferredDate, transferContent, receiptMediaIds: readyMediaIds },
-                {
-                  campaignStartDate: selectedCampaign?.startDate ?? null,
-                  campaignEndDate: selectedCampaign?.endDate ?? null,
-                },
-              );
-              setErrors((prev) => ({ ...prev, transferContent: check.errors.transferContent }));
-            }}
+            onBlur={() => validateField('transferContent')}
           />
-          <span className="funds-char-count" aria-hidden="true">
+          <span className="fd-char-count" aria-hidden="true">
             {transferContent.length}/500
           </span>
         </FormField>
 
         <VoucherUploader
           inputId="contrib-receipts"
-          label="Biên lai chuyển tiền"
-          hint={`Hỗ trợ ảnh (JPEG, PNG, WebP ≤ 5MB) hoặc PDF ≤ 10MB, tối đa ${MAX_RECEIPTS} tệp. Vui lòng tải riêng, không dùng lại ảnh bài viết hoặc ảnh đại diện.`}
+          label={t('Biên lai')}
+          dropzoneTitle={t('Chụp hoặc chọn biên lai')}
           maxFiles={MAX_RECEIPTS}
           required
           value={receipts}
-          error={errors.receiptMediaIds}
+          error={errors.receiptMediaIds ? t(errors.receiptMediaIds) : undefined}
           disabled={mutation.isPending}
           onChange={(next) => {
             setReceipts(next);
@@ -409,18 +390,24 @@ export function ContributionModal({
           }}
         />
 
-        <label className="funds-checkbox-row">
+        <div className="fd-check-row">
           <input
+            id="contrib-honor-consent"
             type="checkbox"
             checked={honorConsent}
+            disabled={mutation.isPending}
             onChange={(e) => setHonorConsent(e.target.checked)}
           />
-          <span>
-            Đồng ý hiện tên trong danh sách ghi nhận đóng góp sau khi được xác nhận (không hiển thị
-            số tiền, có thể bật/tắt lại bất kỳ lúc nào).
-          </span>
-        </label>
+          <div className="fd-check-label">
+            <label htmlFor="contrib-honor-consent">
+              {t('Hiện tên tôi trong bảng vinh danh')}
+            </label>
+            <HelpTip label={t('Giải thích về bảng vinh danh')}>
+              {t('Chỉ hiện tên, không hiện số tiền.')}
+            </HelpTip>
+          </div>
+        </div>
       </form>
-    </Modal>
+    </Dialog>
   );
 }

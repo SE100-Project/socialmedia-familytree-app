@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError } from '../../lib/api';
+import { invalidateFundLedger } from '../../lib/fund-ledger-api';
 import {
-  formatVnd,
   FUND_QUERY_KEYS,
   fundsApi,
   generateIdempotencyKey,
@@ -14,8 +13,13 @@ import {
   type FundTransactionView,
   type FundView,
 } from '../../lib/funds-api';
-import { Button, FormField, Input, Modal, useToast } from '../ui';
+import { useLanguage, useT } from '../../lib/i18n';
+import { translateServerMessage } from '../../lib/i18n/server-messages';
+import { Button, Dialog, FormField, Input, useToast } from '../ui';
+import { formatFundError, formatMoney } from './fund-format';
+import { MoneyInput } from './MoneyInput';
 import { VoucherUploader, type UploadedVoucherItem } from './VoucherUploader';
+import './funds.css';
 
 interface ExpenseModalProps {
   isOpen: boolean;
@@ -40,6 +44,8 @@ export function ExpenseModal({
 }: ExpenseModalProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const t = useT();
+  const language = useLanguage();
 
   const [fundId, setFundId] = useState('');
   const [amount, setAmount] = useState('');
@@ -123,28 +129,39 @@ export function ExpenseModal({
     },
     onSuccess: (created) => {
       idempotencyRef.current = null;
-      toast.show('success', `Đã ghi nhận khoản chi ${formatVnd(created.amount)}.`);
+      toast.show(
+        'success',
+        t('Đã lập phiếu chi {amount}.', { amount: formatMoney(created.amount, language) }),
+      );
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() }),
+        invalidateFundLedger(queryClient),
       ]);
       onCreated?.(created);
       onClose();
     },
     onError: (err) => {
       if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
-      if (err instanceof ApiError) {
-        setSubmitError(err.message);
-      } else {
-        setSubmitError(
-          err instanceof Error && err.message
-            ? err.message
-            : 'Không thể ghi nhận khoản chi. Vui lòng thử lại.',
-        );
-      }
+      setSubmitError(formatFundError(err));
     },
   });
+
+  function validateField(field: keyof ExpenseFormErrors) {
+    const readyMediaIds = vouchers
+      .filter((item) => item.status === 'ready' && item.mediaId)
+      .map((item) => item.mediaId!);
+    const check = validateExpenseForm({
+      fundId,
+      amount,
+      occurredDate,
+      beneficiaryName,
+      description,
+      voucherMediaIds: readyMediaIds,
+    });
+    setErrors((prev) => ({ ...prev, [field]: check.errors[field] }));
+  }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -162,17 +179,23 @@ export function ExpenseModal({
     selectedFund != null &&
     parsedPreviewAmount != null &&
     parsedPreviewAmount > selectedFund.balance;
+  const overBalanceDiff =
+    exceedsBalance && selectedFund != null && parsedPreviewAmount != null
+      ? parsedPreviewAmount - selectedFund.balance
+      : 0;
   const todayKey = getTodayVietnamDateKey();
 
   return (
-    <Modal
+    <Dialog
       isOpen={isOpen}
       onClose={() => !mutation.isPending && onClose()}
-      title="Ghi nhận khoản chi"
+      title={t('Lập phiếu chi')}
+      size="md"
+      mobile="full"
       footer={
-        <div className="funds-modal-footer">
-          <Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>
-            Hủy
+        <div className="fd-dlg-footer">
+          <Button type="button" variant="secondary" disabled={mutation.isPending} onClick={onClose}>
+            {t('Hủy')}
           </Button>
           <Button
             variant="primary"
@@ -181,140 +204,121 @@ export function ExpenseModal({
             disabled={isUploading || manageableFunds.length === 0}
             isLoading={mutation.isPending}
           >
-            Ghi nhận khoản chi
+            {t('Lập phiếu chi')}
           </Button>
         </div>
       }
     >
-      <form id="expense-form" onSubmit={handleSubmit} noValidate className="stack-md">
+      <form id="expense-form" onSubmit={handleSubmit} noValidate className="fd-dlg-form">
         {submitError && (
           <div className="alert alert-error" role="alert">
-            {submitError}
+            {translateServerMessage(t, submitError)}
           </div>
         )}
 
-        <FormField
-          label="Quỹ chi"
-          htmlFor="expense-fund"
-          errorId="expense-fund-error"
-          required
-          error={errors.fundId}
-        >
-          <select
-            id="expense-fund"
-            className={`ui-input${errors.fundId ? ' has-error' : ''}`}
-            value={fundId}
-            aria-invalid={Boolean(errors.fundId)}
-            aria-describedby={errors.fundId ? 'expense-fund-error' : undefined}
-            onChange={(e) => {
-              setFundId(e.target.value);
-              if (errors.fundId) setErrors((prev) => ({ ...prev, fundId: undefined }));
-            }}
+        {manageableFunds.length === 1 && selectedFund ? (
+          <div className="fd-dlg-note">
+            {t('Lấy từ {name}, còn {balance}', {
+              name: selectedFund.name,
+              balance: formatMoney(selectedFund.balance, language),
+            })}
+          </div>
+        ) : (
+          <FormField
+            label={t('Lấy từ quỹ')}
+            htmlFor="expense-fund"
+            errorId="expense-fund-error"
+            required
+            error={errors.fundId ? t(errors.fundId) : undefined}
+            hint={
+              selectedFund
+                ? t('còn {balance}', { balance: formatMoney(selectedFund.balance, language) })
+                : undefined
+            }
           >
-            <option value="">Chọn quỹ chi</option>
-            {manageableFunds.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name} ({f.code}) — Số dư: {formatVnd(f.balance)}
-              </option>
-            ))}
-          </select>
-          {selectedFund && (
-            <span className="ui-field-hint">
-              Số dư hiện có: <strong>{formatVnd(selectedFund.balance)}</strong>
-            </span>
-          )}
-        </FormField>
+            <select
+              id="expense-fund"
+              className={`select-input${errors.fundId ? ' has-error' : ''}`}
+              value={fundId}
+              aria-invalid={Boolean(errors.fundId)}
+              aria-describedby={errors.fundId ? 'expense-fund-error' : undefined}
+              onChange={(e) => {
+                setFundId(e.target.value);
+                if (errors.fundId) setErrors((prev) => ({ ...prev, fundId: undefined }));
+              }}
+            >
+              <option value="">{t('Chọn quỹ')}</option>
+              {manageableFunds.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name} ({f.code})
+                </option>
+              ))}
+            </select>
+          </FormField>
+        )}
 
-        <FormField
-          label="Số tiền chi (VNĐ)"
-          htmlFor="expense-amount"
-          errorId="expense-amount-error"
-          required
-          error={errors.amount}
-        >
-          <Input
-            id="expense-amount"
-            inputMode="numeric"
-            value={amount}
-            hasError={Boolean(errors.amount)}
-            aria-describedby={errors.amount ? 'expense-amount-error' : undefined}
-            placeholder="VD: 500000"
-            onChange={(e) => {
-              const digits = e.target.value.replace(/[^\d]/g, '');
-              setAmount(digits);
-              if (errors.amount) setErrors((prev) => ({ ...prev, amount: undefined }));
-            }}
-            onBlur={() => {
-              const readyMediaIds = vouchers
-                .filter((item) => item.status === 'ready' && item.mediaId)
-                .map((item) => item.mediaId!);
-              const check = validateExpenseForm({
-                fundId,
-                amount,
-                occurredDate,
-                beneficiaryName,
-                description,
-                voucherMediaIds: readyMediaIds,
-              });
-              setErrors((prev) => ({ ...prev, amount: check.errors.amount }));
-            }}
-          />
-          {parsedPreviewAmount != null && parsedPreviewAmount > 0 && (
-            <span className="ui-field-hint">Xem trước: {formatVnd(parsedPreviewAmount)}</span>
-          )}
-          {exceedsBalance && (
-            <div className="funds-warning-box" role="alert">
-              <AlertTriangle size={16} aria-hidden="true" />
-              <span>
-                Số tiền chi vượt quá số dư hiện có của quỹ ({formatVnd(selectedFund.balance)}). Hệ
-                thống sẽ từ chối ghi nhận nếu không đủ số dư.
+        <div className="fd-dlg-row">
+          <FormField
+            label={t('Số tiền')}
+            htmlFor="expense-amount"
+            errorId="expense-amount-error"
+            required
+            error={errors.amount ? t(errors.amount) : undefined}
+          >
+            <MoneyInput
+              id="expense-amount"
+              value={amount}
+              hasError={Boolean(errors.amount) || exceedsBalance}
+              disabled={mutation.isPending}
+              aria-describedby={errors.amount ? 'expense-amount-error' : undefined}
+              placeholder="500.000"
+              onChange={(digits) => {
+                setAmount(digits);
+                if (errors.amount) setErrors((prev) => ({ ...prev, amount: undefined }));
+              }}
+              onBlur={() => validateField('amount')}
+            />
+            {exceedsBalance && (
+              <span className="fd-overbalance" role="alert">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <span>
+                  {t('Vượt số dư {diff}', { diff: formatMoney(overBalanceDiff, language) })}
+                </span>
               </span>
-            </div>
-          )}
-        </FormField>
+            )}
+          </FormField>
+
+          <FormField
+            label={t('Ngày chi')}
+            htmlFor="expense-date"
+            errorId="expense-date-error"
+            required
+            error={errors.occurredDate ? t(errors.occurredDate) : undefined}
+          >
+            <Input
+              id="expense-date"
+              type="date"
+              max={todayKey}
+              value={occurredDate}
+              hasError={Boolean(errors.occurredDate)}
+              aria-describedby={errors.occurredDate ? 'expense-date-error' : undefined}
+              onChange={(e) => {
+                setOccurredDate(e.target.value);
+                if (errors.occurredDate) {
+                  setErrors((prev) => ({ ...prev, occurredDate: undefined }));
+                }
+              }}
+              onBlur={() => validateField('occurredDate')}
+            />
+          </FormField>
+        </div>
 
         <FormField
-          label="Ngày chi"
-          htmlFor="expense-date"
-          errorId="expense-date-error"
-          required
-          error={errors.occurredDate}
-        >
-          <Input
-            id="expense-date"
-            type="date"
-            max={todayKey}
-            value={occurredDate}
-            hasError={Boolean(errors.occurredDate)}
-            aria-describedby={errors.occurredDate ? 'expense-date-error' : undefined}
-            onChange={(e) => {
-              setOccurredDate(e.target.value);
-              if (errors.occurredDate) setErrors((prev) => ({ ...prev, occurredDate: undefined }));
-            }}
-            onBlur={() => {
-              const readyMediaIds = vouchers
-                .filter((item) => item.status === 'ready' && item.mediaId)
-                .map((item) => item.mediaId!);
-              const check = validateExpenseForm({
-                fundId,
-                amount,
-                occurredDate,
-                beneficiaryName,
-                description,
-                voucherMediaIds: readyMediaIds,
-              });
-              setErrors((prev) => ({ ...prev, occurredDate: check.errors.occurredDate }));
-            }}
-          />
-        </FormField>
-
-        <FormField
-          label="Người / đơn vị thụ hưởng"
+          label={t('Người nhận')}
           htmlFor="expense-beneficiary"
           errorId="expense-beneficiary-error"
           required
-          error={errors.beneficiaryName}
-          hint="Chỉ ghi tên cá nhân hoặc đơn vị, không nhập số điện thoại hay số tài khoản."
+          error={errors.beneficiaryName ? t(errors.beneficiaryName) : undefined}
         >
           <Input
             id="expense-beneficiary"
@@ -322,39 +326,26 @@ export function ExpenseModal({
             value={beneficiaryName}
             hasError={Boolean(errors.beneficiaryName)}
             aria-describedby={errors.beneficiaryName ? 'expense-beneficiary-error' : undefined}
-            placeholder="VD: Nhà sách Fahasa"
+            placeholder={t('VD: Nhà sách Fahasa')}
             onChange={(e) => {
               setBeneficiaryName(e.target.value);
               if (errors.beneficiaryName) {
                 setErrors((prev) => ({ ...prev, beneficiaryName: undefined }));
               }
             }}
-            onBlur={() => {
-              const readyMediaIds = vouchers
-                .filter((item) => item.status === 'ready' && item.mediaId)
-                .map((item) => item.mediaId!);
-              const check = validateExpenseForm({
-                fundId,
-                amount,
-                occurredDate,
-                beneficiaryName,
-                description,
-                voucherMediaIds: readyMediaIds,
-              });
-              setErrors((prev) => ({ ...prev, beneficiaryName: check.errors.beneficiaryName }));
-            }}
+            onBlur={() => validateField('beneficiaryName')}
           />
-          <span className="funds-char-count" aria-hidden="true">
+          <span className="fd-char-count" aria-hidden="true">
             {beneficiaryName.length}/150
           </span>
         </FormField>
 
         <FormField
-          label="Nội dung chi"
+          label={t('Nội dung chi')}
           htmlFor="expense-description"
           errorId="expense-description-error"
           required
-          error={errors.description}
+          error={errors.description ? t(errors.description) : undefined}
         >
           <textarea
             id="expense-description"
@@ -364,39 +355,26 @@ export function ExpenseModal({
             value={description}
             aria-invalid={Boolean(errors.description)}
             aria-describedby={errors.description ? 'expense-description-error' : undefined}
-            placeholder="VD: Mua vở khen thưởng học sinh giỏi năm học 2026"
+            placeholder={t('VD: Mua vở khen thưởng học sinh giỏi năm học 2026')}
             onChange={(e) => {
               setDescription(e.target.value);
               if (errors.description) setErrors((prev) => ({ ...prev, description: undefined }));
             }}
-            onBlur={() => {
-              const readyMediaIds = vouchers
-                .filter((item) => item.status === 'ready' && item.mediaId)
-                .map((item) => item.mediaId!);
-              const check = validateExpenseForm({
-                fundId,
-                amount,
-                occurredDate,
-                beneficiaryName,
-                description,
-                voucherMediaIds: readyMediaIds,
-              });
-              setErrors((prev) => ({ ...prev, description: check.errors.description }));
-            }}
+            onBlur={() => validateField('description')}
           />
-          <span className="funds-char-count" aria-hidden="true">
+          <span className="fd-char-count" aria-hidden="true">
             {description.length}/1000
           </span>
         </FormField>
 
         <VoucherUploader
           inputId="expense-vouchers"
-          label="Chứng từ / hóa đơn chi"
-          hint={`Bắt buộc ít nhất 1 tệp, tối đa ${MAX_EXPENSE_VOUCHERS} tệp (ảnh ≤ 5MB hoặc PDF ≤ 10MB).`}
+          label={t('Chứng từ')}
+          dropzoneTitle={t('Hóa đơn hoặc giấy nhận tiền')}
           maxFiles={MAX_EXPENSE_VOUCHERS}
           required
           value={vouchers}
-          error={errors.voucherMediaIds}
+          error={errors.voucherMediaIds ? t(errors.voucherMediaIds) : undefined}
           disabled={mutation.isPending}
           onChange={(next) => {
             setVouchers(next);
@@ -406,6 +384,6 @@ export function ExpenseModal({
           }}
         />
       </form>
-    </Modal>
+    </Dialog>
   );
 }

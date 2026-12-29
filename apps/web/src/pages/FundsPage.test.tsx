@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
+import { getTodayVietnamDateKey } from '../lib/funds-api';
+import { setLanguage } from '../lib/i18n';
 import type { Me } from '../lib/me';
 import { FundsPage } from './FundsPage';
 
@@ -22,6 +24,7 @@ vi.mock('../lib/me', async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  setLanguage('vi');
   session.user = null;
 });
 
@@ -54,6 +57,90 @@ const BRANCHES = [
   { id: 'br-2', name: 'Chi Thứ', memberCount: 4, branchHead: null },
 ];
 
+function makeFundSummary(fund: {
+  id: string;
+  code: string;
+  name: string;
+  purpose: string | null;
+  scope: string;
+  branchId: string | null;
+  branchName: string | null;
+  balance: number;
+  openingBalance: number;
+  totalIncome: number;
+  totalExpense: number;
+  canManage: boolean;
+}) {
+  return {
+    fundId: fund.id,
+    code: fund.code,
+    name: fund.name,
+    purpose: fund.purpose,
+    scope: fund.scope,
+    branchId: fund.branchId,
+    branchName: fund.branchName,
+    currency: 'VND',
+    canManage: fund.canManage,
+    from: null,
+    to: null,
+    fundOpeningBalance: fund.openingBalance,
+    openingBalance: fund.openingBalance,
+    totalIncome: fund.totalIncome,
+    incomeFromReversals: 0,
+    totalExpense: fund.totalExpense,
+    expenseFromReversals: 0,
+    balance: fund.balance,
+    closingBalance: fund.balance,
+    currentBalance: fund.balance,
+    transactionCount: 2,
+    incomeCount: 1,
+    expenseCount: 1,
+    generatedAt: '2026-12-25T00:00:00.000Z',
+  };
+}
+
+function makeEmptyLedger(fund: {
+  id: string;
+  code: string;
+  name: string;
+  scope: string;
+  branchId: string | null;
+  branchName: string | null;
+  balance: number;
+}) {
+  return {
+    fundId: fund.id,
+    code: fund.code,
+    name: fund.name,
+    scope: fund.scope,
+    branchId: fund.branchId,
+    branchName: fund.branchName,
+    currency: 'VND',
+    from: null,
+    to: null,
+    summary: {
+      openingBalance: 0,
+      totalIncome: 0,
+      incomeFromReversals: 0,
+      totalExpense: 0,
+      expenseFromReversals: 0,
+      balance: fund.balance,
+      closingBalance: fund.balance,
+      currentBalance: fund.balance,
+      transactionCount: 0,
+      incomeCount: 0,
+      expenseCount: 0,
+    },
+    items: [],
+    nextCursor: null,
+  };
+}
+
+function LocationProbe() {
+  const loc = useLocation();
+  return <output data-testid="location-probe">{`${loc.pathname}${loc.search}`}</output>;
+}
+
 function renderFundsPage(user: Me, initialEntry = '/funds') {
   session.user = user;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -62,13 +149,14 @@ function renderFundsPage(user: Me, initialEntry = '/funds') {
       <ToastProvider>
         <MemoryRouter initialEntries={[initialEntry]}>
           <FundsPage />
+          <LocationProbe />
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
 }
 
-describe('FundsPage (UC-28, UC-29)', () => {
+describe('FundsPage (UC-28, UC-29, Giai đoạn 5A)', () => {
   it('Trưởng họ tạo quỹ toàn họ không gửi số dư thủ công, sửa quỹ kèm expectedVersion và đóng đợt sớm bắt buộc lý do', async () => {
     const funds = [
       {
@@ -122,26 +210,11 @@ describe('FundsPage (UC-28, UC-29)', () => {
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
-      if (url.pathname === '/api/funds/summary' && method === 'GET') {
-        const totals = funds.reduce(
-          (acc, f) => ({
-            fundCount: acc.fundCount + 1,
-            currency: 'VND' as const,
-            openingBalance: acc.openingBalance + f.openingBalance,
-            totalIncome: acc.totalIncome + f.totalIncome,
-            totalExpense: acc.totalExpense + f.totalExpense,
-            balance: acc.balance + f.balance,
-          }),
-          {
-            fundCount: 0,
-            currency: 'VND' as const,
-            openingBalance: 0,
-            totalIncome: 0,
-            totalExpense: 0,
-            balance: 0,
-          },
-        );
-        return new Response(JSON.stringify(totals), { status: 200 });
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/summary$/)) {
+        return new Response(JSON.stringify(makeFundSummary(funds[0])), { status: 200 });
+      }
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/ledger$/)) {
+        return new Response(JSON.stringify(makeEmptyLedger(funds[0])), { status: 200 });
       }
       if (url.pathname === '/api/funds' && method === 'GET') {
         return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
@@ -177,21 +250,22 @@ describe('FundsPage (UC-28, UC-29)', () => {
         campaigns[0] = { ...campaigns[0], status: 'CLOSED', closedAt: '2026-12-25T10:00:00.000Z' };
         return new Response(JSON.stringify(campaigns[0]), { status: 200 });
       }
-      return new Response(JSON.stringify({}), { status: 200 });
+      return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
     });
 
-    renderFundsPage(clanHead);
-    expect(await screen.findByText('Quỹ Khuyến học')).toBeTruthy();
+    renderFundsPage(clanHead, '/funds?tab=contributions&scope=managed');
+    expect(await screen.findByText('Số dư Quỹ Khuyến học')).toBeTruthy();
 
-    // Tạo quỹ mới -> không gửi balance / openingBalance
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo quỹ mới' }));
+    // Một quỹ -> mở menu "..." cạnh h1 để Tạo quỹ
+    fireEvent.click(screen.getByRole('button', { name: 'Thao tác quỹ' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tạo quỹ' }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/Mã quỹ/), { target: { value: 'xay-nha-to' } });
     fireEvent.change(within(dialog).getByLabelText(/Tên quỹ/), { target: { value: 'Quỹ Xây nhà tổ' } });
     fireEvent.change(within(dialog).getByLabelText(/Mục đích quỹ/), {
       target: { value: 'Trùng tu từ đường' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo quỹ' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo quỹ' }));
 
     await waitFor(() => {
       const postCall = capturedPayloads.find((c) => c.url === '/api/funds' && c.method === 'POST');
@@ -207,14 +281,15 @@ describe('FundsPage (UC-28, UC-29)', () => {
       expect(postCall?.body).not.toHaveProperty('openingBalance');
     });
 
-    // Chỉnh sửa quỹ hiện có -> gửi expectedVersion: 2
-    const editButtons = await screen.findAllByRole('button', { name: 'Chỉnh sửa' });
-    fireEvent.click(editButtons[0]);
+    // Giờ có 2 quỹ -> mở menu "..." trên thẻ Quỹ Khuyến học để Sửa quỹ (gửi expectedVersion: 2)
+    const tileMenuBtn = await screen.findByRole('button', { name: 'Thao tác cho Quỹ Khuyến học' });
+    fireEvent.click(tileMenuBtn);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sửa quỹ' }));
     const editDialog = screen.getByRole('dialog');
     fireEvent.change(within(editDialog).getByLabelText(/Tên quỹ/), {
       target: { value: 'Quỹ Khuyến học Mới' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }));
 
     await waitFor(() => {
       const patchCall = capturedPayloads.find(
@@ -223,19 +298,24 @@ describe('FundsPage (UC-28, UC-29)', () => {
       expect(patchCall?.body?.expectedVersion).toBe(2);
     });
 
-    // Sang tab Đợt huy động -> đóng đợt sớm phải bắt buộc lý do
-    fireEvent.click(screen.getByRole('tab', { name: /Đợt huy động/ }));
+    // Sang tab Đợt vận động -> đóng đợt sớm phải bắt buộc lý do
+    fireEvent.click(screen.getByRole('tab', { name: /Đợt vận động/ }));
     expect(await screen.findByText('Đợt khuyến học 2028')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Đóng đợt' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đóng đợt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thao tác cho Đợt khuyến học 2028' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đóng đợt' }));
+
+    const closeDialog = screen.getByRole('dialog');
+    fireEvent.click(within(closeDialog).getByRole('button', { name: 'Xác nhận đóng đợt' }));
     expect(
-      await screen.findByText('Vui lòng nhập lý do khi đóng đợt huy động sớm hơn ngày kết thúc.'),
+      await within(closeDialog).findByText(
+        'Vui lòng nhập lý do khi đóng đợt huy động sớm hơn ngày kết thúc.',
+      ),
     ).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText(/Lý do đóng sớm/), {
+    fireEvent.change(within(closeDialog).getByLabelText(/Lý do đóng sớm/), {
       target: { value: 'Đã huy động đủ kinh phí' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đóng đợt' }));
+    fireEvent.click(within(closeDialog).getByRole('button', { name: 'Xác nhận đóng đợt' }));
     await waitFor(() => {
       const closeCall = capturedPayloads.find(
         (c) => c.url === '/api/campaigns/camp-1/close' && c.method === 'POST',
@@ -244,7 +324,7 @@ describe('FundsPage (UC-28, UC-29)', () => {
     });
   }, 15_000);
 
-  it('Trưởng chi chỉ thấy nút quản lý trên quỹ chi mình và form tạo quỹ bị khóa ở phạm vi chi', async () => {
+  it('Trưởng chi chỉ thấy quỹ chi mình trong trang quản lý và form tạo quỹ khóa ở phạm vi chi', async () => {
     const funds = [
       {
         id: 'fund-clan',
@@ -285,18 +365,8 @@ describe('FundsPage (UC-28, UC-29)', () => {
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
-      if (url.pathname === '/api/funds/summary') {
-        return new Response(
-          JSON.stringify({
-            fundCount: funds.length,
-            currency: 'VND',
-            openingBalance: 0,
-            totalIncome: funds.reduce((s, f) => s + f.totalIncome, 0),
-            totalExpense: funds.reduce((s, f) => s + f.totalExpense, 0),
-            balance: funds.reduce((s, f) => s + f.balance, 0),
-          }),
-          { status: 200 },
-        );
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/summary$/)) {
+        return new Response(JSON.stringify(makeFundSummary(funds[1])), { status: 200 });
       }
       if (url.pathname === '/api/funds') {
         return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
@@ -304,120 +374,93 @@ describe('FundsPage (UC-28, UC-29)', () => {
       return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
     });
 
-    renderFundsPage(branchHead);
-    const clanCard = (await screen.findByText('Quỹ Toàn họ')).closest('article')!;
-    const brCard = (await screen.findByText('Quỹ Chi Trưởng')).closest('article')!;
+    renderFundsPage(branchHead, '/funds?tab=contributions&scope=managed');
+    expect(await screen.findByText('Số dư Quỹ Chi Trưởng')).toBeTruthy();
+    expect(screen.queryByText('Số dư Quỹ Toàn họ')).toBeNull();
 
-    expect(within(clanCard).queryByRole('button', { name: 'Chỉnh sửa' })).toBeNull();
-    expect(within(clanCard).queryByRole('button', { name: 'Lập đợt mới' })).toBeNull();
-    expect(within(brCard).getByRole('button', { name: 'Chỉnh sửa' })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo quỹ mới' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thao tác quỹ' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tạo quỹ' }));
     const scopeSelect = screen.getByLabelText(/Phạm vi quỹ/) as HTMLSelectElement;
     expect(scopeSelect.disabled).toBe(true);
     expect(scopeSelect.value).toBe('BRANCH');
   });
 
-  it('Thành viên thường chỉ xem được quỹ, không thấy nút tạo/sửa quỹ hoặc đợt huy động', async () => {
+  it('Thành viên thường chỉ xem được Quỹ họ, không thấy nút quản lý và bị chuyển hướng khỏi trang quản lý', async () => {
+    const clanFund = {
+      id: 'fund-clan',
+      code: 'TOAN-HO',
+      name: 'Quỹ Khuyến học',
+      purpose: 'Học bổng chung',
+      scope: 'CLAN',
+      branchId: null,
+      branchName: null,
+      currency: 'VND',
+      balance: 5000000,
+      openingBalance: 1000000,
+      totalIncome: 5000000,
+      totalExpense: 1000000,
+      version: 1,
+      canManage: false,
+    };
+
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = new URL(String(input), 'http://test.local');
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
-      if (url.pathname === '/api/funds/summary') {
-        return new Response(
-          JSON.stringify({
-            fundCount: 1,
-            currency: 'VND',
-            openingBalance: 0,
-            totalIncome: 5000000,
-            totalExpense: 0,
-            balance: 5000000,
-          }),
-          { status: 200 },
-        );
-      }
       if (url.pathname === '/api/funds') {
-        return new Response(
-          JSON.stringify({
-            items: [
-              {
-                id: 'fund-clan',
-                code: 'TOAN-HO',
-                name: 'Quỹ Khuyến học',
-                purpose: 'Chung',
-                scope: 'CLAN',
-                branchId: null,
-                branchName: null,
-                currency: 'VND',
-                balance: 5000000,
-                openingBalance: 0,
-                totalIncome: 5000000,
-                totalExpense: 0,
-                version: 1,
-                canManage: false,
-              },
-            ],
-            nextCursor: null,
-          }),
-          { status: 200 },
-        );
+        return new Response(JSON.stringify({ items: [clanFund], nextCursor: null }), {
+          status: 200,
+        });
+      }
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/summary$/)) {
+        return new Response(JSON.stringify(makeFundSummary(clanFund)), { status: 200 });
+      }
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/ledger$/)) {
+        return new Response(JSON.stringify(makeEmptyLedger(clanFund)), { status: 200 });
       }
       return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
     });
 
-    renderFundsPage(regularMember);
-    expect(await screen.findByText('Quỹ Khuyến học')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Tạo quỹ mới' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Tạo đợt huy động' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Chỉnh sửa' })).toBeNull();
+    renderFundsPage(regularMember, '/funds?tab=expenses');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Quỹ họ' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Tạo quỹ' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mở đợt vận động' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Lập phiếu chi' })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe').textContent).toBe('/funds');
+    });
   });
 
-  it('hiển thị rõ lỗi 409 khi trùng mã quỹ và lỗi validate ngày/tiền ở đợt huy động', async () => {
+  it('hiển thị lỗi 409 khi trùng mã quỹ, tự focus ô lỗi đầu tiên và chuyển sang trang Mở đợt vận động', async () => {
+    const fund = {
+      id: 'fund-1',
+      code: 'KHUYEN-HOC',
+      name: 'Quỹ Khuyến học',
+      purpose: 'Chung',
+      scope: 'CLAN',
+      branchId: null,
+      branchName: null,
+      currency: 'VND',
+      balance: 0,
+      openingBalance: 0,
+      totalIncome: 0,
+      totalExpense: 0,
+      version: 1,
+      canManage: true,
+    };
+
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = new URL(String(input), 'http://test.local');
       const method = (init?.method ?? 'GET').toUpperCase();
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
-      if (url.pathname === '/api/funds/summary') {
-        return new Response(
-          JSON.stringify({
-            fundCount: 1,
-            currency: 'VND',
-            openingBalance: 0,
-            totalIncome: 0,
-            totalExpense: 0,
-            balance: 0,
-          }),
-          { status: 200 },
-        );
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/summary$/)) {
+        return new Response(JSON.stringify(makeFundSummary(fund)), { status: 200 });
       }
       if (url.pathname === '/api/funds' && method === 'GET') {
-        return new Response(
-          JSON.stringify({
-            items: [
-              {
-                id: 'fund-1',
-                code: 'KHUYEN-HOC',
-                name: 'Quỹ Khuyến học',
-                purpose: 'Chung',
-                scope: 'CLAN',
-                branchId: null,
-                branchName: null,
-                currency: 'VND',
-                balance: 0,
-                openingBalance: 0,
-                totalIncome: 0,
-                totalExpense: 0,
-                version: 1,
-                canManage: true,
-              },
-            ],
-            nextCursor: null,
-          }),
-          { status: 200 },
-        );
+        return new Response(JSON.stringify({ items: [fund], nextCursor: null }), { status: 200 });
       }
       if (url.pathname === '/api/funds' && method === 'POST') {
         return new Response(JSON.stringify({ message: 'Mã quỹ đã được dùng' }), { status: 409 });
@@ -425,127 +468,75 @@ describe('FundsPage (UC-28, UC-29)', () => {
       return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
     });
 
-    renderFundsPage(clanHead);
-    expect(await screen.findByText('Quỹ Khuyến học')).toBeTruthy();
+    renderFundsPage(clanHead, '/funds?tab=contributions&scope=managed');
+    expect(await screen.findByText('Số dư Quỹ Khuyến học')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo quỹ mới' }));
+    // Submit trống -> focus nhảy vào #fund-code
+    fireEvent.click(screen.getByRole('button', { name: 'Thao tác quỹ' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tạo quỹ' }));
     const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo quỹ' }));
+    await waitFor(() => {
+      expect(document.activeElement?.id).toBe('fund-code');
+    });
+
+    // Trùng mã 409 khi tạo -> không hiện nút Tải lại danh sách
     fireEvent.change(within(dialog).getByLabelText(/Mã quỹ/), { target: { value: 'KHUYEN-HOC' } });
     fireEvent.change(within(dialog).getByLabelText(/Tên quỹ/), { target: { value: 'Trùng mã' } });
     fireEvent.change(within(dialog).getByLabelText(/Mục đích quỹ/), { target: { value: 'Test' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo quỹ' }));
-    expect(await screen.findByText('Mã quỹ đã được dùng')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Tải lại danh sách' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo quỹ' }));
+    expect(await within(dialog).findByText('Mã quỹ đã được dùng')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Tải lại danh sách' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy' }));
 
-    // Validate lỗi tiền và ngày khi tạo đợt huy động
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo đợt huy động' }));
-    const campDialog = screen.getByRole('dialog');
-    fireEvent.change(within(campDialog).getByLabelText(/Tên đợt huy động/), {
-      target: { value: 'Đợt lỗi' },
+    // Bấm Mở đợt vận động -> điều hướng sang trang riêng /funds/campaigns/new?fundId=fund-1
+    fireEvent.click(screen.getByRole('button', { name: 'Mở đợt vận động' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe').textContent).toBe(
+        '/funds/campaigns/new?fundId=fund-1',
+      );
     });
-    fireEvent.change(within(campDialog).getByLabelText(/Mục tiêu/), { target: { value: '0' } });
-    fireEvent.change(within(campDialog).getByLabelText(/Ngày bắt đầu/), {
-      target: { value: '2027-05-10' },
-    });
-    fireEvent.change(within(campDialog).getByLabelText(/Ngày kết thúc/), {
-      target: { value: '2027-05-01' },
-    });
-    fireEvent.click(within(campDialog).getByRole('button', { name: 'Tạo đợt huy động' }));
-
-    expect(await screen.findByText('Mục tiêu phải lớn hơn 0.')).toBeTruthy();
-    expect(
-      await screen.findByText('Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.'),
-    ).toBeTruthy();
   });
 
-  it('hỗ trợ chip gợi ý nhanh mục tiêu, tự focus ô lỗi đầu tiên và xóa bộ lọc khi không có kết quả', async () => {
+  it('truy cập /funds?tab=campaigns&new=1 tự chuyển tới /funds/campaigns/new giữ fundId', async () => {
+    const fund = {
+      id: 'fund-1',
+      code: 'KHUYEN-HOC',
+      name: 'Quỹ Khuyến học',
+      purpose: 'Chung',
+      scope: 'CLAN',
+      branchId: null,
+      branchName: null,
+      currency: 'VND',
+      balance: 0,
+      openingBalance: 0,
+      totalIncome: 0,
+      totalExpense: 0,
+      version: 1,
+      canManage: true,
+    };
+
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = new URL(String(input), 'http://test.local');
-      if (url.pathname === '/api/branches') {
-        return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
-      }
-      if (url.pathname === '/api/funds/summary') {
-        const scope = url.searchParams.get('scope');
-        const filtered =
-          scope === 'BRANCH'
-            ? []
-            : [
-                {
-                  openingBalance: 0,
-                  totalIncome: 5000000,
-                  totalExpense: 0,
-                  balance: 5000000,
-                },
-              ];
-        return new Response(
-          JSON.stringify({
-            fundCount: filtered.length,
-            currency: 'VND',
-            openingBalance: filtered.reduce((s, f) => s + f.openingBalance, 0),
-            totalIncome: filtered.reduce((s, f) => s + f.totalIncome, 0),
-            totalExpense: filtered.reduce((s, f) => s + f.totalExpense, 0),
-            balance: filtered.reduce((s, f) => s + f.balance, 0),
-          }),
-          { status: 200 },
-        );
-      }
       if (url.pathname === '/api/funds') {
-        const scope = url.searchParams.get('scope');
-        const items =
-          scope === 'BRANCH'
-            ? []
-            : [
-                {
-                  id: 'fund-1',
-                  code: 'KHUYEN-HOC',
-                  name: 'Quỹ Khuyến học',
-                  purpose: 'Chung',
-                  scope: 'CLAN',
-                  branchId: null,
-                  branchName: null,
-                  currency: 'VND',
-                  balance: 5000000,
-                  openingBalance: 0,
-                  totalIncome: 5000000,
-                  totalExpense: 0,
-                  version: 1,
-                  canManage: true,
-                },
-              ];
-        return new Response(JSON.stringify({ items, nextCursor: null }), { status: 200 });
+        return new Response(JSON.stringify({ items: [fund], nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/summary$/)) {
+        return new Response(JSON.stringify(makeFundSummary(fund)), { status: 200 });
       }
       return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
     });
 
-    renderFundsPage(clanHead);
-    expect(await screen.findByText('Quỹ Khuyến học')).toBeTruthy();
-
-    // Lọc không khớp -> hiện empty state theo bộ lọc & nút Xóa bộ lọc
-    fireEvent.change(screen.getByLabelText('Phạm vi'), { target: { value: 'BRANCH' } });
-    expect(await screen.findByText('Không tìm thấy quỹ phù hợp với bộ lọc')).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Xóa bộ lọc' })[0]);
-    expect(await screen.findByText('Quỹ Khuyến học')).toBeTruthy();
-
-    // Mở modal tạo quỹ, submit trống -> focus tự nhảy vào ô Mã quỹ
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo quỹ mới' }));
-    const fundDialog = screen.getByRole('dialog');
-    fireEvent.click(within(fundDialog).getByRole('button', { name: 'Tạo quỹ' }));
+    renderFundsPage(clanHead, '/funds?tab=campaigns&fundId=fund-1&new=1');
     await waitFor(() => {
-      expect(document.activeElement?.id).toBe('fund-code');
+      expect(screen.getByTestId('location-probe').textContent).toBe(
+        '/funds/campaigns/new?fundId=fund-1',
+      );
     });
-    fireEvent.click(within(fundDialog).getByRole('button', { name: 'Hủy' }));
-
-    // Mở modal tạo đợt -> bấm chip "20 triệu" điền 20000000
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo đợt huy động' }));
-    const campDialog = screen.getByRole('dialog');
-    fireEvent.click(within(campDialog).getByRole('button', { name: '20 triệu' }));
-    expect((within(campDialog).getByLabelText(/Mục tiêu/) as HTMLInputElement).value).toBe(
-      '20000000',
-    );
   });
 
-  it('đồng bộ activeTab và bộ lọc quỹ đợt huy động theo URL searchParams', async () => {
+  it('Quỹ họ: đổi quỹ ghi fundId trên URL, gọi getFundSummary năm nay đúng from/to và hiện bảng vinh danh không số tiền', async () => {
+    const currentYear = getTodayVietnamDateKey().slice(0, 4);
     const funds = [
       {
         id: 'fund-a',
@@ -556,26 +547,26 @@ describe('FundsPage (UC-28, UC-29)', () => {
         branchId: null,
         branchName: null,
         currency: 'VND',
-        balance: 1000000,
-        openingBalance: 0,
-        totalIncome: 1000000,
-        totalExpense: 0,
+        balance: 88_400_000,
+        openingBalance: 23_100_000,
+        totalIncome: 186_500_000,
+        totalExpense: 121_200_000,
         version: 1,
         canManage: false,
       },
       {
         id: 'fund-b',
         code: 'FUND-B',
-        name: 'Quỹ B',
+        name: 'Quỹ Chi Trưởng',
         purpose: 'Mục đích B',
-        scope: 'CLAN',
-        branchId: null,
-        branchName: null,
+        scope: 'BRANCH',
+        branchId: 'br-1',
+        branchName: 'Chi Trưởng',
         currency: 'VND',
-        balance: 2000000,
-        openingBalance: 0,
-        totalIncome: 2000000,
-        totalExpense: 0,
+        balance: 24_600_000,
+        openingBalance: 5_000_000,
+        totalIncome: 25_000_000,
+        totalExpense: 5_400_000,
         version: 1,
         canManage: false,
       },
@@ -586,88 +577,122 @@ describe('FundsPage (UC-28, UC-29)', () => {
         fundId: 'fund-a',
         fundName: 'Quỹ A',
         branchId: null,
-        name: 'Đợt của Quỹ A',
+        name: 'Tu bổ nhà thờ họ',
         purpose: null,
         audience: null,
         currency: 'VND',
-        targetAmount: 5000000,
-        raisedAmount: 1000000,
-        contributionCount: 1,
+        targetAmount: 200_000_000,
+        raisedAmount: 134_000_000,
+        contributionCount: 41,
         startDate: '2026-01-01',
         endDate: '2099-12-31',
         status: 'OPEN',
-        closedAt: null as string | null,
-        version: 1,
-        canManage: false,
-      },
-      {
-        id: 'camp-b',
-        fundId: 'fund-b',
-        fundName: 'Quỹ B',
-        branchId: null,
-        name: 'Đợt của Quỹ B',
-        purpose: null,
-        audience: null,
-        currency: 'VND',
-        targetAmount: 5000000,
-        raisedAmount: 2000000,
-        contributionCount: 2,
-        startDate: '2026-01-01',
-        endDate: '2099-12-31',
-        status: 'OPEN',
-        closedAt: null as string | null,
+        closedAt: null,
         version: 1,
         canManage: false,
       },
     ];
+    const summaryUrls: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = new URL(String(input), 'http://test.local');
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
-      if (url.pathname === '/api/funds/summary') {
-        return new Response(
-          JSON.stringify({
-            fundCount: funds.length,
-            currency: 'VND',
-            openingBalance: 0,
-            totalIncome: funds.reduce((s, f) => s + f.totalIncome, 0),
-            totalExpense: funds.reduce((s, f) => s + f.totalExpense, 0),
-            balance: funds.reduce((s, f) => s + f.balance, 0),
-          }),
-          { status: 200 },
-        );
-      }
       if (url.pathname === '/api/funds') {
         return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
       }
       if (url.pathname === '/api/campaigns') {
-        const fundId = url.searchParams.get('fundId');
-        const items = fundId ? campaigns.filter((c) => c.fundId === fundId) : campaigns;
-        return new Response(JSON.stringify({ items, nextCursor: null }), { status: 200 });
+        return new Response(JSON.stringify({ items: campaigns, nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/contributions/honors') {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                contributionId: 'h-1',
+                contributorName: 'Nguyễn Minh Quân',
+                campaignId: 'camp-a',
+                campaignName: 'Tu bổ nhà thờ họ',
+                transferredDate: '2026-12-10',
+              },
+            ],
+            nextCursor: null,
+          }),
+          { status: 200 },
+        );
+      }
+      const sumMatch = url.pathname.match(/^\/api\/funds\/([^/]+)\/summary$/);
+      if (sumMatch) {
+        summaryUrls.push(`${url.pathname}${url.search}`);
+        const found = funds.find((f) => f.id === sumMatch[1]) ?? funds[0];
+        return new Response(JSON.stringify(makeFundSummary(found)), { status: 200 });
+      }
+      const ledMatch = url.pathname.match(/^\/api\/funds\/([^/]+)\/ledger$/);
+      if (ledMatch) {
+        const found = funds.find((f) => f.id === ledMatch[1]) ?? funds[0];
+        return new Response(JSON.stringify(makeEmptyLedger(found)), { status: 200 });
       }
       return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
     });
 
-    renderFundsPage(regularMember);
-    const fundACard = (await screen.findByText('Quỹ A')).closest('article')!;
-    fireEvent.click(within(fundACard).getByRole('button', { name: 'Xem đợt huy động' }));
+    renderFundsPage(regularMember, '/funds');
+    expect(await screen.findByText('88.400.000 đ')).toBeTruthy();
+    expect(summaryUrls).toContain(
+      `/api/funds/fund-a/summary?from=${currentYear}-01-01&to=${currentYear}-12-31`,
+    );
 
-    expect(await screen.findByText('Đợt của Quỹ A')).toBeTruthy();
-    expect(screen.queryByText('Đợt của Quỹ B')).toBeNull();
-    expect((screen.getByLabelText('Quỹ áp dụng') as HTMLSelectElement).value).toBe('fund-a');
+    // Bảng vinh danh có tên, không có số tiền
+    const honorsSection = await screen.findByRole('region', { name: 'Bảng vinh danh' });
+    expect(within(honorsSection).getByText('Nguyễn Minh Quân')).toBeTruthy();
+    expect(honorsSection.textContent).not.toMatch(/\d+[.,]\d{3}/);
 
-    // Chuyển sang tab Quỹ dòng họ (xóa fundId trên URL) rồi quay lại Đợt huy động
-    fireEvent.click(screen.getByRole('tab', { name: /Quỹ dòng họ/ }));
-    expect(await screen.findByText('Quỹ B')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('tab', { name: /Đợt huy động/ }));
-    expect(await screen.findByText('Đợt của Quỹ B')).toBeTruthy();
-    expect((screen.getByLabelText('Quỹ áp dụng') as HTMLSelectElement).value).toBe('');
+    // Đổi sang Quỹ Chi Trưởng -> ghi fundId=fund-b trên URL
+    fireEvent.click(screen.getByRole('button', { name: 'Quỹ Chi Trưởng' }));
+    expect(await screen.findByText('24.600.000 đ')).toBeTruthy();
+    expect(screen.getByTestId('location-probe').textContent).toBe('/funds?fundId=fund-b');
   });
 
-  it('Trưởng chi duyệt thay đóng góp của quỹ chi khác chưa có Trưởng chi hiển thị nhãn Xử lý thay cho Trưởng họ', async () => {
+  it('lỗi tải số dư quỹ không hiển thị 0 đ mà hiện Chưa tải được và nút Thử lại', async () => {
+    const fund = {
+      id: 'fund-err',
+      code: 'QUY-HO',
+      name: 'Quỹ họ',
+      purpose: null,
+      scope: 'CLAN',
+      branchId: null,
+      branchName: null,
+      currency: 'VND',
+      balance: 10_000_000,
+      openingBalance: 0,
+      totalIncome: 10_000_000,
+      totalExpense: 0,
+      version: 1,
+      canManage: false,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://test.local');
+      if (url.pathname === '/api/funds') {
+        return new Response(JSON.stringify({ items: [fund], nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/summary$/)) {
+        return new Response(JSON.stringify({ message: 'Lỗi máy chủ' }), { status: 500 });
+      }
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/ledger$/)) {
+        return new Response(JSON.stringify(makeEmptyLedger(fund)), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+    });
+
+    renderFundsPage(regularMember, '/funds');
+    const hero = await screen.findByRole('region', { name: 'Số dư Quỹ họ' });
+    expect(await within(hero).findByText('Chưa tải được')).toBeTruthy();
+    expect(within(hero).getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    expect(hero.textContent).not.toContain('0\u00A0đ');
+  });
+
+  it('Trưởng chi duyệt thay đóng góp của quỹ chi khác hiển thị nhãn Thay Trưởng họ', async () => {
     const funds = [
       {
         id: 'fund-br2',
@@ -693,7 +718,6 @@ describe('FundsPage (UC-28, UC-29)', () => {
         fundName: 'Quỹ Chi Thứ',
         campaignId: 'camp-br2',
         campaignName: 'Đợt đóng góp Chi Thứ',
-        contributorAccountId: 'acc-head',
         contributorName: 'Trưởng họ',
         amount: 500000,
         currency: 'VND',
@@ -706,7 +730,6 @@ describe('FundsPage (UC-28, UC-29)', () => {
         receipts: [],
         canReview: true,
         createdAt: '2026-12-26T00:00:00.000Z',
-        updatedAt: '2026-12-26T00:00:00.000Z',
       },
     ];
 
@@ -715,24 +738,8 @@ describe('FundsPage (UC-28, UC-29)', () => {
       if (url.pathname === '/api/branches') {
         return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
       }
-      if (url.pathname === '/api/funds/summary') {
-        return new Response(
-          JSON.stringify({
-            fundCount: funds.length,
-            currency: 'VND',
-            openingBalance: 0,
-            totalIncome: 0,
-            totalExpense: 0,
-            balance: 0,
-          }),
-          { status: 200 },
-        );
-      }
       if (url.pathname === '/api/funds') {
         return new Response(JSON.stringify({ items: funds, nextCursor: null }), { status: 200 });
-      }
-      if (url.pathname === '/api/campaigns') {
-        return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
       }
       if (url.pathname === '/api/contributions') {
         return new Response(JSON.stringify({ items: contributions, nextCursor: null }), {
@@ -743,87 +750,46 @@ describe('FundsPage (UC-28, UC-29)', () => {
     });
 
     renderFundsPage(branchHead, '/funds?tab=contributions&scope=managed');
-    expect(await screen.findByText('Đóng góp của Trưởng họ cho Chi Thứ')).toBeTruthy();
-    expect(screen.getByText('Xử lý thay cho Trưởng họ')).toBeTruthy();
+    expect((await screen.findAllByText('Thay Trưởng họ')).length).toBeGreaterThan(0);
   });
 
-  it('hiển thị KPI tổng hợp từ GET /api/funds/summary kể cả khi danh sách mới tải 1 trang và truyền bộ lọc scope/branchId (DEP-1)', async () => {
-    const summaryCalls: string[] = [];
+  it('hiển thị bản tiếng Anh đúng thuật ngữ và đơn vị VND', async () => {
+    setLanguage('en');
+    const fund = {
+      id: 'fund-en',
+      code: 'CLAN-FUND',
+      name: 'Family Fund',
+      purpose: 'Annual scholarship',
+      scope: 'CLAN',
+      branchId: null,
+      branchName: null,
+      currency: 'VND',
+      balance: 2_000_000,
+      openingBalance: 500_000,
+      totalIncome: 2_500_000,
+      totalExpense: 1_000_000,
+      version: 1,
+      canManage: false,
+    };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = new URL(String(input), 'http://test.local');
-      if (url.pathname === '/api/branches') {
-        return new Response(JSON.stringify({ items: BRANCHES, nextCursor: null }), { status: 200 });
-      }
-      if (url.pathname === '/api/funds/summary') {
-        summaryCalls.push(`${url.pathname}${url.search}`);
-        const scope = url.searchParams.get('scope');
-        const branchId = url.searchParams.get('branchId');
-        if (scope === 'BRANCH' && branchId === 'br-2') {
-          return new Response(
-            JSON.stringify({
-              fundCount: 5,
-              currency: 'VND',
-              openingBalance: 0,
-              totalIncome: 12000000,
-              totalExpense: 2000000,
-              balance: 10000000,
-            }),
-            { status: 200 },
-          );
-        }
-        return new Response(
-          JSON.stringify({
-            fundCount: 25,
-            currency: 'VND',
-            openingBalance: 0,
-            totalIncome: 90000000,
-            totalExpense: 15000000,
-            balance: 75000000,
-          }),
-          { status: 200 },
-        );
-      }
       if (url.pathname === '/api/funds') {
-        return new Response(
-          JSON.stringify({
-            items: [
-              {
-                id: 'fund-1',
-                code: 'KHUYEN-HOC',
-                name: 'Quỹ Khuyến học',
-                purpose: 'Chung',
-                scope: 'CLAN',
-                branchId: null,
-                branchName: null,
-                currency: 'VND',
-                balance: 1000000,
-                openingBalance: 0,
-                totalIncome: 1000000,
-                totalExpense: 0,
-                version: 1,
-                canManage: true,
-              },
-            ],
-            nextCursor: 'cursor-page-2',
-          }),
-          { status: 200 },
-        );
+        return new Response(JSON.stringify({ items: [fund], nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/summary$/)) {
+        return new Response(JSON.stringify(makeFundSummary(fund)), { status: 200 });
+      }
+      if (url.pathname.match(/^\/api\/funds\/[^/]+\/ledger$/)) {
+        return new Response(JSON.stringify(makeEmptyLedger(fund)), { status: 200 });
       }
       return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
     });
 
-    renderFundsPage(clanHead);
-    expect(await screen.findByText('Trên 25 quỹ theo bộ lọc')).toBeTruthy();
-    expect(screen.getByText(/75\.000\.000/)).toBeTruthy();
-    expect(screen.getByText(/90\.000\.000/)).toBeTruthy();
-    expect(screen.getByText(/15\.000\.000/)).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText('Phạm vi'), { target: { value: 'BRANCH' } });
-    fireEvent.change(await screen.findByLabelText('Chi phái'), { target: { value: 'br-2' } });
-
-    expect(await screen.findByText('Trên 5 quỹ theo bộ lọc')).toBeTruthy();
-    expect(screen.getByText(/10\.000\.000/)).toBeTruthy();
-    expect(summaryCalls).toContain('/api/funds/summary?scope=BRANCH&branchId=br-2');
+    renderFundsPage(regularMember, '/funds');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Fund' })).toBeTruthy();
+    expect(await screen.findByText('Current balance')).toBeTruthy();
+    expect(screen.getByText('2,000,000 VND')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Ledger' })).toBeTruthy();
   });
 });

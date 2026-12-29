@@ -150,7 +150,7 @@ export function buildNavigation(user: Me | null): Navigation {
         : []),
       { to: '/update-requests?tab=inbox', label: 'Duyệt phả hệ', icon: ClipboardCheck },
       { to: '/relationships', label: 'Hồ sơ và quan hệ', icon: ContactRound },
-      { to: '/funds?tab=campaigns', label: 'Quỹ và đợt góp', icon: Wallet },
+      { to: '/funds?tab=contributions&scope=managed', label: 'Quỹ và đợt góp', icon: Wallet },
       { to: '/reports', label: 'Báo cáo', icon: BarChart3 },
       { to: '/audit-logs', label: 'Nhật ký', icon: History },
     ];
@@ -177,7 +177,7 @@ export function buildNavigation(user: Me | null): Navigation {
         { to: '/?new=1', label: 'Viết bài', icon: PenLine },
         { to: '/update-requests/new?type=relative', label: 'Đề nghị thêm người', icon: UserPlus },
         { to: '/funds?tab=expenses&new=1', label: 'Lập phiếu chi', icon: Receipt },
-        { to: '/funds?tab=campaigns&new=1', label: 'Mở đợt vận động', icon: Megaphone },
+        { to: '/funds/campaigns/new', label: 'Mở đợt vận động', icon: Megaphone },
         ...(clanHead ? [{ to: '/branches?new=1', label: 'Tạo chi mới', icon: Building2 }] : []),
       ]
     : [
@@ -213,8 +213,19 @@ export function isNavItemActive(
   if (!pathMatched) return false;
   if (!itemQuery) return true;
 
-  const expected = new URLSearchParams(itemQuery);
   const actual = new URLSearchParams(location.search);
+  if (item.to === '/funds?tab=contributions&scope=managed') {
+    if (location.pathname.startsWith('/funds/campaigns')) return true;
+    const actualTab = actual.get('tab');
+    const actualScope = actual.get('scope');
+    return (
+      (actualTab === 'contributions' && actualScope === 'managed') ||
+      actualTab === 'expenses' ||
+      actualTab === 'campaigns'
+    );
+  }
+
+  const expected = new URLSearchParams(itemQuery);
   for (const [key, value] of expected.entries()) {
     if (actual.get(key) !== value) return false;
   }

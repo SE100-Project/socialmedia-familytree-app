@@ -25,22 +25,29 @@ test.describe('Smoke E2E (mock mode)', () => {
 
     // 3. Quỹ dòng họ & chuyển tab
     await page.goto('/funds');
-    await expect(page.getByRole('heading', { name: 'Quỹ dòng họ & Huy động' })).toBeVisible();
-    await page.getByRole('tab', { name: 'Đợt huy động', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Đợt huy động', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await page.getByRole('tab', { name: 'Đóng góp', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Đóng góp', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await page.getByRole('tab', { name: 'Chi & Điều chỉnh', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Chi & Điều chỉnh', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(
+      page.getByRole('heading', { name: 'Quỹ họ', level: 1, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText('Số dư hiện tại')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sổ thu chi' })).toBeVisible();
+
+    await page.goto('/funds?tab=contributions&scope=managed');
+    await expect(
+      page.getByRole('heading', { name: 'Quỹ và đợt góp', level: 1, exact: true }),
+    ).toBeVisible();
+    for (const tabName of [/^Chờ đối chiếu/, /^Sổ thu chi/, /^Đợt vận động/]) {
+      const tab = page.getByRole('tab', { name: tabName });
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+    }
+
+    await page.goto('/reports');
+    await expect(
+      page.getByRole('heading', { name: 'Báo cáo', level: 1, exact: true }),
+    ).toBeVisible();
+    const reportContributionsTab = page.getByRole('tab', { name: 'Đóng góp', exact: true });
+    await reportContributionsTab.click();
+    await expect(reportContributionsTab).toHaveAttribute('aria-selected', 'true');
 
     // 4. NotFoundPage & Đăng xuất
     await page.goto('/duong-dan-khong-ton-tai');
