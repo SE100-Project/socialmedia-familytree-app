@@ -90,7 +90,7 @@ function sleepMs(ms: number): Promise<void> {
 }
 
 /**
- * Chuẩn hóa lỗi SMTP thành mã lỗi ngắn (tối đa 200 ký tự),
+ * Chuẩn hóa lỗi gửi email thành mã lỗi ngắn (tối đa 200 ký tự),
  * tuyệt đối không đưa thông điệp thô (có thể chứa địa chỉ email người nhận) vào lastError.
  */
 function formatSafeErrorCode(err: unknown): string {
@@ -129,7 +129,7 @@ function formatSafeErrorCode(err: unknown): string {
  * - Nhận và xử lý TỪNG dòng một (tối đa 20 lượt, mỗi lượt LIMIT 1 FOR UPDATE SKIP LOCKED)
  *   với hạn giữ 5 phút tính từ thời điểm nhận dòng đó để lô chậm không bị hết hạn giữa chừng.
  * - Mọi câu lệnh cập nhật trạng thái sau khi nhận đều có điều kiện { id, attempts, sentAt: null, failedAt: null }.
- * - Tách riêng khối gửi SMTP và khối ghi sentAt (thử lại tối đa 3 lần khi DB lỗi) để không gửi lặp thư.
+ * - Tách riêng khối gửi email và khối ghi sentAt (thử lại tối đa 3 lần khi DB lỗi) để không gửi lặp thư.
  * - Giới hạn tổng thời gian mỗi lần gửi 60 giây (< hạn giữ 5 phút).
  */
 @Injectable()
@@ -330,7 +330,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
     row: ClaimedEmailRow,
     getCurrentTime: () => Date,
   ): Promise<'sent' | 'skipped' | 'retried' | 'failed'> {
-    // 1. Kiểm tra lại người nhận và tính hợp lệ nghiệp vụ trước khi gửi SMTP
+    // 1. Kiểm tra lại người nhận và tính hợp lệ nghiệp vụ trước khi gửi email
     let recipientEmail: string;
     try {
       const account = await this.prisma.account.findUnique({
@@ -392,7 +392,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
       return this.handleSendFailure(row, getCurrentTime(), err);
     }
 
-    // 2. Khối gửi SMTP (độc lập với khối ghi sentAt; quá 60s ném SMTP_SEND_TIMEOUT)
+    // 2. Khối gửi email (độc lập với khối ghi sentAt; quá 60s ném lỗi timeout)
     const subject = getEmailSubject(row.type);
     const text = this.buildEmailText(row.content);
     const messageId = `<${row.id}@giapha.local>`;
@@ -408,7 +408,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
       return this.handleSendFailure(row, getCurrentTime(), err);
     }
 
-    // 3. Khối ghi sentAt sau khi SMTP đã nhận thư: lỗi DB ở đây KHÔNG được rơi vào nhánh lỗi gửi/backoff
+    // 3. Khối ghi sentAt sau khi thư đã được nhận: lỗi DB ở đây KHÔNG được rơi vào nhánh lỗi gửi/backoff
     await this.persistSentAtWithRetry(row, getCurrentTime);
     return 'sent';
   }
@@ -432,8 +432,8 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
             this.mailTransport.discardTransporter?.();
             reject(
               new MailTransportError(
-                'SMTP_SEND_TIMEOUT',
-                'Quá thời gian tối đa khi gửi email qua SMTP',
+                'MAIL_SEND_TIMEOUT',
+                'Quá thời gian tối đa khi gửi email',
               ),
             );
           }, this.sendTimeoutMs);
@@ -491,7 +491,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
           await sleepMs(SENT_AT_PERSIST_RETRY_BASE_MS * attempt);
         } else {
           this.logger.error(
-            `SMTP đã gửi thành công nhưng không thể ghi sentAt sau ${SENT_AT_PERSIST_MAX_ATTEMPTS} lần thử (id=${row.id}, attempts=${row.attempts}, code=${formatSafeErrorCode(err)})`,
+            `Email đã gửi thành công nhưng không thể ghi sentAt sau ${SENT_AT_PERSIST_MAX_ATTEMPTS} lần thử (id=${row.id}, attempts=${row.attempts}, code=${formatSafeErrorCode(err)})`,
           );
         }
       }

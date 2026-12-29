@@ -83,6 +83,29 @@ describe('Mã yêu cầu và log JSON', () => {
     expect(output.join('')).not.toMatch(/ma-bi-mat|ten-nguoi/);
   });
 
+  it('qua proxy thì ghi số chặng để chọn TRUST_PROXY, không ghi địa chỉ IP', async () => {
+    const url = await start('production');
+    await fetch(`${url}/things/1`, {
+      headers: { 'x-forwarded-for': '203.0.113.7, 198.51.100.10' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const line = logs().find((entry) => entry.context === 'HTTP');
+    expect(line?.message).toMatchObject({ forwardedHops: 2 });
+    expect(output.join('')).not.toMatch(/203\.0\.113|198\.51\.100/);
+  });
+
+  it('không tính phần trống trong X-Forwarded-For là một chặng', async () => {
+    const url = await start('production');
+    for (const header of ['', ' , ', '203.0.113.7, ,']) {
+      await fetch(`${url}/things/1`, { headers: { 'x-forwarded-for': header } });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const hops = logs()
+      .filter((entry) => entry.context === 'HTTP')
+      .map((entry) => entry.message.forwardedHops);
+    expect(hops).toEqual([undefined, undefined, 1]);
+  });
+
   it('mỗi yêu cầu chạy cùng lúc giữ đúng mã của mình', async () => {
     const url = await start('production');
     const ids = await Promise.all(

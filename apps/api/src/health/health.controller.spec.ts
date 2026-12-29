@@ -33,6 +33,20 @@ describe('HealthController', () => {
     expect(await Promise.all(['', '/ready', '/live'].map(statusOf))).toEqual([503, 503, 200]);
   });
 
+  it('/live cho biết commit đang chạy khi máy chủ có cung cấp', async () => {
+    const previous = process.env.RENDER_GIT_COMMIT;
+    const live = async () => (await fetch(`${url}/live`)).json();
+    try {
+      delete process.env.RENDER_GIT_COMMIT;
+      expect(await live()).toEqual({ status: 'ok' });
+      process.env.RENDER_GIT_COMMIT = '518b908aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      expect(await live()).toEqual({ status: 'ok', commit: '518b908' });
+    } finally {
+      if (previous === undefined) delete process.env.RENDER_GIT_COMMIT;
+      else process.env.RENDER_GIT_COMMIT = previous;
+    }
+  });
+
   it('CSDL treo: trả 503 sau thời hạn thay vì chờ mãi', async () => {
     queryRaw.mockReturnValue(new Promise(() => undefined));
     const startedAt = performance.now();

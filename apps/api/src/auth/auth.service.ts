@@ -99,7 +99,7 @@ const RESET_TOKEN_TTL_MINUTES = 15;
 const REGISTER_OTP_TTL_MINUTES = 5;
 const REGISTER_IP_MAX_ATTEMPTS = 10;
 const REGISTER_OTP_EMAIL_MAX_ATTEMPTS = 5;
-/** Người đăng ký đang chờ trên màn hình nên không đợi hết 60 giây mặc định của SMTP. */
+/** Người đăng ký đang chờ trên màn hình nên không đợi hết 60 giây mặc định của MailTransport. */
 const REGISTER_OTP_SEND_TIMEOUT_MS = 15_000;
 const RECOVERY_FAILED_MESSAGE =
   'Thông tin tài khoản hoặc mã xác thực không chính xác. Nếu chưa kích hoạt Google Authenticator, hãy nhận liên kết qua email.';
@@ -184,7 +184,7 @@ export class AuthService implements OnModuleDestroy {
 
   /**
    * Bước 1 đăng ký có xác minh OTP 6 số: kiểm tra hợp lệ + trùng lặp, gửi mã, phát hành challengeToken (TTL 5 phút).
-   * - Mã gửi qua email (Resend nếu có RESEND_API_KEY, ngược lại SMTP). Chưa có kênh gửi tới số điện thoại.
+   * - Mã gửi qua email (MailTransport chọn Resend hoặc SMTP). Chưa có kênh gửi tới số điện thoại.
    * - Không gửi được thì báo lỗi, không phát hành challengeToken cho một mã mà người dùng không nhận được.
    * - Chỉ log và trả `devOtp` khi NODE_ENV là development/test VÀ REGISTER_OTP_DEV_PREVIEW=true.
    */
@@ -418,14 +418,6 @@ export class AuthService implements OnModuleDestroy {
       .digest('hex');
   }
 
-  private resendApiKey(): string | null {
-    return (
-      this.config.get<string>('RESEND_API_KEY')?.trim() ||
-      process.env.RESEND_API_KEY?.trim() ||
-      null
-    );
-  }
-
   private isRegisterOtpPreviewEnabled(): boolean {
     const flag =
       this.config.get<string>('REGISTER_OTP_DEV_PREVIEW')?.trim() ??
@@ -434,7 +426,7 @@ export class AuthService implements OnModuleDestroy {
   }
 
   private hasRegisterOtpEmailChannel(): boolean {
-    return Boolean(this.resendApiKey()) || !!this.mail?.isConfigured();
+    return !!this.mail?.hasChannel();
   }
 
   private assertRegisterOtpDeliverable(email: string | null): void {
@@ -485,40 +477,15 @@ export class AuthService implements OnModuleDestroy {
     const subject = `[Gia Phả Số] Mã xác minh đăng ký: ${otp}`;
     const text = `Xin chào ${displayName ?? 'bạn'},\n\nMã xác minh đăng ký tài khoản Gia Phả Số của bạn là: ${otp}\nMã có hiệu lực trong ${REGISTER_OTP_TTL_MINUTES} phút.`;
 
-    const apiKey = this.resendApiKey();
-    if (!apiKey) {
-      await this.mail!.send(
-        {
-          to: email,
-          subject,
-          text,
-          messageId: `<register-otp-${crypto.randomUUID()}@giapha.local>`,
-        },
-        { timeoutMs: REGISTER_OTP_SEND_TIMEOUT_MS },
-      );
-      return;
-    }
-
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from:
-          this.config.get<string>('EMAIL_FROM')?.trim() ||
-          process.env.EMAIL_FROM?.trim() ||
-          'Gia Pha So <onboarding@resend.dev>',
-        to: [email],
+    await this.mail!.send(
+      {
+        to: email,
         subject,
         text,
-      }),
-      signal: AbortSignal.timeout(REGISTER_OTP_SEND_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      throw Object.assign(new Error('Resend từ chối gửi email'), { code: `RESEND_${res.status}` });
-    }
+        messageId: `<register-otp-${crypto.randomUUID()}@giapha.local>`,
+      },
+      { timeoutMs: REGISTER_OTP_SEND_TIMEOUT_MS },
+    );
   }
 
   private toRateLimitKey(rawKey: string): string {
@@ -1178,7 +1145,7 @@ export class AuthService implements OnModuleDestroy {
   /**
    * UC-03: Quên mật khẩu - gửi liên kết đặt lại mật khẩu dùng một lần qua email của tài khoản.
    * Tra cứu tài khoản và gửi email chạy nền, nên nội dung và thời gian phản hồi như nhau dù tài khoản
-   * có tồn tại hay không. Email gửi thẳng qua SMTP, không qua hàng đợi, để CSDL chỉ giữ hash của token.
+   * có tồn tại hay không. Email gửi thẳng, không qua hàng đợi, để CSDL chỉ giữ hash của token.
    */
   async forgotPasswordRequestEmail(dto: ForgotPasswordRequestEmailDto, clientIp?: string) {
     if (!this.mail?.isConfigured()) {

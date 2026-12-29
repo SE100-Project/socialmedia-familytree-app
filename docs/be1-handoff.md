@@ -66,8 +66,8 @@
 
 ### Vận hành: kiểm tra sống và log
 
-- `GET /api/health/live`: tiến trình còn chạy, không hỏi CSDL. `GET /api/health/ready`: CSDL trả lời trong 2 giây, ngược lại `503`. `GET /api/health` giữ lại, giống `ready`.
-- Mỗi phản hồi có header `x-request-id`. Khi `NODE_ENV` không phải `development`/`test`, log là JSON từng dòng, có `requestId` và một dòng tổng kết cho mỗi yêu cầu (`route` là mẫu đường dẫn, không có mã thật).
+- `GET /api/health/live`: tiến trình còn chạy, không hỏi CSDL; trên Render có thêm `commit` đang chạy. `GET /api/health/ready`: CSDL trả lời trong 2 giây, ngược lại `503`. `GET /api/health` giữ lại, giống `ready`.
+- Mỗi phản hồi có header `x-request-id`. Khi `NODE_ENV` không phải `development`/`test`, log là JSON từng dòng, có `requestId` và một dòng tổng kết cho mỗi yêu cầu (`route` là mẫu đường dẫn, không có mã thật; `forwardedHops` là số chặng proxy, dùng để chọn `TRUST_PROXY`). Triển khai và quay lại bản cũ: [deployment.md](./deployment.md).
 - Tác vụ nền mới nếu không cần chạy ở mọi tiến trình API thì bọc bằng `runAsLeader` (`apps/api/src/common/leader-lock.ts`). Hàng đợi email không dùng vì đã nhận từng thư bằng `SKIP LOCKED`.
 
 ### Vận hành: IP client cho giới hạn đăng nhập (`NFR-02`)
