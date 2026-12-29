@@ -1,4 +1,11 @@
-import { CalendarType, Gender, MemberStatus, RelationType, VisibilityScope } from '@prisma/client';
+import {
+  CalendarType,
+  Gender,
+  MemberStatus,
+  RelationshipEndReason,
+  RelationType,
+  VisibilityScope,
+} from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 
@@ -99,6 +106,7 @@ export interface ProfileRelationItemDto {
   displayName: string;
   status: MemberStatus;
   isAnonymous: boolean;
+  isDivorced: boolean;
   gender: Gender | null;
   generation: number | null;
   branchId: string | null;
@@ -228,6 +236,7 @@ export interface ProfileRelationshipSource {
   type: RelationType;
   fromId: string;
   toId: string;
+  endReason?: RelationshipEndReason | null;
   from?: ProfileRelationNodeSource | null;
   to?: ProfileRelationNodeSource | null;
 }
@@ -466,13 +475,17 @@ export function buildPersonalFields(
   };
 }
 
-export function mapRelationItem(node: ProfileRelationNodeSource): ProfileRelationItemDto {
+export function mapRelationItem(
+  node: ProfileRelationNodeSource,
+  isDivorced = false,
+): ProfileRelationItemDto {
   if (node.status === MemberStatus.REMOVED) {
     return {
       id: node.id,
       displayName: ANONYMOUS_PROFILE_NAME,
       status: MemberStatus.REMOVED,
       isAnonymous: true,
+      isDivorced: false,
       gender: null,
       generation: node.generation,
       branchId: node.branchId ?? null,
@@ -485,6 +498,7 @@ export function mapRelationItem(node: ProfileRelationNodeSource): ProfileRelatio
     displayName: node.fullName,
     status: node.status,
     isAnonymous: false,
+    isDivorced,
     gender: node.gender ?? null,
     generation: node.generation,
     branchId: node.branchId ?? null,
@@ -495,6 +509,7 @@ export function mapRelationItem(node: ProfileRelationNodeSource): ProfileRelatio
 export function mapProfileRelations(
   profileId: string,
   relationships: readonly ProfileRelationshipSource[],
+  profileStatus?: MemberStatus,
 ): ProfileRelationsDto {
   const parentsMap = new Map<string, ProfileRelationItemDto>();
   const spousesMap = new Map<string, ProfileRelationItemDto>();
@@ -503,21 +518,32 @@ export function mapProfileRelations(
   for (const rel of relationships) {
     if (rel.type === RelationType.PARENT_CHILD) {
       if (rel.toId === profileId && rel.from) {
-        parentsMap.set(rel.from.id, mapRelationItem(rel.from));
+        parentsMap.set(rel.from.id, mapRelationItem(rel.from, false));
       } else if (rel.fromId === profileId && rel.to) {
-        childrenMap.set(rel.to.id, mapRelationItem(rel.to));
+        childrenMap.set(rel.to.id, mapRelationItem(rel.to, false));
       }
     } else if (rel.type === RelationType.SPOUSE) {
+      const selfNode = rel.fromId === profileId ? rel.from : rel.to;
       const other = rel.fromId === profileId ? rel.to : rel.from;
       if (other) {
-        spousesMap.set(other.id, mapRelationItem(other));
+        const neitherRemoved =
+          profileStatus !== MemberStatus.REMOVED &&
+          selfNode?.status !== MemberStatus.REMOVED &&
+          other.status !== MemberStatus.REMOVED;
+        const isDivorced =
+          neitherRemoved && rel.endReason === RelationshipEndReason.DIVORCED;
+        spousesMap.set(other.id, mapRelationItem(other, isDivorced));
       }
     }
   }
 
+  const spouses = Array.from(spousesMap.values()).sort(
+    (a, b) => Number(a.isDivorced) - Number(b.isDivorced),
+  );
+
   return {
     parents: Array.from(parentsMap.values()),
-    spouses: Array.from(spousesMap.values()),
+    spouses,
     children: Array.from(childrenMap.values()),
   };
 }
@@ -640,7 +666,7 @@ export function mapProfileById(
   return {
     ...base,
     isOwner,
-    relations: mapProfileRelations(profile.id, relationships),
+    relations: mapProfileRelations(profile.id, relationships, profile.status),
     events: buildProfileEvents(profile),
   };
 }
