@@ -61,7 +61,7 @@ const linkedUser: Me = {
   clanId: 'clan-1',
 };
 
-describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLength(200)', () => {
+describe('OnboardingPage — Sync GET /join-requests/me, JoinForm & CreateClanWizard', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -84,7 +84,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     sessionStorage.clear();
   });
 
-  async function renderOnboarding() {
+  async function renderOnboarding(initialPath = '/onboarding') {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -93,7 +93,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter initialEntries={['/onboarding']}>
+              <MemoryRouter initialEntries={[initialPath]}>
                 <Routes>
                   <Route path="/onboarding" element={<OnboardingPage />} />
                   <Route path="/" element={<div data-testid="home-screen">Trang chủ</div>} />
@@ -103,6 +103,15 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
           </ToastProvider>
         </QueryClientProvider>,
       );
+    });
+    await flushUi();
+  }
+
+  async function submitCurrentForm() {
+    const form = container.querySelector('form') as HTMLFormElement;
+    expect(form).not.toBeNull();
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushUi();
   }
@@ -129,6 +138,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
       if (url.endsWith('/api/join-requests/me')) return jsonResponse([serverPending]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
       return jsonResponse({});
     });
 
@@ -138,18 +148,104 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       expect.stringContaining('/api/join-requests/me'),
       expect.anything(),
     );
-    expect(container.textContent).toContain('Yêu cầu gia nhập đang chờ duyệt');
+    expect(container.textContent).toContain('Đang chờ Trưởng chi duyệt');
     expect(container.textContent).toContain('CLAN-NGUYEN-DG');
     expect(container.textContent).toContain('Trưởng chi');
   });
 
-  it('hiển thị lý do từ chối khi trạng thái chuyển sang REJECTED và cho phép gửi lại', async () => {
+  it('đang chờ duyệt mà mở ?view=join vẫn thấy yêu cầu đang chờ', async () => {
+    const serverPending: MyJoinRequestItem = {
+      id: 'jr-pending-guard',
+      requesterId: unlinkedUser.id,
+      kind: 'BY_CLAN_CODE',
+      referenceCode: 'CLAN-NGUYEN-DG',
+      declaredRelation: 'Cháu nội',
+      targetProfileId: null,
+      status: 'PENDING',
+      createdAt: '2026-12-14T00:00:00.000Z',
+      routing: { clanId: 'clan-1', branchId: null, routedToRole: 'CLAN_HEAD' },
+      decision: null,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) return jsonResponse([serverPending]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
+      return jsonResponse({});
+    });
+
+    await renderOnboarding('/onboarding?view=join');
+
+    expect(container.textContent).toContain('Đang chờ Trưởng họ duyệt');
+    expect(container.querySelector('#join-ref-code')).toBeNull();
+  });
+
+  it('đang chờ duyệt, bấm Kiểm tra lại khi API lỗi chỉ hiện một thông báo lỗi và xóa khi thử lại thành công', async () => {
+    const serverPending: MyJoinRequestItem = {
+      id: 'jr-pending-net',
+      requesterId: unlinkedUser.id,
+      kind: 'BY_CLAN_CODE',
+      referenceCode: 'CLAN-NGUYEN-DG',
+      relationKind: 'CHILD_OF',
+      relativeName: 'Nguyễn Văn An',
+      declaredRelation: 'Là con của Nguyễn Văn An',
+      targetProfileId: null,
+      status: 'PENDING',
+      createdAt: '2026-12-14T00:00:00.000Z',
+      routing: { clanId: 'clan-1', branchId: null, routedToRole: 'CLAN_HEAD' },
+      decision: null,
+    };
+
+    let shouldFail = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) {
+        if (shouldFail) {
+          throw new TypeError('Failed to fetch');
+        }
+        return jsonResponse([serverPending]);
+      }
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+    expect(container.textContent).toContain('Đang chờ Trưởng họ duyệt');
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(0);
+
+    // Mất mạng khi bấm "Kiểm tra lại" -> đúng 1 phần tử role="alert"
+    shouldFail = true;
+    const checkBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Kiểm tra lại'),
+    );
+    expect(checkBtn).toBeDefined();
+    await act(async () => {
+      checkBtn!.click();
+    });
+    await flushUi();
+
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+
+    // Bấm lại khi API chạy được -> không còn phần tử role="alert" nào
+    shouldFail = false;
+    await act(async () => {
+      checkBtn!.click();
+    });
+    await flushUi();
+
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  });
+
+  it('hiển thị lý do từ chối khi trạng thái chuyển sang REJECTED, Sửa và gửi lại điền sẵn, Dùng mã khác xóa ô mã', async () => {
     let myRequestsResponse: MyJoinRequestItem[] = [
       {
         id: 'jr-1',
         requesterId: unlinkedUser.id,
         kind: 'BY_CLAN_CODE',
         referenceCode: 'CLAN-NGUYEN-DG',
+        relationKind: 'OTHER',
         declaredRelation: 'Cháu ngoại',
         targetProfileId: null,
         status: 'PENDING',
@@ -163,11 +259,12 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
       if (url.endsWith('/api/join-requests/me')) return jsonResponse(myRequestsResponse);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
       return jsonResponse({});
     });
 
     await renderOnboarding();
-    expect(container.textContent).toContain('Yêu cầu gia nhập đang chờ duyệt');
+    expect(container.textContent).toContain('Đang chờ Trưởng họ duyệt');
 
     // Trưởng họ từ chối ở backend
     myRequestsResponse = [
@@ -182,8 +279,8 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       },
     ];
 
-    const checkBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Kiểm tra trạng thái duyệt',
+    const checkBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Kiểm tra lại'),
     );
     expect(checkBtn).toBeDefined();
 
@@ -192,9 +289,77 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     });
     await flushUi();
 
-    expect(container.textContent).toContain('Yêu cầu gia nhập trước đó đã bị từ chối');
+    expect(container.textContent).toContain('Yêu cầu chưa được duyệt');
     expect(container.textContent).toContain('Thông tin quan hệ chưa khớp gia phả');
-    expect(container.querySelector('#join-ref-code')).not.toBeNull();
+
+    // Bấm "Sửa và gửi lại" -> sang biểu mẫu với dữ liệu đã điền sẵn
+    const editBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Sửa và gửi lại',
+    );
+    expect(editBtn).toBeDefined();
+    await act(async () => {
+      editBtn!.click();
+    });
+    await flushUi();
+
+    const prefilledCode = container.querySelector('#join-ref-code') as HTMLInputElement;
+    expect(prefilledCode).not.toBeNull();
+    expect(prefilledCode.value).toBe('CLAN-NGUYEN-DG');
+
+    // Quay lại màn bị từ chối và bấm "Dùng mã khác" -> xóa ô mã
+    const backBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Quay lại',
+    );
+    expect(backBtn).toBeDefined();
+    await act(async () => {
+      backBtn!.click();
+    });
+    await flushUi();
+
+    const otherCodeBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Dùng mã khác',
+    );
+    expect(otherCodeBtn).toBeDefined();
+    await act(async () => {
+      otherCodeBtn!.click();
+    });
+    await flushUi();
+
+    const clearedCode = container.querySelector('#join-ref-code') as HTMLInputElement;
+    expect(clearedCode).not.toBeNull();
+    expect(clearedCode.value).toBe('');
+  });
+
+  it('đồng bộ trạng thái gia nhập lỗi thì hiện thông báo lỗi và nút Thử lại', async () => {
+    let attempts = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) {
+        attempts += 1;
+        if (attempts === 1) return jsonResponse({ message: 'Lỗi máy chủ' }, 500);
+        return jsonResponse([]);
+      }
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+
+    expect(container.textContent).toContain('Không tải được trạng thái yêu cầu gia nhập.');
+    const retryBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Thử lại',
+    );
+    expect(retryBtn).toBeDefined();
+
+    await act(async () => {
+      retryBtn!.click();
+    });
+    await flushUi();
+
+    expect(attempts).toBe(2);
+    expect(container.textContent).not.toContain('Không tải được trạng thái yêu cầu gia nhập.');
+    expect(container.textContent).toContain('Tham gia dòng họ');
   });
 
   it('tự động refresh /auth/me và điều hướng về trang chủ khi yêu cầu đã APPROVED', async () => {
@@ -220,6 +385,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
         return res;
       }
       if (url.endsWith('/api/join-requests/me')) return jsonResponse([approvedItem]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
       return jsonResponse({});
     });
 
@@ -249,6 +415,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
       if (url.endsWith('/api/join-requests/me')) {
         return jsonResponse([
           {
@@ -289,12 +456,11 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       return jsonResponse({});
     });
 
-    await renderOnboarding();
+    await renderOnboarding('/onboarding?view=join');
 
     // Cache PENDING cũ đã bị xóa vì backend trả CANCELLED -> hiện lại form
     const codeInput = container.querySelector('#join-ref-code') as HTMLInputElement;
     const relationKindSelect = container.querySelector('#join-relation-kind') as HTMLSelectElement;
-    const form = container.querySelector('form') as HTMLFormElement;
     expect(codeInput).not.toBeNull();
     expect(relationKindSelect).not.toBeNull();
 
@@ -311,10 +477,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       setNativeInputValue(codeInput, 'CLAN-NGUYEN-DG');
       setNativeInputValue(relInput, '');
     });
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi(2);
+    await submitCurrentForm();
     expect(container.querySelector('#join-declared-relation-error')?.textContent).toContain(
       'Vui lòng khai báo',
     );
@@ -324,10 +487,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     await act(async () => {
       setNativeInputValue(relInput, 'a'.repeat(201));
     });
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi(2);
+    await submitCurrentForm();
     expect(container.querySelector('#join-declared-relation-error')?.textContent).toContain(
       'không vượt quá 200 ký tự',
     );
@@ -346,10 +506,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     });
     expect(container.textContent).toContain('200/200 ký tự');
 
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi();
+    await submitCurrentForm();
 
     expect(postBodies).toHaveLength(1);
     expect(postBodies[0].declaredRelation).toBe(valid200);
@@ -362,6 +519,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
       if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
       if (url.endsWith('/api/join-requests') && init?.method === 'POST') {
         const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
         postBodies.push(parsed);
@@ -388,12 +546,11 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       return jsonResponse({});
     });
 
-    await renderOnboarding();
+    await renderOnboarding('/onboarding?view=join');
 
     const codeInput = container.querySelector('#join-ref-code') as HTMLInputElement;
     const relationKindSelect = container.querySelector('#join-relation-kind') as HTMLSelectElement;
     const relativeNameInput = container.querySelector('#join-relative-name') as HTMLInputElement;
-    const form = container.querySelector('form') as HTMLFormElement;
     expect(relationKindSelect.value).toBe('CHILD_OF');
     expect(relativeNameInput).not.toBeNull();
 
@@ -402,22 +559,19 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       setNativeInputValue(codeInput, 'CLAN-NGUYEN-DG');
       setNativeInputValue(relativeNameInput, '');
     });
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi(2);
+    await submitCurrentForm();
     expect(container.querySelector('#join-relative-name-error')?.textContent).toContain(
       'tên người thân',
     );
     expect(postBodies).toHaveLength(0);
 
     // Chuyển sang BY_ACCOUNT_CODE + SPOUSE_OF -> ẩn ô tên người thân và gửi đúng payload
-    const byAccountBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Mã tài khoản người thân'),
-    );
-    expect(byAccountBtn).toBeDefined();
+    const byAccountRadio = container.querySelector(
+      '#join-kind-BY_ACCOUNT_CODE',
+    ) as HTMLInputElement;
+    expect(byAccountRadio).not.toBeNull();
     await act(async () => {
-      byAccountBtn!.click();
+      byAccountRadio.click();
     });
     await act(async () => {
       setNativeSelectValue(relationKindSelect, 'SPOUSE_OF');
@@ -425,10 +579,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     });
     expect(container.querySelector('#join-relative-name')).toBeNull();
 
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi();
+    await submitCurrentForm();
 
     expect(postBodies).toHaveLength(1);
     expect(postBodies[0]).toEqual({
@@ -438,12 +589,90 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     });
   });
 
-  it('form khởi tạo dòng họ: hỗ trợ CHILD, DESCENDANT (thêm/bớt đời trung gian) và UNKNOWN (generation tùy chọn)', async () => {
+  it('khởi tạo dòng họ: thiếu tên ở bước 1 không sang được bước 2, quay lại không mất dữ liệu', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
+      if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.endsWith('/api/clans/init-status')) {
+        return jsonResponse({
+          initialized: false,
+          canInitialize: true,
+          requiresSetupCode: false,
+          reason: null,
+        });
+      }
+      return jsonResponse({});
+    });
+
+    await renderOnboarding('/onboarding?view=create');
+
+    // Để trống tên dòng họ ở bước 1 -> không sang bước 2
+    await submitCurrentForm();
+    expect(container.querySelector('#init-clan-name-error')?.textContent).toContain(
+      'Vui lòng nhập tên dòng họ.',
+    );
+    expect(container.querySelector('#init-ancestor-name')).toBeNull();
+
+    // Điền bước 1 và sang bước 2
+    await act(async () => {
+      setNativeInputValue(
+        container.querySelector('#init-clan-name') as HTMLInputElement,
+        'Dòng họ Phạm',
+      );
+      setNativeInputValue(
+        container.querySelector('#init-clan-code') as HTMLInputElement,
+        'CLAN-PHAM-01',
+      );
+    });
+    await submitCurrentForm();
+
+    const ancestorInput = container.querySelector('#init-ancestor-name') as HTMLInputElement;
+    expect(ancestorInput).not.toBeNull();
+    await act(async () => {
+      setNativeInputValue(ancestorInput, 'Phạm Cụ Tổ');
+    });
+
+    // Quay lại bước 1 -> dữ liệu bước 1 vẫn còn
+    const backBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Quay lại',
+    );
+    expect(backBtn).toBeDefined();
+    await act(async () => {
+      backBtn!.click();
+    });
+    await flushUi();
+
+    expect((container.querySelector('#init-clan-name') as HTMLInputElement).value).toBe(
+      'Dòng họ Phạm',
+    );
+    expect((container.querySelector('#init-clan-code') as HTMLInputElement).value).toBe(
+      'CLAN-PHAM-01',
+    );
+
+    // Tiếp tục lại bước 2 -> dữ liệu bước 2 vẫn còn
+    await submitCurrentForm();
+    expect((container.querySelector('#init-ancestor-name') as HTMLInputElement).value).toBe(
+      'Phạm Cụ Tổ',
+    );
+  });
+
+  it('form khởi tạo dòng họ: hỗ trợ CHILD, DESCENDANT (thêm/bớt đời trung gian) qua 3 bước', async () => {
     const clanBodies: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
       if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.endsWith('/api/clans/init-status')) {
+        return jsonResponse({
+          initialized: false,
+          canInitialize: true,
+          requiresSetupCode: false,
+          reason: null,
+        });
+      }
       if (url.endsWith('/api/clans') && init?.method === 'POST') {
         const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
         clanBodies.push(parsed);
@@ -457,34 +686,34 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       return jsonResponse({});
     });
 
-    await renderOnboarding();
+    await renderOnboarding('/onboarding?view=create');
 
-    // Chuyển sang chế độ khởi tạo dòng họ
-    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Khởi tạo dòng họ mới'),
-    );
-    expect(initBtn).toBeDefined();
+    // Bước 1
     await act(async () => {
-      initBtn!.click();
+      setNativeInputValue(
+        container.querySelector('#init-clan-name') as HTMLInputElement,
+        'Dòng họ Trần',
+      );
     });
-    await flushUi(2);
+    await submitCurrentForm();
 
-    const clanNameInput = container.querySelector('#init-clan-name') as HTMLInputElement;
-    const ancestorInput = container.querySelector('#init-ancestor-name') as HTMLInputElement;
+    // Bước 2
+    await act(async () => {
+      setNativeInputValue(
+        container.querySelector('#init-ancestor-name') as HTMLInputElement,
+        'Trần Cụ Tổ',
+      );
+    });
+    await submitCurrentForm();
+
+    // Bước 3
     const creatorInput = container.querySelector('#init-creator-name') as HTMLInputElement;
     const relSelect = container.querySelector('#init-creator-relation') as HTMLSelectElement;
-    const form = container.querySelector('form') as HTMLFormElement;
-
     await act(async () => {
-      setNativeInputValue(clanNameInput, 'Dòng họ Trần');
-      setNativeInputValue(ancestorInput, 'Trần Cụ Tổ');
       setNativeInputValue(creatorInput, 'Trần Minh Đức');
-    });
-
-    // Chọn DESCENDANT -> tự tạo 1 đời trung gian, bấm thêm 1 đời nữa rồi xóa 1 đời
-    await act(async () => {
       setNativeSelectValue(relSelect, 'DESCENDANT');
     });
+
     const addMidBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Thêm đời trung gian'),
     );
@@ -509,10 +738,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
     await act(async () => {
       setNativeInputValue(midInputs[0], 'Trần Văn Hai');
     });
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi();
+    await submitCurrentForm();
 
     expect(clanBodies).toHaveLength(1);
     expect(clanBodies[0].creator).toEqual({
@@ -529,6 +755,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
       if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
       if (url.endsWith('/api/clans/init-status')) {
         return jsonResponse({
           initialized: false,
@@ -543,48 +770,55 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       return jsonResponse({});
     });
 
-    await renderOnboarding();
-    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Khởi tạo dòng họ mới'),
-    );
-    await act(async () => {
-      initBtn!.click();
-    });
-    await flushUi();
+    await renderOnboarding('/onboarding?view=create');
 
     const setup = container.querySelector('#init-setup-code') as HTMLInputElement;
     expect(setup).not.toBeNull();
-    const form = container.querySelector('form') as HTMLFormElement;
-    const submit = async () => {
-      await act(async () => {
-        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      });
-      await flushUi();
-    };
     await act(async () => {
-      setNativeInputValue(container.querySelector('#init-clan-name') as HTMLInputElement, 'Dòng họ Lê');
-      setNativeInputValue(container.querySelector('#init-ancestor-name') as HTMLInputElement, 'Lê Cụ Tổ');
-      setNativeInputValue(container.querySelector('#init-creator-name') as HTMLInputElement, 'Lê Minh');
+      setNativeInputValue(
+        container.querySelector('#init-clan-name') as HTMLInputElement,
+        'Dòng họ Lê',
+      );
     });
-    await submit();
+    await submitCurrentForm();
     expect(clanBodies).toHaveLength(0);
     expect(container.textContent).toContain('Vui lòng nhập mã khởi tạo');
 
     await act(async () => {
       setNativeInputValue(setup, ' ma-khoi-tao-123 ');
     });
-    await submit();
+    await submitCurrentForm();
+
+    // Bước 2
+    await act(async () => {
+      setNativeInputValue(
+        container.querySelector('#init-ancestor-name') as HTMLInputElement,
+        'Lê Cụ Tổ',
+      );
+    });
+    await submitCurrentForm();
+
+    // Bước 3
+    await act(async () => {
+      setNativeInputValue(
+        container.querySelector('#init-creator-name') as HTMLInputElement,
+        'Lê Minh',
+      );
+    });
+    await submitCurrentForm();
+
     expect(clanBodies).toHaveLength(1);
     expect(clanBodies[0].setupCode).toBe('ma-khoi-tao-123');
   });
 
-  it('vô hiệu hóa nút khởi tạo khi init-status đang tải và không gửi POST /api/clans', async () => {
+  it('vô hiệu hóa nút tiếp tục khi init-status đang tải và không gửi POST /api/clans', async () => {
     const clanBodies: Array<Record<string, unknown>> = [];
     let resolveInitStatus!: (value: Response) => void;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
       if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
       if (url.endsWith('/api/clans/init-status')) {
         return new Promise<Response>((resolve) => {
           resolveInitStatus = resolve;
@@ -596,22 +830,11 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       return jsonResponse({});
     });
 
-    await renderOnboarding();
-    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Khởi tạo dòng họ mới'),
-    );
-    await act(async () => {
-      initBtn!.click();
-    });
-    await flushUi();
+    await renderOnboarding('/onboarding?view=create');
 
     const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
-    const form = container.querySelector('form') as HTMLFormElement;
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi();
+    await submitCurrentForm();
     expect(clanBodies).toHaveLength(0);
 
     await act(async () => {
@@ -634,6 +857,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
       if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
       if (url.endsWith('/api/clans/init-status')) {
         initStatusAttempts += 1;
         if (initStatusAttempts === 1) {
@@ -649,14 +873,7 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       return jsonResponse({});
     });
 
-    await renderOnboarding();
-    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Khởi tạo dòng họ mới'),
-    );
-    await act(async () => {
-      initBtn!.click();
-    });
-    await flushUi();
+    await renderOnboarding('/onboarding?view=create');
 
     const submitBtn = container.querySelector('button[type="submit"]') as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
@@ -683,6 +900,15 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.endsWith('/api/auth/me')) return jsonResponse(unlinkedUser);
       if (url.endsWith('/api/join-requests/me')) return jsonResponse([]);
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.endsWith('/api/clans/init-status')) {
+        return jsonResponse({
+          initialized: false,
+          canInitialize: true,
+          requiresSetupCode: false,
+          reason: null,
+        });
+      }
       if (url.endsWith('/api/clans') && init?.method === 'POST') {
         clanBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
         return jsonResponse({
@@ -695,31 +921,40 @@ describe('OnboardingPage — Sync GET /join-requests/me & declaredRelation maxLe
       return jsonResponse({});
     });
 
-    await renderOnboarding();
-    const initBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Khởi tạo dòng họ mới'),
-    );
-    await act(async () => {
-      initBtn!.click();
-    });
-    await flushUi(2);
+    await renderOnboarding('/onboarding?view=create');
 
+    // Bước 1
+    await act(async () => {
+      setNativeInputValue(
+        container.querySelector('#init-clan-name') as HTMLInputElement,
+        'Dòng họ Lê',
+      );
+    });
+    await submitCurrentForm();
+
+    // Bước 2
+    await act(async () => {
+      setNativeInputValue(
+        container.querySelector('#init-ancestor-name') as HTMLInputElement,
+        'Lê Cụ Tổ',
+      );
+    });
+    await submitCurrentForm();
+
+    // Bước 3
     const relSelect = container.querySelector('#init-creator-relation') as HTMLSelectElement;
     await act(async () => {
-      setNativeInputValue(container.querySelector('#init-clan-name') as HTMLInputElement, 'Dòng họ Lê');
-      setNativeInputValue(container.querySelector('#init-ancestor-name') as HTMLInputElement, 'Lê Cụ Tổ');
-      setNativeInputValue(container.querySelector('#init-creator-name') as HTMLInputElement, 'Lê Minh');
+      setNativeInputValue(
+        container.querySelector('#init-creator-name') as HTMLInputElement,
+        'Lê Minh',
+      );
       setNativeSelectValue(relSelect, 'UNKNOWN');
     });
     const genInput = container.querySelector('#init-creator-generation') as HTMLInputElement;
     expect(genInput).not.toBeNull();
     expect(genInput.value).toBe('');
 
-    const form = container.querySelector('form') as HTMLFormElement;
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    await flushUi();
+    await submitCurrentForm();
 
     expect(clanBodies).toHaveLength(1);
     expect(clanBodies[0].creator).toEqual({
