@@ -6,6 +6,17 @@ export const MEMBER_WIDTH = 228;
 export const MEMBER_HEIGHT = 132;
 export const SPOUSE_GAP = 28;
 
+export const COMPACT_MEMBER_WIDTH = 176;
+export const COMPACT_MEMBER_HEIGHT = 76;
+export const COMPACT_SPOUSE_GAP = 10;
+
+export type TreeLayoutDirection = 'TB' | 'LR';
+
+export interface FamilyTreeLayoutOptions {
+  direction?: TreeLayoutDirection;
+  compact?: boolean;
+}
+
 export interface PositionedTreeMember {
   member: TreeMember;
   family: TreeFamilyUnit;
@@ -17,23 +28,33 @@ export interface PositionedTreeMember {
 export interface FamilyTreeLayoutResult {
   members: PositionedTreeMember[];
   edges: Edge[];
+  nodeWidth: number;
+  nodeHeight: number;
 }
 
-function getFamilyWidth(memberCount: number): number {
+function getFamilySpan(memberCount: number, itemSize: number, gap: number): number {
   const count = Math.max(1, memberCount);
-  return count * MEMBER_WIDTH + (count - 1) * SPOUSE_GAP;
+  return count * itemSize + (count - 1) * gap;
 }
 
 export function layoutFamilyTree(
   root: TreeFamilyUnit,
   childrenById: Readonly<Partial<Record<string, readonly TreeFamilyUnit[]>>>,
   expandedIds: ReadonlySet<string>,
+  options: FamilyTreeLayoutOptions = {},
 ): FamilyTreeLayoutResult {
+  const direction: TreeLayoutDirection = options.direction ?? 'TB';
+  const compact = options.compact ?? false;
+  const nodeWidth = compact ? COMPACT_MEMBER_WIDTH : MEMBER_WIDTH;
+  const nodeHeight = compact ? COMPACT_MEMBER_HEIGHT : MEMBER_HEIGHT;
+  const spouseGap = compact ? COMPACT_SPOUSE_GAP : SPOUSE_GAP;
+  const isHorizontal = direction === 'LR';
+
   // Đặt cả hộ gia đình (người trực hệ + vợ/chồng) thành một khối trong dagre để luôn cùng hàng (ADR-0002).
   const graph = new dagre.graphlib.Graph().setGraph({
-    rankdir: 'TB',
-    nodesep: 40,
-    ranksep: 96,
+    rankdir: direction,
+    nodesep: isHorizontal ? (compact ? 20 : 32) : compact ? 24 : 40,
+    ranksep: isHorizontal ? (compact ? 76 : 112) : compact ? 64 : 96,
   });
   graph.setDefaultEdgeLabel(() => ({}));
 
@@ -42,8 +63,13 @@ export function layoutFamilyTree(
   const edges: Edge[] = [];
 
   for (const family of families) {
-    const unitWidth = getFamilyWidth(family.members.length);
-    graph.setNode(family.id, { width: unitWidth, height: MEMBER_HEIGHT });
+    if (isHorizontal) {
+      const unitHeight = getFamilySpan(family.members.length, nodeHeight, spouseGap);
+      graph.setNode(family.id, { width: nodeWidth, height: unitHeight });
+    } else {
+      const unitWidth = getFamilySpan(family.members.length, nodeWidth, spouseGap);
+      graph.setNode(family.id, { width: unitWidth, height: nodeHeight });
+    }
 
     const primary = family.members[0];
     if (primary) {
@@ -99,7 +125,25 @@ export function layoutFamilyTree(
   const origin = graph.node(root.id);
   const members: PositionedTreeMember[] = families.flatMap((family) => {
     const center = graph.node(family.id);
-    const unitWidth = getFamilyWidth(family.members.length);
+
+    if (isHorizontal) {
+      const unitHeight = getFamilySpan(family.members.length, nodeHeight, spouseGap);
+      const x = center.x - origin.x;
+      const startY = center.y - origin.y - unitHeight / 2;
+
+      return family.members.map((member, index) => ({
+        family,
+        member,
+        spouseIndex: index,
+        hasNextSpouse: index < family.members.length - 1,
+        position: {
+          x,
+          y: startY + index * (nodeHeight + spouseGap),
+        },
+      }));
+    }
+
+    const unitWidth = getFamilySpan(family.members.length, nodeWidth, spouseGap);
     const startX = center.x - origin.x - unitWidth / 2;
     const y = center.y - origin.y;
 
@@ -109,11 +153,11 @@ export function layoutFamilyTree(
       spouseIndex: index,
       hasNextSpouse: index < family.members.length - 1,
       position: {
-        x: startX + index * (MEMBER_WIDTH + SPOUSE_GAP),
+        x: startX + index * (nodeWidth + spouseGap),
         y,
       },
     }));
   });
 
-  return { members, edges };
+  return { members, edges, nodeWidth, nodeHeight };
 }

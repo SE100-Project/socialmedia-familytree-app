@@ -665,3 +665,359 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
     expect(container.textContent).toContain('Đã gửi đề nghị nối Nguyễn Chờ Duyệt');
   });
 });
+
+const largeTreeViewerMe: Me = {
+  id: 'acc-viewer-gen2',
+  accountCode: 'ACC00002',
+  phone: '0902000002',
+  email: 'viewer@example.com',
+  status: 'ACTIVE',
+  profileId: 'prof-child-1',
+  clanId: 'clan-1',
+  roles: [],
+};
+
+const largeTreeResponse = {
+  clanId: 'clan-1',
+  rootId: 'prof-root',
+  totalProfiles: 6,
+  connectedProfiles: 6,
+  unconnectedCount: 0,
+  viewerPlacement: 'PLACED' as const,
+  root: {
+    id: 'prof-root',
+    generation: 1,
+    branchId: null,
+    branchName: null,
+    childCount: 2,
+    members: [
+      {
+        id: 'prof-root',
+        displayName: 'Nguyễn Thủy Tổ',
+        status: 'DECEASED',
+        isAnonymous: false,
+        isSpouse: false,
+        gender: 'MALE',
+        generation: 1,
+        branchId: null,
+        branchName: null,
+        birthYear: 1910,
+        deathYear: 1985,
+        deathCalendar: 'LUNAR',
+        hasAccount: false,
+      },
+      {
+        id: 'prof-root-spouse',
+        displayName: 'Trần Cụ Bà',
+        status: 'DECEASED',
+        isAnonymous: false,
+        isSpouse: true,
+        gender: 'FEMALE',
+        generation: 1,
+        branchId: null,
+        branchName: null,
+        birthYear: 1915,
+        deathYear: 1990,
+        deathCalendar: 'SOLAR',
+        hasAccount: false,
+      },
+    ],
+  },
+  childrenByFamilyId: {
+    'prof-root': [
+      {
+        id: 'prof-child-1',
+        generation: 2,
+        branchId: 'branch-1',
+        branchName: 'Chi Trưởng',
+        childCount: 1,
+        members: [
+          {
+            id: 'prof-child-1',
+            displayName: 'Nguyễn Chi Trưởng',
+            status: 'ALIVE',
+            isAnonymous: false,
+            isSpouse: false,
+            gender: 'MALE',
+            generation: 2,
+            branchId: 'branch-1',
+            branchName: 'Chi Trưởng',
+            birthYear: 1950,
+            deathYear: null,
+            deathCalendar: null,
+            hasAccount: true,
+          },
+        ],
+      },
+      {
+        id: 'prof-child-2',
+        generation: 2,
+        branchId: 'branch-2',
+        branchName: 'Chi Thứ',
+        childCount: 0,
+        members: [
+          {
+            id: 'prof-child-2',
+            displayName: 'Nguyễn Chi Thứ',
+            status: 'ALIVE',
+            isAnonymous: false,
+            isSpouse: false,
+            gender: 'MALE',
+            generation: 2,
+            branchId: 'branch-2',
+            branchName: 'Chi Thứ',
+            birthYear: 1954,
+            deathYear: null,
+            deathCalendar: null,
+            hasAccount: false,
+          },
+        ],
+      },
+    ],
+    'prof-child-1': [
+      {
+        id: 'prof-grandchild-1',
+        generation: 3,
+        branchId: 'branch-1',
+        branchName: 'Chi Trưởng',
+        childCount: 0,
+        members: [
+          {
+            id: 'prof-grandchild-1',
+            displayName: 'Nguyễn Đời Ba',
+            status: 'ALIVE',
+            isAnonymous: false,
+            isSpouse: false,
+            gender: 'MALE',
+            generation: 3,
+            branchId: 'branch-1',
+            branchName: 'Chi Trưởng',
+            birthYear: 1982,
+            deathYear: null,
+            deathCalendar: null,
+            hasAccount: false,
+          },
+        ],
+      },
+    ],
+  },
+  branches: [
+    { id: 'branch-1', name: 'Chi Trưởng' },
+    { id: 'branch-2', name: 'Chi Thứ' },
+  ],
+};
+
+describe('FamilyTreePage — UX cây lớn (6 cải tiến)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.stubEnv('VITE_USE_MOCK', 'false');
+    apiModule.setToken('test-token-tree-large');
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  async function renderLargeTree(onSelectProfile?: (id: string | null) => void) {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(largeTreeViewerMe);
+      if (url.includes('/api/tree')) return jsonResponse(largeTreeResponse);
+      if (url.includes('/api/profiles/')) {
+        const emptyField = { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null };
+        return jsonResponse({
+          id: 'prof-child-1',
+          displayName: 'Nguyễn Chi Trưởng',
+          status: 'ALIVE',
+          isAnonymous: false,
+          isOwner: false,
+          gender: 'MALE',
+          generation: 2,
+          branchId: 'branch-1',
+          branchName: 'Chi Trưởng',
+          birthDate: null,
+          deathDate: null,
+          deathCalendar: null,
+          bio: null,
+          hasAccount: true,
+          contact: { phone: emptyField, address: emptyField },
+          relations: { parents: [], spouses: [], children: [] },
+          events: [],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <MeProvider>
+              <MemoryRouter>
+                <FamilyTreePage onSelectProfile={onSelectProfile} />
+              </MemoryRouter>
+            </MeProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await flushUi();
+  }
+
+  function findButton(label: string): HTMLButtonElement | undefined {
+    return Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes(label),
+    );
+  }
+
+  it('chuyển sang Mục lục, mở nhánh, "Xem từ đây" và quay về qua Breadcrumb "Toàn cây"', async () => {
+    await renderLargeTree();
+
+    const outlineBtn = findButton('Mục lục');
+    expect(outlineBtn).toBeDefined();
+    await act(async () => {
+      outlineBtn!.click();
+    });
+    await flushUi(2);
+
+    expect(outlineBtn!.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[role="tree"]')).not.toBeNull();
+    expect(container.textContent).toContain('Nguyễn Thủy Tổ');
+    expect(container.textContent).toContain('Nguyễn Chi Trưởng');
+    expect(container.textContent).toContain('Nguyễn Chi Thứ');
+    expect(container.textContent).not.toContain('Nguyễn Đời Ba');
+
+    // Bấm "Xem từ đây" trên nhánh Nguyễn Chi Trưởng -> hiện Breadcrumb và tự mở nhánh con
+    const focusBtn = container.querySelector(
+      'button[aria-label="Xem nhánh từ Nguyễn Chi Trưởng"]',
+    ) as HTMLButtonElement | null;
+    expect(focusBtn).not.toBeNull();
+    await act(async () => {
+      focusBtn!.click();
+    });
+    await flushUi(2);
+
+    const breadcrumb = container.querySelector('.family-tree-breadcrumb');
+    expect(breadcrumb).not.toBeNull();
+    expect(breadcrumb!.textContent).toContain('Toàn cây');
+    expect(breadcrumb!.textContent).toContain('Nguyễn Chi Trưởng');
+    expect(container.textContent).toContain('Nguyễn Đời Ba');
+
+    // Bấm "Toàn cây" trên Breadcrumb -> quay lại gốc thủy tổ
+    const backAllBtn = findButton('Toàn cây');
+    await act(async () => {
+      backAllBtn!.click();
+    });
+    await flushUi(2);
+
+    expect(container.querySelector('.family-tree-breadcrumb')).toBeNull();
+    expect(container.textContent).toContain('Nguyễn Thủy Tổ');
+  });
+
+  it('nút "Thu gọn bớt" thu gọn tầng đang mở sâu nhất', async () => {
+    await renderLargeTree();
+
+    await act(async () => {
+      findButton('Mục lục')!.click();
+    });
+    await flushUi(2);
+
+    // Mở thêm đời 3 (nhánh Nguyễn Chi Trưởng)
+    await act(async () => {
+      findButton('Mở thêm đời')!.click();
+    });
+    await flushUi(2);
+    expect(container.textContent).toContain('Nguyễn Đời Ba');
+
+    // Thu gọn bớt -> đóng tầng sâu nhất (đời 2 -> ẩn đời 3) nhưng vẫn giữ đời 2
+    await act(async () => {
+      findButton('Thu gọn bớt')!.click();
+    });
+    await flushUi(2);
+    expect(container.textContent).not.toContain('Nguyễn Đời Ba');
+    expect(container.textContent).toContain('Nguyễn Chi Trưởng');
+  });
+
+  it('chuyển chế độ Cây ngang và bật/tắt Thẻ gọn cập nhật aria-pressed đúng', async () => {
+    await renderLargeTree();
+
+    const horizontalBtn = findButton('Cây ngang')!;
+    const verticalBtn = findButton('Cây dọc')!;
+    const compactBtn = findButton('Thẻ gọn')!;
+
+    expect(verticalBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(horizontalBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(compactBtn.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => {
+      horizontalBtn.click();
+    });
+    await flushUi(2);
+    expect(horizontalBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(verticalBtn.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => {
+      compactBtn.click();
+    });
+    await flushUi(2);
+    expect(compactBtn.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('tìm nhanh không dấu hiện danh sách gợi ý và chọn gợi ý gọi chọn hồ sơ', async () => {
+    const onSelect = vi.fn();
+    await renderLargeTree(onSelect);
+
+    const searchInput = container.querySelector('.family-tree-search-input') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      searchInput.focus();
+      setter?.call(searchInput, 'chi thu');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushUi(2);
+
+    const dropdown = container.querySelector('#family-tree-search-suggestions');
+    expect(dropdown).not.toBeNull();
+    const optionBtn = dropdown!.querySelector('button.family-tree-search-option') as HTMLButtonElement;
+    expect(optionBtn.textContent).toContain('Nguyễn Chi Thứ');
+
+    await act(async () => {
+      optionBtn.click();
+    });
+    await flushUi(2);
+
+    expect(onSelect).toHaveBeenCalledWith('prof-child-2');
+    expect(container.querySelector('#family-tree-search-suggestions')).toBeNull();
+  });
+
+  it('hiện nút "Vị trí của tôi" khi người dùng đang nằm trên cây và chọn đúng hồ sơ', async () => {
+    const onSelect = vi.fn();
+    await renderLargeTree(onSelect);
+
+    const myPosBtn = findButton('Vị trí của tôi');
+    expect(myPosBtn).toBeDefined();
+
+    await act(async () => {
+      myPosBtn!.click();
+    });
+    await flushUi(2);
+
+    expect(onSelect).toHaveBeenCalledWith('prof-child-1');
+  });
+});

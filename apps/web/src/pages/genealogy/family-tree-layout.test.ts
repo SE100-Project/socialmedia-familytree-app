@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { TreeFamilyUnit, TreeMember } from '../../lib/tree-api';
-import { layoutFamilyTree, MEMBER_WIDTH, SPOUSE_GAP } from './family-tree-layout';
+import {
+  COMPACT_MEMBER_HEIGHT,
+  COMPACT_MEMBER_WIDTH,
+  COMPACT_SPOUSE_GAP,
+  layoutFamilyTree,
+  MEMBER_HEIGHT,
+  MEMBER_WIDTH,
+  SPOUSE_GAP,
+} from './family-tree-layout';
 
 function makeMember(id: string, name: string, generation: number, isSpouse = false): TreeMember {
   return {
@@ -138,5 +146,57 @@ describe('layoutFamilyTree', () => {
     const expanded = layoutFamilyTree(root, { p1: [child] }, new Set(['p1']));
     expect(expanded.members.map((m) => m.member.id)).toEqual(['p1', 'p2']);
     expect(expanded.edges).toHaveLength(1);
+  });
+
+  it('hỗ trợ hướng cây ngang (LR): cha ở bên trái con và vợ/chồng xếp dọc cùng cột', () => {
+    const root: TreeFamilyUnit = {
+      id: 'p1',
+      generation: 1,
+      branchId: null,
+      branchName: null,
+      members: [makeMember('p1', 'Cụ Tổ', 1, false), makeMember('p1s', 'Cụ Bà', 1, true)],
+      childCount: 1,
+    };
+    const child: TreeFamilyUnit = {
+      id: 'p2',
+      generation: 2,
+      branchId: 'b1',
+      branchName: 'Chi Trưởng',
+      members: [makeMember('p2', 'Con Trưởng', 2, false)],
+      childCount: 0,
+    };
+
+    const result = layoutFamilyTree(root, { p1: [child] }, new Set(['p1']), { direction: 'LR' });
+    const byId = new Map(result.members.map((m) => [m.member.id, m]));
+
+    const p1 = byId.get('p1')!;
+    const p1s = byId.get('p1s')!;
+    const p2 = byId.get('p2')!;
+
+    expect(p1.position.x).toBe(p1s.position.x);
+    expect(p1s.position.y - p1.position.y).toBe(MEMBER_HEIGHT + SPOUSE_GAP);
+    expect(p1.position.x).toBeLessThan(p2.position.x);
+    expect(result.nodeWidth).toBe(MEMBER_WIDTH);
+    expect(result.nodeHeight).toBe(MEMBER_HEIGHT);
+  });
+
+  it('hỗ trợ chế độ thẻ gọn (compact): thu nhỏ kích thước thẻ và khoảng cách phối ngẫu', () => {
+    const root: TreeFamilyUnit = {
+      id: 'p1',
+      generation: 1,
+      branchId: null,
+      branchName: null,
+      members: [makeMember('p1', 'Cụ Tổ', 1, false), makeMember('p1s', 'Cụ Bà', 1, true)],
+      childCount: 0,
+    };
+
+    const result = layoutFamilyTree(root, {}, new Set(['p1']), { compact: true });
+    const byId = new Map(result.members.map((m) => [m.member.id, m]));
+
+    expect(result.nodeWidth).toBe(COMPACT_MEMBER_WIDTH);
+    expect(result.nodeHeight).toBe(COMPACT_MEMBER_HEIGHT);
+    expect(byId.get('p1s')!.position.x - byId.get('p1')!.position.x).toBe(
+      COMPACT_MEMBER_WIDTH + COMPACT_SPOUSE_GAP,
+    );
   });
 });
