@@ -13,7 +13,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^2",
     "@tanstack/react-query": "^5.108.9",
     "@xyflow/react": "^12",
     "lucide-react": "^1.96.0",
