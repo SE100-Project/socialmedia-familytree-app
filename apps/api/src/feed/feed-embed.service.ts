@@ -81,6 +81,49 @@ export class FeedEmbedService {
   }
 
   /**
+   * Trích tiến độ tổng hợp và danh sách tên vinh danh (CHỈ `honorConsent === true`, không lộ số tiền cá nhân)
+   * từ thẻ đợt huy động do hệ thống tạo (B3-17b / FR-36).
+   */
+  private extractSystemFundraisingExtras(raw: Record<string, unknown>): {
+    raisedAmount: number;
+    contributionCount: number;
+    honoredContributors: string[];
+  } {
+    const raisedAmount =
+      typeof raw.raisedAmount === 'number' && Number.isFinite(raw.raisedAmount)
+        ? raw.raisedAmount
+        : 0;
+    const contributionCount =
+      typeof raw.contributionCount === 'number' && Number.isFinite(raw.contributionCount)
+        ? raw.contributionCount
+        : 0;
+    const rawHonors =
+      raw.contributionHonors &&
+      typeof raw.contributionHonors === 'object' &&
+      !Array.isArray(raw.contributionHonors)
+        ? (raw.contributionHonors as Record<string, unknown>)
+        : {};
+    const names = new Set<string>();
+    for (const val of Object.values(rawHonors)) {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const entry = val as Record<string, unknown>;
+      if (
+        entry.honorConsent === true &&
+        typeof entry.displayName === 'string' &&
+        entry.displayName.trim().length > 0 &&
+        entry.displayName !== ANONYMOUS_AUTHOR_NAME
+      ) {
+        names.add(entry.displayName.trim());
+      }
+    }
+    return {
+      raisedAmount,
+      contributionCount,
+      honoredContributors: Array.from(names),
+    };
+  }
+
+  /**
    * Nạp dữ liệu hiển thị cho `embedPayload` trực tiếp từ bản ghi gốc tại thời điểm đọc (`createPost` / `listPosts`).
    * - Tuyệt đối không trả lại nguyên JSON do client từng gửi (chống giả mạo nội dung/thông tin tài khoản quỹ).
    * - Tự động ẩn/che nếu hồ sơ tưởng niệm chuyển sang `REMOVED` (BR-13 Khuyết danh), sự kiện bị hủy,
@@ -580,6 +623,7 @@ export class FeedEmbedService {
             result.set(post.id, null);
             break;
           }
+          const isSystemCard = parsed.raw.systemGenerated === true;
           const rawTargetAmount = parsed.raw.targetAmount;
           const storedTargetAmount =
             typeof rawTargetAmount === 'number' &&
@@ -593,7 +637,9 @@ export class FeedEmbedService {
             campaign?.targetAmount !== null && campaign?.targetAmount !== undefined
               ? Number(campaign.targetAmount)
               : null;
-          const targetAmount = storedTargetAmount ?? liveTargetAmount;
+          const targetAmount = isSystemCard
+            ? (liveTargetAmount ?? storedTargetAmount)
+            : (storedTargetAmount ?? liveTargetAmount);
           if (!campaign || !campaign.fund || !canViewBranch(fundBranchId)) {
             result.set(post.id, {
               campaignId,
@@ -609,10 +655,20 @@ export class FeedEmbedService {
               fundScope: null,
               branchId: null,
               branchName: null,
-              targetAmount,
+              targetAmount: isSystemCard ? null : targetAmount,
+              ...(isSystemCard
+                ? {
+                    raisedAmount: null,
+                    contributionCount: null,
+                    honoredContributors: [],
+                  }
+                : {}),
             });
             break;
           }
+          const systemExtras = isSystemCard
+            ? this.extractSystemFundraisingExtras(parsed.raw)
+            : null;
           result.set(post.id, {
             campaignId: campaign.id,
             available: true,
@@ -628,6 +684,7 @@ export class FeedEmbedService {
             branchId: fundBranchId,
             branchName: campaign.fund.branch?.name ?? null,
             targetAmount,
+            ...(systemExtras ?? {}),
           });
           break;
         }
