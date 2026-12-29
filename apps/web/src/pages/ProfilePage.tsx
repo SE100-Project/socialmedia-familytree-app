@@ -176,14 +176,16 @@ export function ProfilePage() {
     queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
   });
 
+  const detail = detailQuery.data;
+  const privacy = privacyQuery.data;
+  const showPostsTab = Boolean(detail?.hasAccount && !detail?.isAnonymous);
+  const effectiveTab: ProfileTab = !showPostsTab && activeTab === 'posts' ? 'about' : activeTab;
+
   const postsQuery = useQuery({
     queryKey: ['feed', 'profile-posts', targetProfileId],
     queryFn: () => feedApi.listPosts({ scope: 'ALL', limit: 30 }),
-    enabled: activeTab === 'posts',
+    enabled: effectiveTab === 'posts' && showPostsTab,
   });
-
-  const detail = detailQuery.data;
-  const privacy = privacyQuery.data;
 
   const memberPosts = useMemo(() => {
     const items = postsQuery.data?.items ?? [];
@@ -441,10 +443,10 @@ export function ProfilePage() {
           </div>
         </div>
 
-        <div className="ml-tabs" role="tablist" aria-label="Các mục trang cá nhân">
+        <div className="ml-tabs" role="tablist" aria-label={showPostsTab ? 'Các mục trang cá nhân' : 'Các mục hồ sơ phả hệ'}>
           {(
             [
-              ['posts', 'Bài viết'],
+              ...(showPostsTab ? ([['posts', 'Bài viết']] as const) : []),
               ['about', 'Giới thiệu'],
               ['relatives', `Người thân (${relativeCards.length})`],
             ] as const
@@ -453,8 +455,8 @@ export function ProfilePage() {
               key={key}
               type="button"
               role="tab"
-              aria-selected={activeTab === key}
-              className={`ml-tab${activeTab === key ? ' is-active' : ''}`}
+              aria-selected={effectiveTab === key}
+              className={`ml-tab${effectiveTab === key ? ' is-active' : ''}`}
               onClick={() => setActiveTab(key)}
             >
               {label}
@@ -464,7 +466,7 @@ export function ProfilePage() {
       </section>
 
       {/* TAB C46: Giới thiệu */}
-      {activeTab === 'about' && (
+      {effectiveTab === 'about' && (
         <div className="ml-main-grid">
           <aside className="stack-md">
             {renderIntroSidebarCard()}
@@ -672,7 +674,7 @@ export function ProfilePage() {
       )}
 
       {/* TAB C14: Bài viết */}
-      {activeTab === 'posts' && (
+      {effectiveTab === 'posts' && showPostsTab && (
         <div className="ml-main-grid">
           <aside className="stack-md">
             {renderIntroSidebarCard()}
@@ -765,7 +767,7 @@ export function ProfilePage() {
       )}
 
       {/* TAB: Người thân */}
-      {activeTab === 'relatives' && (
+      {effectiveTab === 'relatives' && (
         <section className="ml-card">
           <div className="ml-card-head">
             <h2 className="ml-card-title">Người thân trực hệ</h2>
