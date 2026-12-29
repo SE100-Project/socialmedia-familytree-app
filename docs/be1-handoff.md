@@ -20,6 +20,7 @@
 | `B1-06` | `POST /api/join-requests` (mã gia phả / mã tài khoản, lưu bền vững `targetBranchId`, chặn trùng, chặn KTV, định tuyến BR-02) + `GET /api/join-requests/me` | **Xong** | `apps/api/src/join/join.service.ts`, `join.controller.ts`, `join.service.spec.ts` |
 | `B1-07` | `GET /api/join-requests` (lọc theo quyền + `targetBranchId` + `status`/`clanId`/`branchId`), `POST /:id/approve`, `/reject`, `/cancel` (atomic `PENDING`, chống race condition đồng thời, siết phạm vi chi NFR-01) | **Xong** | `apps/api/src/join/join.service.ts`, `join.service.spec.ts` |
 | `B1-08` | Liên kết hồ sơ khi duyệt gia nhập: bắt buộc chọn đúng một phương án hợp lệ (`profileId` hoặc `newProfileData` đầy đủ, không đoán mặc định), gọi `ProfileService.createUnlinkedProfile()` (`B2-05`), đồng bộ `MemberProfile.accountId` + `AccountProfileLink`, ghi audit, kiểm chứng `/auth/me` | **Xong** | `apps/api/src/join/join.module.ts`, `join.service.ts`, `join.service.spec.ts` |
+| `B1-19` | Sao lưu CSDL và tệp, phục hồi có đối chiếu, diễn tập tự động | Xong phần mã; chờ nơi cất bản sao lưu để bật lịch | `apps/api/scripts/backup/`, `.github/workflows/backup.yml`, `docs/backup.md` |
 
 ---
 

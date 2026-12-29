@@ -59,7 +59,7 @@ Quay lại khi bản mới làm hỏng đăng nhập, xem cây hoặc ghi dữ l
 3. Chạy `scripts/check-deploy.sh` với mã commit của bản cũ.
 4. Tạo PR revert vào `develop`. Merge xong thì bật lại tự triển khai, vì cả hai nơi đều tự tắt sau khi quay lại: Render ở **Settings → Auto-Deploy**, Vercel bằng cách **Promote** bản mới.
 
-Quay lại bản cũ không đổi CSDL: migration đã chạy vẫn giữ nguyên. Không sửa bảng `_prisma_migrations` bằng tay. Dữ liệu bị ghi sai thì phục hồi từ bản sao lưu (việc B1-19).
+Quay lại bản cũ không đổi CSDL: migration đã chạy vẫn giữ nguyên. Không sửa bảng `_prisma_migrations` bằng tay. Dữ liệu bị ghi sai thì phục hồi từ bản sao lưu theo [docs/backup.md](backup.md).
 
 ### Nhật ký diễn tập
 

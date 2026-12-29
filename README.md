@@ -4,6 +4,8 @@ Mạng xã hội nội bộ và quản lý cây gia phả dòng họ (Nhóm 7).
 
 Hướng dẫn chạy PostgreSQL, Mailpit và ứng dụng trên máy cá nhân: [docs/docker.md](docs/docker.md).
 
+Sao lưu, phục hồi CSDL và kho ảnh: [docs/backup.md](docs/backup.md).
+
 Triển khai bản demo, giám sát và quay lại bản cũ: [docs/deployment.md](docs/deployment.md).
 
 ## Kiểm thử E2E Frontend (Playwright)

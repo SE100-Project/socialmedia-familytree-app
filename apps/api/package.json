@@ -12,7 +12,11 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
-    "prisma:seed": "prisma db seed"
+    "prisma:seed": "prisma db seed",
+    "backup": "node --env-file-if-exists=.env scripts/backup/backup.mjs",
+    "backup:restore": "node --env-file-if-exists=.env scripts/backup/restore.mjs",
+    "backup:test": "node --test scripts/backup/lib.test.mjs",
+    "backup:drill": "node scripts/backup/drill.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1197.0",
