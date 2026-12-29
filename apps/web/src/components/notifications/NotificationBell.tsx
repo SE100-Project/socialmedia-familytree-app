@@ -14,11 +14,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useT } from '../../lib/i18n';
+import { useLanguage, useT } from '../../lib/i18n';
+import { formatRelativeSentence } from '../../lib/i18n/relative-time';
 import { useMe } from '../../lib/me';
 import {
   formatNotificationDateTime,
-  formatNotificationRelativeTime,
   getNotificationCategory,
   getNotificationInvalidationKeys,
   getNotificationVisualKind,
@@ -82,6 +82,7 @@ export function NotificationBell() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const t = useT();
+  const lang = useLanguage();
   const { open, close, toggle, popoverId, wrapRef, triggerRef } = usePopover();
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const inFlightReadIdsRef = useRef<Set<string>>(new Set());
@@ -229,7 +230,7 @@ export function NotificationBell() {
           <span className="notif-item-body">
             <span className="notif-panel-content">{item.content}</span>
             <span className="notif-panel-time" title={formatNotificationDateTime(item.createdAt)}>
-              {formatNotificationRelativeTime(item.createdAt)}
+              {formatRelativeSentence(t, lang, item.createdAt)}
             </span>
           </span>
           {!item.read && <span className="notif-panel-dot" aria-label={t('Chưa đọc')} />}

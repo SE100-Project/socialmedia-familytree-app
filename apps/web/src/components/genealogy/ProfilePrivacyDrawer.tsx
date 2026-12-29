@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { ApiError } from '../../lib/api';
+import { useT } from '../../lib/i18n';
+import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { useMe } from '../../lib/me';
 import {
   profileDetailApi,
@@ -10,27 +12,34 @@ import {
   type UpdateMyPrivacyPayload,
   type VisibilityScope,
 } from '../../lib/profile-detail-api';
-import '../../styles/profile-page.css';
-import { Button, FormField, Input, Spinner, useToast } from '../ui';
+import { FEED_NETWORK_ERROR } from '../feed/feed-labels';
+import { Button, FormField, HelpTip, Input, Spinner, useToast } from '../ui';
+import './profile-privacy-drawer.css';
 
-const SCOPE_OPTIONS: ReadonlyArray<{ value: VisibilityScope; label: string }> = [
-  { value: 'PRIVATE', label: 'Chỉ mình tôi' },
-  { value: 'BRANCH', label: 'Chi' },
-  { value: 'CLAN', label: 'Toàn họ' },
+const SCOPE_OPTIONS: ReadonlyArray<{ value: VisibilityScope; labelKey: string }> = [
+  { value: 'PRIVATE', labelKey: 'Chỉ mình tôi' },
+  { value: 'BRANCH', labelKey: 'Chi' },
+  { value: 'CLAN', labelKey: 'Toàn họ' },
 ];
 
-const PRIVACY_FIELDS: ReadonlyArray<{ key: keyof UpdateMyPrivacyPayload; label: string }> = [
-  { key: 'phoneScope', label: 'Điện thoại' },
-  { key: 'emailScope', label: 'Email' },
-  { key: 'addressScope', label: 'Địa chỉ' },
-  { key: 'hometownScope', label: 'Quê quán' },
-  { key: 'birthDateScope', label: 'Ngày sinh' },
-  { key: 'bioScope', label: 'Giới thiệu' },
-  { key: 'avatarScope', label: 'Ảnh đại diện' },
+const PRIVACY_FIELDS: ReadonlyArray<{ key: keyof UpdateMyPrivacyPayload; labelKey: string }> = [
+  { key: 'phoneScope', labelKey: 'Điện thoại' },
+  { key: 'emailScope', labelKey: 'Email' },
+  { key: 'addressScope', labelKey: 'Địa chỉ' },
+  { key: 'hometownScope', labelKey: 'Quê quán' },
+  { key: 'birthDateScope', labelKey: 'Ngày sinh' },
+  { key: 'bioScope', labelKey: 'Giới thiệu' },
+  { key: 'avatarScope', labelKey: 'Ảnh đại diện' },
 ];
 
 function formatError(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
+  if (
+    err instanceof TypeError ||
+    (err instanceof Error && err.message === 'Failed to fetch')
+  ) {
+    return FEED_NETWORK_ERROR;
+  }
+  if (err instanceof ApiError && err.message) return err.message;
   if (err instanceof Error && err.message) return err.message;
   return 'Không thể lưu thay đổi. Vui lòng thử lại.';
 }
@@ -45,13 +54,14 @@ export interface ProfilePrivacyDrawerProps {
  * C15 · Sửa liên hệ và quyền riêng tư (F2-05 — UC-11, UC-41)
  * Ngăn kéo trượt bên phải theo thiết kế Men Lam 2026:
  * - Form tự sửa SĐT, Email, Địa chỉ, Quê quán, Giới thiệu (`PATCH /profiles/me`).
- * - Bộ chọn 3 mức dạng pill (`Chỉ mình tôi` | `Chi` | `Toàn họ`) cho 7 trường (`PUT /profiles/me/privacy`).
+ * - Bộ chọn 3 mức (`Chỉ mình tôi` | `Chi` | `Toàn họ`) cho 7 trường (`PUT /profiles/me/privacy`).
  */
 export function ProfilePrivacyDrawer({
   isOpen,
   onClose,
   initialDetail,
 }: ProfilePrivacyDrawerProps) {
+  const t = useT();
   const { user, refreshMe } = useMe();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -138,11 +148,12 @@ export function ProfilePrivacyDrawer({
       const normalizedHometown = hometown.trim() || null;
       const normalizedBio = bio.trim() || null;
 
-      const initialPhone = (
-        loadedDetail.contact.phone.value ??
-        loadedDetail.personalFields?.phone.value ??
-        ''
-      ).replace(/\s+/g, '') || null;
+      const initialPhone =
+        (
+          loadedDetail.contact.phone.value ??
+          loadedDetail.personalFields?.phone.value ??
+          ''
+        ).replace(/\s+/g, '') || null;
       const initialEmail =
         (
           loadedDetail.contact.email?.value ??
@@ -204,11 +215,14 @@ export function ProfilePrivacyDrawer({
       setSubmitError('');
       setIsConflict(false);
       if (!result.changed) {
-        toast.show('info', 'Không có thay đổi nào để lưu.');
+        toast.show('info', t('Không có thay đổi nào để lưu.'));
         onClose();
         return;
       }
-      toast.show('success', 'Đã lưu liên hệ và quyền riêng tư. Quyền xem có hiệu lực ngay.');
+      toast.show(
+        'success',
+        t('Đã lưu liên hệ và quyền riêng tư. Quyền xem có hiệu lực ngay.'),
+      );
       void queryClient.invalidateQueries({ queryKey: ['profile-detail'] });
       void queryClient.invalidateQueries({ queryKey: ['my-profile-privacy'] });
       void queryClient.invalidateQueries({ queryKey: ['profiles'] });
@@ -241,9 +255,33 @@ export function ProfilePrivacyDrawer({
     saveMutation.mutate();
   }
 
+  function onRadioKeyDown(
+    e: KeyboardEvent<HTMLButtonElement>,
+    fieldKey: keyof UpdateMyPrivacyPayload,
+    currentIndex: number,
+  ) {
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      nextIdx = (currentIndex + 1) % SCOPE_OPTIONS.length;
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (currentIndex - 1 + SCOPE_OPTIONS.length) % SCOPE_OPTIONS.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = SCOPE_OPTIONS.length - 1;
+    }
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    const nextOption = SCOPE_OPTIONS[nextIdx];
+    setPrivacyForm((prev) => (prev ? { ...prev, [fieldKey]: nextOption.value } : prev));
+    const groupEl = e.currentTarget.closest('[role="radiogroup"]');
+    const radios = groupEl?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    radios?.[nextIdx]?.focus();
+  }
+
   return (
     <div
-      className="ml-drawer-backdrop"
+      className="pvd-backdrop"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -252,32 +290,39 @@ export function ProfilePrivacyDrawer({
       <aside
         ref={panelRef}
         tabIndex={-1}
-        className="ml-drawer-panel"
+        className="pvd-panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="c15-drawer-title"
       >
-        <header className="ml-drawer-header">
-          <h2 id="c15-drawer-title" className="ml-drawer-title">
-            Liên hệ và quyền riêng tư
+        <header className="pvd-header">
+          <h2 id="c15-drawer-title" className="pvd-title">
+            {t('Liên hệ và quyền riêng tư')}
           </h2>
           <button
             type="button"
-            className="ml-drawer-close"
-            aria-label="Đóng ngăn kéo liên hệ và quyền riêng tư"
+            className="pvd-close"
+            aria-label={t('Đóng ngăn kéo liên hệ và quyền riêng tư')}
             onClick={onClose}
           >
-            <X size={18} aria-hidden="true" />
+            <X size={20} aria-hidden="true" />
           </button>
         </header>
 
-        <form id="c15-privacy-form" onSubmit={onSubmit} noValidate className="ml-drawer-body">
+        <form id="c15-privacy-form" onSubmit={onSubmit} noValidate className="pvd-body">
           {detailQuery.isLoading || privacyQuery.isLoading ? (
             <Spinner />
           ) : detailQuery.isError || privacyQuery.isError || !privacyForm ? (
             <div role="alert" className="alert alert-error stack-sm">
               <span>
-                {formatError(detailQuery.error ?? privacyQuery.error ?? new Error('Không thể tải dữ liệu cài đặt riêng tư.'))}
+                {translateServerMessage(
+                  t,
+                  formatError(
+                    detailQuery.error ??
+                      privacyQuery.error ??
+                      new Error('Không thể tải dữ liệu cài đặt riêng tư.'),
+                  ),
+                )}
               </span>
               <div>
                 <Button
@@ -289,15 +334,15 @@ export function ProfilePrivacyDrawer({
                     if (privacyQuery.isError) void privacyQuery.refetch();
                   }}
                 >
-                  Thử tải lại
+                  {t('Thử tải lại')}
                 </Button>
               </div>
             </div>
           ) : (
-            <div className="stack-sm">
+            <div className="pvd-fields">
               {submitError && (
                 <div role="alert" className="alert alert-error stack-xs">
-                  <span>{submitError}</span>
+                  <span>{translateServerMessage(t, submitError)}</span>
                   {isConflict && (
                     <div>
                       <Button
@@ -310,14 +355,14 @@ export function ProfilePrivacyDrawer({
                           void detailQuery.refetch();
                         }}
                       >
-                        Tải bản mới nhất
+                        {t('Tải bản mới nhất')}
                       </Button>
                     </div>
                   )}
                 </div>
               )}
 
-              <FormField label="Số điện thoại" htmlFor="c15-phone">
+              <FormField label={t('Số điện thoại')} htmlFor="c15-phone">
                 <Input
                   id="c15-phone"
                   type="tel"
@@ -328,7 +373,7 @@ export function ProfilePrivacyDrawer({
                 />
               </FormField>
 
-              <FormField label="Email liên hệ" htmlFor="c15-email">
+              <FormField label={t('Email liên hệ')} htmlFor="c15-email">
                 <Input
                   id="c15-email"
                   type="email"
@@ -340,77 +385,85 @@ export function ProfilePrivacyDrawer({
                 />
               </FormField>
 
-              <FormField label="Địa chỉ" htmlFor="c15-address">
+              <FormField label={t('Địa chỉ')} htmlFor="c15-address">
                 <Input
                   id="c15-address"
                   autoComplete="street-address"
                   maxLength={500}
-                  placeholder="Cầu Giấy, Hà Nội"
+                  placeholder={t('Cầu Giấy, Hà Nội')}
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                 />
               </FormField>
 
-              <FormField label="Quê quán" htmlFor="c15-hometown">
+              <FormField label={t('Quê quán')} htmlFor="c15-hometown">
                 <Input
                   id="c15-hometown"
                   maxLength={300}
-                  placeholder="Đặng Giang, Hà Nội"
+                  placeholder={t('Đặng Giang, Hà Nội')}
                   value={hometown}
                   onChange={(e) => setHometown(e.target.value)}
                 />
               </FormField>
 
-              <FormField label="Giới thiệu" htmlFor="c15-bio">
+              <FormField label={t('Giới thiệu')} htmlFor="c15-bio">
                 <textarea
                   id="c15-bio"
                   className="ui-input"
                   rows={3}
                   maxLength={1000}
-                  placeholder="Giới thiệu ngắn về bản thân…"
+                  placeholder={t('Giới thiệu ngắn về bản thân…')}
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                 />
               </FormField>
 
-              <div className="ml-divider" />
+              <hr className="pvd-divider" />
 
               <div>
-                <h3 className="ml-detail-section-title" style={{ marginBottom: 4 }}>
-                  Ai xem được
-                </h3>
-                <p style={{ margin: '0 0 10px', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-                  Trưởng họ luôn xem được để quản lý gia phả; Trưởng chi xem được phạm vi Trong chi và Toàn họ.
-                </p>
+                <div className="pvd-section-head">
+                  <h3 className="pvd-section-title">{t('Ai xem được')}</h3>
+                  <HelpTip label={t('Ai luôn xem được?')}>
+                    {t(
+                      'Trưởng họ luôn xem được để quản lý gia phả; Trưởng chi xem được phạm vi Trong chi và Toàn họ.',
+                    )}
+                  </HelpTip>
+                </div>
 
-                <div>
+                <div className="pvd-scope-list">
                   {PRIVACY_FIELDS.map((field) => {
                     const currentVal = privacyForm[field.key] ?? 'BRANCH';
+                    const translatedFieldLabel = t(field.labelKey);
                     return (
-                      <div key={field.key} className="ml-scope-row">
-                        <span className="ml-scope-label">{field.label}</span>
+                      <div key={field.key} className="pvd-scope-row">
+                        <span className="pvd-scope-label">{translatedFieldLabel}</span>
                         <div
-                          className="ml-segmented"
+                          className="pvd-segmented"
                           role="radiogroup"
-                          aria-label={`Phạm vi ${field.label}`}
+                          aria-label={t('Phạm vi {field}', { field: translatedFieldLabel })}
                         >
-                          {SCOPE_OPTIONS.map((opt) => (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              role="radio"
-                              aria-checked={currentVal === opt.value}
-                              className={`ml-seg-btn${currentVal === opt.value ? ' is-active' : ''}`}
-                              disabled={saveMutation.isPending}
-                              onClick={() =>
-                                setPrivacyForm((prev) =>
-                                  prev ? { ...prev, [field.key]: opt.value } : prev,
-                                )
-                              }
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
+                          {SCOPE_OPTIONS.map((opt, idx) => {
+                            const selected = currentVal === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                tabIndex={selected ? 0 : -1}
+                                className={`pvd-seg-btn${selected ? ' is-active' : ''}`}
+                                disabled={saveMutation.isPending}
+                                onKeyDown={(e) => onRadioKeyDown(e, field.key, idx)}
+                                onClick={() =>
+                                  setPrivacyForm((prev) =>
+                                    prev ? { ...prev, [field.key]: opt.value } : prev,
+                                  )
+                                }
+                              >
+                                {t(opt.labelKey)}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     );
@@ -421,17 +474,18 @@ export function ProfilePrivacyDrawer({
           )}
         </form>
 
-        <footer className="ml-drawer-footer">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Hủy
+        <footer className="pvd-footer">
+          <Button type="button" size="md" variant="secondary" onClick={onClose}>
+            {t('Hủy')}
           </Button>
           <Button
             type="submit"
             form="c15-privacy-form"
+            size="md"
             isLoading={saveMutation.isPending}
             disabled={!isDataReady || saveMutation.isPending}
           >
-            Lưu thay đổi
+            {t('Lưu thay đổi')}
           </Button>
         </footer>
       </aside>

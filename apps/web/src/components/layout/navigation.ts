@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowLeftRight,
   BarChart3,
+  Bookmark,
   Building2,
   ClipboardCheck,
   ContactRound,
@@ -134,6 +135,7 @@ export function buildNavigation(user: Me | null): Navigation {
       label: 'Đóng góp của tôi',
       icon: HandCoins,
     },
+    { to: '/saved', label: 'Bài đã lưu', icon: Bookmark },
   ];
 
   const groups: NavGroup[] = [];

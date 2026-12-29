@@ -36,6 +36,31 @@ const SERVER_MESSAGE_PATTERNS: readonly ServerMessagePattern[] = [
     template: 'Tối đa {max} đời trung gian khi khởi tạo dòng họ',
     extract: (match) => ({ max: Number(match[1]) }),
   },
+  {
+    pattern: /^(?:Internal server error|Bad Gateway|Service Unavailable|Gateway Timeout)\.?$/i,
+    template: 'Máy chủ đang gặp lỗi. Thử lại sau ít phút.',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^(?:ThrottlerException:\s*)?Too Many Requests\.?$/i,
+    template: 'Bạn thao tác quá nhanh. Thử lại sau ít phút.',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Forbidden(?:\s+resource)?\.?$/i,
+    template: 'Bạn không có quyền làm việc này.',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Validation failed \(uuid is expected\)\.?$/i,
+    template: 'Đường dẫn hồ sơ không hợp lệ.',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^(\S+) chỉ chấp nhận PRIVATE\/CHI_TOI, BRANCH\/TRONG_CHI hoặc CLAN\/TOAN_HO\.?$/,
+    template: 'Phạm vi hiển thị không hợp lệ.',
+    extract: () => ({}),
+  },
 ];
 
 export function translateServerMessage(t: Translate, message: string): string {
