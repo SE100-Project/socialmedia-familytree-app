@@ -14,7 +14,13 @@ const screenToFlowPositionMock = vi.fn(({ x, y }: { x: number; y: number }) => (
 const setCenterMock = vi.fn();
 const getZoomMock = vi.fn(() => 0.85);
 let latestOnMoveEnd: ((event: unknown, viewport: { zoom: number }) => void) | undefined;
-let latestFlowNodes: Array<{ id: string; type?: string; data: Record<string, unknown> }> = [];
+let latestFlowNodes: Array<{
+  id: string;
+  type?: string;
+  sourcePosition?: string;
+  targetPosition?: string;
+  data: Record<string, unknown>;
+}> = [];
 let latestNodeTypes: Record<string, (props: { data: Record<string, unknown> }) => ReactNode> = {};
 
 vi.mock('@xyflow/react', () => ({
@@ -26,7 +32,13 @@ vi.mock('@xyflow/react', () => ({
     onMoveEnd,
   }: {
     children?: ReactNode;
-    nodes?: Array<{ id: string; type?: string; data: Record<string, unknown> }>;
+    nodes?: Array<{
+      id: string;
+      type?: string;
+      sourcePosition?: string;
+      targetPosition?: string;
+      data: Record<string, unknown>;
+    }>;
     nodeTypes?: Record<string, (props: { data: Record<string, unknown> }) => ReactNode>;
     onMoveEnd?: (event: unknown, viewport: { zoom: number }) => void;
   }) => {
@@ -1610,5 +1622,127 @@ describe('FamilyTreePage — UX cây lớn (6 cải tiến)', () => {
       nodes?: Array<{ id: string }>;
     };
     expect(lastCall?.nodes).toEqual([{ id: 'prof-gen3-spouse' }]);
+  });
+
+  it('đổi Cây dọc ↔ Cây ngang cập nhật sourcePosition và targetPosition trên mọi nút', async () => {
+    await renderLargeTree();
+
+    expect(latestFlowNodes.length).toBeGreaterThan(0);
+    for (const node of latestFlowNodes) {
+      expect(node.sourcePosition).toBe('bottom');
+      expect(node.targetPosition).toBe('top');
+    }
+
+    await act(async () => {
+      findButton('Cây ngang')!.click();
+    });
+    await flushUi(3);
+
+    for (const node of latestFlowNodes) {
+      expect(node.sourcePosition).toBe('right');
+      expect(node.targetPosition).toBe('left');
+    }
+
+    await act(async () => {
+      findButton('Cây dọc')!.click();
+    });
+    await flushUi(3);
+
+    for (const node of latestFlowNodes) {
+      expect(node.sourcePosition).toBe('bottom');
+      expect(node.targetPosition).toBe('top');
+    }
+  });
+
+  it('"Vị trí của tôi" khi lần xuôi không thấy targetId thì hiện toast và không kẹt pendingFocusMemberId', async () => {
+    const onSelect = vi.fn();
+    const missingInTreeMe: Me = { ...largeTreeViewerMe, profileId: 'prof-missing-in-children' };
+    const emptyField = { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null };
+    const rootWithoutGen3 = {
+      ...largeTreeResponse,
+      childrenByFamilyId: {
+        'prof-root': largeTreeResponse.childrenByFamilyId['prof-root'],
+      },
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(missingInTreeMe);
+      if (url.includes('/api/tree/prof-child-1/children')) {
+        // Trả về danh sách con không chứa targetId để mô phỏng nhánh không tới được
+        return jsonResponse({ familyId: 'prof-child-1', children: [] });
+      }
+      if (url.includes('/api/tree')) return jsonResponse(rootWithoutGen3);
+      if (url.includes('/api/profiles/prof-missing-in-children/detail')) {
+        return jsonResponse({
+          id: 'prof-missing-in-children',
+          displayName: 'Nguyễn Đứt Nhánh',
+          status: 'ALIVE',
+          isAnonymous: false,
+          isOwner: true,
+          gender: 'MALE',
+          generation: 3,
+          branchId: 'branch-1',
+          branchName: 'Chi Trưởng',
+          birthDate: null,
+          deathDate: null,
+          deathCalendar: null,
+          bio: null,
+          hasAccount: true,
+          contact: { phone: emptyField, address: emptyField },
+          relations: {
+            parents: [
+              {
+                id: 'prof-child-1',
+                displayName: 'Nguyễn Chi Trưởng',
+                status: 'ALIVE',
+                isAnonymous: false,
+                generation: 2,
+                branchName: 'Chi Trưởng',
+              },
+            ],
+            spouses: [],
+            children: [],
+          },
+          events: [],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <MeProvider>
+              <MemoryRouter>
+                <FamilyTreePage onSelectProfile={onSelect} />
+              </MemoryRouter>
+            </MeProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await flushUi();
+
+    await act(async () => {
+      findButton('Vị trí của tôi')!.click();
+    });
+    await flushUi(8);
+
+    expect(onSelect).toHaveBeenCalledWith('prof-missing-in-children');
+    expect(container.textContent).toContain(
+      'Chưa tìm thấy vị trí của bạn trên nhánh đang hiển thị; đã mở hồ sơ chi tiết.',
+    );
+
+    // Đổi hướng cây sau đó vẫn kích hoạt được auto-focus fitView (không bị kẹt pendingFocusMemberId)
+    fitViewMock.mockClear();
+    await act(async () => {
+      findButton('Cây ngang')!.click();
+    });
+    await flushUi(4);
+
+    expect(fitViewMock).toHaveBeenCalled();
   });
 });

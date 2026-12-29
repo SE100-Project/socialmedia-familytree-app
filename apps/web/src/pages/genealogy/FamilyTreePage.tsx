@@ -811,6 +811,8 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           position,
           width: layout.nodeWidth,
           height: layout.nodeHeight,
+          sourcePosition: direction === 'LR' ? Position.Right : Position.Bottom,
+          targetPosition: direction === 'LR' ? Position.Left : Position.Top,
           data: {
             member,
             familyId: family.id,
@@ -880,7 +882,11 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
   const scrollToOutlineMember = useCallback((memberId: string) => {
     window.requestAnimationFrame(() => {
-      const target = document.querySelector(`[data-outline-member-id="${memberId}"]`);
+      const escaped =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(memberId)
+          : memberId.replace(/["\\]/g, '\\$&');
+      const target = document.querySelector(`[data-outline-member-id="${escaped}"]`);
       target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     });
   }, []);
@@ -901,8 +907,8 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     ) {
       return;
     }
-    hasAutoFocusedRef.current = true;
     const raf = window.requestAnimationFrame(() => {
+      hasAutoFocusedRef.current = true;
       if (nodes.length > SMART_FOCUS_THRESHOLD) {
         const rootFocusTargets = effectiveRoot
           ? effectiveRoot.members.map((m) => ({ id: m.id }))
@@ -946,11 +952,14 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     const anchor = pendingAnchorRef.current;
     if (!anchor || viewMode === 'outline' || !layout) return;
     const target = layout.members.find((item) => item.member.id === anchor.memberId);
-    pendingAnchorRef.current = null;
-    if (!target) return;
+    if (!target) {
+      pendingAnchorRef.current = null;
+      return;
+    }
     const x = target.position.x + layout.nodeWidth / 2;
     const y = target.position.y + layout.nodeHeight / 2;
     const raf = window.requestAnimationFrame(() => {
+      pendingAnchorRef.current = null;
       void setCenter(x, y, { zoom: anchor.zoom, duration: 200 });
     });
     return () => window.cancelAnimationFrame(raf);
@@ -1105,6 +1114,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         cur = nextUnit;
       }
 
+      const reachedTarget = cur.members.some((m) => m.id === targetId);
+      if (!reachedTarget) {
+        selectProfile(targetId);
+        toast.show('info', 'Chưa tìm thấy vị trí của bạn trên nhánh đang hiển thị; đã mở hồ sơ chi tiết.');
+        return;
+      }
+
       hasAutoFocusedRef.current = true;
       setFocusedFamilyId(null);
       setRootCollapsed(false);
@@ -1155,12 +1171,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   );
 
   function handleResetToRoot() {
+    const wasFocused = focusedFamilyId !== null;
     setFocusedFamilyId(null);
     setRootCollapsed(false);
     setExpandedIds(new Set());
     setCompactMode(false);
     setZoomLevel(1);
-    if (viewMode !== 'outline') {
+    if (viewMode !== 'outline' && !wasFocused) {
       window.requestAnimationFrame(() => {
         void fitView({ duration: 250, padding: 0.18, maxZoom: 1 });
       });
