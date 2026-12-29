@@ -20,6 +20,8 @@ test.describe('Smoke E2E (mock mode)', () => {
 
     // 2. Cây gia phả
     await page.goto('/tree');
+    await expect(page.getByRole('group', { name: 'Vòng đời của dòng họ' })).toBeVisible();
+    await page.goto('/tree?view=chart');
     await expect(page.locator('.react-flow')).toBeVisible();
     await expect(page.getByText('Đã xảy ra sự cố')).toHaveCount(0);
 
