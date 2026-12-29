@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { FeedPostView } from '../../lib/feed-api';
 import { PostContentRenderer } from './PostContentRenderer';
@@ -84,10 +85,13 @@ describe('PostContentRenderer (F2-14 & hợp đồng mở rộng F1-20)', () => 
 
     const { rerender } = render(
       <PostContentRenderer post={eventPost} onOpenLightbox={() => {}} />,
+      { wrapper: MemoryRouter },
     );
 
     expect(screen.getByText('Sự kiện gia tộc')).toBeTruthy();
-    expect(screen.getByText('Giỗ tổ mùa xuân 2026')).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Giỗ tổ mùa xuân 2026' }).getAttribute('href'),
+    ).toBe('/calendar/events/ev-1');
     expect(screen.getByText('3')).toBeTruthy();
     expect(screen.getByText('Th 3')).toBeTruthy();
     expect(screen.getByText(/15\/01.*Nhà thờ họ Chi 1/)).toBeTruthy();

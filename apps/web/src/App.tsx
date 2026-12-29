@@ -53,6 +53,15 @@ const FundsPage = lazyRoute(() =>
 const CampaignFormPage = lazyRoute(() =>
   import('./pages/CampaignFormPage').then((m) => ({ default: m.CampaignFormPage })),
 );
+const CalendarPage = lazyRoute(() =>
+  import('./pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
+);
+const EventDetailPage = lazyRoute(() =>
+  import('./pages/EventDetailPage').then((m) => ({ default: m.EventDetailPage })),
+);
+const EventFormPage = lazyRoute(() =>
+  import('./pages/EventFormPage').then((m) => ({ default: m.EventFormPage })),
+);
 const HomePage = lazyRoute(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const InvitationsPage = lazyRoute(() =>
   import('./pages/InvitationsPage').then((m) => ({ default: m.InvitationsPage })),
@@ -255,6 +264,38 @@ export function App() {
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/profile/:profileId" element={<ProfilePage />} />
               <Route path="/relationships" element={<RelationshipsPage />} />
+              <Route
+                path="/calendar"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị lịch họ">
+                    <CalendarPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/calendar/new"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị biểu mẫu sự kiện">
+                    <EventFormPage key="new" />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/calendar/events/:id"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị sự kiện">
+                    <EventDetailPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/calendar/events/:id/edit"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị biểu mẫu sự kiện">
+                    <EventFormPage key="edit" />
+                  </RouteErrorBoundary>
+                }
+              />
               <Route
                 path="/funds"
                 element={

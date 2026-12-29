@@ -1,5 +1,6 @@
 import { Calendar, Coins, Flame, Share2, Tag } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import {
   type FeedPostEmbedType,
   type FeedPostMediaItem,
@@ -223,6 +224,7 @@ function DefaultEmbedCard({
 
   if (embedType === 'EVENT') {
     const title = readPayloadString(payload, ['title']);
+    const eventId = readPayloadString(payload, ['eventId']);
     const solarDate = readPayloadString(payload, ['solarDate']);
     const originalDate = readPayloadString(payload, ['originalDate']);
     const calendar = readPayloadString(payload, ['calendar']);
@@ -251,7 +253,15 @@ function DefaultEmbedCard({
             </div>
           )}
           <div className="fd-embed-event-body">
-            {title && <div className="fd-embed-title">{title}</div>}
+            {title && (
+              <div className="fd-embed-title">
+                {eventId ? (
+                  <Link to={`/calendar/events/${encodeURIComponent(eventId)}`}>{title}</Link>
+                ) : (
+                  title
+                )}
+              </div>
+            )}
             {metaParts.length > 0 && <p className="fd-embed-meta">{metaParts.join(' · ')}</p>}
             {description && <p className="fd-embed-desc">{description}</p>}
           </div>

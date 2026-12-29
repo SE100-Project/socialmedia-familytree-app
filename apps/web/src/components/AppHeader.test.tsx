@@ -85,13 +85,13 @@ function openAccountMenu() {
 }
 
 describe('Khung điều hướng Men lam', () => {
-  it('thành viên thường: 3 tab chính, không có mục quản lý, Đăng xuất chỉ nằm trong menu tài khoản và trang Thêm', async () => {
+  it('thành viên thường: 4 tab chính, không có mục quản lý, Đăng xuất chỉ nằm trong menu tài khoản và trang Thêm', async () => {
     renderAt('/', member);
     const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
     const labels = within(nav)
       .getAllByRole('link')
       .map((a) => a.textContent?.trim());
-    expect(labels).toEqual(['Bảng tin', 'Cây gia phả', 'Quỹ họ']);
+    expect(labels).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Quỹ họ']);
 
     const sideNav = screen.getByRole('navigation', { name: 'Menu cá nhân và quản lý' });
     expect(within(sideNav).getByRole('link', { name: 'Thành viên' })).toBeTruthy();
@@ -158,7 +158,7 @@ describe('Khung điều hướng Men lam', () => {
     const labels = within(nav)
       .getAllByRole('link')
       .map((a) => a.textContent?.trim());
-    expect(labels).toEqual(['Feed', 'Family tree', 'Fund']);
+    expect(labels).toEqual(['Feed', 'Family tree', 'Family calendar', 'Fund']);
   });
 
   it('menu Tạo hiển thị đúng mục theo vai trò', () => {
@@ -182,6 +182,7 @@ describe('Khung điều hướng Men lam', () => {
     ).toEqual([
       'Viết bài',
       'Đề nghị thêm người',
+      'Tạo sự kiện',
       'Lập phiếu chi',
       'Mở đợt vận động',
       'Tạo chi mới',

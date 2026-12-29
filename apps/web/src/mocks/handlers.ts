@@ -56,6 +56,7 @@ import {
   type UnplacedProfileItem,
 } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
+import { handleMockEvents } from './events';
 import { applyMarriageRequest, prepareMarriageRequest } from './marriage';
 import { buildMockFundLedger, buildMockFundSummary } from './fund-ledger';
 
@@ -1223,6 +1224,10 @@ async function executeMockApi<T>(
         content: csv,
       } as T;
     }
+  }
+
+  if (pathname === '/events' || pathname.startsWith('/events/')) {
+    return handleMockEvents(db, user, { method, url, body: parseBody(init), nextId: nextUuid }) as T;
   }
 
   // Funds, Campaigns, Contributions & Fund Transactions (F1-14, F1-15)
