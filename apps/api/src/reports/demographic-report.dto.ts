@@ -324,6 +324,9 @@ export class DemographicChangesDto {
   @ApiProperty({ description: 'Số hồ sơ trong tập lọc có ngày sinh thuộc năm báo cáo' })
   birthCount: number;
 
+  @ApiProperty({ description: 'Số hồ sơ có ngày sinh thuộc năm báo cáo nhưng bị che theo PrivacySetting.birthDateScope' })
+  hiddenBirthCount: number;
+
   @ApiProperty({ description: 'Số cặp vợ/chồng có ngày kết hôn thực tế (startDate) thuộc năm báo cáo' })
   marriageCount: number;
 

@@ -6,11 +6,13 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import {
+  CalendarType,
   Gender,
   MemberStatus,
   Prisma,
   RelationType,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
@@ -39,9 +41,20 @@ interface MockProfile {
   gender: Gender;
   birthDate: Date | null;
   deathDate: Date | null;
+  deathCalendar?: CalendarType | null;
   generation: number | null;
   status: MemberStatus;
   createdAt: Date;
+  privacy?: {
+    phoneScope: VisibilityScope;
+    emailScope: VisibilityScope;
+    addressScope: VisibilityScope;
+    hometownScope: VisibilityScope;
+    birthDateScope: VisibilityScope;
+    bioScope: VisibilityScope;
+    avatarScope: VisibilityScope;
+    updatedAt: Date;
+  } | null;
 }
 
 interface MockRelationship {
@@ -469,12 +482,15 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
             fullName: p.fullName,
             gender: p.gender,
             birthDate: p.birthDate,
+            deathDate: p.deathDate,
+            deathCalendar: p.deathCalendar ?? null,
             generation: p.generation,
             branchId: p.branchId,
             status: p.status,
             accountId: p.accountId,
             accountProfileLink: p.hasProfileLink ? { id: `link-${p.id}` } : null,
             branch: p.branchId ? { name: branchMap.get(p.branchId)?.name ?? null } : null,
+            privacy: p.privacy ?? null,
           }));
         }),
       },
@@ -507,6 +523,8 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
           return rows.map((r) => ({
             id: r.id,
             startDate: r.startDate,
+            fromId: r.fromId,
+            toId: r.toId,
             from: mapSpouse(r.fromId),
             to: mapSpouse(r.toId),
           }));
@@ -756,11 +774,14 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
       const single = await service.getReport(branchHeadA, { year: 2026 });
       expect(single.scope).toBe('BRANCH');
       expect(single.branchId).toBe(branchA);
+      expect(single.managedBranchIds).toEqual([branchA]);
       expect(single.summary.totalProfiles).toBe(4);
       expect(single.summary.removedCount).toBe(1);
       expect(single.byBranch.map((b) => b.branchName)).toEqual(['Chi Trưởng']);
 
       await service.exportCsv(multiBranchHead, { year: 2026 });
+      const multi = await service.getReport(multiBranchHead, { branchId: branchA, year: 2026 });
+      expect(multi.managedBranchIds).toEqual([branchA, branchEmpty]);
       expect((audit.log as jest.Mock).mock.calls[0][0]).toMatchObject({
         action: 'EXPORT_DEMOGRAPHIC_REPORT',
         entityType: REPORT_AUDIT_ENTITY_TYPE,
@@ -772,6 +793,69 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
           year: 2026,
         }),
       });
+    });
+
+    it('Trưởng chi không nhận danh sách mới sinh có birthDateScope=PRIVATE', async () => {
+      const data = createDefaultData();
+      const privateBirthProfile = data.profiles.find((p) => p.id === 'p-a-2')!;
+      privateBirthProfile.privacy = {
+        phoneScope: VisibilityScope.BRANCH,
+        emailScope: VisibilityScope.BRANCH,
+        addressScope: VisibilityScope.BRANCH,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.PRIVATE,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope: VisibilityScope.CLAN,
+        updatedAt: d('2026-01-01'),
+      };
+      const { service } = makeHarness(data);
+
+      const report = await service.getReport(branchHeadA, { year: 2026 });
+
+      expect(report.changes.hiddenBirthCount).toBe(1);
+      expect(report.changes.birthCount).toBe(1);
+      expect(report.changes.births.map((item) => item.profileId)).not.toContain('p-a-2');
+    });
+
+    it('byMonth đếm toàn tập khi số bản ghi mới sinh lớn hơn giới hạn danh sách', async () => {
+      const data = createDefaultData();
+      for (let i = 0; i < 700; i += 1) {
+        data.profiles.push({
+          id: `p-month-${i}`,
+          clanId,
+          branchId: branchA,
+          accountId: null,
+          hasProfileLink: false,
+          fullName: `Người Tháng ${i}`,
+          gender: Gender.MALE,
+          birthDate: d(`2026-${i < 100 ? '10' : i < 400 ? '11' : '12'}-${String((i % 28) + 1).padStart(2, '0')}`),
+          deathDate: null,
+          generation: 5,
+          status: MemberStatus.ALIVE,
+          createdAt: d('2026-12-01'),
+        });
+      }
+      const { service } = makeHarness(data);
+
+      const report = await service.getReport(clanHead, { year: 2026 });
+
+      expect(report.changes.birthCount).toBe(702);
+      expect(report.changes.byMonth.reduce((sum, month) => sum + month.birthCount, 0)).toBe(702);
+      expect(report.changes.birthsTruncated).toBe(true);
+    });
+
+    it('quy đổi ngày mất âm lịch sang dương lịch trước khi đếm theo năm', async () => {
+      const data = createDefaultData();
+      const deceased = data.profiles.find((p) => p.id === 'p-a-dec')!;
+      deceased.deathCalendar = CalendarType.LUNAR;
+      deceased.deathDate = d('2025-12-20');
+      const { service } = makeHarness(data);
+
+      const report2026 = await service.getReport(clanHead, { year: 2026 });
+      const report2025 = await service.getReport(clanHead, { year: 2025 });
+
+      expect(report2026.changes.deathCount).toBeGreaterThanOrEqual(1);
+      expect(report2025.changes.deathCount).toBeLessThan(report2026.changes.deathCount);
     });
 
     it('chi rỗng hoặc năm không có biến động trả 0 và danh sách rỗng; không truyền year tự mặc định theo giờ VN', async () => {

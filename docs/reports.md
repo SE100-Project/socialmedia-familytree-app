@@ -4,7 +4,7 @@ UC-34, UC-35 và UC-36. Quyết định tài chính/đóng góp đang chờ nhó
 
 ## 1. API
 
-Chỉ người quản lý quỹ gọi được: Trưởng họ với mọi quỹ, Trưởng chi với quỹ chi mình. Bỏ trống `fundId` thì lấy mọi quỹ người gọi quản lý. Xem được quỹ nhưng không quản lý trả `403`; quỹ không xem được trả `404`. Cả hai đều ghi `FUND_ACCESS_DENIED` (BR-10).
+Các API tài chính/chứng từ chỉ người quản lý quỹ gọi được: Trưởng họ với mọi quỹ, Trưởng chi với quỹ chi mình. Bỏ trống `fundId` thì lấy mọi quỹ người gọi quản lý. Xem được quỹ nhưng không quản lý trả `403`; quỹ không xem được trả `404`. Cả hai trường hợp tài chính ghi `FUND_ACCESS_DENIED` (BR-10). Báo cáo nhân khẩu `demographics` dùng riêng quyền Trưởng họ/Trưởng chi của phạm vi nhân khẩu.
 
 | `GET` | Tham số | Trả về |
 |---|---|---|

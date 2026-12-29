@@ -4,12 +4,30 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Gender, MemberStatus, Prisma, RelationType, RoleType } from '@prisma/client';
+import {
+  CalendarType,
+  Gender,
+  MemberStatus,
+  Prisma,
+  RelationType,
+  RoleType,
+  VisibilityScope,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
-import { getTodayVietnamDateKey, resolveMemberClanId } from '../genealogy/genealogy.helpers';
-import { ANONYMOUS_PROFILE_NAME } from '../genealogy/profile-privacy.mapper';
+import {
+  getTodayVietnamDateKey,
+  resolveMemberClanId,
+  toUtcDateKey,
+} from '../genealogy/genealogy.helpers';
+import {
+  ANONYMOUS_PROFILE_NAME,
+  canViewerSeeScope,
+  isProfileOwner,
+  mapPrivacySettingsDto,
+} from '../genealogy/profile-privacy.mapper';
+import { convertLunarToSolar, parseAndValidateOriginalDate } from '../events/lunar-calendar';
 import { PrismaService } from '../prisma/prisma.service';
 import { CsvCell, toCsv } from './csv';
 import {
@@ -53,6 +71,7 @@ const COUNTING_RULE =
   'Tổng nhân khẩu đếm theo hồ sơ thành viên chính thức (kể cả chưa có tài khoản), không đếm tài khoản và không đếm yêu cầu đang chờ duyệt. ' +
   'Hồ sơ đã xóa mềm/khuyết danh (REMOVED) được tách riêng theo BR-13, không cộng vào tổng chính thức và được che tên trong danh sách kết hôn. ' +
   'Biến động mới sinh tính theo ngày sinh thực tế (birthDate), mới kết hôn tính theo ngày kết hôn của quan hệ vợ/chồng đang hiệu lực (Relationship SPOUSE.startDate), qua đời tính theo ngày mất (deathDate) — không dùng ngày tạo tài khoản. ' +
+  'Danh sách mới sinh che hồ sơ có birthDateScope = PRIVATE khỏi Trưởng chi; số ẩn được báo riêng; ngày mất âm lịch được quy đổi sang dương lịch trước khi xét năm. ' +
   'Các bản ghi chưa có ngày được đếm riêng ở mục thiếu ngày và không gán vào năm báo cáo.';
 
 const SPOUSE_SELECT = {
@@ -89,10 +108,6 @@ interface BranchAccumulator {
   aliveCount: number;
   deceasedCount: number;
   linkedAccountCount: number;
-}
-
-function toDateKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
 }
 
 function normalizeGenderBucket(gender: Gender | null | undefined): DemographicGenderBucketDto {
@@ -238,6 +253,7 @@ export class DemographicReportService {
       [],
       [`Tổng hợp biến động năm ${report.year}`, 'Số lượng'],
       ['Mới sinh trong năm', report.changes.birthCount],
+      ['Mới sinh bị che theo quyền riêng tư ngày sinh', report.changes.hiddenBirthCount],
       ['Mới kết hôn trong năm', report.changes.marriageCount],
       ['Qua đời trong năm', report.changes.deathCount],
       ['Hồ sơ chưa có ngày sinh', report.changes.missingBirthDateCount],
@@ -350,7 +366,7 @@ export class DemographicReportService {
         branchId: branch.id,
         branchName: branch.name,
         scopeLabel: branch.name,
-        managedBranchIds: [branch.id],
+        managedBranchIds,
         targetBranchIds: [branch.id],
         auditBranchId: branch.id,
       };
@@ -374,7 +390,7 @@ export class DemographicReportService {
           branchId: branch.id,
           branchName: branch.name,
           scopeLabel: branch.name,
-          managedBranchIds: [branch.id],
+          managedBranchIds,
           targetBranchIds: [branch.id],
           auditBranchId: branch.id,
         };
@@ -419,7 +435,7 @@ export class DemographicReportService {
         branchId: branch.id,
         branchName: branch.name,
         scopeLabel: branch.name,
-        managedBranchIds: [branch.id],
+        managedBranchIds,
         targetBranchIds: [branch.id],
         auditBranchId: branch.id,
       };
@@ -523,15 +539,21 @@ export class DemographicReportService {
                 },
               });
 
-        const deathCount =
+        const deathRows =
           statusFilter === 'ALIVE'
-            ? 0
-            : await tx.memberProfile.count({
+            ? []
+            : await tx.memberProfile.findMany({
                 where: {
                   ...filteredProfileWhere,
                   status: MemberStatus.DECEASED,
-                  deathDate: { gte: yearStart, lt: yearEndExclusive },
+                  deathDate: { not: null },
                 },
+                select: {
+                  id: true,
+                  deathDate: true,
+                  deathCalendar: true,
+                },
+                orderBy: [{ deathDate: 'asc' }, { id: 'asc' }],
               });
 
         const birthTotal = await tx.memberProfile.count({
@@ -557,20 +579,33 @@ export class DemographicReportService {
             accountId: true,
             accountProfileLink: { select: { id: true } },
             branch: { select: { name: true } },
+            privacy: {
+              select: {
+                phoneScope: true,
+                emailScope: true,
+                addressScope: true,
+                hometownScope: true,
+                birthDateScope: true,
+                bioScope: true,
+                avatarScope: true,
+                updatedAt: true,
+              },
+            },
           },
           orderBy: [{ birthDate: 'asc' }, { fullName: 'asc' }, { id: 'asc' }],
-          take: maxChangeItems,
         });
 
-        const missingMarriageDateCount = await tx.relationship.count({
-          where: { ...marriageBaseWhere, startDate: null },
-        });
-
-        const marriageTotalRaw = await tx.relationship.count({
+        const birthMonthRows = await tx.memberProfile.findMany({
           where: {
-            ...marriageBaseWhere,
-            startDate: { gte: yearStart, lt: yearEndExclusive },
+            ...filteredProfileWhere,
+            birthDate: { gte: yearStart, lt: yearEndExclusive },
           },
+          select: { birthDate: true },
+        });
+
+        const missingMarriageRows = await tx.relationship.findMany({
+          where: { ...marriageBaseWhere, startDate: null },
+          select: { id: true, fromId: true, toId: true },
         });
 
         const marriageRows = await tx.relationship.findMany({
@@ -585,7 +620,6 @@ export class DemographicReportService {
             to: { select: SPOUSE_SELECT },
           },
           orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
-          take: maxChangeItems,
         });
 
         return {
@@ -595,11 +629,11 @@ export class DemographicReportService {
           linkedAccountGroups,
           missingBirthDateCount,
           missingDeathDateCount,
-          deathCount,
+          deathRows,
           birthTotal,
           birthRows,
-          missingMarriageDateCount,
-          marriageTotalRaw,
+          birthMonthRows,
+          missingMarriageRows,
           marriageRows,
         };
       },
@@ -778,13 +812,43 @@ export class DemographicReportService {
       }));
 
     // 3. Biến động mới sinh & mới kết hôn trong năm
-    const births: DemographicBirthItemDto[] = snapshot.birthRows
-      .filter((row): row is typeof row & { birthDate: Date } => row.birthDate !== null)
+    const viewerBranchId = scope.branchId;
+    const viewerContext = {
+      user,
+      clanId: scope.clanId,
+      viewerBranchId,
+      policy: this.policy,
+    };
+
+    const visibleBirthRows: typeof snapshot.birthRows = [];
+    let hiddenBirthCount = 0;
+    for (const row of snapshot.birthRows) {
+      if (!row.birthDate) continue;
+      const privacy = mapPrivacySettingsDto(row.id, row.privacy);
+      const owner = isProfileOwner(
+        { id: row.id, accountId: row.accountId },
+        user,
+      );
+      const birthDateVisible = canViewerSeeScope(
+        privacy.birthDateScope,
+        row.branchId,
+        owner,
+        viewerContext,
+      ).allowed;
+      if (!birthDateVisible) {
+        hiddenBirthCount += 1;
+        continue;
+      }
+      visibleBirthRows.push(row);
+    }
+
+    const births: DemographicBirthItemDto[] = visibleBirthRows
+      .slice(0, maxChangeItems)
       .map((row) => ({
         profileId: row.id,
         fullName: row.fullName,
         gender: row.gender,
-        birthDate: toDateKey(row.birthDate),
+        birthDate: toUtcDateKey(row.birthDate!),
         generation: row.generation ?? null,
         branchId: row.branchId ?? null,
         branchName: row.branch?.name ?? null,
@@ -792,28 +856,65 @@ export class DemographicReportService {
         hasAccount: row.accountId !== null || row.accountProfileLink !== null,
       }));
 
-    const seenPairs = new Set<string>();
+    const seenMarriagePairs = new Set<string>();
     const marriages: DemographicMarriageItemDto[] = [];
     for (const row of snapshot.marriageRows) {
       if (!row.startDate) continue;
       const canonicalPair = [row.from.id, row.to.id].sort().join(':');
-      if (seenPairs.has(canonicalPair)) continue;
-      seenPairs.add(canonicalPair);
+      if (seenMarriagePairs.has(canonicalPair)) continue;
+      seenMarriagePairs.add(canonicalPair);
       marriages.push({
         relationshipId: row.id,
-        marriageDate: toDateKey(row.startDate),
+        marriageDate: toUtcDateKey(row.startDate),
         spouseA: mapSpouseDto(row.from),
         spouseB: mapSpouseDto(row.to),
       });
     }
 
-    const birthsTruncated = snapshot.birthTotal > maxChangeItems;
-    const marriagesTruncated = snapshot.marriageTotalRaw > maxChangeItems;
-    const marriageCount = marriagesTruncated ? snapshot.marriageTotalRaw : marriages.length;
+    const seenMissingMarriagePairs = new Set<string>();
+    for (const row of snapshot.missingMarriageRows) {
+      const canonicalPair = [row.fromId, row.toId].sort().join(':');
+      seenMissingMarriagePairs.add(canonicalPair);
+    }
+    const missingMarriageDateCount = seenMissingMarriagePairs.size;
+
+    let deathCount = 0;
+    for (const row of snapshot.deathRows) {
+      if (!row.deathDate) continue;
+      let solarDeathDateKey: string;
+      if (row.deathCalendar === CalendarType.LUNAR) {
+        const lunarDateKey = toUtcDateKey(row.deathDate);
+        const parsed = parseAndValidateOriginalDate(CalendarType.LUNAR, lunarDateKey, {
+          strictMonthLength: false,
+          fieldLabel: 'Ngày mất',
+        });
+        const converted = convertLunarToSolar(
+          parsed.day,
+          parsed.month,
+          parsed.year,
+          parsed.isLeapMonth,
+        );
+        if (!converted) continue;
+        solarDeathDateKey = converted;
+      } else {
+        solarDeathDateKey = toUtcDateKey(row.deathDate);
+      }
+      if (solarDeathDateKey >= yearStart.toISOString().slice(0, 10) &&
+          solarDeathDateKey < yearEndExclusive.toISOString().slice(0, 10)) {
+        deathCount += 1;
+      }
+    }
+
+    const visibleBirthCount = snapshot.birthTotal - hiddenBirthCount;
+    const birthsTruncated = visibleBirthCount > maxChangeItems;
+    const marriagesTruncated = marriages.length > maxChangeItems;
+    const marriageCount = marriages.length;
 
     const monthBirthCounts = Array.from({ length: 12 }, () => 0);
-    for (const item of births) {
-      const monthIdx = Number(item.birthDate.slice(5, 7)) - 1;
+    for (const row of snapshot.birthMonthRows) {
+      if (!row.birthDate) continue;
+      const monthKey = toUtcDateKey(row.birthDate);
+      const monthIdx = Number(monthKey.slice(5, 7)) - 1;
       if (monthIdx >= 0 && monthIdx < 12) monthBirthCounts[monthIdx] += 1;
     }
 
@@ -867,10 +968,11 @@ export class DemographicReportService {
         year,
         yearDefaulted,
         birthCount: snapshot.birthTotal,
+        hiddenBirthCount,
         marriageCount,
-        deathCount: snapshot.deathCount,
+        deathCount,
         missingBirthDateCount: snapshot.missingBirthDateCount,
-        missingMarriageDateCount: snapshot.missingMarriageDateCount,
+        missingMarriageDateCount,
         missingDeathDateCount: snapshot.missingDeathDateCount,
         birthsTruncated,
         marriagesTruncated,
