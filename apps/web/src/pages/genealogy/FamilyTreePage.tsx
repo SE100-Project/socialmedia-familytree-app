@@ -46,7 +46,7 @@ import {
   type PlaceProfileTarget,
 } from '../../components/genealogy/PlaceProfileDialog';
 import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
-import { Avatar, Button, Spinner } from '../../components/ui';
+import { Avatar, Button, Spinner, useToast } from '../../components/ui';
 import { getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
 import { profileDetailApi } from '../../lib/profile-detail-api';
 import {
@@ -608,9 +608,13 @@ export interface FamilyTreePageProps {
 
 function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePageProps) {
   const queryClient = useQueryClient();
-  const { fitView } = useReactFlow();
+  const { fitView, screenToFlowPosition, setCenter, getZoom } = useReactFlow();
+  const toast = useToast();
   const { user } = useMe();
   const viewerKey = `${user?.id ?? 'anon'}:${user?.clanId ?? 'none'}`;
+  const canvasRef = useRef<HTMLElement | null>(null);
+  const pendingAnchorRef = useRef<{ memberId: string; zoom: number } | null>(null);
+  const matchedKeyRef = useRef('');
 
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [rootCollapsed, setRootCollapsed] = useState(false);
@@ -925,16 +929,32 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       .map((n) => n.id)
       .join('|');
   }, [branchFilter, normalizedSearch, nodes]);
+  matchedKeyRef.current = matchedKey;
 
-  // Chỉ căn lại camera khi tập người khớp lọc/tìm thực sự thay đổi (tránh giật zoom khi chọn hồ sơ hoặc zoom qua ngưỡng 0.55).
+  // Chỉ căn lại camera khi đổi điều kiện lọc hoặc tìm (tránh bật zoom khi mở thêm nhánh hoặc qua ngưỡng 0.55).
   useEffect(() => {
-    if (viewMode === 'outline' || !matchedKey) return;
-    const matched = matchedKey.split('|').map((id) => ({ id }));
+    if (viewMode === 'outline' || !matchedKeyRef.current) return;
+    const matched = matchedKeyRef.current.split('|').map((id) => ({ id }));
     const raf = window.requestAnimationFrame(() => {
       void fitView({ nodes: matched, duration: 280, padding: 0.28, maxZoom: 1.05 });
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [viewMode, matchedKey, fitView]);
+  }, [viewMode, branchFilter, normalizedSearch, fitView]);
+
+  // Giữ thẻ gần tâm khung nhìn tại chỗ sau khi bật/tắt "Thẻ gọn".
+  useEffect(() => {
+    const anchor = pendingAnchorRef.current;
+    if (!anchor || viewMode === 'outline' || !layout) return;
+    const target = layout.members.find((item) => item.member.id === anchor.memberId);
+    pendingAnchorRef.current = null;
+    if (!target) return;
+    const x = target.position.x + layout.nodeWidth / 2;
+    const y = target.position.y + layout.nodeHeight / 2;
+    const raf = window.requestAnimationFrame(() => {
+      void setCenter(x, y, { zoom: anchor.zoom, duration: 200 });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [layout, viewMode, setCenter]);
 
   // Sau khi mở nhánh để tới "Vị trí của tôi", đợi nút xuất hiện trong DOM/layout rồi mới căn khung.
   useEffect(() => {
@@ -1027,7 +1047,11 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
           profileId: user?.profileId,
           isClanHead: isClanHead(user),
         });
-        for (const parent of detail.relations?.parents ?? []) {
+        const nextHop =
+          current.id === targetId
+            ? [...(detail.relations?.parents ?? []), ...(detail.relations?.spouses ?? [])]
+            : (detail.relations?.parents ?? []);
+        for (const parent of nextHop) {
           if (!visited.has(parent.id)) {
             visited.add(parent.id);
             parentOf.set(parent.id, [...(parentOf.get(parent.id) ?? []), current.id]);
@@ -1045,6 +1069,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
 
       if (!hitPath || !hitAncestorId) {
         selectProfile(targetId);
+        toast.show('info', 'Chưa tìm thấy vị trí của bạn trên nhánh đang hiển thị; đã mở hồ sơ chi tiết.');
         return;
       }
 
@@ -1092,6 +1117,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       selectProfile(targetId);
     } catch {
       selectProfile(targetId);
+      toast.show('info', 'Chưa tìm thấy vị trí của bạn trên nhánh đang hiển thị; đã mở hồ sơ chi tiết.');
     } finally {
       setLocatingViewer(false);
     }
@@ -1106,6 +1132,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     fitView,
     selectProfile,
     scrollToOutlineMember,
+    toast,
   ]);
 
   const handlePickSearchSuggestion = useCallback(
@@ -1167,6 +1194,29 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     },
     [selectProfile],
   );
+
+  const handleToggleCompactMode = useCallback(() => {
+    if (viewMode !== 'outline' && layout && layout.members.length > 0 && canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      const center = screenToFlowPosition({
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      });
+      let closestId = layout.members[0].member.id;
+      let closestDist = Infinity;
+      for (const item of layout.members) {
+        const cx = item.position.x + layout.nodeWidth / 2;
+        const cy = item.position.y + layout.nodeHeight / 2;
+        const dist = (cx - center.x) ** 2 + (cy - center.y) ** 2;
+        if (dist < closestDist) {
+          closestDist = dist;
+          closestId = item.member.id;
+        }
+      }
+      pendingAnchorRef.current = { memberId: closestId, zoom: getZoom() };
+    }
+    setCompactMode((prev) => !prev);
+  }, [viewMode, layout, screenToFlowPosition, getZoom]);
 
   const handleCloseDrawer = useCallback(() => {
     if (!isControlled) {
@@ -1431,7 +1481,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             variant={compactMode ? 'primary' : 'secondary'}
             aria-pressed={compactMode}
             disabled={viewMode === 'outline'}
-            onClick={() => setCompactMode((prev) => !prev)}
+            onClick={handleToggleCompactMode}
           >
             {compactMode ? (
               <Maximize2 size={15} aria-hidden="true" />
@@ -1616,6 +1666,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       )}
 
       <section
+        ref={canvasRef}
         className={`family-tree-canvas${viewMode === 'outline' ? ' is-outline' : ''}`}
         aria-label={viewMode === 'outline' ? 'Mục lục cây gia phả' : 'Sơ đồ cây gia phả'}
       >
@@ -1656,6 +1707,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             nodeTypes={nodeTypes}
             nodesDraggable={false}
             nodesConnectable={false}
+            nodesFocusable={false}
             elementsSelectable={false}
             onlyRenderVisibleElements
             onNodeClick={handleNodeClick}

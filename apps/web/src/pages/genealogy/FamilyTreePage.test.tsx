@@ -10,6 +10,9 @@ import { MeProvider, type Me } from '../../lib/me';
 import { FamilyTreePage } from './FamilyTreePage';
 
 const fitViewMock = vi.fn();
+const screenToFlowPositionMock = vi.fn(({ x, y }: { x: number; y: number }) => ({ x, y }));
+const setCenterMock = vi.fn();
+const getZoomMock = vi.fn(() => 0.85);
 let latestOnMoveEnd: ((event: unknown, viewport: { zoom: number }) => void) | undefined;
 let latestFlowNodes: Array<{ id: string; type?: string; data: Record<string, unknown> }> = [];
 let latestNodeTypes: Record<string, (props: { data: Record<string, unknown> }) => ReactNode> = {};
@@ -48,7 +51,12 @@ vi.mock('@xyflow/react', () => ({
   MiniMap: () => null,
   Handle: () => null,
   Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
-  useReactFlow: () => ({ fitView: fitViewMock }),
+  useReactFlow: () => ({
+    fitView: fitViewMock,
+    screenToFlowPosition: screenToFlowPositionMock,
+    setCenter: setCenterMock,
+    getZoom: getZoomMock,
+  }),
 }));
 
 declare global {
@@ -849,6 +857,10 @@ describe('FamilyTreePage — UX cây lớn (6 cải tiến)', () => {
     vi.stubEnv('VITE_USE_MOCK', 'false');
     apiModule.setToken('test-token-tree-large');
     fitViewMock.mockClear();
+    screenToFlowPositionMock.mockClear();
+    setCenterMock.mockClear();
+    getZoomMock.mockClear();
+    getZoomMock.mockReturnValue(0.85);
     latestOnMoveEnd = undefined;
     latestFlowNodes = [];
     latestNodeTypes = {};
@@ -1116,10 +1128,22 @@ describe('FamilyTreePage — UX cây lớn (6 cải tiến)', () => {
     expect(fitViewMock).not.toHaveBeenCalled();
   });
 
-  it('bật/tắt "Thẻ gọn" không tự động gọi lại fitView', async () => {
+  it('bật/tắt "Thẻ gọn" không gọi lại fitView và giữ tâm khung ở thẻ gần nhất cùng mức zoom', async () => {
     await renderLargeTree();
     await flushUi(2);
     fitViewMock.mockClear();
+    setCenterMock.mockClear();
+    getZoomMock.mockReturnValue(0.85);
+
+    // Đặt vị trí tâm khung gần nút Nguyễn Chi Thứ (không phải nút đầu tiên)
+    const targetNode = latestFlowNodes.find((n) => n.id === 'prof-child-2') as
+      | (typeof latestFlowNodes)[number] & { position: { x: number; y: number }; width: number; height: number }
+      | undefined;
+    expect(targetNode).toBeDefined();
+    screenToFlowPositionMock.mockReturnValueOnce({
+      x: targetNode!.position.x + targetNode!.width / 2,
+      y: targetNode!.position.y + targetNode!.height / 2,
+    });
 
     const compactBtn = findButton('Thẻ gọn')!;
     await act(async () => {
@@ -1128,6 +1152,47 @@ describe('FamilyTreePage — UX cây lớn (6 cải tiến)', () => {
     await flushUi(4);
 
     expect(compactBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(fitViewMock).not.toHaveBeenCalled();
+    expect(setCenterMock).toHaveBeenCalledTimes(1);
+    const [cx, cy, opts] = setCenterMock.mock.calls[0] as [
+      number,
+      number,
+      { zoom: number; duration: number },
+    ];
+    const updatedTarget = latestFlowNodes.find((n) => n.id === 'prof-child-2') as
+      | (typeof latestFlowNodes)[number] & { position: { x: number; y: number }; width: number; height: number }
+      | undefined;
+    expect(updatedTarget).toBeDefined();
+    expect(cx).toBeCloseTo(updatedTarget!.position.x + updatedTarget!.width / 2, 1);
+    expect(cy).toBeCloseTo(updatedTarget!.position.y + updatedTarget!.height / 2, 1);
+    expect(opts.zoom).toBe(0.85);
+  });
+
+  it('đang lọc chi rồi bấm "Mở nhánh" không gọi lại fitView', async () => {
+    await renderLargeTree();
+    fitViewMock.mockClear();
+
+    const branchSelect = container.querySelector(
+      '.family-tree-branch-select',
+    ) as HTMLSelectElement;
+    await act(async () => {
+      branchSelect.value = 'branch-1';
+      branchSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushUi(4);
+    expect(fitViewMock).toHaveBeenCalledTimes(1);
+
+    fitViewMock.mockClear();
+    const expandChild1Btn = container.querySelector(
+      'button[aria-label="Mở nhánh Nguyễn Chi Trưởng"]',
+    ) as HTMLButtonElement | null;
+    expect(expandChild1Btn).not.toBeNull();
+    await act(async () => {
+      expandChild1Btn!.click();
+    });
+    await flushUi(4);
+
+    expect(latestFlowNodes.some((n) => n.id === 'prof-grandchild-1')).toBe(true);
     expect(fitViewMock).not.toHaveBeenCalled();
   });
 
@@ -1242,5 +1307,308 @@ describe('FamilyTreePage — UX cây lớn (6 cải tiến)', () => {
       nodes?: Array<{ id: string }>;
     };
     expect(lastCall?.nodes).toEqual([{ id: 'prof-grandchild-1' }]);
+  });
+
+  it('"Vị trí của tôi" đời 3 chưa tải trong cache gọi API lần ngược cha mẹ, mở nhánh và căn đúng người', async () => {
+    const onSelect = vi.fn();
+    const gen3UnloadedMe: Me = { ...largeTreeViewerMe, profileId: 'prof-gen3-remote' };
+    const rootWithoutGen3 = {
+      ...largeTreeResponse,
+      totalProfiles: 5,
+      connectedProfiles: 5,
+      childrenByFamilyId: {
+        'prof-root': largeTreeResponse.childrenByFamilyId['prof-root'],
+      },
+    };
+    const detailCalls: string[] = [];
+    const childrenCalls: string[] = [];
+    const emptyField = { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(gen3UnloadedMe);
+      if (url.includes('/api/tree/prof-child-1/children')) {
+        childrenCalls.push('prof-child-1');
+        return jsonResponse({
+          familyId: 'prof-child-1',
+          children: [
+            {
+              id: 'prof-gen3-remote',
+              generation: 3,
+              branchId: 'branch-1',
+              branchName: 'Chi Trưởng',
+              childCount: 0,
+              members: [
+                {
+                  id: 'prof-gen3-remote',
+                  displayName: 'Nguyễn Đời Ba Từ API',
+                  status: 'ALIVE',
+                  isAnonymous: false,
+                  isSpouse: false,
+                  gender: 'MALE',
+                  generation: 3,
+                  branchId: 'branch-1',
+                  branchName: 'Chi Trưởng',
+                  birthYear: 1990,
+                  deathYear: null,
+                  deathCalendar: null,
+                  hasAccount: true,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/tree')) return jsonResponse(rootWithoutGen3);
+      if (url.includes('/api/profiles/prof-gen3-remote/detail')) {
+        detailCalls.push('prof-gen3-remote');
+        return jsonResponse({
+          id: 'prof-gen3-remote',
+          displayName: 'Nguyễn Đời Ba Từ API',
+          status: 'ALIVE',
+          isAnonymous: false,
+          isOwner: true,
+          gender: 'MALE',
+          generation: 3,
+          branchId: 'branch-1',
+          branchName: 'Chi Trưởng',
+          birthDate: null,
+          deathDate: null,
+          deathCalendar: null,
+          bio: null,
+          hasAccount: true,
+          contact: { phone: emptyField, address: emptyField },
+          relations: {
+            parents: [
+              {
+                id: 'prof-child-1',
+                displayName: 'Nguyễn Chi Trưởng',
+                status: 'ALIVE',
+                isAnonymous: false,
+                generation: 2,
+                branchName: 'Chi Trưởng',
+              },
+            ],
+            spouses: [],
+            children: [],
+          },
+          events: [],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <MeProvider>
+              <MemoryRouter>
+                <FamilyTreePage onSelectProfile={onSelect} />
+              </MemoryRouter>
+            </MeProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(latestFlowNodes.some((n) => n.id === 'prof-gen3-remote')).toBe(false);
+    fitViewMock.mockClear();
+
+    await act(async () => {
+      findButton('Vị trí của tôi')!.click();
+    });
+    await flushUi(8);
+
+    expect(detailCalls).toContain('prof-gen3-remote');
+    expect(childrenCalls).toContain('prof-child-1');
+    expect(onSelect).toHaveBeenCalledWith('prof-gen3-remote');
+    expect(latestFlowNodes.some((n) => n.id === 'prof-gen3-remote')).toBe(true);
+    const lastCall = fitViewMock.mock.calls[fitViewMock.mock.calls.length - 1]?.[0] as {
+      nodes?: Array<{ id: string }>;
+    };
+    expect(lastCall?.nodes).toEqual([{ id: 'prof-gen3-remote' }]);
+  });
+
+  it('"Vị trí của tôi" cho dâu/rể đời 3 chưa tải lần qua vợ/chồng lên cha và căn đúng nút', async () => {
+    const onSelect = vi.fn();
+    const spouseViewerMe: Me = { ...largeTreeViewerMe, profileId: 'prof-gen3-spouse' };
+    const rootWithoutGen3 = {
+      ...largeTreeResponse,
+      totalProfiles: 6,
+      connectedProfiles: 6,
+      childrenByFamilyId: {
+        'prof-root': largeTreeResponse.childrenByFamilyId['prof-root'],
+      },
+    };
+    const detailCalls: string[] = [];
+    const emptyField = { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(spouseViewerMe);
+      if (url.includes('/api/tree/prof-child-1/children')) {
+        return jsonResponse({
+          familyId: 'prof-child-1',
+          children: [
+            {
+              id: 'prof-gen3-husband',
+              generation: 3,
+              branchId: 'branch-1',
+              branchName: 'Chi Trưởng',
+              childCount: 0,
+              members: [
+                {
+                  id: 'prof-gen3-husband',
+                  displayName: 'Nguyễn Chồng Đời Ba',
+                  status: 'ALIVE',
+                  isAnonymous: false,
+                  isSpouse: false,
+                  gender: 'MALE',
+                  generation: 3,
+                  branchId: 'branch-1',
+                  branchName: 'Chi Trưởng',
+                  birthYear: 1990,
+                  deathYear: null,
+                  deathCalendar: null,
+                  hasAccount: true,
+                },
+                {
+                  id: 'prof-gen3-spouse',
+                  displayName: 'Trần Con Dâu Đời Ba',
+                  status: 'ALIVE',
+                  isAnonymous: false,
+                  isSpouse: true,
+                  gender: 'FEMALE',
+                  generation: 3,
+                  branchId: 'branch-1',
+                  branchName: 'Chi Trưởng',
+                  birthYear: 1992,
+                  deathYear: null,
+                  deathCalendar: null,
+                  hasAccount: true,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/tree')) return jsonResponse(rootWithoutGen3);
+      if (url.includes('/api/profiles/prof-gen3-spouse/detail')) {
+        detailCalls.push('prof-gen3-spouse');
+        return jsonResponse({
+          id: 'prof-gen3-spouse',
+          displayName: 'Trần Con Dâu Đời Ba',
+          status: 'ALIVE',
+          isAnonymous: false,
+          isOwner: true,
+          gender: 'FEMALE',
+          generation: 3,
+          branchId: 'branch-1',
+          branchName: 'Chi Trưởng',
+          birthDate: null,
+          deathDate: null,
+          deathCalendar: null,
+          bio: null,
+          hasAccount: true,
+          contact: { phone: emptyField, address: emptyField },
+          relations: {
+            parents: [],
+            spouses: [
+              {
+                id: 'prof-gen3-husband',
+                displayName: 'Nguyễn Chồng Đời Ba',
+                status: 'ALIVE',
+                isAnonymous: false,
+                generation: 3,
+                branchName: 'Chi Trưởng',
+              },
+            ],
+            children: [],
+          },
+          events: [],
+        });
+      }
+      if (url.includes('/api/profiles/prof-gen3-husband/detail')) {
+        detailCalls.push('prof-gen3-husband');
+        return jsonResponse({
+          id: 'prof-gen3-husband',
+          displayName: 'Nguyễn Chồng Đời Ba',
+          status: 'ALIVE',
+          isAnonymous: false,
+          isOwner: false,
+          gender: 'MALE',
+          generation: 3,
+          branchId: 'branch-1',
+          branchName: 'Chi Trưởng',
+          birthDate: null,
+          deathDate: null,
+          deathCalendar: null,
+          bio: null,
+          hasAccount: true,
+          contact: { phone: emptyField, address: emptyField },
+          relations: {
+            parents: [
+              {
+                id: 'prof-child-1',
+                displayName: 'Nguyễn Chi Trưởng',
+                status: 'ALIVE',
+                isAnonymous: false,
+                generation: 2,
+                branchName: 'Chi Trưởng',
+              },
+            ],
+            spouses: [
+              {
+                id: 'prof-gen3-spouse',
+                displayName: 'Trần Con Dâu Đời Ba',
+                status: 'ALIVE',
+                isAnonymous: false,
+                generation: 3,
+                branchName: 'Chi Trưởng',
+              },
+            ],
+            children: [],
+          },
+          events: [],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <MeProvider>
+              <MemoryRouter>
+                <FamilyTreePage onSelectProfile={onSelect} />
+              </MemoryRouter>
+            </MeProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(latestFlowNodes.some((n) => n.id === 'prof-gen3-spouse')).toBe(false);
+    fitViewMock.mockClear();
+
+    await act(async () => {
+      findButton('Vị trí của tôi')!.click();
+    });
+    await flushUi(10);
+
+    // 2 lần gọi đầu là bước lần ngược của "Vị trí của tôi"; lần sau (nếu có) là của ProfileDetailDrawer.
+    expect(detailCalls.slice(0, 2)).toEqual(['prof-gen3-spouse', 'prof-gen3-husband']);
+    expect(onSelect).toHaveBeenCalledWith('prof-gen3-spouse');
+    expect(latestFlowNodes.some((n) => n.id === 'prof-gen3-spouse')).toBe(true);
+    const lastCall = fitViewMock.mock.calls[fitViewMock.mock.calls.length - 1]?.[0] as {
+      nodes?: Array<{ id: string }>;
+    };
+    expect(lastCall?.nodes).toEqual([{ id: 'prof-gen3-spouse' }]);
   });
 });
