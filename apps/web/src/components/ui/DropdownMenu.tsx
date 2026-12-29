@@ -38,7 +38,7 @@ function getItems(panel: HTMLElement | null): HTMLElement[] {
   if (!panel) return [];
   return Array.from(
     panel.querySelectorAll<HTMLElement>(
-      '[role="menuitem"]:not([aria-disabled="true"]), [role="menuitemradio"]:not([aria-disabled="true"])',
+      '[role="menuitem"]:not([aria-disabled="true"]), [role="menuitemradio"]:not([aria-disabled="true"]), [role="menuitemcheckbox"]:not([aria-disabled="true"])',
     ),
   );
 }
@@ -209,6 +209,90 @@ export function DropdownMenuItem({
       }}
     >
       {content}
+    </button>
+  );
+}
+
+export type DropdownMenuCheckboxItemProps = {
+  icon?: ReactNode;
+  children: ReactNode;
+  checked: boolean;
+  onSelect?: () => void;
+  disabled?: boolean;
+  trailing?: ReactNode;
+};
+
+export function DropdownMenuCheckboxItem({
+  icon,
+  children,
+  checked,
+  onSelect,
+  disabled,
+  trailing,
+}: DropdownMenuCheckboxItemProps) {
+  return (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={checked}
+      tabIndex={-1}
+      className="ui-menu-item"
+      aria-disabled={disabled || undefined}
+      disabled={disabled}
+      onClick={() => {
+        if (disabled) return;
+        onSelect?.();
+      }}
+    >
+      {icon && (
+        <span className="ui-menu-item-icon" aria-hidden="true">
+          {icon}
+        </span>
+      )}
+      <span className="ui-menu-item-label">{children}</span>
+      {trailing}
+    </button>
+  );
+}
+
+export type DropdownMenuRadioItemProps = {
+  icon?: ReactNode;
+  children: ReactNode;
+  checked: boolean;
+  onSelect?: () => void;
+  disabled?: boolean;
+  trailing?: ReactNode;
+};
+
+export function DropdownMenuRadioItem({
+  icon,
+  children,
+  checked,
+  onSelect,
+  disabled,
+  trailing,
+}: DropdownMenuRadioItemProps) {
+  return (
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      tabIndex={-1}
+      className="ui-menu-item"
+      aria-disabled={disabled || undefined}
+      disabled={disabled}
+      onClick={() => {
+        if (disabled) return;
+        onSelect?.();
+      }}
+    >
+      {icon && (
+        <span className="ui-menu-item-icon" aria-hidden="true">
+          {icon}
+        </span>
+      )}
+      <span className="ui-menu-item-label">{children}</span>
+      {trailing}
     </button>
   );
 }
