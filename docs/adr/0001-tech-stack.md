@@ -13,7 +13,7 @@ Bối cảnh: 5 sinh viên, môn OOAD, web app responsive, một dòng họ ở 
 | ORM | **Prisma** + SQL thô cho truy vấn cây | TypeORM, Drizzle | Migration và schema dễ đọc, kiểu an toàn; recursive CTE dùng `$queryRaw` |
 | Xác thực | JWT access token + argon2; đăng nhập bằng SĐT | Session server | Frontend/backend tách rời; vai trò **nạp lại từ DB mỗi request** để khóa tài khoản có hiệu lực ngay |
 | Frontend | **React + Vite**, React Router, TanStack Query | Next.js, Vue | Không cần SSR (app sau đăng nhập); build nhanh; hệ sinh thái vẽ cây tốt |
-| Vẽ cây | Đề xuất **React Flow (`@xyflow/react`) + dagre/elk**; vợ/chồng cùng hàng | `family-chart`, D3 thuần | Cần spike 1–2 ngày thử với 5.000 hồ sơ trước khi chốt (NFR-03). Tải theo vùng/nhánh, không dựng cả cây |
+| Vẽ cây | **React Flow (`@xyflow/react`)** + bố cục Tidy Tree thuần TypeScript; vợ/chồng cùng hàng | `family-chart`, D3 thuần, `dagre`/`elk` (đã gỡ `@dagrejs/dagre` vì kéo con sang dưới nhánh khác) | Giữ con cháu bám đúng nhánh cha, tải theo vùng/nhánh, không dựng cả cây |
 | Việc nền | `@nestjs/schedule` (cron) + bảng `Notification` làm outbox | BullMQ + Redis | Nhắc 7 ngày/1 ngày và sinh lịch giỗ chỉ cần cron hằng ngày; tránh thêm Redis |
 | Email | Nodemailer + SMTP (Mailpit khi dev) | SendGrid… | Email chỉ là kênh phụ; thông báo trong app là kênh chính (FR-31) |
 | Tệp (ảnh/video/chứng từ) | Giao diện `StorageService`; dev = đĩa local, deploy = S3-compatible (R2/S3) | Lưu trong DB | Đổi nơi lưu không đổi nghiệp vụ; kiểm loại/size tệp (NFR-08) |
