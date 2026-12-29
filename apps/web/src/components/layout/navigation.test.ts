@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest';
+import type { Me } from '../../lib/me';
+import { buildNavigation, isNavItemActive, type NavItem } from './navigation';
+
+const member: Me = {
+  id: 'acc-member',
+  accountCode: 'ACC00002',
+  profileId: 'prof-2',
+  clanId: 'clan-1',
+  roles: [],
+  displayName: 'Nguyễn Minh Đức',
+};
+
+const branchHead: Me = {
+  ...member,
+  id: 'acc-branch',
+  accountCode: 'ACC00003',
+  profileId: 'prof-3',
+  roles: [{ type: 'BRANCH_HEAD', clanId: 'clan-1', branchId: 'branch-1' }],
+};
+
+const clanHead: Me = {
+  ...member,
+  id: 'acc-clan',
+  accountCode: 'ACC00001',
+  profileId: 'prof-1',
+  roles: [{ type: 'CLAN_HEAD', clanId: 'clan-1', branchId: null }],
+};
+
+const pureTech: Me = {
+  id: 'acc-tech',
+  accountCode: 'ACC00004',
+  profileId: null,
+  clanId: null,
+  roles: [{ type: 'TECH_SUPPORT', clanId: 'clan-1', branchId: null }],
+};
+
+const onboardingUser: Me = {
+  id: 'acc-new',
+  accountCode: 'ACC00099',
+  profileId: null,
+  clanId: null,
+  roles: [],
+};
+
+const memberAndTech: Me = {
+  ...member,
+  id: 'acc-member-tech',
+  roles: [{ type: 'TECH_SUPPORT', clanId: 'clan-1', branchId: null }],
+};
+
+const clanHeadAndTech: Me = {
+  ...clanHead,
+  id: 'acc-clan-tech',
+  roles: [
+    { type: 'CLAN_HEAD', clanId: 'clan-1', branchId: null },
+    { type: 'TECH_SUPPORT', clanId: 'clan-1', branchId: null },
+  ],
+};
+
+function assertUniqueTargets(items: NavItem[]) {
+  const targets = items.map((item) => item.to);
+  expect(new Set(targets).size).toBe(targets.length);
+}
+
+describe('buildNavigation', () => {
+  it('thành viên thường: 3 tab, đủ mục cá nhân, không có nhóm quản lý', () => {
+    const nav = buildNavigation(member);
+    expect(nav.tabs.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Quỹ họ']);
+    expect(nav.mobile.map((i) => i.to)).toEqual(nav.tabs.map((i) => i.to));
+    expect(nav.personal.map((i) => i.label)).toEqual([
+      'Thành viên',
+      'Chi phái',
+      'Quan hệ phả hệ',
+      'Đề nghị của tôi',
+      'Đóng góp của tôi',
+    ]);
+    expect(nav.groups).toEqual([]);
+    expect(nav.create.map((i) => i.label)).toEqual([
+      'Viết bài',
+      'Đề nghị thêm người',
+      'Đề nghị sửa cây',
+      'Khai báo đóng góp',
+    ]);
+    assertUniqueTargets(nav.tabs);
+    assertUniqueTargets(nav.personal);
+    assertUniqueTargets(nav.create);
+  });
+
+  it('Trưởng chi: thêm tab Duyệt, bỏ Quan hệ phả hệ khỏi personal, có nhóm Quản lý chi không gồm Chi và Trưởng chi', () => {
+    const nav = buildNavigation(branchHead);
+    expect(nav.tabs.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Quỹ họ', 'Duyệt']);
+    expect(nav.personal.map((i) => i.label)).toEqual([
+      'Thành viên',
+      'Chi phái',
+      'Đề nghị của tôi',
+      'Đóng góp của tôi',
+    ]);
+    expect(nav.groups).toHaveLength(1);
+    expect(nav.groups[0].title).toBe('Quản lý chi');
+    expect(nav.groups[0].items.some((i) => i.label === 'Chi và Trưởng chi')).toBe(false);
+    expect(nav.groups[0].items.some((i) => i.to === '/audit-logs')).toBe(true);
+    expect(nav.create.map((i) => i.label)).toEqual([
+      'Viết bài',
+      'Đề nghị thêm người',
+      'Lập phiếu chi',
+      'Mở đợt vận động',
+    ]);
+    assertUniqueTargets([...nav.personal, ...nav.groups.flatMap((g) => g.items)]);
+    assertUniqueTargets(nav.create);
+  });
+
+  it('Trưởng họ: bỏ Chi phái và Quan hệ phả hệ khỏi personal, có Quản lý toàn họ và Tạo chi mới', () => {
+    const nav = buildNavigation(clanHead);
+    expect(nav.tabs.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Quỹ họ', 'Duyệt']);
+    expect(nav.personal.map((i) => i.label)).toEqual([
+      'Thành viên',
+      'Đề nghị của tôi',
+      'Đóng góp của tôi',
+    ]);
+    expect(nav.groups).toHaveLength(1);
+    expect(nav.groups[0].title).toBe('Quản lý toàn họ');
+    expect(nav.groups[0].items[0]?.label).toBe('Chi và Trưởng chi');
+    expect(nav.create.map((i) => i.label)).toEqual([
+      'Viết bài',
+      'Đề nghị thêm người',
+      'Lập phiếu chi',
+      'Mở đợt vận động',
+      'Tạo chi mới',
+    ]);
+    assertUniqueTargets([...nav.personal, ...nav.groups.flatMap((g) => g.items)]);
+    assertUniqueTargets(nav.create);
+  });
+
+  it('Kỹ thuật viên không có hồ sơ: 4 tab vận hành, personal/groups/create rỗng', () => {
+    const nav = buildNavigation(pureTech);
+    expect(nav.tabs.map((i) => i.label)).toEqual([
+      'Tổng quan',
+      'Hỗ trợ dữ liệu',
+      'Chuyển Trưởng họ',
+      'Nhật ký',
+    ]);
+    expect(nav.mobile.map((i) => i.to)).toEqual(nav.tabs.map((i) => i.to));
+    expect(nav.personal).toEqual([]);
+    expect(nav.groups).toEqual([]);
+    expect(nav.create).toEqual([]);
+    assertUniqueTargets(nav.tabs);
+  });
+
+  it('Tài khoản chưa vào dòng họ: 2 tab Tham gia và Tài khoản, còn lại rỗng', () => {
+    const nav = buildNavigation(onboardingUser);
+    expect(nav.tabs.map((i) => i.label)).toEqual(['Tham gia', 'Tài khoản']);
+    expect(nav.mobile.map((i) => i.to)).toEqual(['/onboarding', '/account']);
+    expect(nav.personal).toEqual([]);
+    expect(nav.groups).toEqual([]);
+    expect(nav.create).toEqual([]);
+    assertUniqueTargets(nav.tabs);
+  });
+
+  it('Người vừa có hồ sơ vừa là kỹ thuật viên: có nhóm Vận hành hệ thống và không trùng Nhật ký', () => {
+    const navMemberTech = buildNavigation(memberAndTech);
+    expect(navMemberTech.groups).toHaveLength(1);
+    expect(navMemberTech.groups[0].title).toBe('Vận hành hệ thống');
+    expect(navMemberTech.groups[0].items.map((i) => i.to)).toEqual([
+      '/tech',
+      '/tech/succession',
+      '/audit-logs',
+    ]);
+    assertUniqueTargets([...navMemberTech.personal, ...navMemberTech.groups.flatMap((g) => g.items)]);
+
+    const navHeadTech = buildNavigation(clanHeadAndTech);
+    expect(navHeadTech.groups.map((g) => g.title)).toEqual([
+      'Quản lý toàn họ',
+      'Vận hành hệ thống',
+    ]);
+    expect(navHeadTech.groups[1].items.map((i) => i.to)).toEqual(['/tech', '/tech/succession']);
+    assertUniqueTargets([...navHeadTech.personal, ...navHeadTech.groups.flatMap((g) => g.items)]);
+  });
+});
+
+describe('isNavItemActive', () => {
+  it('phân biệt query tab=mine và tab=inbox trên /update-requests', () => {
+    const mine = { to: '/update-requests?tab=mine' };
+    const inbox = { to: '/update-requests?tab=inbox' };
+
+    expect(isNavItemActive(mine, { pathname: '/update-requests', search: '?tab=mine' })).toBe(true);
+    expect(isNavItemActive(inbox, { pathname: '/update-requests', search: '?tab=mine' })).toBe(
+      false,
+    );
+    expect(isNavItemActive(inbox, { pathname: '/update-requests', search: '?tab=inbox' })).toBe(
+      true,
+    );
+    expect(isNavItemActive(mine, { pathname: '/update-requests', search: '' })).toBe(false);
+  });
+
+  it('khớp chính xác khi có end và khớp tiền tố đường dẫn khi không có end', () => {
+    expect(isNavItemActive({ to: '/', end: true }, { pathname: '/', search: '' })).toBe(true);
+    expect(isNavItemActive({ to: '/', end: true }, { pathname: '/', search: '?new=1' })).toBe(true);
+    expect(isNavItemActive({ to: '/', end: true }, { pathname: '/tree', search: '' })).toBe(false);
+    expect(isNavItemActive({ to: '/', end: true }, { pathname: '/profile/abc', search: '' })).toBe(
+      false,
+    );
+
+    expect(isNavItemActive({ to: '/tree' }, { pathname: '/tree', search: '' })).toBe(true);
+    expect(isNavItemActive({ to: '/tree' }, { pathname: '/tree/sub', search: '' })).toBe(true);
+    expect(isNavItemActive({ to: '/tree' }, { pathname: '/trees', search: '' })).toBe(false);
+
+    expect(isNavItemActive({ to: '/profiles' }, { pathname: '/profile/abc', search: '' })).toBe(
+      false,
+    );
+    expect(isNavItemActive({ to: '/profile' }, { pathname: '/profile/abc', search: '' })).toBe(
+      true,
+    );
+  });
+});

@@ -16,7 +16,7 @@ test.describe('Smoke E2E (mock mode)', () => {
     // 1. Auth & Bảng tin
     await loginAsClanHead(page);
     await expect(page.locator('header')).toBeVisible();
-    await expect(page.getByRole('navigation')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible();
 
     // 2. Cây gia phả
     await page.goto('/tree');
@@ -49,7 +49,7 @@ test.describe('Smoke E2E (mock mode)', () => {
     await expect(page).toHaveURL(/\/$/);
 
     // Mở menu tài khoản rồi bấm Đăng xuất
-    await page.locator('header button[aria-haspopup="menu"]').click();
+    await page.getByRole('button', { name: 'Mở menu tài khoản' }).click();
     await page.getByRole('menuitem', { name: /Đăng xuất/ }).click();
     await expect(page).toHaveURL(/\/login$/);
   });

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
 import { fetchAllBranches, genealogyApi, type BranchView } from '../../lib/genealogy-api';
 import { isClanHead, useMe } from '../../lib/me';
+import { useCreateIntent } from '../../lib/use-create-intent';
 
 export function BranchesPage() {
   const { user } = useMe();
@@ -85,6 +86,19 @@ export function BranchesPage() {
     onError: (err: Error) => setFormError(err.message),
   });
 
+  function openCreate() {
+    setFormError('');
+    setNameFieldError(undefined);
+    setNewName('');
+    setCreateOpen(true);
+  }
+
+  useCreateIntent({
+    ready: true,
+    allowed: canEdit,
+    onOpen: openCreate,
+  });
+
   function openEdit(branch: BranchView) {
     setFormError('');
     setNameFieldError(undefined);
@@ -147,18 +161,7 @@ export function BranchesPage() {
           </p>
         </div>
 
-        {canEdit && (
-          <Button
-            onClick={() => {
-              setFormError('');
-              setNameFieldError(undefined);
-              setNewName('');
-              setCreateOpen(true);
-            }}
-          >
-            + Tạo chi mới
-          </Button>
-        )}
+        {canEdit && <Button onClick={openCreate}>+ Tạo chi mới</Button>}
       </div>
 
       {clanQuery.data && (

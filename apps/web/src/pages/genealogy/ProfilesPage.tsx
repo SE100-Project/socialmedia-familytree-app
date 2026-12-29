@@ -16,6 +16,7 @@ import {
 import { isClanHead, useMe } from '../../lib/me';
 import { mediaApi, validateImageFile } from '../../lib/media-api';
 import { updateRequestsApi } from '../../lib/update-requests-api';
+import { useCreateIntent } from '../../lib/use-create-intent';
 
 function formatDateInput(iso: string | null): string {
   if (!iso) return '';
@@ -368,6 +369,12 @@ export function ProfilesPage() {
     setProposalReason('');
     setModalMode('create');
   }
+
+  useCreateIntent({
+    ready: true,
+    allowed: true,
+    onOpen: openCreate,
+  });
 
   function openEdit(profile: MemberProfile) {
     modalSessionRef.current += 1;

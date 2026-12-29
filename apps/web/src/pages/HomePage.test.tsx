@@ -450,9 +450,11 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     await renderHome(queryClient);
     await flushMicrotasks();
 
-    // Bảng tin vẫn hiển thị ngay dù stats chưa trả về
+    // Bảng tin vẫn hiển thị ngay dù stats chưa trả về, Mã gia phả vẫn hiển thị ở đầu Tổng quan Gia phả
     expect(container.textContent).toContain('Bài viết ban đầu');
-    expect(container.querySelector('.feed-stat-list')?.getAttribute('aria-busy')).toBe('true');
+    const statList = container.querySelector('.feed-stat-list');
+    expect(statList?.getAttribute('aria-busy')).toBe('true');
+    expect(statList?.textContent).toContain('CLAN-NGUYEN');
 
     // Khi stats trả về -> hiện số liệu tổng hợp > 100 người
     await act(async () => {
