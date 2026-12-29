@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
   CheckCircle2,
   Copy,
@@ -9,16 +10,13 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { ApiError } from '../../lib/api';
+import { invalidateFundLedger } from '../../lib/fund-ledger-api';
 import {
   formatIsoDateVi,
-  formatVnd,
   FUND_QUERY_KEYS,
   fundsApi,
   getTodayVietnamDateKey,
-  HISTORY_STEP_LABELS,
   MAX_EXPENSE_VOUCHERS,
-  TRANSACTION_TYPE_LABELS,
   validateAdjustExpenseForm,
   validateReverseForm,
   type AdjustExpenseFormErrors,
@@ -26,22 +24,33 @@ import {
   type HistoryStepType,
   type ReverseFormErrors,
 } from '../../lib/funds-api';
-import { Button, FormField, Input, Modal, useToast } from '../ui';
+import { useLanguage, useT, type Language } from '../../lib/i18n';
+import { translateServerMessage } from '../../lib/i18n/server-messages';
+import { Button, Dialog, FormField, Input, useToast } from '../ui';
+import { formatFundError, formatMoney, formatSignedMoney } from './fund-format';
+import { MoneyInput } from './MoneyInput';
 import { VoucherListViewer } from './VoucherListViewer';
 import { VoucherUploader, type UploadedVoucherItem } from './VoucherUploader';
+import './funds.css';
 
 type ActionMode = 'view' | 'reverse' | 'adjust';
 
 const STEP_BADGE_CLASS: Record<HistoryStepType, string> = {
   ORIGINAL: 'badge-info',
-  REVERSAL: 'badge-accent',
+  REVERSAL: 'badge-warning',
   REPLACEMENT: 'badge-success',
 };
 
-function formatDateTimeVi(iso: string): string {
+const STEP_LABEL_KEY: Record<HistoryStepType, string> = {
+  ORIGINAL: 'Khoản đã ghi',
+  REVERSAL: 'Khoản đảo',
+  REPLACEMENT: 'Khoản thay thế',
+};
+
+function formatDateTime(iso: string, language: Language): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat('vi-VN', {
+  return new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'vi-VN', {
     timeZone: 'Asia/Ho_Chi_Minh',
     day: '2-digit',
     month: '2-digit',
@@ -53,6 +62,7 @@ function formatDateTimeVi(iso: string): string {
 
 interface TransactionDetailModalProps {
   transactionId: string | null;
+  initialMode?: ActionMode;
   manageableFundIds: Set<string>;
   fundBalancesById?: Map<string, number>;
   onClose: () => void;
@@ -64,6 +74,7 @@ interface TransactionDetailModalProps {
 
 export function TransactionDetailModal({
   transactionId,
+  initialMode = 'view',
   manageableFundIds,
   fundBalancesById,
   onClose,
@@ -74,6 +85,8 @@ export function TransactionDetailModal({
 }: TransactionDetailModalProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const t = useT();
+  const language = useLanguage();
 
   const [mode, setMode] = useState<ActionMode>('view');
   const [copiedTxId, setCopiedTxId] = useState(false);
@@ -87,14 +100,14 @@ export function TransactionDetailModal({
     };
   }, []);
 
-  // Reverse state
+  // Trạng thái đảo khoản
   const [reverseReason, setReverseReason] = useState('');
   const [reverseVouchers, setReverseVouchers] = useState<UploadedVoucherItem[]>([]);
   const reverseUploading = reverseVouchers.some((item) => item.status === 'uploading');
   const [reverseErrors, setReverseErrors] = useState<ReverseFormErrors>({});
   const [reverseSubmitError, setReverseSubmitError] = useState('');
 
-  // Adjust state
+  // Trạng thái điều chỉnh khoản chi
   const [adjustReason, setAdjustReason] = useState('');
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustDate, setAdjustDate] = useState('');
@@ -105,8 +118,11 @@ export function TransactionDetailModal({
   const [adjustErrors, setAdjustErrors] = useState<AdjustExpenseFormErrors>({});
   const [adjustSubmitError, setAdjustSubmitError] = useState('');
 
+  const appliedInitialModeRef = useRef<string | null>(null);
+
   useEffect(() => {
     setMode('view');
+    appliedInitialModeRef.current = null;
     setReverseReason('');
     setReverseVouchers([]);
     setReverseErrors({});
@@ -114,7 +130,7 @@ export function TransactionDetailModal({
     setAdjustReason('');
     setAdjustErrors({});
     setAdjustSubmitError('');
-  }, [transactionId]);
+  }, [transactionId, initialMode]);
 
   const txQuery = useQuery({
     queryKey: FUND_QUERY_KEYS.transaction(transactionId ?? ''),
@@ -142,7 +158,7 @@ export function TransactionDetailModal({
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => setCopiedTxId(false), 2000);
     } catch {
-      toast.show('error', 'Không thể sao chép mã giao dịch.');
+      toast.show('error', t('Không thể sao chép mã giao dịch.'));
     }
   }
 
@@ -160,6 +176,7 @@ export function TransactionDetailModal({
     });
     setAdjustErrors((prev) => ({ ...prev, [field]: check.errors[field] }));
   }
+
   const canManageTx = Boolean(tx && manageableFundIds.has(tx.fundId));
   const canReverse = Boolean(canManageTx && tx && !tx.isReversed && !tx.isReversal);
   const canAdjust = Boolean(canReverse && tx && tx.type === 'EXPENSE');
@@ -198,6 +215,18 @@ export function TransactionDetailModal({
     setMode('reverse');
   }
 
+  useEffect(() => {
+    if (!tx || initialMode === 'view') return;
+    const key = `${tx.id}:${initialMode}`;
+    if (appliedInitialModeRef.current === key) return;
+    appliedInitialModeRef.current = key;
+    if (initialMode === 'reverse' && canReverse) {
+      openReverseMode();
+    } else if (initialMode === 'adjust' && canAdjust) {
+      openAdjustMode();
+    }
+  }, [tx, initialMode, canReverse, canAdjust]);
+
   const reverseMutation = useMutation({
     mutationFn: async () => {
       if (!tx) throw new Error('NO_TX');
@@ -210,6 +239,7 @@ export function TransactionDetailModal({
       });
       if (!validation.valid) {
         setReverseErrors(validation.errors);
+        window.setTimeout(() => document.getElementById('reverse-reason')?.focus(), 0);
         throw new Error('VALIDATION_FAILED');
       }
       return fundsApi.reverseTransaction(tx.id, {
@@ -218,13 +248,14 @@ export function TransactionDetailModal({
       });
     },
     onSuccess: (reversal) => {
-      toast.show('success', 'Đã lập bút toán đảo thành công. Lịch sử giao dịch được giữ nguyên.');
+      toast.show('success', t('Đã ghi khoản đảo. Lịch sử giao dịch được giữ nguyên.'));
       const originalId = reversal.reversesId ?? tx?.id;
       const isIncome = tx?.type === 'INCOME';
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() }),
+        invalidateFundLedger(queryClient),
         ...(isIncome
           ? [
               queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.campaignsRoot() }),
@@ -247,13 +278,7 @@ export function TransactionDetailModal({
     },
     onError: (err) => {
       if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
-      setReverseSubmitError(
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error && err.message
-            ? err.message
-            : 'Không thể lập bút toán đảo. Vui lòng thử lại.',
-      );
+      setReverseSubmitError(formatFundError(err));
     },
   });
 
@@ -287,12 +312,15 @@ export function TransactionDetailModal({
     onSuccess: (result) => {
       toast.show(
         'success',
-        `Đã điều chỉnh khoản chi. Số dư quỹ hiện tại: ${formatVnd(result.fundBalance)}.`,
+        t('Đã điều chỉnh khoản chi. Số dư hiện tại: {balance}.', {
+          balance: formatMoney(result.fundBalance, language),
+        }),
       );
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.options() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.lists() }),
         queryClient.invalidateQueries({ queryKey: FUND_QUERY_KEYS.summaries() }),
+        invalidateFundLedger(queryClient),
         queryClient.invalidateQueries({
           queryKey: FUND_QUERY_KEYS.transaction(result.originalTransactionId),
         }),
@@ -313,13 +341,7 @@ export function TransactionDetailModal({
     },
     onError: (err) => {
       if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
-      setAdjustSubmitError(
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error && err.message
-            ? err.message
-            : 'Không thể điều chỉnh khoản chi. Vui lòng thử lại.',
-      );
+      setAdjustSubmitError(formatFundError(err));
     },
   });
 
@@ -356,23 +378,40 @@ export function TransactionDetailModal({
     adjustAvailableBalance !== undefined &&
     parsedAdjustAmount !== null &&
     parsedAdjustAmount > adjustAvailableBalance;
+  const adjustOverDiff =
+    adjustExceedsBalance && adjustAvailableBalance !== undefined && parsedAdjustAmount !== null
+      ? parsedAdjustAmount - adjustAvailableBalance
+      : 0;
+
+  const dialogTitle =
+    mode === 'reverse'
+      ? t('Đảo khoản đã ghi sai?')
+      : mode === 'adjust'
+        ? t('Điều chỉnh khoản chi')
+        : t('Chi tiết giao dịch');
+
+  const oppositeType = tx?.type === 'INCOME' ? 'EXPENSE' : 'INCOME';
 
   return (
-    <Modal
+    <Dialog
       isOpen={Boolean(transactionId)}
       onClose={() => !busy && onClose()}
-      title={
-        mode === 'reverse'
-          ? 'Lập bút toán đảo giao dịch'
-          : mode === 'adjust'
-            ? 'Điều chỉnh khoản chi'
-            : 'Chi tiết giao dịch & Lịch sử'
-      }
+      title={dialogTitle}
+      size="md"
+      mobile="full"
       footer={
         mode === 'reverse' ? (
-          <div className="funds-modal-footer">
-            <Button variant="secondary" disabled={busy} onClick={() => setMode('view')}>
-              Quay lại
+          <div key="reverse" className="fd-dlg-footer">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                if (initialMode === 'reverse') onClose();
+                else setMode('view');
+              }}
+            >
+              {t('Hủy')}
             </Button>
             <Button
               variant="danger"
@@ -381,13 +420,21 @@ export function TransactionDetailModal({
               disabled={reverseUploading}
               isLoading={reverseMutation.isPending}
             >
-              Xác nhận lập bút toán đảo
+              {t('Ghi khoản đảo')}
             </Button>
           </div>
         ) : mode === 'adjust' ? (
-          <div className="funds-modal-footer">
-            <Button variant="secondary" disabled={busy} onClick={() => setMode('view')}>
-              Quay lại
+          <div key="adjust" className="fd-dlg-footer">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                if (initialMode === 'adjust') onClose();
+                else setMode('view');
+              }}
+            >
+              {t('Quay lại')}
             </Button>
             <Button
               variant="primary"
@@ -396,65 +443,100 @@ export function TransactionDetailModal({
               disabled={adjustUploading}
               isLoading={adjustMutation.isPending}
             >
-              Lưu điều chỉnh
+              {t('Lưu điều chỉnh')}
             </Button>
           </div>
-        ) : (
-          <div className="funds-modal-footer">
+        ) : canReverse || canAdjust ? (
+          <div key="view" className="fd-dlg-footer fd-tx-view-footer">
             {canReverse && (
-              <Button variant="danger" size="sm" onClick={openReverseMode}>
-                <RotateCcw size={14} aria-hidden="true" />
-                <span>Lập bút toán đảo</span>
+              <Button type="button" variant="danger" size="sm" onClick={openReverseMode}>
+                <RotateCcw size={15} aria-hidden="true" />
+                <span>{t('Đảo khoản này')}</span>
               </Button>
             )}
             {canAdjust && (
-              <Button variant="secondary" size="sm" onClick={openAdjustMode}>
-                <SlidersHorizontal size={14} aria-hidden="true" />
-                <span>Điều chỉnh khoản chi</span>
+              <Button type="button" variant="secondary" size="sm" onClick={openAdjustMode}>
+                <SlidersHorizontal size={15} aria-hidden="true" />
+                <span>{t('Điều chỉnh')}</span>
               </Button>
             )}
-            <Button variant="primary" size="sm" onClick={onClose}>
-              Đóng
+          </div>
+        ) : (
+          <div key="view-readonly" className="fd-dlg-footer">
+            <Button type="button" variant="primary" size="sm" onClick={onClose}>
+              {t('Đóng')}
             </Button>
           </div>
         )
       }
     >
       {txQuery.isLoading ? (
-        <div className="funds-state-box" aria-busy="true">
-          <p className="muted-text">Đang tải thông tin giao dịch…</p>
+        <div className="fd-empty-inline" aria-busy="true">
+          <span className="fd-skel-bar fd-skel-bar--md" aria-hidden="true" />
+          <p className="fd-tbl-sub">{t('Đang tải thông tin giao dịch…')}</p>
         </div>
       ) : txQuery.isError || !tx ? (
-        <div className="funds-state-box">
-          <p className="funds-state-title">Không tìm thấy giao dịch</p>
-          <p className="muted-text">
-            {txQuery.error instanceof Error
-              ? txQuery.error.message
-              : 'Mã giao dịch không tồn tại hoặc nằm ngoài phạm vi bạn được xem.'}
+        <div className="fd-err-box" role="alert">
+          <p className="fd-err-title">{t('Không tìm thấy giao dịch')}</p>
+          <p className="fd-err-desc">
+            {txQuery.error
+              ? translateServerMessage(t, formatFundError(txQuery.error))
+              : t('Mã giao dịch không tồn tại hoặc nằm ngoài phạm vi bạn được xem.')}
           </p>
         </div>
       ) : mode === 'reverse' ? (
-        <form id="reverse-tx-form" onSubmit={handleReverseSubmit} noValidate className="stack-md">
-          <div className="funds-warning-box" role="note">
-            <AlertTriangle size={16} aria-hidden="true" />
-            <span>
-              Hệ thống không xóa cứng giao dịch. Bút toán đảo sẽ tạo một giao dịch đối ứng{' '}
-              <strong>{formatVnd(tx.amount)}</strong> và giữ nguyên toàn bộ lịch sử đối chiếu.
-            </span>
+        <form id="reverse-tx-form" onSubmit={handleReverseSubmit} noValidate className="fd-dlg-form">
+          <div className="fd-dlg-note" role="note">
+            {t(
+              'Sổ quỹ không xóa khoản đã ghi. Khoản đảo sẽ bù lại đúng số tiền và giữ nguyên lịch sử.',
+            )}
+          </div>
+
+          <div className="fd-rev-compare">
+            <div className="fd-rev-box">
+              <span className="fd-rev-box-label">{t('Khoản đã ghi')}</span>
+              <span
+                className={`fd-rev-box-amount fd-money ${
+                  tx.type === 'INCOME' ? 'fd-money--income' : 'fd-money--expense'
+                }`}
+              >
+                {formatSignedMoney(tx.type, tx.amount, language)}
+              </span>
+              <span className="fd-tbl-sub">{tx.description}</span>
+              <span className="fd-tbl-sub">{formatIsoDateVi(tx.occurredDate)}</span>
+            </div>
+
+            <div className="fd-rev-arrow" aria-hidden="true">
+              <ArrowLeftRight size={20} />
+            </div>
+
+            <div className="fd-rev-box fd-rev-box--reversal">
+              <span className="fd-rev-box-label">{t('Khoản đảo')}</span>
+              <span
+                className={`fd-rev-box-amount fd-money ${
+                  oppositeType === 'INCOME' ? 'fd-money--income' : 'fd-money--expense'
+                }`}
+              >
+                {formatSignedMoney(oppositeType, tx.amount, language)}
+              </span>
+              <span className="fd-tbl-sub">
+                {t('Ghi ngày {date}', { date: formatIsoDateVi(todayKey) })}
+              </span>
+            </div>
           </div>
 
           {reverseSubmitError && (
             <div className="alert alert-error" role="alert">
-              {reverseSubmitError}
+              {translateServerMessage(t, reverseSubmitError)}
             </div>
           )}
 
           <FormField
-            label="Lý do lập bút toán đảo"
+            label={t('Lý do')}
             htmlFor="reverse-reason"
             errorId="reverse-reason-error"
             required
-            error={reverseErrors.reason}
+            error={reverseErrors.reason ? t(reverseErrors.reason) : undefined}
           >
             <textarea
               id="reverse-reason"
@@ -464,7 +546,7 @@ export function TransactionDetailModal({
               value={reverseReason}
               aria-invalid={Boolean(reverseErrors.reason)}
               aria-describedby={reverseErrors.reason ? 'reverse-reason-error' : undefined}
-              placeholder="VD: Ghi nhầm số tiền thực tế trên hóa đơn"
+              placeholder={t('VD: Ghi nhầm số tiền thực tế trên hóa đơn')}
               onChange={(e) => {
                 setReverseReason(e.target.value);
                 if (reverseErrors.reason) {
@@ -482,42 +564,42 @@ export function TransactionDetailModal({
                 setReverseErrors((prev) => ({ ...prev, reason: check.errors.reason }));
               }}
             />
-            <span className="funds-char-count" aria-hidden="true">
+            <span className="fd-char-count" aria-hidden="true">
               {reverseReason.length}/500
             </span>
           </FormField>
 
           <VoucherUploader
             inputId="reverse-vouchers"
-            label="Chứng từ bổ sung (tùy chọn)"
-            hint={`Tối đa ${MAX_EXPENSE_VOUCHERS} tệp (ảnh ≤ 5MB hoặc PDF ≤ 10MB).`}
+            label={t('Chứng từ thêm (không bắt buộc)')}
+            dropzoneTitle={t('Chụp hoặc chọn chứng từ')}
             maxFiles={MAX_EXPENSE_VOUCHERS}
             value={reverseVouchers}
-            error={reverseErrors.voucherMediaIds}
+            error={reverseErrors.voucherMediaIds ? t(reverseErrors.voucherMediaIds) : undefined}
             disabled={reverseMutation.isPending}
             onChange={setReverseVouchers}
           />
         </form>
       ) : mode === 'adjust' ? (
-        <form id="adjust-tx-form" onSubmit={handleAdjustSubmit} noValidate className="stack-md">
-          <div className="funds-readonly-note">
-            Điều chỉnh khoản chi sẽ tạo đồng thời <strong>bút toán đảo</strong> cho giao dịch cũ (
-            <strong>{formatVnd(tx.amount)}</strong>) và <strong>khoản chi thay thế</strong> trong
-            cùng một thao tác.
-          </div>
-
+        <form id="adjust-tx-form" onSubmit={handleAdjustSubmit} noValidate className="fd-dlg-form">
           {adjustSubmitError && (
             <div className="alert alert-error" role="alert">
-              {adjustSubmitError}
+              {translateServerMessage(t, adjustSubmitError)}
             </div>
           )}
 
           <FormField
-            label="Lý do điều chỉnh"
+            label={t('Lý do')}
             htmlFor="adjust-reason"
             errorId="adjust-reason-error"
             required
-            error={adjustErrors.reason}
+            error={adjustErrors.reason ? t(adjustErrors.reason) : undefined}
+            help={{
+              label: t('Giải thích cách điều chỉnh khoản chi'),
+              text: t(
+                'Hệ thống sẽ ghi khoản đảo cho khoản cũ và tạo khoản chi thay thế trong cùng một thao tác.',
+              ),
+            }}
           >
             <textarea
               id="adjust-reason"
@@ -527,7 +609,7 @@ export function TransactionDetailModal({
               value={adjustReason}
               aria-invalid={Boolean(adjustErrors.reason)}
               aria-describedby={adjustErrors.reason ? 'adjust-reason-error' : undefined}
-              placeholder="VD: Cập nhật số tiền và người thụ hưởng theo hóa đơn đỏ"
+              placeholder={t('VD: Cập nhật số tiền và người nhận theo hóa đơn')}
               onChange={(e) => {
                 setAdjustReason(e.target.value);
                 if (adjustErrors.reason) {
@@ -536,49 +618,52 @@ export function TransactionDetailModal({
               }}
               onBlur={() => validateAdjustField('reason')}
             />
-            <span className="funds-char-count" aria-hidden="true">
+            <span className="fd-char-count" aria-hidden="true">
               {adjustReason.length}/500
             </span>
           </FormField>
 
-          <div className="funds-form-row">
+          <div className="fd-dlg-row">
             <FormField
-              label="Số tiền thay thế (VNĐ)"
+              label={t('Số tiền')}
               htmlFor="adjust-amount"
               errorId="adjust-amount-error"
               required
-              error={adjustErrors.amount}
+              error={adjustErrors.amount ? t(adjustErrors.amount) : undefined}
             >
-              <Input
+              <MoneyInput
                 id="adjust-amount"
-                inputMode="numeric"
                 value={adjustAmount}
-                hasError={Boolean(adjustErrors.amount)}
-                onChange={(e) => {
-                  setAdjustAmount(e.target.value.replace(/[^\d]/g, ''));
+                hasError={Boolean(adjustErrors.amount) || adjustExceedsBalance}
+                disabled={adjustMutation.isPending}
+                aria-describedby={adjustErrors.amount ? 'adjust-amount-error' : undefined}
+                onChange={(digits) => {
+                  setAdjustAmount(digits);
                   if (adjustErrors.amount) {
                     setAdjustErrors((prev) => ({ ...prev, amount: undefined }));
                   }
                 }}
                 onBlur={() => validateAdjustField('amount')}
               />
-              {adjustExceedsBalance && adjustAvailableBalance !== undefined && (
-                <div className="funds-warning-box" role="alert">
-                  <AlertTriangle size={16} aria-hidden="true" />
+              <span className="fd-old-amount-note">
+                {t('Số cũ: {amount}', { amount: formatMoney(tx.amount, language) })}
+              </span>
+              {adjustExceedsBalance && (
+                <span className="fd-overbalance" role="alert">
+                  <AlertTriangle size={15} aria-hidden="true" />
                   <span>
-                    Số tiền thay thế vượt quá số dư khả dụng sau khi đảo khoản cũ (
-                    {formatVnd(adjustAvailableBalance)}).
+                    {t('Vượt số dư {diff}', { diff: formatMoney(adjustOverDiff, language) })}
                   </span>
-                </div>
+                </span>
               )}
             </FormField>
 
             <FormField
-              label="Ngày chi thay thế"
+              label={t('Ngày chi')}
               htmlFor="adjust-date"
               errorId="adjust-date-error"
               required
-              error={adjustErrors.occurredDate}
+              error={adjustErrors.occurredDate ? t(adjustErrors.occurredDate) : undefined}
             >
               <Input
                 id="adjust-date"
@@ -586,6 +671,7 @@ export function TransactionDetailModal({
                 max={todayKey}
                 value={adjustDate}
                 hasError={Boolean(adjustErrors.occurredDate)}
+                aria-describedby={adjustErrors.occurredDate ? 'adjust-date-error' : undefined}
                 onChange={(e) => {
                   setAdjustDate(e.target.value);
                   if (adjustErrors.occurredDate) {
@@ -598,17 +684,18 @@ export function TransactionDetailModal({
           </div>
 
           <FormField
-            label="Người thụ hưởng mới"
+            label={t('Người nhận')}
             htmlFor="adjust-beneficiary"
             errorId="adjust-beneficiary-error"
             required
-            error={adjustErrors.beneficiaryName}
+            error={adjustErrors.beneficiaryName ? t(adjustErrors.beneficiaryName) : undefined}
           >
             <Input
               id="adjust-beneficiary"
               maxLength={150}
               value={adjustBeneficiary}
               hasError={Boolean(adjustErrors.beneficiaryName)}
+              aria-describedby={adjustErrors.beneficiaryName ? 'adjust-beneficiary-error' : undefined}
               onChange={(e) => {
                 setAdjustBeneficiary(e.target.value);
                 if (adjustErrors.beneficiaryName) {
@@ -617,17 +704,17 @@ export function TransactionDetailModal({
               }}
               onBlur={() => validateAdjustField('beneficiaryName')}
             />
-            <span className="funds-char-count" aria-hidden="true">
+            <span className="fd-char-count" aria-hidden="true">
               {adjustBeneficiary.length}/150
             </span>
           </FormField>
 
           <FormField
-            label="Nội dung chi thay thế"
+            label={t('Nội dung chi')}
             htmlFor="adjust-description"
             errorId="adjust-description-error"
             required
-            error={adjustErrors.description}
+            error={adjustErrors.description ? t(adjustErrors.description) : undefined}
           >
             <textarea
               id="adjust-description"
@@ -635,6 +722,8 @@ export function TransactionDetailModal({
               rows={2}
               maxLength={1000}
               value={adjustDescription}
+              aria-invalid={Boolean(adjustErrors.description)}
+              aria-describedby={adjustErrors.description ? 'adjust-description-error' : undefined}
               onChange={(e) => {
                 setAdjustDescription(e.target.value);
                 if (adjustErrors.description) {
@@ -643,20 +732,20 @@ export function TransactionDetailModal({
               }}
               onBlur={() => validateAdjustField('description')}
             />
-            <span className="funds-char-count" aria-hidden="true">
+            <span className="fd-char-count" aria-hidden="true">
               {adjustDescription.length}/1000
             </span>
           </FormField>
 
           <VoucherUploader
             inputId="adjust-vouchers"
-            label="Chứng từ khoản chi thay thế"
-            hint={`Bắt buộc tối thiểu 1 tệp, tối đa ${MAX_EXPENSE_VOUCHERS} tệp. Bạn có thể giữ lại chứng từ từ bản gốc hoặc tải thêm tệp mới.`}
+            label={t('Chứng từ')}
+            dropzoneTitle={t('Hóa đơn hoặc giấy nhận tiền')}
             maxFiles={MAX_EXPENSE_VOUCHERS}
             required
             value={adjustVouchers}
             reusableVouchers={tx.vouchers}
-            error={adjustErrors.voucherMediaIds}
+            error={adjustErrors.voucherMediaIds ? t(adjustErrors.voucherMediaIds) : undefined}
             disabled={adjustMutation.isPending}
             onChange={(next) => {
               setAdjustVouchers(next);
@@ -667,129 +756,126 @@ export function TransactionDetailModal({
           />
         </form>
       ) : (
-        <div className="stack-md">
-          <div className="tx-detail-summary">
-            <div className="fund-card-badges">
-              <span className={`badge ${tx.type === 'INCOME' ? 'badge-success' : 'badge-accent'}`}>
-                {TRANSACTION_TYPE_LABELS[tx.type]}
+        <div className="fd-dlg-form">
+          <div className="fd-tx-summary">
+            <div className="fd-camp-badges">
+              <span className={`badge ${tx.type === 'INCOME' ? 'badge-success' : 'badge-warning'}`}>
+                {tx.type === 'INCOME' ? t('Khoản thu') : t('Khoản chi')}
               </span>
               <span className="badge badge-muted">{tx.fundName}</span>
-              {tx.isReversal && <span className="badge badge-accent">Bút toán đảo</span>}
-              {tx.isReversed && <span className="badge badge-muted">Đã bị đảo</span>}
+              {tx.isReversal && <span className="badge badge-warning">{t('Khoản đảo')}</span>}
+              {tx.isReversed && <span className="badge badge-muted">{t('Đã bị đảo')}</span>}
               {!tx.isReversed && !tx.isReversal && (
-                <span className="badge badge-brand">Đang hiệu lực</span>
+                <span className="badge badge-info">{t('Đang hiệu lực')}</span>
               )}
             </div>
-            <div className="tx-detail-amount">{formatVnd(tx.amount)}</div>
-            <p className="tx-detail-desc">{tx.description}</p>
-            <dl className="tx-detail-meta">
-              <div>
-                <dt>Mã giao dịch</dt>
-                <dd className="tx-code-row">
-                  <span className="tx-code">{tx.id}</span>
-                  <button
-                    type="button"
-                    className="tx-copy-btn"
-                    onClick={() => void handleCopyTxId(tx.id)}
-                    aria-label="Sao chép mã giao dịch"
-                    title="Sao chép mã giao dịch"
-                  >
-                    {copiedTxId ? (
-                      <Check size={14} aria-hidden="true" />
-                    ) : (
-                      <Copy size={14} aria-hidden="true" />
-                    )}
-                  </button>
-                  {copiedTxId && (
-                    <span className="sr-only" role="status">
-                      Đã sao chép mã giao dịch
-                    </span>
-                  )}
-                </dd>
+
+            <div
+              className={`fd-tx-amount fd-money ${
+                tx.isReversed
+                  ? 'fd-money--muted'
+                  : tx.type === 'INCOME'
+                    ? 'fd-money--income'
+                    : 'fd-money--expense'
+              }`}
+            >
+              {formatSignedMoney(tx.type, tx.amount, language)}
+            </div>
+
+            <dl className="fd-info-list">
+              <div className="fd-info-row">
+                <dt>{t('Nội dung')}</dt>
+                <dd>{tx.description}</dd>
               </div>
-              <div>
-                <dt>Ngày phát sinh</dt>
+              <div className="fd-info-row">
+                <dt>{t('Ngày phát sinh')}</dt>
                 <dd>{formatIsoDateVi(tx.occurredDate)}</dd>
               </div>
               {tx.beneficiaryName && (
-                <div>
-                  <dt>Người thụ hưởng</dt>
+                <div className="fd-info-row">
+                  <dt>{t('Người nhận')}</dt>
                   <dd>{tx.beneficiaryName}</dd>
                 </div>
               )}
-              <div>
-                <dt>Người ghi sổ</dt>
+              <div className="fd-info-row">
+                <dt>{t('Người ghi sổ')}</dt>
                 <dd>{tx.createdByName}</dd>
               </div>
-              <div>
-                <dt>Thời điểm ghi</dt>
-                <dd>{formatDateTimeVi(tx.createdAt)}</dd>
+              <div className="fd-info-row">
+                <dt>{t('Thời điểm ghi')}</dt>
+                <dd>{formatDateTime(tx.createdAt, language)}</dd>
               </div>
             </dl>
           </div>
 
-          <section className="stack-sm">
-            <h3 className="funds-subsection-title">Chứng từ đính kèm</h3>
+          <section className="fd-review-info">
+            <h3 className="fd-review-section-title">{t('Chứng từ')}</h3>
             <VoucherListViewer
               key={tx.id}
               items={tx.vouchers}
-              emptyText="Giao dịch này không có chứng từ đính kèm."
+              emptyText={t('Giao dịch này không có chứng từ đính kèm.')}
             />
           </section>
 
-          <section className="stack-sm">
-            <h3 className="funds-subsection-title">
+          <section className="fd-review-info">
+            <h3 className="fd-review-section-title fd-field-label-row">
               <History size={16} aria-hidden="true" />
-              <span>Lịch sử đảo &amp; điều chỉnh</span>
+              <span>{t('Lịch sử')}</span>
             </h3>
             {historyQuery.isLoading ? (
-              <p className="muted-text">Đang tải lịch sử…</p>
+              <p className="fd-tbl-sub">{t('Đang tải lịch sử…')}</p>
             ) : historyQuery.isError ? (
-              <p className="muted-text">Không thể tải lịch sử giao dịch.</p>
+              <p className="fd-tbl-sub">{t('Không thể tải lịch sử giao dịch.')}</p>
             ) : !historyQuery.data || historyQuery.data.entries.length === 0 ? (
-              <p className="muted-text">Chưa có lịch sử điều chỉnh.</p>
+              <p className="fd-tbl-sub">{t('Chưa có lịch sử điều chỉnh.')}</p>
             ) : (
-              <ol className="tx-history-timeline" aria-label="Chuỗi lịch sử giao dịch">
+              <ol className="fd-timeline" aria-label={t('Chuỗi lịch sử giao dịch')}>
                 {historyQuery.data.entries.map((entry) => {
                   const isCurrent = historyQuery.data.currentTransactionId === entry.transaction.id;
                   const isViewing = entry.transaction.id === tx.id;
                   return (
                     <li
                       key={entry.transaction.id}
-                      className={`tx-history-step${isViewing ? ' is-active' : ''}`}
+                      className={`fd-timeline-step${isViewing ? ' is-active' : ''}`}
                     >
-                      <div className="tx-history-step-head">
-                        <div className="fund-card-badges">
+                      <div className="fd-timeline-head">
+                        <div className="fd-camp-badges">
                           <span className={`badge ${STEP_BADGE_CLASS[entry.stepType]}`}>
-                            {HISTORY_STEP_LABELS[entry.stepType]}
+                            {t(STEP_LABEL_KEY[entry.stepType])}
                           </span>
                           {isCurrent && (
-                            <span className="badge badge-success">
+                            <span className="badge badge-success fd-badge">
                               <CheckCircle2 size={12} aria-hidden="true" />
-                              <span>Hiệu lực hiện tại</span>
+                              <span>{t('Hiệu lực hiện tại')}</span>
                             </span>
                           )}
                         </div>
-                        <strong>{formatVnd(entry.transaction.amount)}</strong>
+                        <strong className="fd-money">
+                          {formatSignedMoney(
+                            entry.transaction.type,
+                            entry.transaction.amount,
+                            language,
+                          )}
+                        </strong>
                       </div>
-                      <p className="tx-history-desc">{entry.transaction.description}</p>
+                      <p className="fd-tbl-title">{entry.transaction.description}</p>
                       {entry.reason && (
-                        <p className="tx-history-reason">
-                          <strong>Lý do:</strong> {entry.reason}
+                        <p className="fd-tbl-sub">
+                          <strong>{t('Lý do:')}</strong> {entry.reason}
                         </p>
                       )}
-                      <div className="tx-history-meta">
+                      <div className="fd-timeline-meta">
                         <span>
-                          {entry.actorName ?? entry.transaction.createdByName} ·{' '}
-                          {formatDateTimeVi(entry.transaction.createdAt)}
+                          {entry.actorName ?? entry.transaction.createdByName},{' '}
+                          {formatDateTime(entry.transaction.createdAt, language)}
                         </span>
                         {!isViewing && onSelectTransaction && (
                           <button
                             type="button"
-                            className="tx-history-link"
+                            className="fd-tbl-link-btn"
                             onClick={() => onSelectTransaction(entry.transaction)}
                           >
-                            Xem bước này
+                            {t('Xem bước này')}
                           </button>
                         )}
                       </div>
@@ -799,8 +885,33 @@ export function TransactionDetailModal({
               </ol>
             )}
           </section>
+
+          <div className="fd-tx-code-box">
+            <div className="fd-tx-code-copy">
+              <span className="fd-tx-code-label">{t('Mã giao dịch')}</span>
+              <span className="fd-tx-code-val">{tx.id}</span>
+            </div>
+            <button
+              type="button"
+              className="fd-more-btn"
+              onClick={() => void handleCopyTxId(tx.id)}
+              aria-label={t('Sao chép mã giao dịch')}
+              title={t('Sao chép mã giao dịch')}
+            >
+              {copiedTxId ? (
+                <Check size={16} aria-hidden="true" />
+              ) : (
+                <Copy size={16} aria-hidden="true" />
+              )}
+            </button>
+            {copiedTxId && (
+              <span className="sr-only" role="status">
+                {t('Đã sao chép mã giao dịch')}
+              </span>
+            )}
+          </div>
         </div>
       )}
-    </Modal>
+    </Dialog>
   );
 }

@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
+import { fundLedgerApi } from '../lib/fund-ledger-api';
 import { fundsApi } from '../lib/funds-api';
+import { setLanguage } from '../lib/i18n';
 import type { Me } from '../lib/me';
 import { reportsApi } from '../lib/reports-api';
 import { ReportsPage } from './ReportsPage';
@@ -24,6 +26,7 @@ vi.mock('../lib/me', async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  setLanguage('vi');
   session.user = null;
 });
 
@@ -43,6 +46,11 @@ const regularMember: Me = {
   roles: [],
 };
 
+function LocationProbe() {
+  const loc = useLocation();
+  return <output data-testid="location-probe">{`${loc.pathname}${loc.search}`}</output>;
+}
+
 function renderPage(initialEntry = '/reports') {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -54,166 +62,255 @@ function renderPage(initialEntry = '/reports') {
       <ToastProvider>
         <MemoryRouter initialEntries={[initialEntry]}>
           <ReportsPage />
+          <LocationProbe />
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
 }
 
-describe('ReportsPage', () => {
-  it('chặn thành viên thường và không gọi API báo cáo tài chính/đóng góp', () => {
+describe('ReportsPage (Giai đoạn 5C)', () => {
+  it('chặn thành viên thường, hiện link Xem Quỹ họ và không gọi API nào', () => {
     session.user = regularMember;
+    const fundsSpy = vi.spyOn(fundsApi, 'listFunds');
     const finSpy = vi.spyOn(reportsApi, 'getFinancialReport');
     const contribSpy = vi.spyOn(reportsApi, 'getContributionReport');
 
     renderPage('/reports');
 
-    expect(
-      screen.getByText('Báo cáo tài chính dành cho người quản lý quỹ'),
-    ).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Báo cáo' })).toBeTruthy();
+    expect(screen.getByText('Phần này dành cho Trưởng họ và Trưởng chi')).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Xem Quỹ họ' }) as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('/funds');
+    expect(fundsSpy).not.toHaveBeenCalled();
     expect(finSpy).not.toHaveBeenCalled();
-    expect(contribSpy).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Đóng góp' }));
-    expect(
-      screen.getByText('Báo cáo đóng góp dành cho người quản lý quỹ'),
-    ).toBeTruthy();
     expect(contribSpy).not.toHaveBeenCalled();
   });
 
-  it('hiển thị từng quỹ riêng kèm ghi chú bút toán đảo, kiểm lỗi khoảng ngày và xuất CSV', async () => {
+  it('ẩn tab Nhân khẩu và Tương tác, đồng thời đưa ?tab=demographics|engagement về Tài chính', async () => {
     session.user = clanHead;
-    vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({
-      items: [
-        {
-          id: 'fund-1',
-          code: 'QUY-KH',
-          name: 'Quỹ Khuyến Học',
-          purpose: 'Khuyến học',
-          scope: 'CLAN',
-          branchId: null,
-          branchName: null,
-          currency: 'VND',
-          balance: 2500000,
-          openingBalance: 1000000,
-          totalIncome: 2000000,
-          totalExpense: 500000,
-          version: 1,
-          canManage: true,
-        },
-        {
-          id: 'fund-2',
-          code: 'QUY-CHI1',
-          name: 'Quỹ Chi Trưởng',
-          purpose: 'Sinh hoạt chi',
-          scope: 'BRANCH',
-          branchId: 'br-1',
-          branchName: 'Chi Trưởng',
-          currency: 'VND',
-          balance: 800000,
-          openingBalance: 800000,
-          totalIncome: 0,
-          totalExpense: 0,
-          version: 1,
-          canManage: true,
-        },
-      ],
-      nextCursor: null,
-    });
-    const finSpy = vi.spyOn(reportsApi, 'getFinancialReport').mockResolvedValue({
+    vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(reportsApi, 'getFinancialReport').mockResolvedValue({
       from: '2026-01-01',
       to: '2026-12-31',
       generatedAt: '2026-12-28T10:00:00.000Z',
       currency: 'VND',
-      funds: [
+      funds: [],
+    });
+
+    const first = renderPage('/reports?tab=demographics');
+    expect(screen.queryByRole('tab', { name: 'Nhân khẩu' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Tương tác' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Tài chính' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe').textContent).toBe('/reports?tab=financial');
+    });
+    first.unmount();
+
+    renderPage('/reports?tab=engagement');
+    await waitFor(() => {
+      expect(screen.getByTestId('location-probe').textContent).toBe('/reports?tab=financial');
+    });
+  });
+
+  it('Tài chính: không hiện ô tổng khi nhiều quỹ, chọn 1 quỹ mới hiện 3 ô và biểu đồ, kiểm lỗi ngày, đóng khung kỳ bằng Escape và xuất CSV', async () => {
+    session.user = clanHead;
+    const fund1 = {
+      id: 'fund-1',
+      code: 'QUY-KH',
+      name: 'Quỹ Khuyến Học',
+      purpose: 'Khuyến học',
+      scope: 'CLAN' as const,
+      branchId: null,
+      branchName: null,
+      currency: 'VND' as const,
+      balance: 2_500_000,
+      openingBalance: 1_000_000,
+      totalIncome: 2_200_000,
+      totalExpense: 700_000,
+      version: 1,
+      canManage: true,
+    };
+    const fund2 = {
+      id: 'fund-2',
+      code: 'QUY-CHI1',
+      name: 'Quỹ Chi Trưởng',
+      purpose: 'Sinh hoạt chi',
+      scope: 'BRANCH' as const,
+      branchId: 'br-1',
+      branchName: 'Chi Trưởng',
+      currency: 'VND' as const,
+      balance: 800_000,
+      openingBalance: 800_000,
+      totalIncome: 0,
+      totalExpense: 0,
+      version: 1,
+      canManage: true,
+    };
+    vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({
+      items: [fund1, fund2],
+      nextCursor: null,
+    });
+    vi.spyOn(fundLedgerApi, 'getFundSummary').mockResolvedValue({
+      fundId: 'fund-1',
+      code: 'QUY-KH',
+      name: 'Quỹ Khuyến Học',
+      purpose: 'Khuyến học',
+      scope: 'CLAN',
+      branchId: null,
+      branchName: null,
+      currency: 'VND',
+      canManage: true,
+      from: '2026-12-01',
+      to: '2026-12-31',
+      fundOpeningBalance: 1_000_000,
+      openingBalance: 1_000_000,
+      totalIncome: 2_200_000,
+      incomeFromReversals: 200_000,
+      totalExpense: 700_000,
+      expenseFromReversals: 100_000,
+      balance: 2_500_000,
+      closingBalance: 2_500_000,
+      currentBalance: 2_500_000,
+      transactionCount: 5,
+      incomeCount: 3,
+      expenseCount: 2,
+      generatedAt: '2026-12-28T10:00:00.000Z',
+    });
+
+    const finSpy = vi.spyOn(reportsApi, 'getFinancialReport').mockImplementation(async (query) => {
+      const all = [
         {
           fundId: 'fund-1',
           code: 'QUY-KH',
           name: 'Quỹ Khuyến Học',
-          scope: 'CLAN',
+          scope: 'CLAN' as const,
           branchName: null,
-          openingBalance: 1000000,
-          totalIncome: 2200000,
-          incomeFromReversals: 200000,
-          totalExpense: 700000,
-          expenseFromReversals: 100000,
-          closingBalance: 2500000,
+          openingBalance: 1_000_000,
+          totalIncome: 2_200_000,
+          incomeFromReversals: 200_000,
+          totalExpense: 700_000,
+          expenseFromReversals: 100_000,
+          closingBalance: 2_500_000,
           transactionCount: 5,
         },
         {
           fundId: 'fund-2',
           code: 'QUY-CHI1',
           name: 'Quỹ Chi Trưởng',
-          scope: 'BRANCH',
+          scope: 'BRANCH' as const,
           branchName: 'Chi Trưởng',
-          openingBalance: 800000,
+          openingBalance: 800_000,
           totalIncome: 0,
           incomeFromReversals: 0,
           totalExpense: 0,
           expenseFromReversals: 0,
-          closingBalance: 800000,
+          closingBalance: 800_000,
           transactionCount: 0,
         },
-      ],
+      ];
+      return {
+        from: query.from,
+        to: query.to,
+        generatedAt: '2026-12-28T10:00:00.000Z',
+        currency: 'VND',
+        funds: query.fundId ? all.filter((f) => f.fundId === query.fundId) : all,
+      };
     });
+
     const exportSpy = vi
       .spyOn(reportsApi, 'exportFinancialCsv')
       .mockResolvedValue({ fileName: 'bao-cao-tai-chinh-2026.csv' });
 
-    renderPage('/reports');
+    renderPage('/reports?from=2026-11-01&to=2026-12-31');
 
-    await waitFor(() => {
-      expect(screen.getByText('Bảng đối chiếu theo từng quỹ')).toBeTruthy();
-    });
+    expect(await screen.findByRole('heading', { level: 2, name: 'Theo từng quỹ' })).toBeTruthy();
+
+    // Nhiều quỹ -> không hiện ô tổng cộng gộp
+    expect(screen.queryByRole('region', { name: 'Tổng hợp tài chính' })).toBeNull();
+
     const table = screen.getByRole('table');
     expect(within(table).getByText('Quỹ Khuyến Học')).toBeTruthy();
     expect(within(table).getByText('Quỹ Chi Trưởng')).toBeTruthy();
-    expect(within(table).getByText(/Gồm bút toán đảo: 200\.000/)).toBeTruthy();
-    expect(within(table).getByText(/Gồm bút toán đảo: 100\.000/)).toBeTruthy();
+    expect(within(table).getByText('Có 200.000 đ từ khoản đảo')).toBeTruthy();
+    expect(within(table).getByText('Có 100.000 đ từ khoản đảo')).toBeTruthy();
 
-    // Xuất CSV
-    fireEvent.click(screen.getByRole('button', { name: 'Xuất CSV' }));
+    // Bấm tên quỹ trong bảng -> lọc 1 quỹ, ghi fundId trên URL và hiện 3 ô tổng + biểu đồ tháng
+    fireEvent.click(within(table).getByRole('button', { name: 'Quỹ Khuyến Học' }));
     await waitFor(() => {
-      expect(exportSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('location-probe').textContent).toContain('fundId=fund-1');
     });
-    expect(screen.getByText(/Đã tải xuống tệp bao-cao-tai-chinh-2026\.csv/)).toBeTruthy();
+    const kpiRegion = await screen.findByRole('region', { name: 'Tổng hợp tài chính' });
+    expect(within(kpiRegion).getByText('2.200.000 đ')).toBeTruthy();
+    expect(within(kpiRegion).getByText('700.000 đ')).toBeTruthy();
+    expect(within(kpiRegion).getByText('2.500.000 đ')).toBeTruthy();
+    expect(within(kpiRegion).getByText('Đầu kỳ 1.000.000 đ')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Thu và chi theo tháng' })).toBeTruthy();
 
-    // Nhập khoảng ngày không hợp lệ -> hiện lỗi và không gọi lại API
+    // Xuất tệp
+    fireEvent.click(screen.getAllByRole('button', { name: 'Xuất tệp' })[0]);
+    await waitFor(() => expect(exportSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('Đã tải xuống tệp bao-cao-tai-chinh-2026.csv')).toBeTruthy();
+
+    // Nút chọn kỳ hiện dạng "{from} đến {to}" khi chọn hai ngày tự do
+    const periodBtn = screen.getByRole('button', { name: 'Chọn kỳ: 01/11/2026 đến 31/12/2026' });
+    fireEvent.click(periodBtn);
+    const periodDialog = screen.getByRole('dialog', { name: 'Chọn kỳ' });
     const callsBeforeInvalid = finSpy.mock.calls.length;
-    fireEvent.change(screen.getByLabelText('Từ ngày'), { target: { value: '2027-01-01' } });
+    fireEvent.change(within(periodDialog).getByLabelText('Từ'), {
+      target: { value: '2027-01-01' },
+    });
     expect(screen.getByRole('alert').textContent).toContain('không được lớn hơn');
     expect(finSpy.mock.calls.length).toBe(callsBeforeInvalid);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Chọn kỳ' })).toBeNull();
+    expect(document.activeElement).toBe(periodBtn);
   });
 
-  it('tải tổng hợp đóng góp, đối chiếu từng khoản có phân trang cursor và xuất CSV', async () => {
+  it('Đóng góp: 3 ô tổng, phân trang bảng Từng người (>10), hồ sơ đã gỡ, tải thêm Từng khoản, lọc theo người và xuất CSV', async () => {
     session.user = clanHead;
     vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
     vi.spyOn(fundsApi, 'listCampaigns').mockResolvedValue({ items: [], nextCursor: null });
+
+    const contributors = [
+      {
+        contributorId: 'p-anon',
+        contributorName: 'Khuyết danh',
+        branchName: null,
+        generation: null,
+        totalAmount: 500_000,
+        contributionCount: 1,
+      },
+      {
+        contributorId: 'p-an',
+        contributorName: 'Nguyễn Văn An',
+        branchName: 'Chi Trưởng',
+        generation: 3,
+        totalAmount: 1_000_000,
+        contributionCount: 1,
+      },
+      ...Array.from({ length: 10 }, (_, idx) => ({
+        contributorId: `p-extra-${idx + 1}`,
+        contributorName: `Thành viên ${idx + 1}`,
+        branchName: 'Chi Thứ',
+        generation: 4,
+        totalAmount: 300_000,
+        contributionCount: 1,
+      })),
+    ];
+
     vi.spyOn(reportsApi, 'getContributionReport').mockResolvedValue({
       groupBy: 'person',
       generatedAt: '2026-12-28T10:00:00.000Z',
       currency: 'VND',
-      totalAmount: 1500000,
-      contributionCount: 2,
-      contributors: [
-        {
-          contributorId: 'p-anon',
-          contributorName: 'Khuyết danh',
-          branchName: null,
-          generation: null,
-          totalAmount: 500000,
-          contributionCount: 1,
-        },
-        {
-          contributorId: 'p-an',
-          contributorName: 'Nguyễn Văn An',
-          branchName: 'Chi Trưởng',
-          generation: 3,
-          totalAmount: 1000000,
-          contributionCount: 1,
-        },
-      ],
+      totalAmount: 4_500_000,
+      contributionCount: 12,
+      contributors,
     });
+
     const listItemsSpy = vi
       .spyOn(reportsApi, 'listContributionItems')
       .mockImplementation(async (query) => {
@@ -230,7 +327,7 @@ describe('ReportsPage', () => {
                 campaignId: 'camp-1',
                 campaignName: 'Khuyến học 2027',
                 transferredDate: '2026-12-01',
-                amount: 500000,
+                amount: 500_000,
               },
             ],
             nextCursor: null,
@@ -248,41 +345,54 @@ describe('ReportsPage', () => {
               campaignId: 'camp-1',
               campaignName: 'Khuyến học 2027',
               transferredDate: '2026-12-10',
-              amount: 1000000,
+              amount: 1_000_000,
             },
           ],
           nextCursor: 'contrib-page-1',
         };
       });
+
     const exportSpy = vi
       .spyOn(reportsApi, 'exportContributionCsv')
       .mockResolvedValue({ fileName: 'bao-cao-dong-gop.csv' });
 
     renderPage('/reports?tab=contributions');
 
-    await waitFor(() => {
-      expect(screen.getByText('Tổng hợp theo cá nhân')).toBeTruthy();
-    });
-    const summarySection = screen.getByRole('region', { name: 'Tổng hợp theo cá nhân' });
-    expect(within(summarySection).getByText('Nguyễn Văn An')).toBeTruthy();
-    expect(within(summarySection).getByText('Hồ sơ đã gỡ')).toBeTruthy();
-    expect(within(summarySection).getByText('Chi Trưởng · Đời 3')).toBeTruthy();
+    // 3 ô KPI: Tổng góp 4.500.000 đ, Người đã góp 12, Góp trung bình 375.000 đ
+    const kpiRegion = await screen.findByRole('region', { name: 'Tổng hợp đóng góp' });
+    expect(within(kpiRegion).getByText('4.500.000 đ')).toBeTruthy();
+    expect(within(kpiRegion).getByText('12')).toBeTruthy();
+    expect(within(kpiRegion).getByText('375.000 đ')).toBeTruthy();
+    expect(within(kpiRegion).getByText('mỗi người đã góp')).toBeTruthy();
 
-    // Tải thêm trang thứ 2 bằng cursor
-    const itemsSection = screen.getByRole('region', { name: 'Chi tiết từng khoản để đối chiếu' });
-    await waitFor(() => {
-      expect(within(itemsSection).getByText('contrib-page-1')).toBeTruthy();
-    });
-    expect(within(itemsSection).getByText('tx-page-1')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Tải thêm khoản đóng góp' }));
-    await waitFor(() => {
-      expect(within(itemsSection).getByText('contrib-page-2')).toBeTruthy();
-    });
-    expect(within(itemsSection).getByText('tx-page-2')).toBeTruthy();
+    // Bảng Từng người: hồ sơ đã gỡ + phân trang tại chỗ 10 trên 12 người + dòng phụ di động "Chi Trưởng, đời 3"
+    const peopleSection = screen.getByRole('region', { name: 'Từng người' });
+    expect(within(peopleSection).getAllByText('Nguyễn Văn An').length).toBeGreaterThan(0);
+    expect(within(peopleSection).getAllByText('Hồ sơ đã gỡ').length).toBeGreaterThan(0);
+    expect(within(peopleSection).getByText('Chi Trưởng, đời 3')).toBeTruthy();
+    expect(within(peopleSection).getByText('10 trên 12 người')).toBeTruthy();
 
-    // Chọn đối chiếu 1 người đóng góp
-    const filterButtons = within(summarySection).getAllByRole('button', { name: 'Đối chiếu' });
-    fireEvent.click(filterButtons[1]);
+    // Sang trang 2 -> 2 trên 12 người, rồi quay lại trang 1
+    fireEvent.click(within(peopleSection).getByRole('button', { name: 'Sau' }));
+    expect(within(peopleSection).getByText('2 trên 12 người')).toBeTruthy();
+    fireEvent.click(within(peopleSection).getByRole('button', { name: 'Trước' }));
+    expect(within(peopleSection).getByText('10 trên 12 người')).toBeTruthy();
+
+    // Bảng Từng khoản: tải thêm bằng cursor
+    const itemsSection = screen.getByRole('region', { name: 'Từng khoản' });
+    await waitFor(() => {
+      expect(within(itemsSection).getAllByText('Nguyễn Văn An').length).toBeGreaterThan(0);
+    });
+    fireEvent.click(within(itemsSection).getByRole('button', { name: 'Xem thêm' }));
+    await waitFor(() => {
+      expect(within(itemsSection).getAllByText('Khuyết danh').length).toBeGreaterThan(0);
+    });
+
+    // Bấm Xem từng khoản cho Nguyễn Văn An -> lọc bảng dưới + đổi nhãn Xuất tệp
+    const viewEntryBtns = within(peopleSection).getAllByRole('button', {
+      name: 'Xem từng khoản',
+    });
+    fireEvent.click(viewEntryBtns[1]);
     await waitFor(() => {
       expect(listItemsSpy).toHaveBeenLastCalledWith(
         expect.objectContaining({ contributorId: 'p-an' }),
@@ -291,26 +401,24 @@ describe('ReportsPage', () => {
     });
     expect(screen.getByText('Đang lọc: Nguyễn Văn An')).toBeTruthy();
 
-    // Xuất CSV đóng góp theo người đang lọc
-    const exportSelectedBtn = screen.getByRole('button', {
-      name: 'Xuất CSV (Nguyễn Văn An)',
-    });
-    fireEvent.click(exportSelectedBtn);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Xuất tệp (Nguyễn Văn An)' })[0]);
     await waitFor(() => {
       expect(exportSpy).toHaveBeenCalledWith(
         expect.objectContaining({ groupBy: 'person', contributorId: 'p-an' }),
       );
     });
 
-    // Đổi kỳ đóng góp tự động bỏ lọc người và trả nhãn nút về Xuất CSV
-    fireEvent.click(screen.getByRole('button', { name: 'Tháng này' }));
+    // Đổi kỳ (Tháng này) -> tự bỏ lọc người và trả nút Xuất tệp
+    fireEvent.click(screen.getByRole('button', { name: /Chọn kỳ:/ }));
+    const periodDialog = screen.getByRole('dialog', { name: 'Chọn kỳ' });
+    fireEvent.click(within(periodDialog).getByRole('button', { name: 'Tháng này' }));
     await waitFor(() => {
       expect(screen.queryByText('Đang lọc: Nguyễn Văn An')).toBeNull();
     });
-    expect(screen.getByRole('button', { name: 'Xuất CSV' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Xuất tệp' }).length).toBeGreaterThan(0);
   });
 
-  it('hiển thị thông báo tiếng Việt thân thiện khi mất mạng (TypeError Failed to fetch)', async () => {
+  it('hiển thị thông báo tiếng Việt thân thiện khi mất mạng và có nút Thử lại', async () => {
     session.user = clanHead;
     vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
     vi.spyOn(reportsApi, 'getFinancialReport').mockRejectedValue(
@@ -319,21 +427,73 @@ describe('ReportsPage', () => {
 
     renderPage('/reports');
 
-    await waitFor(() => {
-      expect(
-        screen.getByText(/Không thể kết nối đến máy chủ\. Vui lòng kiểm tra lại mạng\./),
-      ).toBeTruthy();
-    });
+    expect(
+      await screen.findByText('Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
   });
 
-  it('hiển thị rõ trạng thái sắp có ở tab Nhân khẩu và Tương tác', () => {
+  it('hiển thị bản tiếng Anh đúng thuật ngữ và đơn vị VND', async () => {
+    setLanguage('en');
     session.user = clanHead;
     vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(fundLedgerApi, 'getFundSummary').mockResolvedValue({
+      fundId: 'fund-en',
+      code: 'FUND-EN',
+      name: 'Scholarship Fund',
+      purpose: null,
+      scope: 'CLAN',
+      branchId: null,
+      branchName: null,
+      currency: 'VND',
+      canManage: true,
+      from: '2026-12-01',
+      to: '2026-12-31',
+      fundOpeningBalance: 500_000,
+      openingBalance: 500_000,
+      totalIncome: 1_500_000,
+      incomeFromReversals: 0,
+      totalExpense: 300_000,
+      expenseFromReversals: 0,
+      balance: 1_700_000,
+      closingBalance: 1_700_000,
+      currentBalance: 1_700_000,
+      transactionCount: 2,
+      incomeCount: 1,
+      expenseCount: 1,
+      generatedAt: '2026-12-28T10:00:00.000Z',
+    });
+    vi.spyOn(reportsApi, 'getFinancialReport').mockResolvedValue({
+      from: '2026-12-01',
+      to: '2026-12-31',
+      generatedAt: '2026-12-28T10:00:00.000Z',
+      currency: 'VND',
+      funds: [
+        {
+          fundId: 'fund-en',
+          code: 'FUND-EN',
+          name: 'Scholarship Fund',
+          scope: 'CLAN',
+          branchName: null,
+          openingBalance: 500_000,
+          totalIncome: 1_500_000,
+          incomeFromReversals: 0,
+          totalExpense: 300_000,
+          expenseFromReversals: 0,
+          closingBalance: 1_700_000,
+          transactionCount: 2,
+        },
+      ],
+    });
 
-    renderPage('/reports?tab=demographics');
-    expect(screen.getByText('Báo cáo nhân khẩu và biến động sắp có')).toBeTruthy();
+    renderPage('/reports?from=2026-12-01&to=2026-12-31');
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Tương tác' }));
-    expect(screen.getByText('Thống kê tương tác cộng đồng sắp có')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Reports' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Financial' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Contributions' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'By fund' })).toBeTruthy();
+    const kpiRegion = screen.getByRole('region', { name: 'Financial summary' });
+    expect(within(kpiRegion).getByText('1,500,000 VND')).toBeTruthy();
+    expect(within(kpiRegion).getByText('1,700,000 VND')).toBeTruthy();
   });
 });

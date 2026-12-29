@@ -86,6 +86,21 @@ const SERVER_MESSAGE_PATTERNS: readonly ServerMessagePattern[] = [
     template: 'Chi "{name}" đã tồn tại trong dòng họ',
     extract: (match) => ({ name: match[1] }),
   },
+  {
+    pattern: /^Chỉ được đính kèm tối đa (\d+) biên lai\.?$/,
+    template: 'Chỉ được đính kèm tối đa {max} biên lai.',
+    extract: (match) => ({ max: Number(match[1]) }),
+  },
+  {
+    pattern: /^Chỉ được đính kèm tối đa (\d+) chứng từ\.?$/,
+    template: 'Chỉ được đính kèm tối đa {max} chứng từ.',
+    extract: (match) => ({ max: Number(match[1]) }),
+  },
+  {
+    pattern: /^Không thể xuất báo cáo \(HTTP (\d+)\)\.?$/,
+    template: 'Không thể xuất báo cáo (HTTP {status}).',
+    extract: (match) => ({ status: Number(match[1]) }),
+  },
 ];
 
 export function translateServerMessage(t: Translate, message: string): string {
