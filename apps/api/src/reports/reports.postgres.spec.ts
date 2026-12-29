@@ -367,7 +367,7 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
   });
 
   describe('UC-35', () => {
-    it('chỉ cộng khoản đã xác nhận và chưa bị đảo; hồ sơ đã gỡ hiện Khuyết danh', async () => {
+    it('T35-1, T35-2, T35-3, T35-5: chỉ cộng khoản đã xác nhận và chưa bị đảo; hồ sơ đã gỡ hiện Khuyết danh', async () => {
       const { status, body } = await get('clanHead', `/reports/contributions?${FEBRUARY}`);
       expect(status).toBe(200);
       expect(body).toMatchObject({
@@ -434,7 +434,7 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
       ).toBe(400);
     });
 
-    it('từ chối báo cáo theo hộ gia đình và định dạng chưa hỗ trợ', async () => {
+    it('T35-4: từ chối báo cáo theo hộ gia đình và định dạng chưa hỗ trợ', async () => {
       const household = await get('clanHead', '/reports/contributions?groupBy=household');
       expect(household.status).toBe(400);
       expect(JSON.stringify(household.body)).toContain('hộ gia đình chưa được hỗ trợ');
