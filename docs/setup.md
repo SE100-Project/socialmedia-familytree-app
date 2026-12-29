@@ -3,9 +3,11 @@
 **Dự án:** Mạng xã hội Cây gia phả — Nhóm 7  
 **Yêu cầu:** Git, Docker Desktop (đang chạy), pgAdmin 4 (tùy chọn)
 
+Các lệnh dưới đây chạy trong **Command Prompt**, tại thư mục gốc của dự án. Cấu hình chi tiết, đổi cổng và xem log: [docker.md](./docker.md).
+
 ---
 
-## 1. Clone repo
+## 1. Lấy mã nguồn
 
 ```cmd
 git clone <repo-url>
@@ -20,49 +22,48 @@ cd socialmedia-familytree-app
 copy .env.docker.example .env.docker
 ```
 
-Mở `.env.docker` và kiểm tra:
-
-```env
-POSTGRES_USER=giapha
-POSTGRES_PASSWORD=giapha
-POSTGRES_DB=giapha
-DB_PORT=5432
-```
-
-> **Nếu máy đã cài PostgreSQL local** thì port 5432 sẽ bị chiếm.  
-> Đổi `DB_PORT=5433` (hoặc `5434`) để tránh xung đột.
+File mẫu chạy được ngay trên máy cá nhân. Nếu máy đã cài PostgreSQL thì cổng 5432 bị chiếm, đổi `DB_PORT=5433` trong `.env.docker`.
 
 ---
 
-## 3. Khởi động database
+## 3. Chạy ứng dụng
 
 ```cmd
-docker compose --env-file .env.docker up -d db
+docker compose --env-file .env.docker up -d --build
 ```
 
-Kiểm tra container đang chạy:
+Lần đầu mất vài phút để tải image và thư viện. API tự tạo các bảng (schema `public`) bằng Prisma migration trước khi khởi động. Theo dõi tới khi cột `Status` của `api` là `healthy`:
 
 ```cmd
 docker compose --env-file .env.docker ps
 ```
 
-Kết quả mong đợi: cột `Status` hiển thị `healthy`.
+| Dịch vụ | URL |
+|---------|-----|
+| Web | http://localhost:5173 |
+| API | http://localhost:3000/api |
+| Swagger (thử API) | http://localhost:3000/api/docs |
+| Health check | http://localhost:3000/api/health |
+| Mailpit (hộp thư test) | http://localhost:8025 |
 
 ---
 
-## 4. Tạo schema và nạp dữ liệu mẫu
+## 4. Nạp dữ liệu mẫu
 
-Chạy lần lượt hai lệnh sau (dùng **Command Prompt**, không phải PowerShell):
-
-```cmd
-type docs\archive\khoi_tao_database.sql | docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha
-```
+> Lệnh này **xóa toàn bộ dữ liệu đang có** rồi nạp lại từ đầu.
 
 ```cmd
-type docs\archive\seed_dev.sql | docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha
+docker compose --env-file .env.docker exec api pnpm db:seed
 ```
 
-Sau khi chạy xong sẽ có schema `gia_pha` với 29 bảng và dữ liệu mẫu 3 thế hệ.
+Đăng nhập bằng số điện thoại hoặc email, mật khẩu đều là `Dev@123456`:
+
+| Số điện thoại | Email | Vai trò |
+|---------------|-------|---------|
+| 0901000001 | truongho@giapha.vn | Trưởng họ |
+| 0901000002 | truongchi@giapha.vn | Trưởng chi |
+| 0901000003 | thanhvien@giapha.vn | Thành viên |
+| 0901000004 | kythuatvien@giapha.vn | Kỹ thuật viên |
 
 ---
 
@@ -79,30 +80,15 @@ Mở pgAdmin → right-click **Servers** → **Register** → **Server**:
 | Username | `giapha` |
 | Password | `giapha` |
 
-Sau khi kết nối, vào:  
-`Databases → giapha → Schemas → gia_pha → Tables`
+Các bảng của ứng dụng nằm ở `Databases → giapha → Schemas → public → Tables`. Ý nghĩa từng bảng: [database.md](./database.md).
 
 ---
 
-## 6. Tài khoản dev
-
-| Email | Mật khẩu | Vai trò |
-|-------|----------|---------|
-| truongho@giapha.vn | `Dev@123456` | Trưởng họ |
-| truongchi@giapha.vn | `Dev@123456` | Trưởng chi |
-| thanhvien@giapha.vn | `Dev@123456` | Thành viên |
-| nguyenphucdung.dev@gmail.com | _(Google OAuth)_ | Thành viên |
-
----
-
-## 7. Các lệnh thường dùng
+## 6. Các lệnh thường dùng
 
 ```cmd
-:: Xem trạng thái container
-docker compose --env-file .env.docker ps
-
-:: Xem log database
-docker compose --env-file .env.docker logs -f db
+:: Xem log API
+docker compose --env-file .env.docker logs -f api
 
 :: Mở psql trực tiếp trong container
 docker compose --env-file .env.docker exec db psql -U giapha -d giapha
@@ -116,57 +102,19 @@ docker compose --env-file .env.docker down -v
 
 ---
 
-## 8. Chạy toàn bộ ứng dụng
+## 7. Sau khi `git pull`
 
-Cách này khởi động cùng lúc: PostgreSQL, Mailpit, API NestJS và Web Vite.
-
-```cmd
-docker compose --env-file .env.docker up -d --build
-```
-
-Lần đầu sẽ lâu hơn vì Docker cần build image và cài dependencies. Theo dõi tiến trình:
+Có migration mới thì khởi động lại API để tự áp dụng:
 
 ```cmd
-docker compose --env-file .env.docker logs -f api
+docker compose --env-file .env.docker restart api
 ```
 
-Khi log API hiện `Application is running on: http://[::1]:3000` là sẵn sàng.
-
-**Truy cập:**
-
-| Dịch vụ | URL |
-|---------|-----|
-| Web | http://localhost:5173 |
-| API | http://localhost:3000/api |
-| Swagger (thử API) | http://localhost:3000/api/docs |
-| Health check | http://localhost:3000/api/health |
-| Mailpit (hộp thư test) | http://localhost:8025 |
-
-> Prisma migration tự động chạy khi container `api` khởi động — không cần chạy thủ công.
-
-> Schema `gia_pha` (pgAdmin) và schema `public` (ứng dụng) độc lập nhau. Chạy app không ảnh hưởng đến schema `gia_pha` đã tạo ở bước 4.
+`pnpm-lock.yaml` thay đổi thì cập nhật thư viện trước khi khởi động lại, theo [docker.md](./docker.md#các-lệnh-thường-dùng).
 
 ---
 
-## 9. Khi có thay đổi schema từ teammate
-
-Sau khi `git pull`, nếu có file migration mới trong `apps/api/prisma/migrations/` hoặc thay đổi `docs/archive/khoi_tao_database.sql`:
-
-**Schema `public` (Prisma — ứng dụng):** tự động apply khi khởi động container `api`.
-
-**Schema `gia_pha` (tài liệu — pgAdmin):** chạy lại thủ công:
-
-```cmd
-docker compose --env-file .env.docker down -v
-docker compose --env-file .env.docker up -d db
-
-type docs\archive\khoi_tao_database.sql | docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha
-type docs\archive\seed_dev.sql | docker compose --env-file .env.docker exec -T db psql -U giapha -d giapha
-```
-
----
-
-## 9. Xử lý lỗi thường gặp
+## 8. Xử lý lỗi thường gặp
 
 **Port bị chiếm:**
 ```
@@ -180,5 +128,5 @@ couldn't find env file: .env.docker
 ```
 → Chạy lại bước 2.
 
-**Thấy ít hơn 29 bảng trong pgAdmin:**  
-→ Lệnh `type` ở bước 4 chưa chạy hoặc bị lỗi giữa chừng. Chạy lại từ đầu bước 4 (không cần `down -v` nếu schema chưa có gì).
+**Đăng nhập tài khoản mẫu báo sai mật khẩu:**  
+→ Chưa nạp dữ liệu mẫu, chạy bước 4.

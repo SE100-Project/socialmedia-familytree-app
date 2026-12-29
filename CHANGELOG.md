@@ -4,6 +4,14 @@ Tất cả các thay đổi quan trọng của dự án Hệ thống Mạng xã 
 
 ---
 
+## [2026-12-29] - Tình trạng 5 quy tắc nghiệp vụ còn mở (B1-11)
+
+- [ADR-0004](docs/adr/0004-open-business-rules.md) ghi rõ điểm nào đã có trong mã, ai đã đồng ý, còn chờ ai và ca kiểm thử tương ứng.
+- UC-09 có thêm ca kiểm thử: lỗi giữa chừng thì hoàn tác hết, từ chối chi của dòng họ khác, nhật ký ghi đủ căn cứ, quan hệ và số đời không đổi.
+- `docs/setup.md` hướng dẫn nạp dữ liệu mẫu cho đúng CSDL của ứng dụng; trước đây hướng dẫn tạo lược đồ `gia_pha` mà ứng dụng không dùng.
+
+---
+
 ## [2026-12-28] - Sao lưu và phục hồi (B1-19)
 
 - `pnpm --filter api backup` sao lưu CSDL cùng ảnh, video, chứng từ vào thư mục hoặc bucket riêng; `backup:restore` phục hồi vào CSDL trống rồi đối chiếu nội dung từng bảng và số dư quỹ. Cách dùng: [docs/backup.md](docs/backup.md).
