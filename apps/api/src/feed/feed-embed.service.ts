@@ -115,6 +115,8 @@ export class FeedEmbedService {
       if (embedType === PostEmbedType.MEMORIAL) {
         const profileId = this.readStoredUuid(raw, 'profileId');
         if (profileId) memorialProfileIds.add(profileId);
+        const linkedEventId = this.readStoredUuid(raw, 'eventId');
+        if (linkedEventId) eventIds.add(linkedEventId);
       } else if (embedType === PostEmbedType.EVENT) {
         const eventId = this.readStoredUuid(raw, 'eventId');
         if (eventId) eventIds.add(eventId);
@@ -295,6 +297,8 @@ export class FeedEmbedService {
       switch (parsed.embedType) {
         case PostEmbedType.MEMORIAL: {
           const profileId = this.readStoredUuid(parsed.raw, 'profileId');
+          const linkedEventId = this.readStoredUuid(parsed.raw, 'eventId');
+          const linkedEvent = linkedEventId ? eventMap.get(linkedEventId) : undefined;
           if (!profileId) {
             result.set(post.id, null);
             break;
@@ -303,6 +307,14 @@ export class FeedEmbedService {
           if (!profile) {
             result.set(post.id, {
               profileId,
+              ...(linkedEventId
+                ? {
+                    eventId: linkedEventId,
+                    cancelled: Boolean(
+                      linkedEvent?.cancelled && canViewBranch(linkedEvent.branchId),
+                    ),
+                  }
+                : {}),
               available: false,
               isAnonymous: false,
               fullName: null,
@@ -318,6 +330,14 @@ export class FeedEmbedService {
           if (profile.status === MemberStatus.REMOVED) {
             result.set(post.id, {
               profileId: null,
+              ...(linkedEventId
+                ? {
+                    eventId: linkedEventId,
+                    cancelled: Boolean(
+                      linkedEvent?.cancelled && canViewBranch(linkedEvent.branchId),
+                    ),
+                  }
+                : {}),
               available: false,
               isAnonymous: true,
               fullName: ANONYMOUS_AUTHOR_NAME,
@@ -327,6 +347,53 @@ export class FeedEmbedService {
               branchName: null,
               deathDate: null,
               deathCalendar: null,
+            });
+            break;
+          }
+          if (linkedEventId) {
+            const canSeeLinkedEvent = Boolean(linkedEvent && canViewBranch(linkedEvent.branchId));
+            if (!linkedEvent || !canSeeLinkedEvent || linkedEvent.cancelled) {
+              const showProfileMeta = Boolean(linkedEvent?.cancelled && canSeeLinkedEvent);
+              result.set(post.id, {
+                profileId: showProfileMeta ? profile.id : null,
+                eventId: linkedEventId,
+                available: false,
+                cancelled: showProfileMeta,
+                isAnonymous: false,
+                fullName: showProfileMeta ? profile.fullName : null,
+                status: showProfileMeta ? profile.status : null,
+                generation: showProfileMeta ? (profile.generation ?? null) : null,
+                branchId: showProfileMeta ? (profile.branchId ?? null) : null,
+                branchName: showProfileMeta ? (profile.branch?.name ?? null) : null,
+                deathDate:
+                  showProfileMeta && profile.deathDate
+                    ? profile.deathDate.toISOString().slice(0, 10)
+                    : null,
+                deathCalendar: showProfileMeta ? (profile.deathCalendar ?? null) : null,
+              });
+              break;
+            }
+            const effectiveOccurrence = resolveEffectiveEventOccurrence(linkedEvent, todayDateKey);
+            result.set(post.id, {
+              profileId: profile.id,
+              eventId: linkedEvent.id,
+              available: true,
+              cancelled: false,
+              isAnonymous: false,
+              fullName: profile.fullName,
+              status: profile.status,
+              generation: profile.generation ?? null,
+              branchId: profile.branchId ?? null,
+              branchName: profile.branch?.name ?? null,
+              deathDate: profile.deathDate ? profile.deathDate.toISOString().slice(0, 10) : null,
+              deathCalendar: profile.deathCalendar ?? null,
+              calendar: linkedEvent.calendar,
+              originalDate: linkedEvent.originalDate,
+              solarDate:
+                effectiveOccurrence?.solarDate ??
+                (linkedEvent.solarDate ? linkedEvent.solarDate.toISOString().slice(0, 10) : null),
+              location: linkedEvent.location ?? null,
+              recurringYearly: linkedEvent.recurringYearly,
             });
             break;
           }

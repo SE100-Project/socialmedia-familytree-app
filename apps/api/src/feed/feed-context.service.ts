@@ -662,6 +662,23 @@ export class FeedContextService {
       .map((item) => item.url ?? item.thumbnailUrl)
       .filter((url): url is string => Boolean(url));
 
+    // BR-13: Nếu bài lịch giỗ hệ thống gắn với hồ sơ sau này bị xóa mềm (REMOVED),
+    // che luôn nội dung văn bản để không rò rỉ họ tên thật.
+    const isSystemMemorialAnonymous =
+      post.embedType === PostEmbedType.MEMORIAL &&
+      Boolean(
+        post.embedPayload &&
+        typeof post.embedPayload === 'object' &&
+        !Array.isArray(post.embedPayload) &&
+        (post.embedPayload as Record<string, unknown>).systemGenerated === true,
+      ) &&
+      hydratedEmbedPayload?.isAnonymous === true;
+    const safeContent = isSystemMemorialAnonymous
+      ? hydratedEmbedPayload?.cancelled === true
+        ? '[Đã hủy] Lịch giỗ: Ngày giỗ (Khuyết danh)'
+        : 'Lịch giỗ: Ngày giỗ (Khuyết danh)'
+      : post.content;
+
     return {
       id: post.id,
       clanId: post.clanId,
@@ -674,7 +691,7 @@ export class FeedContextService {
       authorId: post.authorId,
       authorName: author.displayName,
       author,
-      content: post.content,
+      content: safeContent,
       embedType: post.embedType ?? PostEmbedType.NORMAL,
       embedPayload: hydratedEmbedPayload,
       media,
