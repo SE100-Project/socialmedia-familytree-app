@@ -5,7 +5,10 @@ import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min } from 'cl
 export const ENGAGEMENT_SCOPES = ['ALL', 'TOAN_HO', 'TRONG_CHI'] as const;
 export type EngagementScopeDto = (typeof ENGAGEMENT_SCOPES)[number];
 
-const YEAR_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+export const MIN_ENGAGEMENT_YEAR = 1900;
+export const MAX_ENGAGEMENT_YEAR = 2200;
+
+const YEAR_MONTH_PATTERN = /^(19\d{2}|20\d{2}|21\d{2}|2200)-(0[1-9]|1[0-2])$/;
 
 const trimString = () =>
   Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value));
@@ -19,36 +22,41 @@ export class EngagementReportQueryDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'year phải là số nguyên' })
-  @Min(1900, { message: 'year không hợp lệ' })
-  @Max(2200, { message: 'year không hợp lệ' })
+  @Min(MIN_ENGAGEMENT_YEAR, { message: 'year không hợp lệ' })
+  @Max(MAX_ENGAGEMENT_YEAR, { message: 'year không hợp lệ' })
   year?: number;
 
   @ApiPropertyOptional({
     example: '2026-01',
     description:
-      'Tháng bắt đầu (YYYY-MM, giờ Việt Nam). Nếu chỉ truyền fromMonth mà bỏ trống toMonth thì hệ thống thống kê đúng 1 tháng đó (toMonth = fromMonth). Khoảng tối đa 24 tháng.',
+      'Tháng bắt đầu (YYYY-MM, năm 1900–2200, giờ Việt Nam). Nếu chỉ truyền fromMonth mà bỏ trống toMonth thì hệ thống thống kê đúng 1 tháng đó (toMonth = fromMonth). Khoảng tối đa 24 tháng.',
   })
   @IsOptional()
   @trimString()
   @IsString({ message: 'fromMonth phải là chuỗi YYYY-MM' })
-  @Matches(YEAR_MONTH_PATTERN, { message: 'fromMonth phải có dạng YYYY-MM (tháng 01–12)' })
+  @Matches(YEAR_MONTH_PATTERN, {
+    message: 'fromMonth phải có dạng YYYY-MM (năm 1900–2200, tháng 01–12)',
+  })
   fromMonth?: string;
 
   @ApiPropertyOptional({
     example: '2026-12',
     description:
-      'Tháng kết thúc (YYYY-MM, giờ Việt Nam, tính cả tháng này). Nếu chỉ truyền toMonth mà bỏ trống fromMonth thì hệ thống thống kê đúng 1 tháng đó (fromMonth = toMonth). Khoảng tối đa 24 tháng.',
+      'Tháng kết thúc (YYYY-MM, năm 1900–2200, giờ Việt Nam, tính cả tháng này). Nếu chỉ truyền toMonth mà bỏ trống fromMonth thì hệ thống thống kê đúng 1 tháng đó (fromMonth = toMonth). Khoảng tối đa 24 tháng.',
   })
   @IsOptional()
   @trimString()
   @IsString({ message: 'toMonth phải là chuỗi YYYY-MM' })
-  @Matches(YEAR_MONTH_PATTERN, { message: 'toMonth phải có dạng YYYY-MM (tháng 01–12)' })
+  @Matches(YEAR_MONTH_PATTERN, {
+    message: 'toMonth phải có dạng YYYY-MM (năm 1900–2200, tháng 01–12)',
+  })
   toMonth?: string;
 
   @ApiPropertyOptional({
     enum: ENGAGEMENT_SCOPES,
     default: 'ALL',
-    description: 'Phạm vi lọc thống kê: ALL (toàn phạm vi xem được), TOAN_HO, hoặc TRONG_CHI',
+    description:
+      'Phạm vi lọc thống kê: ALL (Trưởng họ: toàn dòng họ; Trưởng chi: chỉ các chi mình quản lý), TOAN_HO (chỉ Trưởng họ), hoặc TRONG_CHI',
   })
   @IsOptional()
   @IsIn(ENGAGEMENT_SCOPES, {

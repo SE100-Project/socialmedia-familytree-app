@@ -4,15 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ContentStatus, Prisma } from '@prisma/client';
+import { ContentStatus, Prisma, RoleType } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { normalizePostCategoryInput, resolveCategoryLabel } from '../feed/dto/feed-constants';
 import { getTodayVietnamDateKey, resolveMemberClanId } from '../genealogy/genealogy.helpers';
-import {
-  buildPostVisibilityScope,
-  PostVisibilityScope,
-} from '../notifications/post-visibility.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   EngagementCategorySummaryDto,
@@ -20,16 +16,24 @@ import {
   EngagementReportDto,
   EngagementReportQueryDto,
   EngagementScopeDto,
+  MAX_ENGAGEMENT_YEAR,
+  MIN_ENGAGEMENT_YEAR,
 } from './engagement-report.dto';
 
 const MAX_ENGAGEMENT_MONTHS = 24;
 const DEFAULT_TRAILING_MONTHS = 6;
 
 const COUNTING_RULE =
-  'Chỉ tính bài viết đang xuất bản (PUBLISHED), bình luận đang hiển thị (PUBLISHED) và cảm xúc trên các bài viết đó; loại trừ bài viết/bình luận đã ẩn (HIDDEN) hoặc đã xóa (DELETED). Mốc tháng tính theo thời điểm tạo bài viết giờ Việt Nam (UTC+7), khớp v_tuong_tac_bai_viet.';
+  'Chỉ tính bài viết đang xuất bản (PUBLISHED), bình luận đang hiển thị (PUBLISHED) và cảm xúc trên các bài viết đó; bài viết/bình luận đã chỉnh sửa vẫn được tính 1 lần; loại trừ bài viết/bình luận đã ẩn (HIDDEN) hoặc đã xóa (DELETED). Mốc tháng tính theo thời điểm tạo bài viết giờ Việt Nam (UTC+7), khớp v_tuong_tac_bai_viet.';
 
 const BR11_NOTE =
   'Số liệu mô tả trung lập để hiển thị bảng/biểu đồ; hệ thống không tự động chấm điểm hay xếp loại mức độ gắn kết dòng họ (BR-11).';
+
+interface EngagementViewerScope {
+  clanId: string;
+  isClanHead: boolean;
+  managedBranchIds: string[];
+}
 
 interface RawEngagementRow {
   month: string;
@@ -59,14 +63,21 @@ export class EngagementReportService {
     user: AuthUser,
     query: EngagementReportQueryDto = {},
   ): Promise<EngagementReportDto> {
-    const viewer = await this.resolveViewer(user);
+    const viewer = this.resolveViewer(user);
     const { fromMonth, toMonth, monthKeys } = this.resolveMonthRange(query);
 
     const requestedScope: EngagementScopeDto = query.scope ?? 'ALL';
-    if (requestedScope === 'TOAN_HO' && query.branchId !== undefined) {
-      throw new BadRequestException(
-        'Không được truyền branchId khi thống kê ở phạm vi Toàn họ (TOAN_HO)',
-      );
+    if (requestedScope === 'TOAN_HO') {
+      if (!viewer.isClanHead) {
+        throw new ForbiddenException(
+          'Chỉ Trưởng họ mới có quyền xem thống kê tương tác phạm vi Toàn họ (TOAN_HO)',
+        );
+      }
+      if (query.branchId !== undefined) {
+        throw new BadRequestException(
+          'Không được truyền branchId khi thống kê ở phạm vi Toàn họ (TOAN_HO)',
+        );
+      }
     }
 
     let resolvedBranchId: string | null = null;
@@ -81,19 +92,18 @@ export class EngagementReportService {
       if (!branch || branch.clanId !== viewer.clanId) {
         throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
       }
-      if (!viewer.isClanHead && !viewer.allowedBranchIds.includes(branch.id)) {
+      if (!viewer.isClanHead && !viewer.managedBranchIds.includes(branch.id)) {
         throw new ForbiddenException('Bạn không có quyền xem thống kê tương tác của chi khác');
       }
       resolvedBranchId = branch.id;
       resolvedBranchName = branch.name;
       effectiveScope = 'TRONG_CHI';
+    } else if (!viewer.isClanHead) {
+      effectiveScope = 'TRONG_CHI';
     }
 
     const scopeSql = this.buildScopeSql(viewer, effectiveScope, resolvedBranchId);
-    const rawRows =
-      scopeSql === null
-        ? []
-        : await this.queryEngagementRows(viewer.clanId, fromMonth, toMonth, scopeSql);
+    const rawRows = await this.queryEngagementRows(viewer.clanId, fromMonth, toMonth, scopeSql);
 
     const monthMap = new Map<
       string,
@@ -186,29 +196,33 @@ export class EngagementReportService {
     };
   }
 
-  private async resolveViewer(user: AuthUser): Promise<PostVisibilityScope> {
+  private resolveViewer(user: AuthUser): EngagementViewerScope {
     const clanId = resolveMemberClanId(this.policy, user);
-    const profileId =
-      user.profileLinks.find((link) => link.clanId === clanId)?.profileId ?? user.profileId;
-    const profile = profileId
-      ? await this.prisma.memberProfile.findFirst({
-          where: { id: profileId, clanId },
-          select: { branchId: true },
-        })
-      : null;
-
-    return buildPostVisibilityScope({
-      clanId,
-      profileBranchId: profile?.branchId ?? null,
-      roles: user.roles,
-    });
+    const isClanHead = this.policy.isClanHead(user, clanId);
+    const managedBranchIds = Array.from(
+      new Set(
+        user.roles
+          .filter(
+            (r) =>
+              r.clanId === clanId &&
+              r.type === RoleType.BRANCH_HEAD &&
+              typeof r.branchId === 'string' &&
+              r.branchId.length > 0,
+          )
+          .map((r) => r.branchId as string),
+      ),
+    );
+    if (!isClanHead && managedBranchIds.length === 0) {
+      throw new ForbiddenException('Chỉ Trưởng họ hoặc Trưởng chi mới có quyền xem thống kê tương tác');
+    }
+    return { clanId, isClanHead, managedBranchIds };
   }
 
   private buildScopeSql(
-    viewer: PostVisibilityScope,
+    viewer: EngagementViewerScope,
     scope: EngagementScopeDto,
     branchId: string | null,
-  ): Prisma.Sql | null {
+  ): Prisma.Sql {
     if (branchId) {
       return Prisma.sql`b."branchId" = ${branchId}`;
     }
@@ -219,19 +233,13 @@ export class EngagementReportService {
       if (viewer.isClanHead) {
         return Prisma.sql`b."branchId" IS NOT NULL`;
       }
-      if (viewer.allowedBranchIds.length === 0) {
-        return null;
-      }
-      return Prisma.sql`b."branchId" = ANY(${[...viewer.allowedBranchIds]}::text[])`;
+      return Prisma.sql`b."branchId" = ANY(${[...viewer.managedBranchIds]}::text[])`;
     }
     // scope === 'ALL'
     if (viewer.isClanHead) {
       return Prisma.sql`TRUE`;
     }
-    if (viewer.allowedBranchIds.length === 0) {
-      return Prisma.sql`b."branchId" IS NULL`;
-    }
-    return Prisma.sql`(b."branchId" IS NULL OR b."branchId" = ANY(${[...viewer.allowedBranchIds]}::text[]))`;
+    return Prisma.sql`b."branchId" = ANY(${[...viewer.managedBranchIds]}::text[])`;
   }
 
   private async queryEngagementRows(
@@ -337,8 +345,15 @@ export class EngagementReportService {
   }
 
   private assertValidYearMonth(value: string, label: string): void {
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+    const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(value);
+    if (!match) {
       throw new BadRequestException(`${label} phải có dạng YYYY-MM (tháng 01–12)`);
+    }
+    const yearNum = Number(match[1]);
+    if (yearNum < MIN_ENGAGEMENT_YEAR || yearNum > MAX_ENGAGEMENT_YEAR) {
+      throw new BadRequestException(
+        `${label} chỉ hỗ trợ năm trong khoảng ${MIN_ENGAGEMENT_YEAR}–${MAX_ENGAGEMENT_YEAR}`,
+      );
     }
   }
 

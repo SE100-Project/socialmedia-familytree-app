@@ -198,7 +198,7 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
         id: 'p1',
         clanId,
         branchId: null,
-        category: 'Báo hỷ',
+        category: 'BAO_HY',
         status: ContentStatus.PUBLISHED,
         createdAt: new Date('2026-01-12T10:00:00.000+07:00'),
         comments: [
@@ -214,7 +214,7 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
         id: 'p2',
         clanId,
         branchId: branchA,
-        category: 'Kỷ niệm gia đình',
+        category: 'KY_NIEM_GIA_DINH',
         status: ContentStatus.PUBLISHED,
         createdAt: new Date('2026-01-31T23:30:00.000+07:00'),
         comments: [{ id: 'c5', status: ContentStatus.PUBLISHED }],
@@ -225,7 +225,7 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
         id: 'p3-hidden',
         clanId,
         branchId: null,
-        category: 'Báo hỷ',
+        category: 'BAO_HY',
         status: ContentStatus.HIDDEN,
         createdAt: new Date('2026-01-20T09:00:00.000+07:00'),
         comments: [{ id: 'c6', status: ContentStatus.PUBLISHED }],
@@ -237,7 +237,7 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
         id: 'p4-branch-b',
         clanId,
         branchId: branchB,
-        category: 'Khuyến học–Thành tích',
+        category: 'KHUYEN_HOC_THANH_TICH',
         status: ContentStatus.PUBLISHED,
         createdAt: new Date('2026-03-01T00:15:00.000+07:00'),
         comments: [
@@ -253,7 +253,7 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
         id: 'p5-deleted',
         clanId,
         branchId: null,
-        category: 'Tin buồn',
+        category: 'TIN_BUON',
         status: ContentStatus.DELETED,
         createdAt: new Date('2026-03-10T09:00:00.000+07:00'),
         comments: [{ id: 'c11', status: ContentStatus.PUBLISHED }],
@@ -352,29 +352,50 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
         forbidden,
       );
     }
+    expect(headReport.countingRule).toContain('đã chỉnh sửa');
     expect(headReport.note).toContain('BR-11');
 
-    // 2) Thành viên Chi A xem 2026-01..2026-03 -> KHÔNG lộ bài Chi B (tháng 03 trả 0)
-    const memberAReport = await controller.getEngagementReport(memberA, {
+    // 2) Trưởng chi B (hồ sơ ở Chi A, quản lý Chi B) mặc định chỉ thấy các chi mình quản lý (KHÔNG thấy TOAN_HO/Chi A)
+    const branchHeadDefault = await controller.getEngagementReport(branchHeadB, {
       fromMonth: '2026-01',
       toMonth: '2026-03',
     });
-    expect(memberAReport.totals).toEqual({
-      postCount: 2,
-      commentCount: 3,
+    expect(branchHeadDefault.scope).toBe('TRONG_CHI');
+    expect(branchHeadDefault.totals).toEqual({
+      postCount: 1,
+      commentCount: 4,
       reactionCount: 5,
-      totalInteractions: 8,
+      totalInteractions: 9,
     });
-    expect(memberAReport.months[2]).toEqual({
-      month: '2026-03',
-      label: '03/2026',
+    expect(branchHeadDefault.months[0]).toMatchObject({
+      month: '2026-01',
+      postCount: 0,
+      commentCount: 0,
+      reactionCount: 0,
+      totalInteractions: 0,
+    });
+    expect(branchHeadDefault.months[1]).toMatchObject({
+      month: '2026-02',
       postCount: 0,
       commentCount: 0,
       reactionCount: 0,
       totalInteractions: 0,
     });
 
-    // 3) Trưởng chi B (hồ sơ ở Chi A, quản lý Chi B) xem được Chi B và lọc trực tiếp branchId = Chi B
+    const branchHeadInBranch = await controller.getEngagementReport(branchHeadB, {
+      fromMonth: '2026-01',
+      toMonth: '2026-03',
+      scope: 'TRONG_CHI',
+    });
+    expect(branchHeadInBranch.scope).toBe('TRONG_CHI');
+    expect(branchHeadInBranch.totals).toEqual({
+      postCount: 1,
+      commentCount: 4,
+      reactionCount: 5,
+      totalInteractions: 9,
+    });
+
+    // 3) Trưởng chi B lọc trực tiếp branchId = Chi B -> thành công
     const branchHeadReport = await controller.getEngagementReport(branchHeadB, {
       fromMonth: '2026-01',
       toMonth: '2026-03',
@@ -402,22 +423,6 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
       reactionCount: 3,
       totalInteractions: 5,
     });
-
-    // 5) Thành viên chưa thuộc chi nào gọi scope = TRONG_CHI -> trả 0 đầy đủ mà không cần truy vấn DB
-    prisma.$queryRaw.mockClear();
-    const noBranchReport = await controller.getEngagementReport(memberNoBranch, {
-      fromMonth: '2026-01',
-      toMonth: '2026-03',
-      scope: 'TRONG_CHI',
-    });
-    expect(prisma.$queryRaw).not.toHaveBeenCalled();
-    expect(noBranchReport.totals).toEqual({
-      postCount: 0,
-      commentCount: 0,
-      reactionCount: 0,
-      totalInteractions: 0,
-    });
-    expect(noBranchReport.months).toHaveLength(3);
   });
 
   it('gộp chuyên mục cũ lẫn mã chuẩn, giữ nhãn cho mã legacy và hỗ trợ truyền 1 đầu tháng', async () => {
@@ -512,7 +517,7 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
     });
   });
 
-  it('kiểm soát quyền phạm vi chi/dòng họ, chặn KTV và validate tham số thời gian', async () => {
+  it('kiểm soát quyền phạm vi chi/dòng họ (khớp Actor UC-38), chặn KTV/thành viên thường và validate miền thời gian', async () => {
     const { controller } = makeHarness([]);
 
     // KTV không có hồ sơ -> 403
@@ -520,10 +525,22 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
       ForbiddenException,
     );
 
-    // Thành viên Chi A lọc branchId = Chi B -> 403; Trưởng chi B lọc Chi C -> 403
+    // Thành viên thường (dù có hồ sơ chi hay không) -> 403
+    await expect(controller.getEngagementReport(memberA, {})).rejects.toThrow(ForbiddenException);
+    await expect(controller.getEngagementReport(memberNoBranch, {})).rejects.toThrow(
+      ForbiddenException,
+    );
     await expect(controller.getEngagementReport(memberA, { branchId: branchB })).rejects.toThrow(
       ForbiddenException,
     );
+
+    // Trưởng chi B yêu cầu TOAN_HO hoặc chi khác (Chi A / Chi C) -> 403
+    await expect(
+      controller.getEngagementReport(branchHeadB, { scope: 'TOAN_HO' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      controller.getEngagementReport(branchHeadB, { branchId: branchA }),
+    ).rejects.toThrow(ForbiddenException);
     await expect(
       controller.getEngagementReport(branchHeadB, { branchId: branchC }),
     ).rejects.toThrow(ForbiddenException);
@@ -556,6 +573,14 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
       controller.getEngagementReport(clanHead, { fromMonth: '2024-01', toMonth: '2026-12' }),
     ).rejects.toThrow(BadRequestException);
 
+    // Miền năm ngoài 1900..2200 -> 400 (không 500 Postgres và không báo sai vượt 24 tháng)
+    await expect(
+      controller.getEngagementReport(clanHead, { fromMonth: '0000-01', toMonth: '0000-01' }),
+    ).rejects.toThrow(/1900–2200/);
+    await expect(
+      controller.getEngagementReport(clanHead, { fromMonth: '9999-12', toMonth: '9999-12' }),
+    ).rejects.toThrow(/1900–2200/);
+
     // ValidationPipe
     const pipe = new ValidationPipe({
       whitelist: true,
@@ -565,6 +590,18 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
     await expect(
       pipe.transform(
         { fromMonth: '2026-13' },
+        { type: 'query', metatype: EngagementReportQueryDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      pipe.transform(
+        { fromMonth: '0000-01', toMonth: '0000-01' },
+        { type: 'query', metatype: EngagementReportQueryDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      pipe.transform(
+        { fromMonth: '9999-12', toMonth: '9999-12' },
         { type: 'query', metatype: EngagementReportQueryDto },
       ),
     ).rejects.toThrow(BadRequestException);
