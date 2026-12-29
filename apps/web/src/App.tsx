@@ -1,5 +1,6 @@
 import {
   Activity,
+  BarChart3,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -118,6 +119,9 @@ const ProfilePage = lazyRoute(() =>
 );
 const RegisterPage = lazyRoute(() =>
   import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })),
+);
+const ReportsPage = lazyRoute(() =>
+  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
 );
 const SuccessionPage = lazyRoute(() =>
   import('./pages/SuccessionPage').then((m) => ({ default: m.SuccessionPage })),
@@ -373,9 +377,14 @@ function AccountMenuContent({
             </>
           )}
           {canReview && (
-            <DropdownMenuItem to="/join-requests" icon={<UserCheck size={16} />}>
-              Quản lý gia nhập
-            </DropdownMenuItem>
+            <>
+              <DropdownMenuItem to="/join-requests" icon={<UserCheck size={16} />}>
+                Quản lý gia nhập
+              </DropdownMenuItem>
+              <DropdownMenuItem to="/reports" icon={<BarChart3 size={16} />}>
+                Báo cáo
+              </DropdownMenuItem>
+            </>
           )}
           {isTechSupport(user) && (
             <DropdownMenuItem to="/tech/succession" icon={<Crown size={16} />}>
@@ -859,6 +868,14 @@ export function App() {
               element={
                 <RouteErrorBoundary title="Không thể hiển thị quỹ dòng họ">
                   <FundsPage />
+                </RouteErrorBoundary>
+              }
+            />
+            <Route
+              path="/reports"
+              element={
+                <RouteErrorBoundary title="Không thể hiển thị trang báo cáo">
+                  <ReportsPage />
                 </RouteErrorBoundary>
               }
             />
