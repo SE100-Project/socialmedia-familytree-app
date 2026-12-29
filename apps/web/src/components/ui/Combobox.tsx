@@ -1,5 +1,6 @@
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useT } from '../../lib/i18n';
 import { normalizeSearchText } from '../../lib/text';
 
 export type ComboboxProps<T> = {
@@ -31,13 +32,16 @@ export function Combobox<T>({
   getLabel,
   getDescription,
   getSearchText,
-  placeholder = 'Gõ để tìm...',
-  emptyText = 'Không có kết quả phù hợp',
+  placeholder,
+  emptyText,
   hasError,
   disabled,
   maxResults = 50,
   ...aria
 }: ComboboxProps<T>) {
+  const t = useT();
+  const resolvedPlaceholder = placeholder ?? t('Gõ để tìm...');
+  const resolvedEmptyText = emptyText ?? t('Không có kết quả phù hợp');
   const listId = `${useId()}-list`;
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -107,7 +111,7 @@ export function Combobox<T>({
         aria-invalid={aria['aria-invalid'] ?? hasError}
         disabled={disabled}
         className={`ui-input ui-combobox-input${hasError ? ' ui-input--error' : ''}`}
-        placeholder={selected && open ? getLabel(selected) : placeholder}
+        placeholder={selected && open ? getLabel(selected) : resolvedPlaceholder}
         value={inputValue}
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
@@ -145,7 +149,7 @@ export function Combobox<T>({
           <button
             type="button"
             className="ui-combobox-clear"
-            aria-label="Bỏ chọn"
+            aria-label={t('Bỏ chọn')}
             onMouseDown={(e) => e.preventDefault()}
             onClick={clear}
           >
@@ -159,7 +163,7 @@ export function Combobox<T>({
         <ul id={listId} role="listbox" className="ui-combobox-list">
           {filtered.length === 0 ? (
             <li className="ui-combobox-empty" role="presentation">
-              {emptyText}
+              {resolvedEmptyText}
             </li>
           ) : (
             filtered.map((item, index) => {

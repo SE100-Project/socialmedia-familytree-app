@@ -83,6 +83,12 @@ describe('buildNavigation', () => {
       'Đề nghị sửa cây',
       'Khai báo đóng góp',
     ]);
+    expect(nav.create.find((i) => i.label === 'Đề nghị thêm người')?.to).toBe(
+      '/update-requests/new?type=relative',
+    );
+    expect(nav.create.find((i) => i.label === 'Đề nghị sửa cây')?.to).toBe(
+      '/update-requests?tab=mine&new=1',
+    );
     assertUniqueTargets(nav.tabs);
     assertUniqueTargets(nav.personal);
     assertUniqueTargets(nav.create);

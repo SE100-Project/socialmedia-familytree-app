@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
-import { Combobox, FormField } from '../ui';
 import type { MemberProfile } from '../../lib/genealogy-api';
+import { useT } from '../../lib/i18n';
+import { Combobox, FormField } from '../ui';
 
 export type ProfilePickerProps = {
   id: string;
@@ -25,11 +26,12 @@ export function ProfilePicker({
   branchNameById,
   value,
   onChange,
-  placeholder = 'Gõ tên, đời hoặc chi để tìm...',
+  placeholder,
   error,
   hint,
   excludeId,
 }: ProfilePickerProps) {
+  const t = useT();
   const items = useMemo(
     () => profiles.filter((p) => !(excludeId && p.id === excludeId && p.id !== value)),
     [profiles, excludeId, value],
@@ -37,13 +39,18 @@ export function ProfilePicker({
 
   const describe = useCallback(
     (p: MemberProfile) => {
-      const branch = p.branchId ? (branchNameById.get(p.branchId) ?? 'Chi') : 'Toàn họ';
-      return `Đời ${p.generation ?? '?'} · ${branch}`;
+      const branch = p.branchId ? (branchNameById.get(p.branchId) ?? t('Chi khác')) : t('Toàn họ');
+      const gen =
+        p.generation != null
+          ? t('Đời {generation}', { generation: p.generation })
+          : t('Chưa rõ đời');
+      return `${gen}, ${branch}`;
     },
-    [branchNameById],
+    [branchNameById, t],
   );
 
   const errorId = `${id}-error`;
+  const resolvedPlaceholder = placeholder ?? t('Gõ tên, đời hoặc chi để tìm...');
 
   return (
     <FormField
@@ -60,11 +67,11 @@ export function ProfilePicker({
         value={value}
         onChange={onChange}
         getKey={(p) => p.id}
-        getLabel={(p) => p.fullName}
+        getLabel={(p) => (p.status === 'REMOVED' ? t('Khuyết danh') : p.fullName)}
         getDescription={describe}
         getSearchText={(p) => `${describe(p)} doi ${p.generation ?? ''}`}
-        placeholder={items.length === 0 ? 'Chưa có hồ sơ phù hợp' : placeholder}
-        emptyText="Không có hồ sơ khớp từ khóa"
+        placeholder={items.length === 0 ? t('Chưa có hồ sơ phù hợp') : resolvedPlaceholder}
+        emptyText={t('Không có hồ sơ khớp từ khóa')}
         hasError={Boolean(error)}
         aria-describedby={error ? errorId : undefined}
       />
