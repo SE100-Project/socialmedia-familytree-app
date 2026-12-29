@@ -281,8 +281,15 @@ describePg('Báo cáo nhân khẩu và biến động trên PostgreSQL (B2-13 / 
 
     const exportA = await request('headA', '/reports/demographics/export?year=2026');
     expect(exportA.status).toBe(200);
-    const csv = await exportA.text();
-    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(exportA.headers.get('content-type')).toBe('text/csv; charset=utf-8');
+    expect(exportA.headers.get('cache-control')).toBe('no-store');
+    expect(exportA.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(exportA.headers.get('content-disposition')).toBe(
+      'attachment; filename="bao-cao-nhan-khau_2026.csv"',
+    );
+    const bytes = Buffer.from(await exportA.arrayBuffer());
+    expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const csv = bytes.toString('utf8');
     expect(csv).not.toContain('Tên Nhạy Cảm');
 
     const log = await prisma.auditLog.findFirstOrThrow({
