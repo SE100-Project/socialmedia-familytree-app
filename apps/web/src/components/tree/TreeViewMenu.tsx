@@ -92,6 +92,7 @@ export function TreeViewMenu({
 }: TreeViewMenuProps) {
   const t = useT();
   const isChart = viewMode === 'chart';
+  const hasLevels = isChart || viewMode === 'list';
 
   return (
     <DropdownMenu
@@ -116,7 +117,9 @@ export function TreeViewMenu({
             checked={direction === 'TB'}
             onSelect={() => onChangeDirection('TB')}
             trailing={
-              direction === 'TB' ? <Check size={16} className="tr-menu-check" aria-hidden="true" /> : null
+              direction === 'TB' ? (
+                <Check size={16} className="tr-menu-check" aria-hidden="true" />
+              ) : null
             }
           >
             {t('Cây dọc')}
@@ -125,7 +128,9 @@ export function TreeViewMenu({
             checked={direction === 'LR'}
             onSelect={() => onChangeDirection('LR')}
             trailing={
-              direction === 'LR' ? <Check size={16} className="tr-menu-check" aria-hidden="true" /> : null
+              direction === 'LR' ? (
+                <Check size={16} className="tr-menu-check" aria-hidden="true" />
+              ) : null
             }
           >
             {t('Cây ngang')}
@@ -159,27 +164,29 @@ export function TreeViewMenu({
         </>
       )}
 
-      <ActionMenuItem
-        icon={<GitBranchPlus size={16} />}
-        disabled={!canExpandNext}
-        onSelect={onExpandNextLevel}
-      >
-        {t('Mở thêm một đời')}
-      </ActionMenuItem>
-      <ActionMenuItem
-        icon={<ChevronsDownUp size={16} />}
-        disabled={!canCollapseOne}
-        onSelect={onCollapseOneLevel}
-      >
-        {t('Thu gọn một đời')}
-      </ActionMenuItem>
-      <ActionMenuItem
-        icon={<RotateCcw size={16} />}
-        disabled={!hasLayout}
-        onSelect={onReset}
-      >
-        {t('Về mặc định')}
-      </ActionMenuItem>
+      {hasLevels && (
+        <>
+          <ActionMenuItem
+            icon={<GitBranchPlus size={16} />}
+            disabled={!canExpandNext}
+            onSelect={onExpandNextLevel}
+          >
+            {t('Mở thêm một đời')}
+          </ActionMenuItem>
+          <ActionMenuItem
+            icon={<ChevronsDownUp size={16} />}
+            disabled={!canCollapseOne}
+            onSelect={onCollapseOneLevel}
+          >
+            {t('Thu gọn một đời')}
+          </ActionMenuItem>
+        </>
+      )}
+      {viewMode !== 'around' && (
+        <ActionMenuItem icon={<RotateCcw size={16} />} disabled={!hasLayout} onSelect={onReset}>
+          {t('Về mặc định')}
+        </ActionMenuItem>
+      )}
       <ActionMenuItem icon={<RefreshCw size={16} />} onSelect={onRefresh}>
         {t('Tải lại')}
       </ActionMenuItem>

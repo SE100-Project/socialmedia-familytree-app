@@ -5,18 +5,26 @@
 /* Tông màu theo chi */
 .tr-tone-0 {
   --tr-tone-fill: var(--bg-chrome);
+  --tr-tone-gen4: var(--neutral-soft);
+  --tr-tone-gen5: var(--neutral-soft);
 }
 
 .tr-tone-1 {
   --tr-tone-fill: var(--brand-fill);
+  --tr-tone-gen4: var(--tree-branch-1-gen4);
+  --tr-tone-gen5: var(--tree-branch-1-gen5);
 }
 
 .tr-tone-2 {
   --tr-tone-fill: var(--success-fill);
+  --tr-tone-gen4: var(--tree-branch-2-gen4);
+  --tr-tone-gen5: var(--tree-branch-2-gen5);
 }
 
 .tr-tone-3 {
   --tr-tone-fill: var(--official-fill);
+  --tr-tone-gen4: var(--tree-branch-3-gen4);
+  --tr-tone-gen5: var(--tree-branch-3-gen5);
 }
 
 .tr-page {
@@ -1609,12 +1617,632 @@
 }
 
 /* ==========================================================================
+   Vòng đời (TreeRing) & cột phải
+   ========================================================================== */
+.tr-ring-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 20px;
+  align-items: start;
+}
+
+.tr-canvas.is-ring {
+  touch-action: auto;
+}
+
+.tr-ring-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.tr-ring-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.tr-ring-svg.is-zoomed {
+  cursor: grab;
+  touch-action: none;
+}
+
+.tr-ring-ground {
+  fill: var(--bg-surface);
+}
+
+.tr-ring-ground-inner {
+  fill: var(--bg-subtle);
+}
+
+.tr-ring-group {
+  transition: opacity 0.15s ease;
+}
+
+.tr-ring-group.is-faded {
+  opacity: 0.6;
+}
+
+.tr-ring-group.is-dimmed,
+.tr-ring-cell.is-dimmed {
+  opacity: 0.35;
+}
+
+.tr-ring-cell {
+  cursor: pointer;
+}
+
+/* Tiêu điểm vẽ theo hình ô, không dùng khung chữ nhật của trình duyệt */
+.tr-ring-cell[tabindex]:focus-visible,
+.tr-ring-spouse[tabindex]:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.tr-ring-shape {
+  fill: var(--tr-tone-fill);
+  transition: filter 0.15s ease;
+}
+
+.tr-ring-cell:hover .tr-ring-shape {
+  filter: brightness(0.92);
+}
+
+.tr-ring-text {
+  fill: var(--text-on-fill);
+  font-family: var(--font-body);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.tr-ring-you,
+.tr-ring-sub {
+  font-weight: 500;
+}
+
+.tr-ring-cell.is-level-4 .tr-ring-shape {
+  fill: var(--tr-tone-gen4);
+}
+
+.tr-ring-cell.is-level-5 .tr-ring-shape {
+  fill: var(--tr-tone-gen5);
+}
+
+.tr-ring-cell.is-level-4 .tr-ring-text,
+.tr-ring-cell.is-level-5 .tr-ring-text {
+  fill: var(--text-primary);
+}
+
+.tr-ring-cell.is-deceased .tr-ring-shape {
+  fill: var(--tree-deceased);
+}
+
+.tr-ring-cell.is-deceased .tr-ring-text {
+  fill: var(--text-on-fill);
+}
+
+.tr-ring-cell.is-spouse .tr-ring-shape {
+  fill: var(--brand-accent-soft);
+}
+
+.tr-ring-cell.is-spouse .tr-ring-text {
+  fill: var(--text-primary);
+}
+
+.tr-ring-cell.is-self .tr-ring-shape {
+  fill: var(--gold);
+}
+
+.tr-ring-cell.is-self .tr-ring-text {
+  fill: var(--text-on-gold);
+}
+
+.tr-ring-cell.is-anonymous .tr-ring-shape,
+.tr-ring-cell.is-rest .tr-ring-shape {
+  fill: var(--bg-surface);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.tr-ring-cell.is-anonymous .tr-ring-shape {
+  stroke-dasharray: 5 4;
+}
+
+.tr-ring-cell.is-anonymous .tr-ring-text {
+  fill: var(--text-secondary);
+}
+
+.tr-ring-cell.is-rest .tr-ring-text {
+  fill: var(--brand-primary);
+}
+
+.tr-ring-center:not(.is-anonymous):not(.is-self) .tr-ring-shape {
+  fill: var(--bg-chrome);
+}
+
+.tr-ring-center:not(.is-anonymous):not(.is-self) .tr-ring-sub {
+  fill: var(--text-on-chrome);
+}
+
+/* Trong ô chỉ cần ngọn nến, không cần nền tròn */
+.tr-ring-candle circle {
+  display: none;
+}
+
+.tr-ring-candle {
+  pointer-events: none;
+}
+
+.tr-ring-spouse[role='button'] {
+  cursor: pointer;
+}
+
+.tr-ring-spouse-line,
+.tr-ring-spouse-hit {
+  fill: none;
+}
+
+.tr-ring-spouse-line {
+  stroke: var(--gold);
+  stroke-width: 7;
+}
+
+.tr-ring-spouse--widowed .tr-ring-spouse-line {
+  stroke: var(--tree-deceased);
+}
+
+.tr-ring-spouse--divorced .tr-ring-spouse-line {
+  stroke-dasharray: 10 6;
+}
+
+.tr-ring-spouse-hit {
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+}
+
+.tr-ring-spouse[role='button']:hover .tr-ring-spouse-line {
+  stroke-width: 10;
+}
+
+.tr-ring-spouse:focus-visible .tr-ring-spouse-hit {
+  stroke: var(--brand-primary);
+}
+
+.tr-ring-more {
+  fill: var(--border-strong);
+}
+
+.tr-ring-mark,
+.tr-ring-focus path {
+  fill: none;
+  pointer-events: none;
+}
+
+.tr-ring-mark {
+  stroke: var(--text-primary);
+  stroke-width: 4;
+}
+
+.tr-ring-focus-halo {
+  stroke: var(--bg-surface);
+  stroke-width: 9;
+}
+
+.tr-ring-focus-line {
+  stroke: var(--brand-primary);
+  stroke-width: 3.5;
+}
+
+.tr-ring-loading {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
+
+.tr-ring-recenter {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--brand-primary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+}
+
+.tr-ring-recenter:hover,
+.tr-around-home:hover {
+  background: var(--brand-primary-soft);
+}
+
+.tr-zoom-btn:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.tr-side {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.tr-side-card {
+  min-width: 0;
+  padding: 20px;
+  border-radius: 18px;
+  background: var(--bg-surface);
+}
+
+.tr-side-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.tr-lineage {
+  background: var(--brand-accent-soft);
+}
+
+.tr-lineage-list,
+.tr-key-list,
+.tr-spouse-list,
+.tr-around-symbols {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tr-lineage-list {
+  margin-top: 8px;
+}
+
+.tr-lineage-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tr-lineage-item:hover {
+  background: var(--bg-surface);
+}
+
+.tr-lineage-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.tr-lineage-name {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tr-lineage-meta,
+.tr-spouse-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.tr-key-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tr-key-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  color: var(--text-secondary);
+}
+
+.tr-key-swatch {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0 4px;
+  border-radius: 5px;
+  background: var(--tr-tone-fill);
+}
+
+.tr-key-swatch--self {
+  background: var(--gold);
+}
+
+.tr-key-subtitle {
+  margin: 12px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tr-key-footer {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* Bảng vợ chồng */
+.tr-spouse-panel {
+  padding: 16px;
+  border: 2px solid var(--text-primary);
+}
+
+.tr-spouse-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tr-spouse-sub {
+  margin: 0;
+}
+
+.tr-spouse-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin: -6px -8px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.tr-spouse-close:hover {
+  background: var(--bg-subtle);
+}
+
+.tr-spouse-list {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.tr-spouse-card {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tr-spouse-card:hover {
+  background: var(--brand-primary-soft);
+}
+
+.tr-spouse-head,
+.tr-spouse-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tr-spouse-foot {
+  justify-content: space-between;
+}
+
+.tr-spouse-name {
+  min-width: 0;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tr-spouse-children {
+  min-width: 0;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.tr-spouse-status {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: var(--radius-xs);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+
+.tr-spouse-status--success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.tr-spouse-status--danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.tr-spouse-status--neutral {
+  background: var(--neutral-soft);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1279px) {
+  .tr-ring-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tr-side {
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    align-items: start;
+  }
+}
+
+/* ==========================================================================
+   Quanh tôi (TreeAroundMe), dưới 640 px
+   ========================================================================== */
+.tr-around {
+  display: grid;
+  gap: 14px;
+}
+
+.tr-around-stage {
+  position: relative;
+  width: min(100%, 420px);
+  margin: 0 auto;
+}
+
+.tr-around-svg {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.tr-around-svg .tr-ring-shape {
+  transition: none;
+}
+
+.tr-around-svg .tr-ring-cell.is-picked > .tr-ring-shape,
+.tr-around-svg .tr-ring-cell:focus-visible > .tr-ring-shape {
+  stroke: var(--text-primary);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+
+.tr-around-svg .tr-ring-cell:focus-visible > .tr-ring-shape {
+  stroke: var(--brand-primary);
+  stroke-width: 4;
+}
+
+/* Góc hình vuông ngoài vòng tròn vừa đủ một nút tròn 44 */
+.tr-around-home {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--bg-surface);
+  color: var(--brand-primary);
+  cursor: pointer;
+}
+
+.tr-around-symbols {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 14px;
+}
+
+.tr-around-symbols .tr-legend-item {
+  color: var(--text-secondary);
+}
+
+.tr-around-card {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--bg-surface);
+}
+
+.tr-around-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tr-around-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.tr-around-copy strong {
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.tr-around-copy span {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.tr-around-actions svg {
+  flex-shrink: 0;
+}
+
+.tr-around-actions .ui-btn {
+  padding-inline: 10px;
+}
+
+.tr-around-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+/* ==========================================================================
    Responsive
    ========================================================================== */
 /* Có thanh điều hướng dưới: chừa chỗ để không che nhóm nút của khung */
 @media (max-width: 960px) {
   .tr-canvas {
     height: max(440px, calc(100dvh - var(--topbar-height) - 214px));
+  }
+
+  .tr-canvas.is-ring {
+    height: min(max(440px, calc(100dvh - var(--topbar-height) - 214px)), calc(100vw - 32px));
   }
 }
 
@@ -1640,7 +2268,12 @@
   }
 
   .tr-view-btn {
+    padding-inline: 10px;
     border-radius: var(--radius-pill);
+  }
+
+  .tr-view-btn svg {
+    display: none;
   }
 
   .tr-desktop-only {
@@ -1688,6 +2321,16 @@
     height: max(400px, calc(100dvh - var(--topbar-height) - 256px));
   }
 
+  .tr-canvas.is-around {
+    height: auto;
+    min-height: 320px;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    touch-action: auto;
+  }
+
   .tr-outline-children {
     padding-left: 12px;
     margin-left: 10px;
@@ -1731,7 +2374,9 @@
   .tr-outline-row,
   .tr-outline-toggle,
   .tr-outline-focus-btn,
-  .tr-guide-dot {
+  .tr-guide-dot,
+  .tr-ring-group,
+  .tr-ring-shape {
     transition: none;
   }
 }

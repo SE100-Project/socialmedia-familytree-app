@@ -66,6 +66,43 @@ export function findFamilyPathByMemberId(
   return null;
 }
 
+/** Mọi người từ một gốc xuống tối đa `depth` đời, mỗi hộ chỉ tính một lần. */
+export function collectTreeMembers(
+  root: TreeFamilyUnit | null,
+  childrenById: Readonly<Partial<Record<string, readonly TreeFamilyUnit[]>>>,
+  depth: number,
+): TreeMember[] {
+  if (!root) return [];
+  const visited = new Set<string>([root.id]);
+  const queue: { unit: TreeFamilyUnit; level: number }[] = [{ unit: root, level: 1 }];
+  const members: TreeMember[] = [];
+  for (const { unit, level } of queue) {
+    members.push(...unit.members);
+    if (level >= depth) continue;
+    for (const child of childrenById[unit.id] ?? []) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      queue.push({ unit: child, level: level + 1 });
+    }
+  }
+  return members;
+}
+
+export function matchMembersByName(
+  members: readonly TreeMember[],
+  normalizedSearch: string,
+  limit = 8,
+): TreeMember[] {
+  if (!normalizedSearch) return [];
+  const results: TreeMember[] = [];
+  for (const member of members) {
+    if (!normalizeSearchText(member.displayName).includes(normalizedSearch)) continue;
+    results.push(member);
+    if (results.length >= limit) break;
+  }
+  return results;
+}
+
 export function findDeepestExpandedIds(
   root: TreeFamilyUnit,
   childrenById: Readonly<Partial<Record<string, readonly TreeFamilyUnit[]>>>,

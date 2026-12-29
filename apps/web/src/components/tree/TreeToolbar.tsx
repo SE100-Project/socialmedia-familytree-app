@@ -1,10 +1,12 @@
 import {
+  CircleDot,
   CircleHelp,
   FilePenLine,
   List,
   LocateFixed,
   Network,
   Search,
+  type LucideIcon,
 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -21,10 +23,28 @@ import { TreeSearch } from './TreeSearch';
 import { TreeViewMenu } from './TreeViewMenu';
 import { NODE_BUDGET_LIMIT } from './use-family-tree';
 
-export type TreePageViewMode = 'chart' | 'list';
+/** `ring` chỉ có từ 640 px, `around` chỉ có dưới 640 px. */
+export type TreePageViewMode = 'ring' | 'around' | 'chart' | 'list';
+
+const RING_VIEW = { mode: 'ring', label: 'Vòng đời', icon: CircleDot } as const;
+const AROUND_VIEW = { mode: 'around', label: 'Quanh tôi', icon: CircleDot } as const;
+const LIST_VIEW = { mode: 'list', label: 'Danh sách', icon: List } as const;
+
+function viewOptions(
+  isMobile: boolean,
+  hasAround: boolean,
+): readonly { mode: TreePageViewMode; label: string; icon: LucideIcon }[] {
+  if (isMobile) {
+    const whole = { mode: 'chart', label: 'Toàn họ', icon: Network } as const;
+    return hasAround ? [AROUND_VIEW, whole, LIST_VIEW] : [whole, LIST_VIEW];
+  }
+  return [RING_VIEW, { mode: 'chart', label: 'Sơ đồ', icon: Network }, LIST_VIEW];
+}
 
 export interface TreeToolbarProps {
   viewMode: TreePageViewMode;
+  /** Có vị trí trên cây thì điện thoại mới có dạng "Quanh tôi". */
+  hasAround: boolean;
   onChangeViewMode: (mode: TreePageViewMode) => void;
   branches: readonly TreeBranchSummary[];
   branchFilter: string;
@@ -110,6 +130,7 @@ function useStackedBranches(watch: string) {
 
 export function TreeToolbar({
   viewMode,
+  hasAround,
   onChangeViewMode,
   branches,
   branchFilter,
@@ -173,7 +194,8 @@ export function TreeToolbar({
   const showOutOfScopeNotice =
     canManagePlacement && !isHead && unplacedCount === 0 && !unplacedError && outOfScopeUnplacedCount > 0;
   const showMemberUnconnectedNotice = !canManagePlacement && unconnectedCount > 0;
-  const showBudgetNotice = shownCount > NODE_BUDGET_LIMIT;
+  const showBudgetNotice =
+    (viewMode === 'chart' || viewMode === 'list') && shownCount > NODE_BUDGET_LIMIT;
 
   const hasAnyNotice =
     viewerPlacement === 'WAITING' ||
@@ -224,27 +246,21 @@ export function TreeToolbar({
           .join(' ')}
       >
         <div ref={viewRef} className="tr-view-group" role="group" aria-label={t('Dạng xem cây gia phả')}>
-          <button
-            type="button"
-            className={`tr-view-btn${viewMode === 'chart' ? ' is-active' : ''}`}
-            aria-pressed={viewMode === 'chart'}
-            onClick={() => onChangeViewMode('chart')}
-          >
-            <Network size={16} aria-hidden="true" />
-            <span>{t('Sơ đồ')}</span>
-          </button>
-          <button
-            type="button"
-            className={`tr-view-btn${viewMode === 'list' ? ' is-active' : ''}`}
-            aria-pressed={viewMode === 'list'}
-            onClick={() => onChangeViewMode('list')}
-          >
-            <List size={16} aria-hidden="true" />
-            <span>{t('Danh sách')}</span>
-          </button>
+          {viewOptions(isMobile, hasAround).map(({ mode, label, icon: Icon }) => (
+            <button
+              key={mode}
+              type="button"
+              className={`tr-view-btn${viewMode === mode ? ' is-active' : ''}`}
+              aria-pressed={viewMode === mode}
+              onClick={() => onChangeViewMode(mode)}
+            >
+              <Icon size={16} aria-hidden="true" />
+              <span>{t(label)}</span>
+            </button>
+          ))}
         </div>
 
-        {branches.length > 0 && (
+        {branches.length > 0 && viewMode !== 'around' && (
           <div
             ref={branchesRef}
             className="tr-branches"
@@ -257,7 +273,7 @@ export function TreeToolbar({
               aria-pressed={branchFilter === ''}
               onClick={() => onChangeBranchFilter('')}
             >
-              {t('Toàn họ')}
+              {isMobile ? t('Tất cả các chi') : t('Toàn họ')}
             </button>
             {branches.map((branch) => (
               <button

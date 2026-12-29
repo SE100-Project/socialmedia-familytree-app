@@ -13,6 +13,7 @@ import {
   buildMemberAriaLabel,
   formatMemberLifespan,
   isSingleEligible,
+  matchMembersByName,
   normalizeSearchText,
   type BranchTone,
 } from './tree-model';
@@ -401,15 +402,12 @@ export function findTreeSearchSuggestions(
   normalizedSearch: string,
   limit = 8,
 ): TreeMember[] {
-  if (!normalizedSearch || !layout) return [];
-  const results: TreeMember[] = [];
-  for (const item of layout.members) {
-    if (normalizeSearchText(item.member.displayName).includes(normalizedSearch)) {
-      results.push(item.member);
-      if (results.length >= limit) break;
-    }
-  }
-  return results;
+  if (!layout) return [];
+  return matchMembersByName(
+    layout.members.map((item) => item.member),
+    normalizedSearch,
+    limit,
+  );
 }
 
 export function hasExpandableLayoutBranch(

@@ -222,7 +222,7 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <FamilyTreePage />
               </MemoryRouter>
             </MeProvider>
@@ -339,7 +339,7 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <FamilyTreePage />
               </MemoryRouter>
             </MeProvider>
@@ -506,7 +506,7 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <FamilyTreePage />
               </MemoryRouter>
             </MeProvider>
@@ -609,7 +609,7 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <SendInvitation userId={clanHeadMe.id} />
               </MemoryRouter>
             </MeProvider>
@@ -731,7 +731,7 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <FamilyTreePage />
               </MemoryRouter>
             </MeProvider>
@@ -1042,7 +1042,7 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter initialEntries={[options?.initialEntry ?? '/tree']}>
+              <MemoryRouter initialEntries={[options?.initialEntry ?? '/tree?view=chart']}>
                 <LocationProbe />
                 <FamilyTreePage onSelectProfile={onSelectProfile} />
               </MemoryRouter>
@@ -1543,7 +1543,7 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <FamilyTreePage onSelectProfile={onSelect} />
               </MemoryRouter>
             </MeProvider>
@@ -1666,7 +1666,7 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <FamilyTreePage onSelectProfile={onSelect} />
               </MemoryRouter>
             </MeProvider>
@@ -1846,7 +1846,7 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <FamilyTreePage onSelectProfile={onSelect} />
               </MemoryRouter>
             </MeProvider>
@@ -1965,7 +1965,7 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
         <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter>
+              <MemoryRouter initialEntries={['/tree?view=chart']}>
                 <FamilyTreePage onSelectProfile={onSelect} />
               </MemoryRouter>
             </MeProvider>

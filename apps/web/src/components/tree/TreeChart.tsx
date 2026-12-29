@@ -112,7 +112,7 @@ export function useTreeChartCamera(params: {
 
   useEffect(() => {
     if (
-      viewMode === 'list' ||
+      viewMode !== 'chart' ||
       !layout ||
       nodes.length === 0 ||
       hasAutoFocusedRef.current ||
@@ -165,7 +165,7 @@ export function useTreeChartCamera(params: {
   matchedKeyRef.current = matchedKey;
 
   useEffect(() => {
-    if (viewMode === 'list' || !matchedKeyRef.current) return;
+    if (viewMode !== 'chart' || !matchedKeyRef.current) return;
     const matched = matchedKeyRef.current.split('|').map((id) => ({ id }));
     const raf = window.requestAnimationFrame(() => {
       void fitView({
@@ -180,7 +180,7 @@ export function useTreeChartCamera(params: {
 
   useEffect(() => {
     const anchor = pendingAnchorRef.current;
-    if (!anchor || viewMode === 'list' || !layout) return;
+    if (!anchor || viewMode !== 'chart' || !layout) return;
     const target = layout.members.find((item) => item.member.id === anchor.memberId);
     if (!target) {
       pendingAnchorRef.current = null;
@@ -202,7 +202,7 @@ export function useTreeChartCamera(params: {
       setPendingFocusMemberId(null);
       return;
     }
-    if (!nodes.some((n) => n.id === pendingFocusMemberId)) return;
+    if (viewMode !== 'chart' || !nodes.some((n) => n.id === pendingFocusMemberId)) return;
     hasAutoFocusedRef.current = true;
     const targetId = pendingFocusMemberId;
     const raf = window.requestAnimationFrame(() => {

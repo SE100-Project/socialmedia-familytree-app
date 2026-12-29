@@ -1,10 +1,11 @@
 import {
+  keepPreviousData,
   useQueries,
   useQuery,
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchAllBranches } from '../../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, type Me } from '../../lib/me';
 import { profileDetailApi } from '../../lib/profile-detail-api';
@@ -13,8 +14,10 @@ import {
   treeApi,
   type TreeBranchChildrenResponse,
   type TreeFamilyUnit,
+  type TreeRootResponse,
 } from '../../lib/tree-api';
 import type { FamilyTreeLayoutResult } from '../../pages/genealogy/family-tree-layout';
+import { RING_DEPTH } from './ring-layout';
 import {
   findDeepestExpandedIds,
   findFamilyPath,
@@ -23,17 +26,29 @@ import {
 
 export const NODE_BUDGET_LIMIT = 500;
 export const TREE_SIGNED_URL_STALE_TIME_MS = 20 * 60 * 1000;
+/** Trần của GET /tree; đủ để tìm đường từ một người lên gốc và dựng "Quanh tôi". */
+export const TREE_DEEP_DEPTH = 10;
+
+type ChildrenMap = Record<string, TreeFamilyUnit[]>;
+const NO_CHILDREN: ChildrenMap = {};
+const NO_BRANCHES: TreeRootResponse['branches'] = [];
 
 export type BranchStatus = UseQueryResult<TreeBranchChildrenResponse>['status'];
 
 export interface UseFamilyTreeParams {
   user: Me | null;
+  /** Đang xem vòng đời: tải 5 đời từ gốc đang xem. */
+  ringActive: boolean;
+  /** Đang xem "Quanh tôi": tải 10 đời từ gốc họ. */
+  aroundActive: boolean;
   selectProfile: (profileId: string) => void;
   onLocateMissing: () => void;
 }
 
 export function useFamilyTree({
   user,
+  ringActive,
+  aroundActive,
   selectProfile,
   onLocateMissing,
 }: UseFamilyTreeParams) {
@@ -69,6 +84,11 @@ export function useFamilyTree({
     retry: false,
   });
 
+  const branchMemberCounts = useMemo(
+    () => new Map((branchesMetaQuery.data ?? []).map((b) => [b.id, b.memberCount])),
+    [branchesMetaQuery.data],
+  );
+
   const branchHeadProfileIds = useMemo(() => {
     const ids = new Set<string>();
     for (const branch of branchesMetaQuery.data ?? []) {
@@ -81,6 +101,70 @@ export function useFamilyTree({
   }, [branchesMetaQuery.data]);
 
   const rootUnit = rootQuery.data?.root ?? null;
+  const viewerProfileId = user?.profileId ?? null;
+  const viewerPlacement = rootQuery.data?.viewerPlacement ?? null;
+
+  const ringRootId =
+    focusedFamilyId && focusedFamilyId !== rootUnit?.id ? focusedFamilyId : null;
+  const ringQuery = useQuery({
+    queryKey: ['family-tree', viewerKey, 'ring', ringRootId ?? 'root'],
+    queryFn: () => treeApi.getTreeRoot({ rootId: ringRootId ?? undefined, depth: RING_DEPTH }),
+    enabled: ringActive && rootUnit !== null,
+    staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
+    refetchInterval: TREE_SIGNED_URL_STALE_TIME_MS,
+    placeholderData: keepPreviousData,
+  });
+  const ringChildren = ringQuery.data?.childrenByFamilyId ?? NO_CHILDREN;
+
+  // Ngoài 5 đời đầu thì vòng đời cũng cần dữ liệu sâu để vẽ "Đường về cội nguồn".
+  const viewerBeyondRing = useMemo(() => {
+    if (!ringActive || !rootUnit || !viewerProfileId || viewerPlacement === 'WAITING') return false;
+    if (!ringQuery.isSuccess || ringQuery.isPlaceholderData || ringRootId) return false;
+    return findFamilyPathByMemberId(rootUnit, viewerProfileId, ringChildren) === null;
+  }, [
+    ringActive,
+    rootUnit,
+    viewerProfileId,
+    viewerPlacement,
+    ringQuery.isSuccess,
+    ringQuery.isPlaceholderData,
+    ringRootId,
+    ringChildren,
+  ]);
+  const deepQuery = useQuery({
+    queryKey: ['family-tree', viewerKey, 'deep'],
+    queryFn: () => treeApi.getTreeRoot({ depth: TREE_DEEP_DEPTH }),
+    enabled: rootUnit !== null && (aroundActive || viewerBeyondRing),
+    staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
+    refetchInterval: TREE_SIGNED_URL_STALE_TIME_MS,
+  });
+  const deepChildren = deepQuery.data?.childrenByFamilyId ?? NO_CHILDREN;
+
+  // Ghi lại các nhánh vừa tải để đổi sang sơ đồ hay danh sách không phải tải lại.
+  useEffect(() => {
+    const seed = (data: TreeRootResponse | undefined, updatedAt: number) => {
+      for (const [familyId, children] of Object.entries(data?.childrenByFamilyId ?? {})) {
+        const key = ['family-tree', viewerKey, 'branch', familyId];
+        const known = queryClient.getQueryState(key);
+        if (known?.data !== undefined && known.dataUpdatedAt >= updatedAt) continue;
+        queryClient.setQueryData<TreeBranchChildrenResponse>(
+          key,
+          { familyId, children },
+          { updatedAt },
+        );
+      }
+    };
+    if (!ringQuery.isPlaceholderData) seed(ringQuery.data, ringQuery.dataUpdatedAt);
+    seed(deepQuery.data, deepQuery.dataUpdatedAt);
+  }, [
+    ringQuery.data,
+    ringQuery.dataUpdatedAt,
+    ringQuery.isPlaceholderData,
+    deepQuery.data,
+    deepQuery.dataUpdatedAt,
+    queryClient,
+    viewerKey,
+  ]);
 
   const effectiveExpandedIds = useMemo(() => {
     const next = new Set(expandedIds);
@@ -123,6 +207,26 @@ export function useFamilyTree({
     })),
     combine: combineBranches,
   });
+
+  /** Mọi nhánh đã tải từ bất cứ dạng xem nào. */
+  const knownChildren = useMemo<ChildrenMap>(
+    () => ({ ...deepChildren, ...ringChildren, ...childrenById }),
+    [deepChildren, ringChildren, childrenById],
+  );
+
+  const expandPathTo = useCallback(
+    (match: (root: TreeFamilyUnit) => TreeFamilyUnit[] | null, includeLast: boolean) => {
+      const path = rootUnit ? match(rootUnit) : null;
+      if (!path) return false;
+      const ids = (includeLast ? path : path.slice(0, -1)).map((unit) => unit.id);
+      setRootCollapsed(false);
+      setExpandedIds((current) =>
+        ids.every((id) => current.has(id)) ? current : new Set([...current, ...ids]),
+      );
+      return true;
+    },
+    [rootUnit],
+  );
 
   const toggleBranch = useCallback(
     (familyId: string) => {
@@ -177,6 +281,8 @@ export function useFamilyTree({
         setRootCollapsed(false);
         return;
       }
+      // Mở cả các đời phía trên để đường dẫn vẫn tìm thấy khi rời vòng đời.
+      if (expandPathTo((root) => findFamilyPath(root, familyId, knownChildren), true)) return;
       setExpandedIds((current) => {
         if (current.has(familyId)) return current;
         const next = new Set(current);
@@ -184,14 +290,25 @@ export function useFamilyTree({
         return next;
       });
     },
-    [rootUnit],
+    [rootUnit, expandPathTo, knownChildren],
+  );
+
+  /** Mở các đời phía trên một người để dạng sơ đồ hoặc danh sách cuộn được tới người đó. */
+  const revealMember = useCallback(
+    (memberId: string) => {
+      setFocusedFamilyId(null);
+      if (expandPathTo((root) => findFamilyPathByMemberId(root, memberId, knownChildren), true)) {
+        setPendingFocusMemberId(memberId);
+      }
+    },
+    [expandPathTo, knownChildren],
   );
 
   const focusBreadcrumbs = useMemo(() => {
     if (!rootUnit) return [];
     if (!focusedFamilyId) return [rootUnit];
-    return findFamilyPath(rootUnit, focusedFamilyId, childrenById) ?? [rootUnit];
-  }, [rootUnit, focusedFamilyId, childrenById]);
+    return findFamilyPath(rootUnit, focusedFamilyId, knownChildren) ?? [rootUnit];
+  }, [rootUnit, focusedFamilyId, knownChildren]);
 
   const effectiveRoot = focusBreadcrumbs[focusBreadcrumbs.length - 1] ?? rootUnit;
 
@@ -277,7 +394,7 @@ export function useFamilyTree({
         return;
       }
 
-      const localPath = findFamilyPathByMemberId(rootUnit, targetId, childrenById);
+      const localPath = findFamilyPathByMemberId(rootUnit, targetId, knownChildren);
       if (localPath) {
         params.onWillFocusMember();
         setFocusedFamilyId(null);
@@ -397,6 +514,7 @@ export function useFamilyTree({
       isHead,
       rootUnit,
       childrenById,
+      knownChildren,
       queryClient,
       viewerKey,
       selectProfile,
@@ -429,8 +547,7 @@ export function useFamilyTree({
 
   const totalProfiles = rootQuery.data?.totalProfiles ?? 0;
   const unconnectedCount = rootQuery.data?.unconnectedCount ?? 0;
-  const viewerPlacement = rootQuery.data?.viewerPlacement ?? null;
-  const branches = rootQuery.data?.branches ?? [];
+  const branches = rootQuery.data?.branches ?? NO_BRANCHES;
   const unplacedItems = unplacedQuery.data ?? [];
   const outOfScopeUnplacedCount = unplacedQuery.isSuccess
     ? Math.max(0, unconnectedCount - unplacedItems.length)
@@ -441,11 +558,14 @@ export function useFamilyTree({
     isHead,
     canManagePlacement,
     rootQuery,
+    ringQuery,
+    deepQuery,
     unplacedQuery,
     rootUnit,
     effectiveRoot,
     branches,
     branchHeadProfileIds,
+    branchMemberCounts,
     totalProfiles,
     unconnectedCount,
     viewerPlacement,
@@ -455,6 +575,7 @@ export function useFamilyTree({
     rootCollapsed,
     effectiveExpandedIds,
     childrenById,
+    knownChildren,
     statusById,
     focusedFamilyId,
     setFocusedFamilyId,
@@ -466,6 +587,7 @@ export function useFamilyTree({
     toggleBranch,
     retryBranch,
     focusSubtree,
+    revealMember,
     collapseOneLevel,
     expandNextLevel,
     resetExpansion,

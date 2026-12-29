@@ -1,25 +1,74 @@
 import { ReactFlowProvider, type Node } from '@xyflow/react';
-import { useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { formatFeedError } from '../../components/feed/feed-labels';
-import { PlaceProfileDialog, type PlaceProfileTarget } from '../../components/genealogy/PlaceProfileDialog';
+import {
+  PlaceProfileDialog,
+  type PlaceProfileTarget,
+} from '../../components/genealogy/PlaceProfileDialog';
 import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
+import { buildAroundMe, buildTreeIndex } from '../../components/tree/around-me';
+import { buildLineage } from '../../components/tree/lineage';
+import { RING_DEPTH } from '../../components/tree/ring-layout';
+import { SpousePanel } from '../../components/tree/SpousePanel';
+import { TreeAroundMe } from '../../components/tree/TreeAroundMe';
 import { TreeChart, useTreeChartCamera } from '../../components/tree/TreeChart';
-import { TreeGuideDialog, useIsMobileTreeViewport, useTreeGuideAutoOpen } from '../../components/tree/TreeGuideDialog';
-import { buildTreeMemberNodes, findTreeSearchSuggestions, hasExpandableLayoutBranch } from '../../components/tree/TreeMemberNode';
+import {
+  TreeGuideDialog,
+  useIsMobileTreeViewport,
+  useTreeGuideAutoOpen,
+} from '../../components/tree/TreeGuideDialog';
+import {
+  buildTreeMemberNodes,
+  findTreeSearchSuggestions,
+  hasExpandableLayoutBranch,
+} from '../../components/tree/TreeMemberNode';
 import { scrollToOutlineMember, TreeOutline } from '../../components/tree/TreeOutline';
+import { TreeRing } from '../../components/tree/TreeRing';
+import { TreeRingPanel } from '../../components/tree/TreeRingPanel';
 import { TreeToolbar, type TreePageViewMode } from '../../components/tree/TreeToolbar';
 import { UnplacedDialog } from '../../components/tree/UnplacedDialog';
-import { normalizeSearchText } from '../../components/tree/tree-model';
-import { NODE_BUDGET_LIMIT, useFamilyTree } from '../../components/tree/use-family-tree';
+import {
+  collectTreeMembers,
+  findFamilyPathByMemberId,
+  matchMembersByName,
+  normalizeSearchText,
+} from '../../components/tree/tree-model';
+import {
+  NODE_BUDGET_LIMIT,
+  TREE_DEEP_DEPTH,
+  useFamilyTree,
+} from '../../components/tree/use-family-tree';
+import { useMinWidth } from '../../components/tree/use-min-width';
 import '../../components/tree/tree.css';
 import { Button, Spinner, useToast } from '../../components/ui';
 import { useT } from '../../lib/i18n';
 import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { useMe } from '../../lib/me';
+import type { TreeFamilyUnit } from '../../lib/tree-api';
 import { layoutFamilyTree, type TreeLayoutDirection } from './family-tree-layout';
 
 const SEMANTIC_ZOOM_THRESHOLD = 0.55;
+
+const CANVAS_CLASS: Record<TreePageViewMode, string> = {
+  ring: ' is-ring',
+  around: ' is-around',
+  chart: '',
+  list: ' is-outline',
+};
+const CANVAS_LABEL: Record<TreePageViewMode, string> = {
+  ring: 'Vòng đời',
+  around: 'Quanh tôi',
+  chart: 'Sơ đồ cây gia phả',
+  list: 'Danh sách cây gia phả',
+};
 
 export interface FamilyTreePageProps {
   onSelectProfile?: (profileId: string | null) => void;
@@ -34,7 +83,10 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const isMobile = useIsMobileTreeViewport();
   const canvasRef = useRef<HTMLElement | null>(null);
 
-  const viewMode: TreePageViewMode = searchParams.get('view') === 'list' ? 'list' : 'chart';
+  // Dạng vòng theo bề rộng màn hình: máy tính là "Vòng đời", điện thoại là "Quanh tôi".
+  const requestedView = searchParams.get('view');
+  const wantsCircle = requestedView !== 'list' && requestedView !== 'chart';
+  const isWide = useMinWidth(1280);
   const [direction, setDirection] = useState<TreeLayoutDirection>('TB');
   const [branchFilter, setBranchFilter] = useState('');
   const [treeSearch, setTreeSearch] = useState('');
@@ -46,6 +98,10 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const [placeTarget, setPlaceTarget] = useState<PlaceProfileTarget | null>(null);
   const [unplacedOpen, setUnplacedOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [markedFamilyId, setMarkedFamilyId] = useState<string | null>(null);
+  const [spouseFamilyId, setSpouseFamilyId] = useState<string | null>(null);
+  const [ringFocus, setRingFocus] = useState<{ familyId: string; nonce: number } | null>(null);
+  const [aroundCenterId, setAroundCenterId] = useState<string | null>(null);
 
   const isControlled = selectedProfileId !== undefined;
   const activeSelectedId = isControlled ? selectedProfileId : internalSelectedId;
@@ -70,7 +126,25 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     );
   }, [t, toast]);
 
-  const tree = useFamilyTree({ user, selectProfile, onLocateMissing: handleLocateMissing });
+  const viewerProfileId = user?.profileId ?? null;
+  const tree = useFamilyTree({
+    user,
+    ringActive: wantsCircle && !isMobile,
+    aroundActive: wantsCircle && isMobile && viewerProfileId !== null,
+    selectProfile,
+    onLocateMissing: handleLocateMissing,
+  });
+  const hasAround = viewerProfileId !== null && tree.viewerPlacement !== 'WAITING';
+  const viewMode: TreePageViewMode =
+    requestedView === 'list'
+      ? 'list'
+      : requestedView === 'chart'
+        ? 'chart'
+        : !isMobile
+          ? 'ring'
+          : hasAround
+            ? 'around'
+            : 'chart';
 
   const handleChangeViewMode = useCallback(
     (nextMode: TreePageViewMode) => {
@@ -87,14 +161,30 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const layout = useMemo(
     () =>
       tree.effectiveRoot
-        ? layoutFamilyTree(tree.effectiveRoot, tree.childrenById, tree.effectiveExpandedIds, { direction, compact: compactMode })
+        ? layoutFamilyTree(tree.effectiveRoot, tree.childrenById, tree.effectiveExpandedIds, {
+            direction,
+            compact: compactMode,
+          })
         : null,
     [tree.effectiveRoot, tree.childrenById, tree.effectiveExpandedIds, direction, compactMode],
   );
 
+  const circleMembers = useMemo(() => {
+    if (viewMode === 'ring') {
+      return collectTreeMembers(tree.effectiveRoot, tree.knownChildren, RING_DEPTH);
+    }
+    if (viewMode === 'around') {
+      return collectTreeMembers(tree.rootUnit, tree.knownChildren, TREE_DEEP_DEPTH);
+    }
+    return null;
+  }, [viewMode, tree.effectiveRoot, tree.rootUnit, tree.knownChildren]);
+
   const searchSuggestions = useMemo(
-    () => findTreeSearchSuggestions(layout, normalizedSearch, 8),
-    [layout, normalizedSearch],
+    () =>
+      circleMembers
+        ? matchMembersByName(circleMembers, normalizedSearch)
+        : findTreeSearchSuggestions(layout, normalizedSearch, 8),
+    [circleMembers, layout, normalizedSearch],
   );
   // Không ai khớp thì coi như chưa tìm, để cây không mờ hết.
   const activeSearch = searchSuggestions.length > 0 ? normalizedSearch : '';
@@ -102,21 +192,70 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const nodes = useMemo(
     () =>
       buildTreeMemberNodes({
-        layout, branchFilter, normalizedSearch: activeSearch, effectiveExpandedIds: tree.effectiveExpandedIds,
-        effectiveRootId: tree.effectiveRoot?.id ?? null, branches: tree.branches,
-        branchHeadProfileIds: tree.branchHeadProfileIds, viewerProfileId: user?.profileId ?? null,
-        selectedId: activeSelectedId, showPortraits, direction, compactMode,
-        semanticCompact: isSemanticCompact, statusById: tree.statusById,
-        toggleBranch: tree.toggleBranch, retryBranch: tree.retryBranch,
-        selectProfile, focusSubtree: tree.focusSubtree,
+        layout,
+        branchFilter,
+        normalizedSearch: activeSearch,
+        effectiveExpandedIds: tree.effectiveExpandedIds,
+        effectiveRootId: tree.effectiveRoot?.id ?? null,
+        branches: tree.branches,
+        branchHeadProfileIds: tree.branchHeadProfileIds,
+        viewerProfileId: user?.profileId ?? null,
+        selectedId: activeSelectedId,
+        showPortraits,
+        direction,
+        compactMode,
+        semanticCompact: isSemanticCompact,
+        statusById: tree.statusById,
+        toggleBranch: tree.toggleBranch,
+        retryBranch: tree.retryBranch,
+        selectProfile,
+        focusSubtree: tree.focusSubtree,
       }),
     [
-      layout, branchFilter, activeSearch, tree.effectiveExpandedIds, tree.effectiveRoot?.id,
-      tree.branches, tree.branchHeadProfileIds, tree.statusById, tree.toggleBranch, tree.retryBranch,
-      tree.focusSubtree, user?.profileId, activeSelectedId, showPortraits, direction, compactMode,
-      isSemanticCompact, selectProfile,
+      layout,
+      branchFilter,
+      activeSearch,
+      tree.effectiveExpandedIds,
+      tree.effectiveRoot?.id,
+      tree.branches,
+      tree.branchHeadProfileIds,
+      tree.statusById,
+      tree.toggleBranch,
+      tree.retryBranch,
+      tree.focusSubtree,
+      user?.profileId,
+      activeSelectedId,
+      showPortraits,
+      direction,
+      compactMode,
+      isSemanticCompact,
+      selectProfile,
     ],
   );
+
+  const lineage = useMemo(
+    () =>
+      viewMode === 'ring' && viewerProfileId && tree.rootUnit
+        ? buildLineage(tree.rootUnit, viewerProfileId, tree.knownChildren)
+        : [],
+    [viewMode, viewerProfileId, tree.rootUnit, tree.knownChildren],
+  );
+
+  const around = useMemo(() => {
+    const root = tree.deepQuery.data?.root;
+    if (viewMode !== 'around' || !viewerProfileId || !root) return null;
+    const index = buildTreeIndex(root, tree.deepQuery.data!.childrenByFamilyId);
+    return (
+      (aroundCenterId ? buildAroundMe(index, aroundCenterId, viewerProfileId) : null) ??
+      buildAroundMe(index, viewerProfileId, viewerProfileId)
+    );
+  }, [viewMode, viewerProfileId, tree.deepQuery.data, aroundCenterId]);
+
+  const spouseFamily = useMemo(() => {
+    if (viewMode !== 'ring' || !spouseFamilyId || !tree.effectiveRoot) return null;
+    const unit = findFamilyPathByMemberId(tree.effectiveRoot, spouseFamilyId, tree.knownChildren);
+    return unit?.[unit.length - 1] ?? null;
+  }, [viewMode, spouseFamilyId, tree.effectiveRoot, tree.knownChildren]);
 
   const viewerNodeId = useMemo(
     () => (user?.profileId && nodes.some((n) => n.id === user.profileId) ? user.profileId : null),
@@ -143,7 +282,61 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const openGuide = useCallback(() => setGuideOpen(true), []);
   useTreeGuideAutoOpen(user?.id, Boolean(tree.rootUnit), openGuide);
 
+  // Đổi gốc hoặc đổi dạng xem thì bỏ ô đang đánh dấu.
+  useEffect(() => {
+    setMarkedFamilyId(null);
+    setSpouseFamilyId(null);
+  }, [viewMode, tree.focusedFamilyId]);
+
+  const handlePickRingFamily = useCallback(
+    (familyId: string, memberId: string) => {
+      setMarkedFamilyId(familyId);
+      setSpouseFamilyId((current) => (current === familyId ? current : null));
+      selectProfile(memberId);
+    },
+    [selectProfile],
+  );
+
+  const spouseTriggerRef = useRef<Element | null>(null);
+  const handleOpenSpouses = useCallback((familyId: string) => {
+    spouseTriggerRef.current = document.activeElement;
+    setMarkedFamilyId(familyId);
+    setSpouseFamilyId(familyId);
+  }, []);
+  const handleCloseSpouses = useCallback(() => {
+    setSpouseFamilyId(null);
+    setMarkedFamilyId(null);
+    const trigger = spouseTriggerRef.current;
+    if (trigger?.isConnected) (trigger as SVGElement | HTMLElement).focus();
+  }, []);
+
+  const locateInRing = useCallback(() => {
+    if (!viewerProfileId || !tree.rootUnit) return;
+    const path = findFamilyPathByMemberId(tree.rootUnit, viewerProfileId, tree.knownChildren);
+    if (!path) {
+      handleLocateMissing();
+      selectProfile(viewerProfileId);
+      return;
+    }
+    const target = path[path.length - 1];
+    const rootAt = path.findIndex((unit) => unit.id === tree.effectiveRoot?.id);
+    const isShown = rootAt >= 0 && path.length - rootAt <= RING_DEPTH;
+    if (!isShown) {
+      if (path.length <= RING_DEPTH) tree.setFocusedFamilyId(null);
+      else tree.focusSubtree(path[path.length - 3].id);
+    }
+    setRingFocus((current) => ({ familyId: target.id, nonce: (current?.nonce ?? 0) + 1 }));
+  }, [viewerProfileId, tree, handleLocateMissing, selectProfile]);
+
   const handleLocateViewer = useCallback(() => {
+    if (viewMode === 'ring') {
+      locateInRing();
+      return;
+    }
+    if (viewMode === 'around') {
+      setAroundCenterId(null);
+      return;
+    }
     void tree.locateViewer({
       viewerNodeId,
       onVisibleMember: (memberId) => {
@@ -152,16 +345,37 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       },
       onWillFocusMember: camera.markAutoFocused,
     });
-  }, [tree, viewerNodeId, viewMode, camera]);
+  }, [tree, viewerNodeId, viewMode, camera, locateInRing]);
 
   const handlePickSearchSuggestion = useCallback(
     (memberId: string) => {
       setSearchOpen(false);
+      if (viewMode === 'around') {
+        setTreeSearch('');
+        setAroundCenterId(memberId);
+        return;
+      }
+      if (viewMode === 'ring') {
+        const path = tree.effectiveRoot
+          ? findFamilyPathByMemberId(tree.effectiveRoot, memberId, tree.knownChildren)
+          : null;
+        setMarkedFamilyId(path?.[path.length - 1].id ?? null);
+        selectProfile(memberId);
+        return;
+      }
       selectProfile(memberId);
       if (viewMode === 'list') scrollToOutlineMember(memberId);
       else camera.focusNode(memberId, 0.78);
     },
-    [viewMode, selectProfile, camera],
+    [viewMode, selectProfile, camera, tree.effectiveRoot, tree.knownChildren],
+  );
+
+  const handleOpenListAt = useCallback(
+    (memberId: string) => {
+      tree.revealMember(memberId);
+      handleChangeViewMode('list');
+    },
+    [tree, handleChangeViewMode],
   );
 
   const handleToggleCompactMode = useCallback(() => {
@@ -176,22 +390,46 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     if (viewMode === 'chart' && !wasFocused) camera.fitAll();
   }, [tree, viewMode, camera]);
 
-  const handleMoveEnd = useCallback((_e: unknown, vp: { zoom: number }) => setZoomLevel(vp.zoom), []);
-  const handleNodeClick = useCallback((_e: ReactMouseEvent, node: Node) => selectProfile(node.id), [selectProfile]);
+  const handleMoveEnd = useCallback(
+    (_e: unknown, vp: { zoom: number }) => setZoomLevel(vp.zoom),
+    [],
+  );
+  const handleNodeClick = useCallback(
+    (_e: ReactMouseEvent, node: Node) => selectProfile(node.id),
+    [selectProfile],
+  );
 
   const canExpandNext = Boolean(
     layout &&
-      nodes.length < NODE_BUDGET_LIMIT &&
-      (tree.rootCollapsed || hasExpandableLayoutBranch(layout, tree.effectiveExpandedIds)),
+    nodes.length < NODE_BUDGET_LIMIT &&
+    (tree.rootCollapsed || hasExpandableLayoutBranch(layout, tree.effectiveExpandedIds)),
   );
   const canLocateViewer = Boolean(
     user?.profileId && tree.viewerPlacement !== 'WAITING' && tree.rootUnit,
   );
 
+  const renderSpousePanel = (family: TreeFamilyUnit) => (
+    <SpousePanel
+      family={family}
+      children={tree.knownChildren[family.id] ?? []}
+      asDialog={!isWide}
+      escapeDisabled={activeSelectedId !== null}
+      onClose={handleCloseSpouses}
+      onSelectProfile={selectProfile}
+    />
+  );
+
+  const shownCount = circleMembers
+    ? viewMode === 'around' && around
+      ? 1 + around.inner.length + around.outer.length
+      : circleMembers.length
+    : nodes.length;
+
   return (
     <div className="tr-page">
       <TreeToolbar
         viewMode={viewMode}
+        hasAround={hasAround}
         onChangeViewMode={handleChangeViewMode}
         branches={tree.branches}
         branchFilter={branchFilter}
@@ -221,7 +459,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         onLocateViewer={handleLocateViewer}
         onOpenGuide={openGuide}
         isMobile={isMobile}
-        shownCount={nodes.length}
+        shownCount={shownCount}
         totalProfiles={tree.totalProfiles}
         focusedFamilyId={tree.focusedFamilyId}
         focusBreadcrumbs={tree.focusBreadcrumbs}
@@ -236,61 +474,141 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         onOpenUnplaced={() => setUnplacedOpen(true)}
       />
 
-      <section
-        ref={canvasRef}
-        className={`tr-canvas${viewMode === 'list' ? ' is-outline' : ''}`}
-        aria-label={viewMode === 'list' ? t('Danh sách cây gia phả') : t('Sơ đồ cây gia phả')}
-      >
-        {tree.rootQuery.isLoading ? (
-          <div className="tr-empty">
-            <Spinner />
-            <p role="status">{t('Đang dựng sơ đồ cây gia phả…')}</p>
-          </div>
-        ) : tree.rootQuery.isError ? (
-          <div className="tr-empty">
-            <p role="alert">{translateServerMessage(t, formatFeedError(tree.rootQuery.error))}</p>
-            <Button type="button" onClick={() => void tree.rootQuery.refetch()}>
-              {t('Thử lại')}
-            </Button>
-          </div>
-        ) : !layout || !tree.effectiveRoot || nodes.length === 0 ? (
-          <div className="tr-empty">
-            <p>{t('Chưa có hồ sơ phả hệ nào để hiển thị trên cây.')}</p>
-          </div>
-        ) : viewMode === 'list' ? (
-          <TreeOutline
-            rootUnit={tree.effectiveRoot}
-            childrenById={tree.childrenById}
-            expandedIds={tree.effectiveExpandedIds}
-            statusById={tree.statusById}
-            selectedId={activeSelectedId}
-            viewerProfileId={user?.profileId ?? null}
+      <div className={viewMode === 'ring' ? 'tr-ring-layout' : undefined}>
+        <section
+          ref={canvasRef}
+          className={`tr-canvas${CANVAS_CLASS[viewMode]}`}
+          aria-label={t(CANVAS_LABEL[viewMode])}
+        >
+          {tree.rootQuery.isLoading ? (
+            <div className="tr-empty">
+              <Spinner />
+              <p role="status">{t('Đang dựng sơ đồ cây gia phả…')}</p>
+            </div>
+          ) : tree.rootQuery.isError ? (
+            <div className="tr-empty">
+              <p role="alert">{translateServerMessage(t, formatFeedError(tree.rootQuery.error))}</p>
+              <Button type="button" onClick={() => void tree.rootQuery.refetch()}>
+                {t('Thử lại')}
+              </Button>
+            </div>
+          ) : !layout || !tree.effectiveRoot || nodes.length === 0 ? (
+            <div className="tr-empty">
+              <p>{t('Chưa có hồ sơ phả hệ nào để hiển thị trên cây.')}</p>
+            </div>
+          ) : viewMode === 'ring' ? (
+            tree.ringQuery.isLoading ? (
+              <div className="tr-empty">
+                <Spinner />
+                <p role="status">{t('Đang dựng sơ đồ cây gia phả…')}</p>
+              </div>
+            ) : tree.ringQuery.isError && !tree.ringQuery.data ? (
+              <div className="tr-empty">
+                <p role="alert">
+                  {translateServerMessage(t, formatFeedError(tree.ringQuery.error))}
+                </p>
+                <Button type="button" onClick={() => void tree.ringQuery.refetch()}>
+                  {t('Thử lại')}
+                </Button>
+              </div>
+            ) : (
+              <TreeRing
+                root={tree.effectiveRoot}
+                childrenById={tree.knownChildren}
+                branches={tree.branches}
+                viewerProfileId={viewerProfileId}
+                isClanRoot={tree.effectiveRoot.id === tree.rootUnit?.id}
+                isLoading={tree.ringQuery.isPlaceholderData}
+                branchFilter={branchFilter}
+                normalizedSearch={activeSearch}
+                markedFamilyId={markedFamilyId}
+                focusRequest={ringFocus}
+                onPickFamily={handlePickRingFamily}
+                onOpenSpouses={handleOpenSpouses}
+                onRecenter={tree.focusSubtree}
+              />
+            )
+          ) : viewMode === 'around' ? (
+            tree.deepQuery.isError && !tree.deepQuery.data ? (
+              <div className="tr-empty">
+                <p role="alert">
+                  {translateServerMessage(t, formatFeedError(tree.deepQuery.error))}
+                </p>
+                <Button type="button" onClick={() => void tree.deepQuery.refetch()}>
+                  {t('Thử lại')}
+                </Button>
+              </div>
+            ) : !tree.deepQuery.data ? (
+              <div className="tr-empty">
+                <Spinner />
+                <p role="status">{t('Đang dựng sơ đồ cây gia phả…')}</p>
+              </div>
+            ) : around && viewerProfileId ? (
+              <TreeAroundMe
+                around={around}
+                viewerId={viewerProfileId}
+                branches={tree.branches}
+                normalizedSearch={activeSearch}
+                onChangeCenter={setAroundCenterId}
+                onSelectProfile={selectProfile}
+                onOpenList={handleOpenListAt}
+              />
+            ) : (
+              <div className="tr-empty">
+                <p>{t('Chưa tìm thấy vị trí của bạn trên cây.')}</p>
+                <Button type="button" onClick={() => handleChangeViewMode('chart')}>
+                  {t('Xem toàn họ')}
+                </Button>
+              </div>
+            )
+          ) : viewMode === 'list' ? (
+            <TreeOutline
+              rootUnit={tree.effectiveRoot}
+              childrenById={tree.childrenById}
+              expandedIds={tree.effectiveExpandedIds}
+              statusById={tree.statusById}
+              selectedId={activeSelectedId}
+              viewerProfileId={user?.profileId ?? null}
+              branches={tree.branches}
+              branchHeadProfileIds={tree.branchHeadProfileIds}
+              branchFilter={branchFilter}
+              normalizedSearch={activeSearch}
+              toggleBranch={tree.toggleBranch}
+              retryBranch={tree.retryBranch}
+              selectProfile={selectProfile}
+              focusSubtree={tree.focusSubtree}
+            />
+          ) : (
+            <TreeChart
+              nodes={nodes}
+              edges={layout.edges}
+              layout={layout}
+              direction={direction}
+              branches={tree.branches}
+              viewerProfileId={user?.profileId ?? null}
+              onNodeClick={handleNodeClick}
+              onMoveEnd={handleMoveEnd}
+              onOpenGuide={openGuide}
+              onFitAll={camera.fitAll}
+              onLocateViewer={isMobile && canLocateViewer ? handleLocateViewer : undefined}
+              locatingViewer={tree.locatingViewer}
+            />
+          )}
+        </section>
+
+        {viewMode === 'ring' && tree.rootUnit && (
+          <TreeRingPanel
+            lineage={lineage}
             branches={tree.branches}
+            branchMemberCounts={tree.branchMemberCounts}
             branchHeadProfileIds={tree.branchHeadProfileIds}
-            branchFilter={branchFilter}
-            normalizedSearch={activeSearch}
-            toggleBranch={tree.toggleBranch}
-            retryBranch={tree.retryBranch}
-            selectProfile={selectProfile}
-            focusSubtree={tree.focusSubtree}
-          />
-        ) : (
-          <TreeChart
-            nodes={nodes}
-            edges={layout.edges}
-            layout={layout}
-            direction={direction}
-            branches={tree.branches}
-            viewerProfileId={user?.profileId ?? null}
-            onNodeClick={handleNodeClick}
-            onMoveEnd={handleMoveEnd}
+            spousePanel={isWide && spouseFamily ? renderSpousePanel(spouseFamily) : null}
+            onSelectProfile={selectProfile}
             onOpenGuide={openGuide}
-            onFitAll={camera.fitAll}
-            onLocateViewer={isMobile && canLocateViewer ? handleLocateViewer : undefined}
-            locatingViewer={tree.locatingViewer}
           />
         )}
-      </section>
+      </div>
+      {!isWide && spouseFamily && renderSpousePanel(spouseFamily)}
 
       <ProfileDetailDrawer
         profileId={activeSelectedId}
