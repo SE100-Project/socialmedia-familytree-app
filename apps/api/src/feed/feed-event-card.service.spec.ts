@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  AccountStatus,
   CalendarType,
   ContentStatus,
   MemberStatus,
@@ -8,6 +9,7 @@ import {
   Prisma,
   RoleType,
 } from '@prisma/client';
+import { ForbiddenException, BadRequestException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
@@ -70,6 +72,17 @@ interface MockEventRow {
   branch: { name: string } | null;
 }
 
+interface MockAccountRow {
+  id: string;
+  status: AccountStatus;
+  profile: { id: string; clanId: string; status: MemberStatus } | null;
+  accountProfileLinks: Array<{
+    clanId: string;
+    profile: { id: string; clanId: string; status: MemberStatus };
+  }>;
+  roles: Array<{ type: RoleType; clanId: string; branchId: string | null; validTo: Date | null }>;
+}
+
 describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện & lịch giỗ tự động)', () => {
   const clanId = '11111111-1111-4111-8111-111111111111';
   const branchA = '22222222-2222-4222-8222-222222222221';
@@ -82,6 +95,33 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
 
   const clanHeadAccountId = 'acc-clan-head';
   const branchHeadAAccountId = 'acc-branch-head-a';
+  const techSupportAccountId = 'acc-tech-support';
+  const lockedAccountId = 'acc-locked';
+  const removedProfileAccountId = 'acc-removed-profile';
+
+  const clanHeadUser: AuthUser = {
+    id: clanHeadAccountId,
+    profileId: 'prof-clan-head',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-clan-head' }],
+    roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+  };
+
+  const formerManagerUser: AuthUser = {
+    id: branchHeadAAccountId,
+    profileId: 'prof-branch-head-a',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-branch-head-a' }],
+    roles: [],
+  };
+
+  const activeBranchHeadAUser: AuthUser = {
+    id: branchHeadAAccountId,
+    profileId: 'prof-branch-head-a',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-branch-head-a' }],
+    roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA }],
+  };
 
   const memberA: AuthUser = {
     id: 'acc-member-a',
@@ -102,6 +142,7 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
   function makeHarness(options?: {
     profiles?: MockProfileRow[];
     events?: MockEventRow[];
+    accounts?: MockAccountRow[];
     initialPosts?: MockPostRow[];
     simulateUniqueRaceOnFirstCreate?: boolean;
   }) {
@@ -130,6 +171,28 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
         branch: null,
       },
       {
+        id: 'prof-clan-head',
+        clanId,
+        branchId: branchA,
+        fullName: 'Trưởng Họ',
+        status: MemberStatus.ALIVE,
+        generation: 5,
+        deathDate: null,
+        deathCalendar: null,
+        branch: { name: 'Chi Trưởng' },
+      },
+      {
+        id: 'prof-branch-head-a',
+        clanId,
+        branchId: branchA,
+        fullName: 'Trưởng Chi Trưởng',
+        status: MemberStatus.ALIVE,
+        generation: 5,
+        deathDate: null,
+        deathCalendar: null,
+        branch: { name: 'Chi Trưởng' },
+      },
+      {
         id: 'prof-member-a',
         clanId,
         branchId: branchA,
@@ -152,6 +215,50 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
         branch: { name: 'Chi Thứ' },
       },
     ];
+    const accounts: MockAccountRow[] = options?.accounts ?? [
+      {
+        id: clanHeadAccountId,
+        status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-clan-head', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
+        roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null, validTo: null }],
+      },
+      {
+        id: branchHeadAAccountId,
+        status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-branch-head-a', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
+        roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA, validTo: null }],
+      },
+      {
+        id: memberA.id,
+        status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-member-a', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
+        roles: [],
+      },
+      {
+        id: techSupportAccountId,
+        status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-tech', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
+        roles: [{ type: RoleType.TECH_SUPPORT, clanId, branchId: null, validTo: null }],
+      },
+      {
+        id: lockedAccountId,
+        status: AccountStatus.LOCKED,
+        profile: { id: 'prof-locked', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
+        roles: [],
+      },
+      {
+        id: removedProfileAccountId,
+        status: AccountStatus.ACTIVE,
+        profile: { id: profileRemovedId, clanId, status: MemberStatus.REMOVED },
+        accountProfileLinks: [],
+        roles: [],
+      },
+    ];
     const events: MockEventRow[] = options?.events ?? [
       {
         id: memorialEventId,
@@ -167,6 +274,21 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
         recurringYearly: true,
         cancelled: false,
         branch: { name: 'Chi Trưởng' },
+      },
+      {
+        id: '33333333-3333-4333-8333-333333333399',
+        clanId,
+        branchId: null,
+        sourceProfileId: profileRemovedId,
+        title: 'Ngày giỗ Nguyễn Văn Đã Xóa',
+        description: 'Lịch giỗ tự động',
+        location: 'Nghĩa trang riêng',
+        calendar: CalendarType.LUNAR,
+        originalDate: '04-15',
+        solarDate: new Date('2026-05-31T00:00:00.000Z'),
+        recurringYearly: true,
+        cancelled: false,
+        branch: null,
       },
       {
         id: clanEventId,
@@ -205,6 +327,8 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
 
     const matchesPostWhere = (row: MockPostRow, where?: Record<string, any>): boolean => {
       if (!where) return true;
+      if (typeof where.id === 'string' && row.id !== where.id) return false;
+      if (Array.isArray(where.id?.in) && !where.id.in.includes(row.id)) return false;
       if (where.clanId && row.clanId !== where.clanId) return false;
       if (where.embedType && row.embedType !== where.embedType) return false;
       if (where.status && row.status !== where.status) return false;
@@ -257,6 +381,9 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
         ),
       },
       event: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          return events.find((e) => e.id === where.id) ?? null;
+        }),
         findMany: jest.fn(async ({ where }: any) =>
           events.filter(
             (e) =>
@@ -265,19 +392,33 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
           ),
         ),
       },
+      account: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          const found = accounts.find((a) => a.id === where.id);
+          if (!found) return null;
+          return {
+            id: found.id,
+            status: found.status,
+            profile: found.profile,
+            accountProfileLinks: found.accountProfileLinks.filter((l) => l.clanId === clanId),
+            roles: found.roles.filter((r) => r.clanId === clanId && !r.validTo),
+          };
+        }),
+      },
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: any) => {
-          if (where.type === RoleType.CLAN_HEAD && where.clanId === clanId) {
-            return { accountId: clanHeadAccountId };
-          }
-          if (
-            where.type === RoleType.BRANCH_HEAD &&
-            where.clanId === clanId &&
-            where.branchId === branchA
-          ) {
-            return { accountId: branchHeadAAccountId };
-          }
-          return null;
+          const requireStatus = where.account?.status as AccountStatus | undefined;
+          const matchingAccount = accounts.find((a) => {
+            if (requireStatus && a.status !== requireStatus) return false;
+            return a.roles.some(
+              (r) =>
+                r.clanId === where.clanId &&
+                r.type === where.type &&
+                (where.branchId === undefined || r.branchId === where.branchId) &&
+                !r.validTo,
+            );
+          });
+          return matchingAccount ? { accountId: matchingAccount.id } : null;
         }),
       },
       reaction: {
@@ -285,6 +426,27 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
         findMany: jest.fn(async () => []),
       },
       post: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          const p = posts.find((row) => row.id === where.id);
+          if (!p) return null;
+          return {
+            ...p,
+            branch:
+              p.branchId === branchA
+                ? { name: 'Chi Trưởng' }
+                : p.branchId === branchB
+                  ? { name: 'Chi Thứ' }
+                  : null,
+            author: {
+              id: p.authorId,
+              displayName: 'Trưởng họ',
+              avatarMedia: null,
+              profile: null,
+            },
+            attachments: [],
+            _count: { comments: 0 },
+          };
+        }),
         findFirst: jest.fn(async ({ where }: any) => {
           return posts.find((p) => matchesPostWhere(p, where)) ?? null;
         }),
@@ -356,10 +518,29 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
           if (!target) throw new Error('Not found');
           if ('branchId' in data) target.branchId = data.branchId;
           if ('content' in data) target.content = data.content;
+          if ('category' in data) target.category = data.category;
+          if ('status' in data) target.status = data.status;
+          if ('pinned' in data) target.pinned = data.pinned;
           if ('embedPayload' in data) {
             target.embedPayload = data.embedPayload as Record<string, unknown>;
           }
-          return target;
+          return {
+            ...target,
+            branch:
+              target.branchId === branchA
+                ? { name: 'Chi Trưởng' }
+                : target.branchId === branchB
+                  ? { name: 'Chi Thứ' }
+                  : null,
+            author: {
+              id: target.authorId,
+              displayName: 'Trưởng họ',
+              avatarMedia: null,
+              profile: null,
+            },
+            attachments: [],
+            _count: { comments: 0 },
+          };
         }),
       },
     };
@@ -383,6 +564,7 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
       posts,
       profiles,
       events,
+      accounts,
       auditLogs,
       prisma,
     };
@@ -443,7 +625,7 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
   }
 
   it('tạo mới thẻ MEMORIAL / EVENT khi nhận event và idempotent tuyệt đối khi phát lại cùng event hoặc sync lại', async () => {
-    const { service, posts, auditLogs } = makeHarness();
+    const { service, posts, auditLogs, events } = makeHarness();
 
     // 1) Tạo mới thẻ lịch giỗ (MEMORIAL)
     const createdMem = await service.handleClanEvent(buildMemorialEvent());
@@ -518,6 +700,8 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
       status: ContentStatus.PUBLISHED,
       createdAt: new Date('2026-05-02T00:00:00.000Z'),
     });
+    const clanEventRow = events.find((e) => e.id === clanEventId)!;
+    clanEventRow.location = 'Hội trường mới';
     const updatedClan = await service.handleClanEvent(
       buildClanEvent({
         eventType: EVENT_UPDATED,
@@ -554,6 +738,8 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
     const { service, posts, events, auditLogs } = makeHarness();
 
     // Hủy sự kiện chưa từng có thẻ -> SKIPPED
+    const clanEventRow = events.find((e) => e.id === clanEventId)!;
+    clanEventRow.cancelled = true;
     const cancelMissing = await service.handleClanEvent(
       buildClanEvent({
         eventType: EVENT_CANCELLED,
@@ -569,6 +755,9 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
     await service.handleClanEvent(buildMemorialEvent());
     expect(posts).toHaveLength(1);
 
+    events[0].originalDate = '04-16';
+    events[0].solarDate = new Date('2026-06-01T00:00:00.000Z');
+    events[0].location = 'Từ đường mới';
     const updated = await service.handleClanEvent(
       buildMemorialEvent({
         eventType: EVENT_MEMORIAL_UPDATED,
@@ -609,6 +798,8 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
 
     // Nếu quản lý đã ẩn bài, cập nhật sự kiện KHÔNG tự ý mở lại PUBLISHED
     posts[0].status = ContentStatus.HIDDEN;
+    events[0].cancelled = false;
+    events[0].solarDate = new Date('2026-06-02T00:00:00.000Z');
     await service.handleClanEvent(
       buildMemorialEvent({
         eventType: EVENT_MEMORIAL_UPDATED,
@@ -742,5 +933,277 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
     expect(migrationSql).toContain(`("embedPayload"->>'systemGenerated') = 'true'`);
     expect(migrationSql).toContain(`("embedPayload"->>'eventId') IS NOT NULL`);
     expect(schemaPrisma).toContain('Post_clanId_system_embed_eventId_key');
+  });
+
+  it('[P1] BR-13: che nội dung bài lịch giỗ hệ thống khi xem qua bài chia sẻ (SHARE)', async () => {
+    const { service, feedService, posts, profiles, events } = makeHarness();
+
+    const created = await service.handleClanEvent(buildMemorialEvent());
+    expect(created.postId).toBeTruthy();
+
+    // Sử dụng UUID hợp lệ cho bài gốc để FeedEmbedService chấp nhận targetPostId
+    const sharedMemorialPostId = '55555555-5555-4555-8555-555555555501';
+    posts[0].id = sharedMemorialPostId;
+
+    posts.push({
+      id: 'post-share-memorial',
+      clanId,
+      branchId: branchA,
+      authorId: memberA.id,
+      category: 'GOC_HOAI_NIEM',
+      content: 'Mọi người cùng nhớ ngày giỗ nhé',
+      embedType: PostEmbedType.SHARE,
+      embedPayload: { targetType: 'POST', targetPostId: sharedMemorialPostId },
+      pinned: false,
+      official: false,
+      status: ContentStatus.PUBLISHED,
+      createdAt: new Date('2026-05-10T00:00:00.000Z'),
+    });
+
+    // Hồ sơ chuyển sang REMOVED -> bài chia sẻ KHÔNG được lộ tên thật hay nơi an táng/địa điểm
+    profiles[0].status = MemberStatus.REMOVED;
+    const feedActive = await feedService.listPosts(memberA, {});
+    const shareActive = feedActive.items.find((i) => i.id === 'post-share-memorial')!;
+    expect(shareActive.embedPayload).toMatchObject({
+      targetType: 'POST',
+      targetPostId: sharedMemorialPostId,
+      available: true,
+      content: 'Lịch giỗ: Ngày giỗ (Khuyết danh)',
+    });
+    expect(JSON.stringify(shareActive)).not.toContain('Nguyễn Văn Cụ Tổ');
+    expect(JSON.stringify(shareActive)).not.toContain('Nhà thờ Chi Trưởng');
+
+    // Sự kiện đồng thời bị hủy -> content trong bài chia sẻ gắn tiền tố [Đã hủy]
+    events[0].cancelled = true;
+    const feedCancelled = await feedService.listPosts(memberA, {});
+    const shareCancelled = feedCancelled.items.find((i) => i.id === 'post-share-memorial')!;
+    expect(shareCancelled.embedPayload).toMatchObject({
+      targetType: 'POST',
+      targetPostId: sharedMemorialPostId,
+      available: true,
+      content: '[Đã hủy] Lịch giỗ: Ngày giỗ (Khuyết danh)',
+    });
+    expect(JSON.stringify(shareCancelled)).not.toContain('Nguyễn Văn Cụ Tổ');
+  });
+
+  it('[P1] chống race condition out-of-order: luôn chiếu trạng thái Event mới nhất từ DB', async () => {
+    const { service, events, posts } = makeHarness();
+
+    // 1) EVENT_CANCELLED tới trước EVENT_CREATED khi DB đã cancelled=true -> cả 2 đều SKIPPED
+    const clanEventRow = events.find((e) => e.id === clanEventId)!;
+    clanEventRow.cancelled = true;
+
+    const cancelledFirst = await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_CANCELLED,
+        eventId: 'evt-ooo-cancel-1',
+        cancelled: true,
+        reason: 'Hủy ngay sau khi tạo',
+      }),
+    );
+    const createdLater = await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_CREATED,
+        eventId: 'evt-ooo-create-1',
+        cancelled: false,
+      }),
+    );
+    expect(cancelledFirst.action).toBe('SKIPPED');
+    expect(createdLater.action).toBe('SKIPPED');
+    expect(posts).toHaveLength(0);
+
+    // 2) EVENT_UPDATED đã cập nhật DB trước, EVENT_CREATED tới muộn -> không ghi đè location/branchId mới
+    const branchRow = events.find((e) => e.id === branchAEventId)!;
+    branchRow.location = 'Hội trường Chi Mới';
+    const updatedFirst = await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_UPDATED,
+        eventId: 'evt-ooo-upd-2',
+        entityId: branchAEventId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+        location: 'Hội trường Chi Mới',
+      }),
+    );
+    expect(updatedFirst.action).toBe('CREATED');
+    expect(posts[0].content).toContain('Hội trường Chi Mới');
+
+    const staleCreated = await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_CREATED,
+        eventId: 'evt-ooo-create-2',
+        entityId: branchAEventId,
+        scope: 'TOAN_HO',
+        branchId: null,
+        location: 'Địa điểm cũ',
+      }),
+    );
+    expect(staleCreated.action).toBe('SKIPPED');
+    expect(posts[0].branchId).toBe(branchA);
+    expect(posts[0].content).toContain('Hội trường Chi Mới');
+    expect(posts[0].content).not.toContain('Địa điểm cũ');
+
+    // 3) EVENT_CANCELLED đã chạy trước, EVENT_UPDATED tới muộn -> giữ nguyên nội dung & lý do hủy
+    branchRow.cancelled = true;
+    await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_CANCELLED,
+        eventId: 'evt-ooo-cancel-3',
+        entityId: branchAEventId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+        cancelled: true,
+        reason: 'Lý do hủy cần giữ',
+      }),
+    );
+    const staleUpdate = await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_UPDATED,
+        eventId: 'evt-ooo-upd-3',
+        entityId: branchAEventId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+        cancelled: false,
+      }),
+    );
+    expect(staleUpdate.action).toBe('SKIPPED');
+    expect(posts[0].embedPayload?.cancelled).toBe(true);
+    expect(posts[0].content).toContain('Lý do hủy cần giữ');
+  });
+
+  it('[P2] resolveAuthorId chặn KTV, tài khoản LOCKED và hồ sơ REMOVED; fallback sang quản lý ACTIVE', async () => {
+    const { service, posts, accounts } = makeHarness();
+
+    // KTV thuần túy (vd: SuccessionService chuyển Trưởng họ) -> fallback sang CLAN_HEAD ACTIVE
+    await service.handleClanEvent(
+      buildMemorialEvent({
+        eventId: 'evt-author-ktv',
+        actorId: techSupportAccountId,
+      }),
+    );
+    expect(posts[0].authorId).toBe(clanHeadAccountId);
+
+    // Tài khoản LOCKED -> fallback sang CLAN_HEAD ACTIVE
+    await service.handleClanEvent(
+      buildClanEvent({
+        eventId: 'evt-author-locked',
+        actorId: lockedAccountId,
+      }),
+    );
+    expect(posts[1].authorId).toBe(clanHeadAccountId);
+
+    // Hồ sơ REMOVED + CLAN_HEAD bị LOCKED -> fallback sang BRANCH_HEAD ACTIVE của chi
+    accounts.find((a) => a.id === clanHeadAccountId)!.status = AccountStatus.LOCKED;
+    await service.handleClanEvent(
+      buildClanEvent({
+        eventId: 'evt-author-removed',
+        entityId: branchAEventId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+        actorId: removedProfileAccountId,
+      }),
+    );
+    expect(posts[2].authorId).toBe(branchHeadAAccountId);
+  });
+
+  it('[P2] bảo vệ bài systemGenerated khỏi tự sửa nội dung/chuyên mục và tự xóa khi không còn quyền quản lý', async () => {
+    const { service, feedService, posts } = makeHarness();
+
+    const created = await service.handleClanEvent(buildMemorialEvent());
+    const postId = created.postId!;
+
+    // 1) Ngay cả tác giả / quản lý cũng không được sửa content hoặc category bài hệ thống
+    await expect(
+      feedService.updatePost(activeBranchHeadAUser, postId, { content: 'Sửa nội dung thủ công' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      feedService.updatePost(activeBranchHeadAUser, postId, { category: 'BAO_HY' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // 2) Cựu Trưởng chi (vẫn trùng authorId) không được ẩn/xóa bài hệ thống qua updatePost hoặc deletePost
+    await expect(
+      feedService.updatePost(formerManagerUser, postId, { status: ContentStatus.DELETED }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      feedService.updatePost(formerManagerUser, postId, { status: ContentStatus.HIDDEN }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(feedService.deletePost(formerManagerUser, postId)).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    // 3) Quản lý đương nhiệm (dù trùng authorId) bắt buộc nhập lý do kiểm duyệt khi ẩn/xóa bài hệ thống
+    await expect(
+      feedService.updatePost(activeBranchHeadAUser, postId, { status: ContentStatus.HIDDEN }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(feedService.deletePost(activeBranchHeadAUser, postId)).rejects.toThrow(
+      BadRequestException,
+    );
+
+    // Có lý do hợp lệ -> ẩn rồi xóa thành công
+    const hidden = await feedService.updatePost(activeBranchHeadAUser, postId, {
+      status: ContentStatus.HIDDEN,
+      reason: 'Tạm ẩn để rà soát thông tin',
+    });
+    expect(hidden.status).toBe(ContentStatus.HIDDEN);
+
+    const deleted = await feedService.deletePost(activeBranchHeadAUser, postId, {
+      reason: 'Gỡ bỏ bài giỗ trùng lặp',
+    });
+    expect(deleted.status).toBe(ContentStatus.DELETED);
+    expect(posts[0].status).toBe(ContentStatus.DELETED);
+
+    // Kiểm tra thêm quyền CLAN_HEAD cho bài toàn họ
+    const clanCard = await service.handleClanEvent(buildClanEvent());
+    await expect(
+      feedService.deletePost(clanHeadUser, clanCard.postId!, { reason: 'Dọn dẹp sự kiện cũ' }),
+    ).resolves.toMatchObject({ status: ContentStatus.DELETED });
+  });
+
+  it('[P2] không khớp nhầm theo profileId vào bài lịch giỗ cũ đã bị DELETED khi sinh lịch giỗ mới', async () => {
+    const { service, events, posts } = makeHarness();
+
+    // Tạo thẻ cho lịch giỗ cũ và quản lý xóa mềm
+    const first = await service.handleClanEvent(buildMemorialEvent());
+    posts[0].status = ContentStatus.DELETED;
+
+    // Sinh lịch giỗ mới (eventId khác) cho cùng sourceProfileId
+    const newMemorialEventId = '33333333-3333-4333-8333-333333333355';
+    events.push({
+      id: newMemorialEventId,
+      clanId,
+      branchId: branchA,
+      sourceProfileId: profileDeceasedId,
+      title: 'Ngày giỗ Nguyễn Văn Cụ Tổ (mới)',
+      description: 'Lịch giỗ tái lập',
+      location: 'Từ đường Chi Trưởng',
+      calendar: CalendarType.LUNAR,
+      originalDate: '04-15',
+      solarDate: new Date('2027-05-20T00:00:00.000Z'),
+      recurringYearly: true,
+      cancelled: false,
+      branch: { name: 'Chi Trưởng' },
+    });
+
+    const second = await service.handleClanEvent(
+      buildMemorialEvent({
+        eventId: 'evt-mem-new-1',
+        entityId: newMemorialEventId,
+        title: 'Ngày giỗ Nguyễn Văn Cụ Tổ (mới)',
+        solarDate: '2027-05-20',
+      }),
+    );
+
+    expect(second.action).toBe('CREATED');
+    expect(second.postId).not.toBe(first.postId);
+    expect(posts).toHaveLength(2);
+    expect(posts[0].status).toBe(ContentStatus.DELETED);
+    expect(posts[1]).toMatchObject({
+      status: ContentStatus.PUBLISHED,
+      embedPayload: {
+        systemGenerated: true,
+        eventId: newMemorialEventId,
+        profileId: profileDeceasedId,
+      },
+    });
   });
 });

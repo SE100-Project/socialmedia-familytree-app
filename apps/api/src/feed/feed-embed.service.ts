@@ -19,7 +19,9 @@ import {
   DbClient,
   FeedContextService,
   FeedViewerScope,
+  isSystemGeneratedEmbed,
   MentionHydrator,
+  resolveSafeSystemMemorialContent,
   resolveStoredShareTargetType as resolveStoredShareTargetTypeHelper,
   SAFE_AUTHOR_SELECT,
   UUID_REGEX,
@@ -224,6 +226,8 @@ export class FeedEmbedService {
               status: true,
               authorId: true,
               content: true,
+              embedType: true,
+              embedPayload: true,
               createdAt: true,
               branch: { select: { name: true } },
               author: { select: SAFE_AUTHOR_SELECT },
@@ -259,26 +263,88 @@ export class FeedEmbedService {
       hydrateMentions(shareQuoteItems, viewer.clanId),
     ]);
 
-    // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết để che tên thật nếu đã REMOVED.
-    const missingEventSourceProfileIds = Array.from(
-      new Set(
-        events
-          .map((e) => e.sourceProfileId)
-          .filter(
-            (id): id is string => typeof id === 'string' && id.length > 0 && !profileMap.has(id),
-          ),
-      ),
+    // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết (và bài chia sẻ trỏ tới
+    // bài lịch giỗ hệ thống) để che tên thật nếu đã REMOVED.
+    const missingSharedMemorialProfileIds: string[] = [];
+    const missingSharedMemorialEventIds: string[] = [];
+    for (const shared of publishedSharedPosts) {
+      if (
+        shared.embedType !== PostEmbedType.MEMORIAL ||
+        !isSystemGeneratedEmbed(shared.embedPayload)
+      ) {
+        continue;
+      }
+      const sharedRaw = this.readStoredEmbedObject(shared.embedPayload);
+      const sharedProfileId = this.readStoredUuid(sharedRaw, 'profileId');
+      if (sharedProfileId && !profileMap.has(sharedProfileId)) {
+        missingSharedMemorialProfileIds.push(sharedProfileId);
+      }
+      const sharedEventId = this.readStoredUuid(sharedRaw, 'eventId');
+      if (sharedEventId && !eventMap.has(sharedEventId)) {
+        missingSharedMemorialEventIds.push(sharedEventId);
+      }
+    }
+
+    const missingEventSourceProfileIds = events
+      .map((e) => e.sourceProfileId)
+      .filter(
+        (id): id is string => typeof id === 'string' && id.length > 0 && !profileMap.has(id),
+      );
+    const missingProfileIds = Array.from(
+      new Set([...missingEventSourceProfileIds, ...missingSharedMemorialProfileIds]),
     );
+    const uniqueMissingSharedEventIds = Array.from(new Set(missingSharedMemorialEventIds));
+
     const eventSourceStatusMap = new Map<string, { fullName: string; status: MemberStatus }>();
     for (const p of profiles) {
       eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
     }
-    if (missingEventSourceProfileIds.length > 0) {
-      const extraProfiles = await this.prisma.memberProfile.findMany({
-        where: { id: { in: missingEventSourceProfileIds }, clanId: viewer.clanId },
+    const eventMetaMap = new Map<
+      string,
+      { branchId: string | null; cancelled: boolean; sourceProfileId: string | null }
+    >();
+    for (const e of events) {
+      eventMetaMap.set(e.id, {
+        branchId: e.branchId,
+        cancelled: e.cancelled,
+        sourceProfileId: e.sourceProfileId,
+      });
+    }
+
+    const [extraProfiles, extraSharedEvents] = await Promise.all([
+      missingProfileIds.length > 0
+        ? this.prisma.memberProfile.findMany({
+            where: { id: { in: missingProfileIds }, clanId: viewer.clanId },
+            select: { id: true, fullName: true, status: true },
+          })
+        : Promise.resolve([]),
+      uniqueMissingSharedEventIds.length > 0
+        ? this.prisma.event.findMany({
+            where: { id: { in: uniqueMissingSharedEventIds }, clanId: viewer.clanId },
+            select: { id: true, branchId: true, cancelled: true, sourceProfileId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    for (const p of extraProfiles) {
+      eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
+    }
+    const extraSharedEventProfileIds: string[] = [];
+    for (const e of extraSharedEvents) {
+      eventMetaMap.set(e.id, {
+        branchId: e.branchId,
+        cancelled: e.cancelled,
+        sourceProfileId: e.sourceProfileId,
+      });
+      if (e.sourceProfileId && !eventSourceStatusMap.has(e.sourceProfileId)) {
+        extraSharedEventProfileIds.push(e.sourceProfileId);
+      }
+    }
+    if (extraSharedEventProfileIds.length > 0) {
+      const moreProfiles = await this.prisma.memberProfile.findMany({
+        where: { id: { in: Array.from(new Set(extraSharedEventProfileIds)) }, clanId: viewer.clanId },
         select: { id: true, fullName: true, status: true },
       });
-      for (const p of extraProfiles) {
+      for (const p of moreProfiles) {
         eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
       }
     }
@@ -774,12 +840,42 @@ export class FeedEmbedService {
             sharedAvatarUrl,
           );
           const sharedMentionData = sharedPostMentions.get(shared.id);
+          const sharedRawEmbed = this.readStoredEmbedObject(shared.embedPayload);
+          let isSharedMemorialRemoved = false;
+          let isSharedMemorialCancelled = false;
+          if (
+            shared.embedType === PostEmbedType.MEMORIAL &&
+            isSystemGeneratedEmbed(shared.embedPayload)
+          ) {
+            const sharedEventId = this.readStoredUuid(sharedRawEmbed, 'eventId');
+            const sharedEventMeta = sharedEventId ? eventMetaMap.get(sharedEventId) : undefined;
+            const sharedProfileId =
+              this.readStoredUuid(sharedRawEmbed, 'profileId') ??
+              sharedEventMeta?.sourceProfileId ??
+              null;
+            isSharedMemorialRemoved = Boolean(
+              sharedProfileId &&
+              eventSourceStatusMap.get(sharedProfileId)?.status === MemberStatus.REMOVED,
+            );
+            isSharedMemorialCancelled =
+              sharedEventMeta && canViewBranch(sharedEventMeta.branchId)
+                ? sharedEventMeta.cancelled
+                : sharedRawEmbed?.cancelled === true;
+          }
+          const baseSharedContent = sharedMentionData ? sharedMentionData.content : shared.content;
+          const safeSharedContent = resolveSafeSystemMemorialContent({
+            content: baseSharedContent,
+            embedType: shared.embedType,
+            embedPayload: shared.embedPayload,
+            isProfileRemoved: isSharedMemorialRemoved,
+            isCancelled: isSharedMemorialCancelled,
+          });
           result.set(post.id, {
             ...(isExplicitPostShare ? { targetType: 'POST' } : {}),
             targetPostId: shared.id,
             available: true,
             ...(quote ? { quote } : {}),
-            content: sharedMentionData ? sharedMentionData.content : shared.content,
+            content: safeSharedContent,
             category: shared.category,
             categoryLabel: resolveCategoryLabel(shared.category),
             scope: shared.branchId ? 'TRONG_CHI' : 'TOAN_HO',

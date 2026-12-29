@@ -6,7 +6,15 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { ContentStatus, MemberStatus, PostEmbedType, Prisma, RoleType } from '@prisma/client';
+import {
+  AccountStatus,
+  CalendarType,
+  ContentStatus,
+  MemberStatus,
+  PostEmbedType,
+  Prisma,
+  RoleType,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { resolveEventDisplayFields } from '../events/event-display.helper';
 import {
@@ -16,7 +24,11 @@ import {
   EventDomainEventPublisher,
 } from '../events/event.events';
 import { formatOriginalDateLabel } from '../events/lunar-calendar';
-import { acquireTxAdvisoryLock, isPrismaUniqueError } from '../genealogy/genealogy.helpers';
+import {
+  acquireTxAdvisoryLock,
+  isPrismaUniqueError,
+  toUtcDateKey,
+} from '../genealogy/genealogy.helpers';
 import { PrismaService } from '../prisma/prisma.service';
 import { PostCategoryDto } from './dto';
 
@@ -78,8 +90,6 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
   async handleClanEvent(event: ClanEventDomainEvent): Promise<SyncEventCardResult> {
     const isMemorial = event.kind === 'LICH_GIO' && Boolean(event.sourceProfileId);
     const embedType = isMemorial ? PostEmbedType.MEMORIAL : PostEmbedType.EVENT;
-    const category = isMemorial ? SYSTEM_MEMORIAL_CATEGORY : SYSTEM_EVENT_CATEGORY;
-    const isCancelled = event.eventType === EVENT_CANCELLED || event.cancelled;
 
     const targetBranchId = this.resolveTargetBranchId(event);
     if (targetBranchId === undefined) {
@@ -90,53 +100,98 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      return await this.syncInTx(event, embedType, category, targetBranchId, isCancelled);
+      return await this.syncInTx(event, embedType);
     } catch (err) {
       if (!isPrismaUniqueError(err)) {
         throw err;
       }
       // Race condition ở DB (partial unique index): transaction đầu đã rollback,
       // chạy lại trong transaction mới để cập nhật bản ghi thắng cuộc (tránh lỗi 25P02 của Postgres).
-      return this.syncInTx(event, embedType, category, targetBranchId, isCancelled);
+      return this.syncInTx(event, embedType);
     }
   }
 
   private async syncInTx(
     event: ClanEventDomainEvent,
-    embedType: PostEmbedType,
-    category: PostCategoryDto,
-    effectiveBranchId: string | null,
-    isCancelled: boolean,
+    fallbackEmbedType: PostEmbedType,
   ): Promise<SyncEventCardResult> {
     return this.prisma.$transaction(async (tx) => {
       await acquireTxAdvisoryLock(tx, 'feed_event_card', `${event.clanId}:${event.entityId}`);
 
-      const sourceProfile = event.sourceProfileId
+      // State-based projection: luôn đọc lại trạng thái Event mới nhất trong DB sau khi lấy khóa
+      // để tránh race condition out-of-order từ EventDomainEventBus (fire-and-forget).
+      const dbEvent = await tx.event.findUnique({
+        where: { id: event.entityId },
+        select: {
+          id: true,
+          clanId: true,
+          branchId: true,
+          title: true,
+          description: true,
+          location: true,
+          calendar: true,
+          originalDate: true,
+          solarDate: true,
+          recurringYearly: true,
+          sourceProfileId: true,
+          cancelled: true,
+        },
+      });
+      if (!dbEvent || dbEvent.clanId !== event.clanId) {
+        return { action: 'SKIPPED', postId: null, embedType: fallbackEmbedType };
+      }
+
+      const isMemorial = Boolean(dbEvent.sourceProfileId);
+      const embedType = isMemorial ? PostEmbedType.MEMORIAL : PostEmbedType.EVENT;
+      const category = isMemorial ? SYSTEM_MEMORIAL_CATEGORY : SYSTEM_EVENT_CATEGORY;
+      const effectiveBranchId = dbEvent.branchId ?? null;
+      const isCancelled = dbEvent.cancelled;
+      const solarDateKey = dbEvent.solarDate ? toUtcDateKey(dbEvent.solarDate) : null;
+
+      const sourceProfile = dbEvent.sourceProfileId
         ? await tx.memberProfile.findFirst({
-            where: { id: event.sourceProfileId, clanId: event.clanId },
+            where: { id: dbEvent.sourceProfileId, clanId: dbEvent.clanId },
             select: { id: true, fullName: true, status: true, branchId: true },
           })
         : null;
 
+      const existing = await this.findExistingSystemCard(tx, dbEvent.clanId, dbEvent.id, embedType);
+      const prevPayload = existing ? this.readEmbedObject(existing.embedPayload) : null;
+
       const isProfileRemoved = sourceProfile?.status === MemberStatus.REMOVED;
-      const nextContent = this.buildPostContent(
-        event,
-        embedType,
-        effectiveBranchId,
-        isCancelled,
-        sourceProfile ? { displayName: sourceProfile.fullName, isRemoved: isProfileRemoved } : null,
+      const preserveExistingCancelledContent = Boolean(
+        existing && isCancelled && prevPayload?.cancelled && event.eventType !== EVENT_CANCELLED,
       );
+      const nextContent = preserveExistingCancelledContent
+        ? existing!.content
+        : this.buildPostContent(
+            {
+              title: dbEvent.title,
+              description: dbEvent.description,
+              location: dbEvent.location,
+              calendar: dbEvent.calendar,
+              originalDate: dbEvent.originalDate,
+              solarDate: solarDateKey,
+              recurringYearly: dbEvent.recurringYearly,
+              sourceProfileId: dbEvent.sourceProfileId,
+              reason: event.eventType === EVENT_CANCELLED ? event.reason : null,
+            },
+            embedType,
+            effectiveBranchId,
+            isCancelled,
+            sourceProfile
+              ? { displayName: sourceProfile.fullName, isRemoved: isProfileRemoved }
+              : null,
+          );
       const nextPayload: StoredSystemEmbedPayload = {
         systemGenerated: true,
-        eventId: event.entityId,
-        ...(embedType === PostEmbedType.MEMORIAL && event.sourceProfileId
-          ? { profileId: event.sourceProfileId }
+        eventId: dbEvent.id,
+        ...(embedType === PostEmbedType.MEMORIAL && dbEvent.sourceProfileId
+          ? { profileId: dbEvent.sourceProfileId }
           : {}),
         cancelled: isCancelled,
         lastSourceEventId: event.eventId,
       };
-
-      const existing = await this.findExistingSystemCard(tx, event, embedType);
 
       if (!existing) {
         if (isCancelled) {
@@ -145,20 +200,20 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
 
         const authorId = await this.resolveAuthorId(
           tx,
-          event.clanId,
+          dbEvent.clanId,
           effectiveBranchId,
           event.actorId,
         );
         if (!authorId) {
           this.logger.warn(
-            `Không tìm thấy tài khoản tác giả hợp lệ để tạo thẻ bảng tin cho sự kiện ${event.entityId} (clanId=${event.clanId})`,
+            `Không tìm thấy tài khoản tác giả hợp lệ để tạo thẻ bảng tin cho sự kiện ${dbEvent.id} (clanId=${dbEvent.clanId})`,
           );
           return { action: 'SKIPPED', postId: null, embedType };
         }
 
         const created = await tx.post.create({
           data: {
-            clanId: event.clanId,
+            clanId: dbEvent.clanId,
             branchId: effectiveBranchId,
             authorId,
             category,
@@ -178,12 +233,12 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
           entityType: 'POST',
           entityId: created.id,
           after: {
-            clanId: event.clanId,
+            clanId: dbEvent.clanId,
             branchId: created.branchId,
             embedType,
             sourceEventId: event.eventId,
-            eventId: event.entityId,
-            profileId: event.sourceProfileId,
+            eventId: dbEvent.id,
+            profileId: dbEvent.sourceProfileId,
             cancelled: false,
           },
           reason: event.reason,
@@ -197,6 +252,8 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
         tx,
         existing,
         event,
+        dbEvent.id,
+        dbEvent.sourceProfileId,
         embedType,
         effectiveBranchId,
         nextContent,
@@ -217,6 +274,8 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
       authorId: string;
     },
     event: ClanEventDomainEvent,
+    dbEventId: string,
+    sourceProfileId: string | null,
     embedType: PostEmbedType,
     effectiveBranchId: string | null,
     nextContent: string,
@@ -268,8 +327,8 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
         cancelled: isCancelled,
         content: nextContent,
         sourceEventId: event.eventId,
-        eventId: event.entityId,
-        profileId: event.sourceProfileId,
+        eventId: dbEventId,
+        profileId: sourceProfileId,
       },
       reason: event.reason,
       tx,
@@ -290,23 +349,17 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
 
   private async findExistingSystemCard(
     tx: Prisma.TransactionClient,
-    event: ClanEventDomainEvent,
+    clanId: string,
+    eventId: string,
     embedType: PostEmbedType,
   ) {
-    const matchers: Prisma.PostWhereInput[] = [
-      { embedPayload: { path: ['eventId'], equals: event.entityId } },
-    ];
-    if (embedType === PostEmbedType.MEMORIAL && event.sourceProfileId) {
-      matchers.push({ embedPayload: { path: ['profileId'], equals: event.sourceProfileId } });
-    }
-
     return tx.post.findFirst({
       where: {
-        clanId: event.clanId,
+        clanId,
         embedType,
         AND: [
           { embedPayload: { path: ['systemGenerated'], equals: true } },
-          matchers.length === 1 ? matchers[0] : { OR: matchers },
+          { embedPayload: { path: ['eventId'], equals: eventId } },
         ],
       },
       select: {
@@ -327,15 +380,50 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
     branchId: string | null,
     actorId: string | null,
   ): Promise<string | null> {
+    const now = new Date();
     if (actorId && actorId.trim().length > 0) {
-      return actorId.trim();
+      const candidateId = actorId.trim();
+      const actor = await tx.account.findUnique({
+        where: { id: candidateId },
+        select: {
+          id: true,
+          status: true,
+          profile: { select: { id: true, clanId: true, status: true } },
+          accountProfileLinks: {
+            where: { clanId },
+            select: { profile: { select: { id: true, clanId: true, status: true } } },
+            take: 1,
+          },
+          roles: {
+            where: {
+              clanId,
+              OR: [{ validTo: null }, { validTo: { gt: now } }],
+            },
+            select: { type: true },
+          },
+        },
+      });
+      const directProfileInClan =
+        actor?.profile && actor.profile.clanId === clanId ? actor.profile : null;
+      const linkedProfile = directProfileInClan ?? actor?.accountProfileLinks?.[0]?.profile ?? null;
+      const hasValidClanProfile = Boolean(
+        linkedProfile &&
+        linkedProfile.clanId === clanId &&
+        linkedProfile.status !== MemberStatus.REMOVED,
+      );
+      const isTechSupportInClan = Boolean(
+        actor?.roles?.some((r) => r.type === RoleType.TECH_SUPPORT),
+      );
+      if (actor?.status === AccountStatus.ACTIVE && hasValidClanProfile && !isTechSupportInClan) {
+        return actor.id;
+      }
     }
 
-    const now = new Date();
     const clanHeadRole = await tx.roleAssignment.findFirst({
       where: {
         clanId,
         type: RoleType.CLAN_HEAD,
+        account: { status: AccountStatus.ACTIVE },
         OR: [{ validTo: null }, { validTo: { gt: now } }],
       },
       select: { accountId: true },
@@ -351,6 +439,7 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
           clanId,
           branchId,
           type: RoleType.BRANCH_HEAD,
+          account: { status: AccountStatus.ACTIVE },
           OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
         select: { accountId: true },
@@ -365,7 +454,17 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
   }
 
   private buildPostContent(
-    event: ClanEventDomainEvent,
+    event: {
+      title: string;
+      description: string | null;
+      location: string | null;
+      calendar: CalendarType;
+      originalDate: string;
+      solarDate: string | null;
+      recurringYearly: boolean;
+      sourceProfileId: string | null;
+      reason: string | null;
+    },
     embedType: PostEmbedType,
     branchId: string | null,
     isCancelled: boolean,
