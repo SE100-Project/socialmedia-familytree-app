@@ -207,7 +207,6 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
     branchStatus,
     toggleBranch,
     retryBranch,
-    selectProfile,
     focusSubtree,
   } = data;
 
@@ -237,7 +236,8 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
   return (
     <div
       className={classNames}
-      aria-label={`${member.displayName}, đời ${member.generation ?? '?'}`}
+      aria-label={`${member.displayName}, đời ${member.generation ?? '?'} — bấm để xem hồ sơ`}
+      title="Bấm để xem hồ sơ chi tiết"
     >
       {isPrimary ? (
         isHorizontal ? (
@@ -332,81 +332,66 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
         </div>
       </div>
 
-      <div className="family-tree-node-actions">
-        {isPrimary && childCount > 0 && (
-          <>
+      {isPrimary && childCount > 0 && (
+        <div className="family-tree-node-actions">
+          <button
+            type="button"
+            className="family-tree-toggle nodrag nopan"
+            aria-label={`${expanded ? 'Thu gọn' : 'Mở nhánh'} ${member.displayName}`}
+            aria-expanded={expanded}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleBranch(familyId);
+            }}
+          >
+            {expanded ? (
+              <>
+                <ChevronDown size={13} aria-hidden="true" />
+                <span>Thu gọn</span>
+              </>
+            ) : (
+              <>
+                <ChevronRight size={13} aria-hidden="true" />
+                <span>{expandLabel}</span>
+              </>
+            )}
+          </button>
+
+          {canFocusSubtree && (
+            <button
+              type="button"
+              className="family-tree-focus-btn nodrag nopan"
+              aria-label={`Xem nhánh từ ${member.displayName}`}
+              title="Xem nhánh này làm gốc tạm thời"
+              onClick={(e) => {
+                e.stopPropagation();
+                focusSubtree(familyId);
+              }}
+            >
+              <Focus size={12} aria-hidden="true" />
+              {!compactCard && <span>Xem từ đây</span>}
+            </button>
+          )}
+
+          {expanded && branchStatus === 'pending' && (
+            <span className="family-tree-branch-state" role="status">
+              Đang tải…
+            </span>
+          )}
+          {expanded && branchStatus === 'error' && (
             <button
               type="button"
               className="family-tree-toggle nodrag nopan"
-              aria-label={`${expanded ? 'Thu gọn' : 'Mở nhánh'} ${member.displayName}`}
-              aria-expanded={expanded}
               onClick={(e) => {
                 e.stopPropagation();
-                toggleBranch(familyId);
+                retryBranch(familyId);
               }}
             >
-              {expanded ? (
-                <>
-                  <ChevronDown size={13} aria-hidden="true" />
-                  <span>Thu gọn</span>
-                </>
-              ) : (
-                <>
-                  <ChevronRight size={13} aria-hidden="true" />
-                  <span>{expandLabel}</span>
-                </>
-              )}
+              Thử lại
             </button>
-
-            {canFocusSubtree && (
-              <button
-                type="button"
-                className="family-tree-focus-btn nodrag nopan"
-                aria-label={`Xem nhánh từ ${member.displayName}`}
-                title="Xem nhánh này làm gốc tạm thời"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  focusSubtree(familyId);
-                }}
-              >
-                <Focus size={12} aria-hidden="true" />
-                {!compactCard && <span>Xem từ đây</span>}
-              </button>
-            )}
-
-            {expanded && branchStatus === 'pending' && (
-              <span className="family-tree-branch-state" role="status">
-                Đang tải…
-              </span>
-            )}
-            {expanded && branchStatus === 'error' && (
-              <button
-                type="button"
-                className="family-tree-toggle nodrag nopan"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  retryBranch(familyId);
-                }}
-              >
-                Thử lại
-              </button>
-            )}
-          </>
-        )}
-
-        <button
-          type="button"
-          className="family-tree-detail-btn nodrag nopan"
-          aria-label={`Xem chi tiết ${member.displayName}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            selectProfile(member.id);
-          }}
-        >
-          <Info size={13} aria-hidden="true" />
-          {!compactCard && <span>Chi tiết</span>}
-        </button>
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 });
