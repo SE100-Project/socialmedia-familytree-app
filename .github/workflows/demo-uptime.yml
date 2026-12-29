@@ -42,9 +42,10 @@ jobs:
           set -o pipefail
           bash scripts/check-deploy.sh "$WEB_URL" | tee "$RUNNER_TEMP/report.txt"
 
-      # Một sự cố một issue: người theo dõi kho mã nhận email khi issue được mở và khi được đóng
+      # Một sự cố một issue: người theo dõi kho mã nhận email khi issue được mở và khi được đóng.
+      # Chưa kiểm tra được demo (vd lỗi ở bước checkout) thì không kết luận gì
       - name: Mở hoặc đóng issue báo sự cố
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && steps.check.outcome != 'skipped' && github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

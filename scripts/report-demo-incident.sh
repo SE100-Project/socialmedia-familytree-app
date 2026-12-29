@@ -14,7 +14,7 @@ if [[ "$OUTCOME" == success ]]; then
   if [[ -n "$number" ]]; then
     gh issue close "$number" --comment "Đã chạy bình thường: $RUN_URL"
   fi
-elif [[ -z "$number" ]]; then
+elif [[ "$OUTCOME" == failure && -z "$number" ]]; then
   {
     echo '```'
     cat "$REPORT"

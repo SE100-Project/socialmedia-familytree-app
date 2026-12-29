@@ -14,8 +14,8 @@ const logger = new Logger('HTTP');
 
 /** Số địa chỉ trong `X-Forwarded-For`: cho biết phải đặt `TRUST_PROXY` bằng mấy mà không ghi địa chỉ IP. */
 function countForwardedHops(req: Request): number {
-  const header = req.headers['x-forwarded-for'];
-  return header === undefined ? 0 : String(header).split(',').length;
+  const header = String(req.headers['x-forwarded-for'] ?? '');
+  return header.split(',').filter((address) => address.trim() !== '').length;
 }
 
 /** Mã của yêu cầu HTTP đang xử lý, `undefined` với tác vụ nền. */

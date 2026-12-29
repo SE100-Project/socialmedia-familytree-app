@@ -6,7 +6,7 @@ set -uo pipefail
 
 WEB_URL="${1:?Thiếu địa chỉ web, ví dụ https://ten-mien}"
 WEB_URL="${WEB_URL%/}"
-EXPECTED_COMMIT="${2:-}"
+EXPECTED_COMMIT="$(tr 'A-F' 'a-f' <<<"${2:-}")"
 DEADLINE=$((SECONDS + ${CHECK_TIMEOUT_SECONDS:-300}))
 FAILED=0
 
