@@ -26,6 +26,7 @@
 }
 
 .family-tree-counter strong {
+  font-family: var(--font-heading);
   color: var(--brand-primary);
   font-size: 1.08rem;
   font-variant-numeric: tabular-nums;
@@ -89,7 +90,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
 }
 
@@ -118,22 +119,22 @@
 }
 
 .family-tree-legend-swatch.is-deceased {
-  background: #f3f1ee;
-  border-left: 3px solid #78716c;
+  background: var(--neutral-soft);
+  border-left: 3px solid var(--tree-deceased);
 }
 
 .family-tree-legend-swatch.is-removed {
-  background: #f4f4f5;
+  background: var(--bg-subtle);
   border-style: dashed;
-  border-color: #9ca3af;
+  border-color: var(--neutral);
 }
 
 .family-tree-budget-banner {
   padding: 10px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid #f59e0b;
+  border: 1px solid var(--gold);
   background: var(--brand-accent-soft);
-  color: #78350f;
+  color: var(--brand-accent);
   font-size: 0.85rem;
 }
 
@@ -201,17 +202,17 @@
 }
 
 .family-tree-node.is-deceased {
-  border-color: #a8a29e;
-  border-left: 4px solid #78716c;
-  background: #f3f1ee;
+  border-color: var(--border-strong);
+  border-left: 4px solid var(--tree-deceased);
+  background: var(--neutral-soft);
 }
 
 .family-tree-node.is-removed {
   border-style: dashed;
   border-width: 1.5px;
-  border-color: #9ca3af;
-  background: #f4f4f5;
-  color: #52525b;
+  border-color: var(--neutral);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
 }
 
 .family-tree-node-top {
@@ -222,7 +223,7 @@
 }
 
 .family-tree-gen-pill {
-  font-size: 0.7rem;
+  font-size: 0.8125rem;
   font-weight: 700;
   color: var(--brand-primary);
   background: var(--brand-primary-soft);
@@ -231,17 +232,17 @@
 }
 
 .family-tree-node.is-deceased .family-tree-gen-pill {
-  color: #57534e;
-  background: #e7e5e4;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
 }
 
 .family-tree-node.is-removed .family-tree-gen-pill {
-  color: #52525b;
-  background: #e4e4e7;
+  color: var(--text-muted);
+  background: var(--neutral-soft);
 }
 
 .family-tree-status-tag {
-  font-size: 0.68rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 999px;
@@ -250,13 +251,13 @@
 }
 
 .family-tree-status-tag.is-deceased {
-  background: #e7e5e4;
-  color: #44403c;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
 }
 
 .family-tree-status-tag.is-spouse {
-  background: rgba(180, 105, 14, 0.14);
-  color: #854d0e;
+  background: var(--brand-accent-soft);
+  color: var(--brand-accent);
 }
 
 .family-tree-node-body {
@@ -275,13 +276,13 @@
 }
 
 .family-tree-portrait.is-deceased {
-  border-color: #78716c;
+  border-color: var(--tree-deceased);
   filter: grayscale(45%);
 }
 
 .family-tree-portrait.is-removed {
-  background: #e4e4e7;
-  color: #52525b;
+  background: var(--neutral-soft);
+  color: var(--text-muted);
   border-style: dashed;
 }
 
@@ -296,7 +297,7 @@
 }
 
 .family-tree-node-meta {
-  font-size: 0.73rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -322,7 +323,7 @@
   background: var(--bg-surface);
   color: var(--brand-primary);
   font-family: inherit;
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -345,7 +346,7 @@
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -358,7 +359,7 @@
 }
 
 .family-tree-branch-state {
-  font-size: 0.71rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
 }
 
@@ -371,7 +372,7 @@
 }
 
 .family-tree-canvas .react-flow__edge-path {
-  stroke: #94a3b8;
+  stroke: var(--border-strong);
   stroke-width: 1.75;
 }
 
@@ -380,7 +381,29 @@
   stroke-width: 2;
 }
 
+.family-tree-canvas .react-flow__controls {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.family-tree-canvas .react-flow__controls-button {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-bottom-color: var(--border);
+}
+
+.family-tree-canvas .react-flow__controls-button:hover {
+  background: var(--bg-subtle);
+}
+
+.family-tree-canvas .react-flow__controls-button svg {
+  fill: currentColor;
+}
+
 .family-tree-minimap {
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -419,7 +442,7 @@
     background: var(--bg-subtle);
     color: var(--text-primary);
     font-family: inherit;
-    font-size: 0.8rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     cursor: pointer;
   }
@@ -443,12 +466,12 @@
   .family-tree-toggle {
     min-height: 40px;
     padding: 4px 10px;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
   }
 
   .family-tree-detail-btn {
     min-height: 36px;
     padding: 4px 10px;
-    font-size: 0.76rem;
+    font-size: 0.8125rem;
   }
 }

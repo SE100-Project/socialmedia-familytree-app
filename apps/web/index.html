@@ -8,9 +8,27 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=Bricolage+Grotesque:wght@600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var pref = 'light';
+        try {
+          var saved = localStorage.getItem('gp_theme_pref');
+          if (saved === 'dark' || saved === 'system' || saved === 'light') {
+            pref = saved;
+          }
+        } catch (e) {}
+        var resolved =
+          pref === 'system'
+            ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light'
+            : pref;
+        document.documentElement.setAttribute('data-theme', resolved);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

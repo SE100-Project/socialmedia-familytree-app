@@ -29,8 +29,14 @@ export function Button({
     .join(' ');
 
   return (
-    <button {...props} disabled={disabled || isLoading} className={classes}>
-      {isLoading ? <Spinner size="sm" /> : children}
+    <button
+      {...props}
+      disabled={disabled || isLoading}
+      aria-busy={isLoading ? 'true' : undefined}
+      className={classes}
+    >
+      {isLoading && <Spinner size="sm" tone="current" />}
+      {children}
     </button>
   );
 }

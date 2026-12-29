@@ -1,22 +1,22 @@
 /* ── Men Lam 2026 — Trang cá nhân (C14, C46) & Ngăn kéo C15 ───────── */
 .ml-profile-page {
-  --ml-cham: #122342;
-  --ml-trang: #eff3f8;
-  --ml-lom: #e7eef6;
-  --ml-lom-hover: #dce6f2;
-  --ml-be-mat: #ffffff;
-  --ml-chu-chinh: #13213c;
-  --ml-chu-phu: #5c6c84;
-  --ml-vien: #dde5f0;
-  --ml-lam: #1d5cd6;
-  --ml-lam-hover: #164bb3;
-  --ml-lam-soft: #eaf1fd;
-  --ml-hoe: #e5a00d;
-  --ml-hoe-soft: #fef7e3;
-  --ml-hoe-text: #8c5c00;
-  --ml-ngoc: #0e9468;
-  --ml-ngoc-soft: #e6f7f0;
-  --ml-khoi: #8492a6;
+  --ml-cham: var(--bg-chrome);
+  --ml-trang: var(--bg-page);
+  --ml-lom: var(--bg-subtle);
+  --ml-lom-hover: var(--bg-hover);
+  --ml-be-mat: var(--bg-surface);
+  --ml-chu-chinh: var(--text-primary);
+  --ml-chu-phu: var(--text-secondary);
+  --ml-vien: var(--border);
+  --ml-lam: var(--brand-primary);
+  --ml-lam-hover: var(--brand-fill-hover);
+  --ml-lam-soft: var(--brand-primary-soft);
+  --ml-hoe: var(--gold);
+  --ml-hoe-soft: var(--brand-accent-soft);
+  --ml-hoe-text: var(--brand-accent);
+  --ml-ngoc: var(--success);
+  --ml-ngoc-soft: var(--success-soft);
+  --ml-khoi: var(--neutral);
 
   display: flex;
   flex-direction: column;
@@ -25,25 +25,25 @@
 
 .ml-profile-header-card {
   background: var(--ml-be-mat);
-  border-radius: var(--radius-lg, 16px);
-  border: 1px solid var(--ml-vien);
+  border-radius: var(--radius-lg);
+  border: 0;
   overflow: hidden;
-  box-shadow: 0 1px 3px rgba(18, 35, 66, 0.06);
+  box-shadow: var(--shadow-sm);
 }
 
 .ml-cover-wrap {
   position: relative;
   height: 220px;
   background:
-    radial-gradient(circle at 20% 25%, rgba(255, 255, 255, 0.22), transparent 45%),
-    linear-gradient(125deg, #1b438c 0%, #2a63c9 48%, #4d8ce8 82%, #8eb9f5 100%);
+    radial-gradient(circle at 20% 25%, rgba(255, 255, 255, 0.16), transparent 45%),
+    linear-gradient(125deg, var(--bg-chrome) 0%, var(--bg-chrome-raised) 48%, var(--brand-fill) 85%, var(--brand-mid) 100%);
 }
 
 .ml-cover-pattern {
   position: absolute;
   inset: 0;
   opacity: 0.18;
-  background-image: radial-gradient(#ffffff 1.5px, transparent 1.5px);
+  background-image: radial-gradient(var(--text-on-fill) 1.5px, transparent 1.5px);
   background-size: 26px 26px;
 }
 
@@ -54,9 +54,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: rgba(255, 255, 255, 0.95);
-  color: var(--ml-chu-chinh);
-  border: 1px solid rgba(18, 35, 66, 0.1);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
   border-radius: 999px;
   padding: 6px 13px;
   font-size: 0.84rem;
@@ -65,7 +65,7 @@
 }
 
 .ml-cover-btn:hover {
-  background: #ffffff;
+  background: var(--bg-subtle);
 }
 
 .ml-identity-row {
@@ -96,18 +96,19 @@
   height: 118px;
   border-radius: 50%;
   border: 5px solid var(--ml-be-mat);
-  background: var(--ml-hoe);
-  color: #ffffff;
+  background: var(--gold);
+  color: var(--text-on-gold);
   display: grid;
   place-items: center;
   font-size: 2.2rem;
   font-weight: 700;
   overflow: hidden;
-  box-shadow: 0 6px 18px rgba(18, 35, 66, 0.14);
+  box-shadow: var(--shadow-md);
 }
 
 .ml-avatar-hero.is-relative {
-  background: var(--ml-lam);
+  background: var(--brand-fill);
+  color: var(--text-on-fill);
 }
 
 .ml-avatar-hero img {
@@ -128,14 +129,15 @@
   display: grid;
   place-items: center;
   color: var(--ml-chu-chinh);
-  box-shadow: 0 2px 6px rgba(18, 35, 66, 0.12);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
 }
 
 .ml-profile-name {
   margin: 0;
-  font-size: 1.75rem;
-  line-height: 1.22;
+  font-family: var(--font-heading);
+  font-size: 1.875rem;
+  line-height: 2.375rem;
   font-weight: 700;
   color: var(--ml-chu-chinh);
   overflow-wrap: anywhere;
@@ -213,10 +215,10 @@
 
 .ml-card {
   background: var(--ml-be-mat);
-  border: 1px solid var(--ml-vien);
-  border-radius: var(--radius-md, 14px);
+  border: 0;
+  border-radius: var(--radius-md);
   padding: 20px;
-  box-shadow: 0 1px 3px rgba(18, 35, 66, 0.05);
+  box-shadow: var(--shadow-sm);
 }
 
 .ml-card-head {
@@ -229,7 +231,9 @@
 
 .ml-card-title {
   margin: 0;
-  font-size: 1.12rem;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
   font-weight: 700;
   color: var(--ml-chu-chinh);
 }
@@ -384,7 +388,7 @@
 
 .ml-relative-tile:hover {
   background: var(--ml-lom-hover);
-  border-color: #c5d6ec;
+  border-color: var(--border-strong);
 }
 
 .ml-relative-name {
@@ -395,7 +399,7 @@
 }
 
 .ml-relative-role {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--ml-chu-phu);
 }
 
@@ -413,15 +417,15 @@
   width: 480px;
   max-width: 100vw;
   height: 100vh;
-  background: #ffffff;
-  box-shadow: -12px 0 36px rgba(18, 35, 66, 0.18);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
 }
 
 .ml-drawer-header {
   padding: 18px 24px;
-  border-bottom: 1px solid #dde5f0;
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -430,9 +434,11 @@
 
 .ml-drawer-title {
   margin: 0;
-  font-size: 1.2rem;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
   font-weight: 700;
-  color: #13213c;
+  color: var(--text-primary);
 }
 
 .ml-drawer-close {
@@ -440,15 +446,15 @@
   height: 34px;
   border-radius: 50%;
   border: 0;
-  background: #e7eef6;
-  color: #13213c;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
 .ml-drawer-close:hover {
-  background: #dce6f2;
+  background: var(--bg-hover);
 }
 
 .ml-drawer-body {
@@ -460,11 +466,11 @@
 
 .ml-drawer-footer {
   padding: 14px 24px;
-  border-top: 1px solid #dde5f0;
+  border-top: 1px solid var(--border);
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  background: #ffffff;
+  background: var(--bg-surface);
 }
 
 .ml-scope-row {
@@ -478,13 +484,13 @@
 .ml-scope-label {
   font-size: 0.92rem;
   font-weight: 500;
-  color: #13213c;
+  color: var(--text-primary);
 }
 
 .ml-segmented {
   display: inline-grid;
   grid-template-columns: repeat(3, auto);
-  background: #e7eef6;
+  background: var(--bg-subtle);
   padding: 3px;
   border-radius: 999px;
   gap: 2px;
@@ -493,7 +499,7 @@
 .ml-seg-btn {
   border: 0;
   background: transparent;
-  color: #5c6c84;
+  color: var(--text-secondary);
   font-size: 0.8125rem;
   font-weight: 600;
   padding: 5px 11px;
@@ -504,9 +510,9 @@
 }
 
 .ml-seg-btn.is-active {
-  background: #ffffff;
-  color: #1d5cd6;
-  box-shadow: 0 1px 3px rgba(18, 35, 66, 0.12);
+  background: var(--bg-surface);
+  color: var(--brand-primary);
+  box-shadow: var(--shadow-sm);
 }
 
 .ml-cover-btn:focus-visible,
@@ -515,8 +521,9 @@
 .ml-relative-tile:focus-visible,
 .ml-drawer-close:focus-visible,
 .ml-seg-btn:focus-visible {
-  outline: 2px solid #1d5cd6;
+  outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--brand-primary-ring);
 }
 
 @media (max-width: 900px) {

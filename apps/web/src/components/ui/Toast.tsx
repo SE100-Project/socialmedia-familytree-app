@@ -1,3 +1,4 @@
+import { AlertCircle, AlertTriangle, Check, Info, type LucideIcon } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -11,6 +12,13 @@ import {
 export type ToastKind = 'success' | 'error' | 'info' | 'warning';
 export type ToastMessage = { id: number; kind: ToastKind; message: string; duration: number };
 type ToastContextValue = { show: (kind: ToastKind, message: string, duration?: number) => void };
+
+const TOAST_ICONS: Record<ToastKind, LucideIcon> = {
+  success: Check,
+  error: AlertCircle,
+  info: Info,
+  warning: AlertTriangle,
+};
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
@@ -44,9 +52,14 @@ function Toast({ toast, onClose }: { toast: ToastMessage; onClose: () => void })
     return () => window.clearTimeout(timer);
   }, [onClose, toast.duration]);
 
+  const Icon = TOAST_ICONS[toast.kind];
+
   return (
     <div role={toast.kind === 'error' ? 'alert' : 'status'} className={`ui-toast ui-toast--${toast.kind}`}>
-      {toast.message}
+      <span className="ui-toast-icon" aria-hidden="true">
+        <Icon size={16} strokeWidth={2.2} />
+      </span>
+      <span className="ui-toast-message">{toast.message}</span>
     </div>
   );
 }

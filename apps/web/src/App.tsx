@@ -56,6 +56,13 @@ import {
 } from './components/ui';
 import { useOptionalToast } from './components/ui/Toast';
 import { getInitials } from './lib/text';
+import {
+  getThemePreference,
+  initTheme,
+  setThemePreference,
+  subscribeThemeChange,
+  type ThemePreference,
+} from './lib/theme';
 import { lazyRoute, resetFailedLazyRoutes } from './lib/lazy-route';
 import { isMockMode } from './lib/api';
 import {
@@ -138,11 +145,11 @@ const UiKitPreviewPage = import.meta.env.DEV
   ? lazyRoute(() => import('./pages/UiKitPreviewPage').then((m) => ({ default: m.UiKitPreviewPage })))
   : null;
 
-type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
+type NavItem = { to: string; label: string; shortLabel?: string; icon: LucideIcon; end?: boolean };
 
 const MEMBER_NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Bảng tin', end: true, icon: Home },
-  { to: '/tree', label: 'Cây gia phả', icon: Network },
+  { to: '/tree', label: 'Cây gia phả', shortLabel: 'Cây', icon: Network },
   { to: '/profiles', label: 'Thành viên', icon: Users },
   { to: '/update-requests', label: 'Đề nghị', icon: FileEdit },
 ];
@@ -151,13 +158,13 @@ const REVIEW_NAV_ITEM: NavItem = { to: '/join-requests', label: 'Duyệt', icon:
 
 const TECH_NAV_ITEMS: NavItem[] = [
   { to: '/tech', label: 'Tổng quan', end: true, icon: Activity },
-  { to: '/support?scope=technical', label: 'Phiếu hỗ trợ', icon: LifeBuoy },
+  { to: '/support?scope=technical', label: 'Phiếu hỗ trợ', shortLabel: 'Hỗ trợ', icon: LifeBuoy },
   { to: '/tech/succession', label: 'Kế nhiệm', icon: Crown },
-  { to: '/audit-logs', label: 'Nhật ký hệ thống', icon: ClipboardList },
+  { to: '/audit-logs', label: 'Nhật ký hệ thống', shortLabel: 'Nhật ký', icon: ClipboardList },
 ];
 
 const ONBOARDING_NAV_ITEMS: NavItem[] = [
-  { to: '/onboarding', label: 'Tham gia dòng họ', end: true, icon: UserPlus },
+  { to: '/onboarding', label: 'Tham gia dòng họ', shortLabel: 'Tham gia', end: true, icon: UserPlus },
 ];
 
 function RouteErrorBoundary({ title, children }: { title: string; children: ReactNode }) {
@@ -199,14 +206,7 @@ function AccountMenuContent({
   onLogout: () => void;
 }) {
   const toast = useOptionalToast();
-  const [themePref, setThemePref] = useState<'light' | 'dark' | 'system'>(() => {
-    try {
-      const saved = localStorage.getItem('gp_theme_pref');
-      return saved === 'dark' || saved === 'system' ? saved : 'light';
-    } catch {
-      return 'light';
-    }
-  });
+  const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
   const [langPref, setLangPref] = useState<'vi' | 'en'>(() => {
     try {
       return localStorage.getItem('gp_lang_pref') === 'en' ? 'en' : 'vi';
@@ -233,13 +233,13 @@ function AccountMenuContent({
     }
   }, [fontSizePref]);
 
-  function onChangeTheme(next: 'light' | 'dark' | 'system') {
+  useEffect(() => {
+    return subscribeThemeChange((pref) => setThemePref(pref));
+  }, []);
+
+  function onChangeTheme(next: ThemePreference) {
     setThemePref(next);
-    try {
-      localStorage.setItem('gp_theme_pref', next);
-    } catch {
-      // ignore
-    }
+    setThemePreference(next);
     const label = next === 'light' ? 'Sáng' : next === 'dark' ? 'Tối' : 'Theo máy';
     toast?.show('info', `Đã chọn chế độ giao diện: ${label}`);
   }
@@ -698,10 +698,11 @@ function AppShell() {
               key={item.to}
               to={item.to}
               end={item.end}
+              aria-label={item.shortLabel ? item.label : undefined}
               className={({ isActive }) => `mobile-nav-link${isActive ? ' active' : ''}`}
             >
               <Icon size={20} aria-hidden="true" />
-              <span>{item.label}</span>
+              <span>{item.shortLabel ?? item.label}</span>
             </NavLink>
           );
         })}
@@ -775,6 +776,8 @@ function GuestGuard({ children }: { children: React.ReactElement }) {
 }
 
 export function App() {
+  useEffect(() => initTheme(), []);
+
   useEffect(() => {
     try {
       const isLarge = localStorage.getItem('gp_font_size') === 'large';
