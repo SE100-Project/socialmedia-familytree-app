@@ -53,6 +53,7 @@ export function BranchesPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['branches'] }),
         queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
+        queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
       ]);
       toast.show('success', 'Đã tạo chi mới thành công.');
       setNewName('');
@@ -75,6 +76,7 @@ export function BranchesPage() {
         queryClient.invalidateQueries({ queryKey: ['branches'] }),
         queryClient.invalidateQueries({ queryKey: ['profiles'] }),
         queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
+        queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
       ]);
       toast.show('success', 'Đã cập nhật thông tin chi.');
       setEditing(null);

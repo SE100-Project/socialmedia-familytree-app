@@ -105,7 +105,8 @@
 }
 
 .family-tree-search-option:hover,
-.family-tree-search-option:focus-visible {
+.family-tree-search-option:focus-visible,
+.family-tree-search-option.is-active {
   background: var(--brand-primary-soft);
   color: var(--brand-primary);
 }
@@ -317,6 +318,12 @@
 .family-tree-node.is-selected {
   outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
+}
+
+.family-tree-node:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 3px;
+  box-shadow: var(--shadow-md);
 }
 
 .family-tree-node.is-dimmed {

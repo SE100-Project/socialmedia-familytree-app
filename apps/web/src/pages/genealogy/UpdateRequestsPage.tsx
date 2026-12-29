@@ -364,6 +364,7 @@ export function UpdateRequestsPage() {
     void queryClient.invalidateQueries({ queryKey: ['tree-unplaced'] });
     void queryClient.invalidateQueries({ queryKey: ['relationships'] });
     void queryClient.invalidateQueries({ queryKey: ['branches'] });
+    void queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] });
   }
 
   const submitEditMutation = useMutation({

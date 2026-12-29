@@ -32,7 +32,15 @@ import {
   SlidersHorizontal,
   UserRound,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import {
   PlaceProfileDialog,
   type PlaceProfileTarget,
@@ -40,6 +48,7 @@ import {
 import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
 import { Avatar, Button, Spinner } from '../../components/ui';
 import { getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
+import { profileDetailApi } from '../../lib/profile-detail-api';
 import {
   clearTreeFallbackCache,
   treeApi,
@@ -53,6 +62,16 @@ import './family-tree.css';
 const NODE_BUDGET_LIMIT = 500;
 const SEMANTIC_ZOOM_THRESHOLD = 0.55;
 const SMART_FOCUS_THRESHOLD = 16;
+const TREE_FIT_VIEW_OPTIONS = { padding: 0.18, maxZoom: 1 } as const;
+
+function getMiniMapNodeColor(node: Node): string {
+  const member = (node.data as FamilyMemberNodeData | undefined)?.member;
+  if (!member) return '#94a3b8';
+  if (member.isAnonymous) return '#a1a1aa';
+  if (member.status === 'DECEASED') return '#78716c';
+  if (member.isSpouse) return '#b4690e';
+  return '#087f6b';
+}
 
 type BranchStatus = UseQueryResult<TreeBranchChildrenResponse>['status'];
 type TreeViewMode = 'tree-tb' | 'tree-lr' | 'outline';
@@ -61,7 +80,6 @@ type FamilyMemberNodeData = {
   member: TreeMember;
   familyId: string;
   childCount: number;
-  hiddenDescendantCount: number;
   hasNextSpouse: boolean;
   hasMultipleSpouses: boolean;
   expanded: boolean;
@@ -115,30 +133,29 @@ function findFamilyPath(
   return null;
 }
 
-function countCachedDescendants(
-  familyId: string,
+function findFamilyPathByMemberId(
+  root: TreeFamilyUnit,
+  memberId: string,
   childrenById: Readonly<Partial<Record<string, readonly TreeFamilyUnit[]>>>,
-): number {
-  const initialChildren = childrenById[familyId];
-  if (!initialChildren || initialChildren.length === 0) return 0;
+): TreeFamilyUnit[] | null {
+  if (root.members.some((m) => m.id === memberId)) return [root];
+  const visited = new Set<string>([root.id]);
+  const stack: Array<{ unit: TreeFamilyUnit; path: TreeFamilyUnit[] }> = [
+    { unit: root, path: [root] },
+  ];
 
-  let count = 0;
-  const visited = new Set<string>([familyId]);
-  const queue: TreeFamilyUnit[] = [...initialChildren];
-
-  while (queue.length > 0) {
-    const unit = queue.shift()!;
-    if (visited.has(unit.id)) continue;
-    visited.add(unit.id);
-    count += Math.max(1, unit.members.length);
-    const children = childrenById[unit.id];
-    if (children) {
-      for (const child of children) {
-        if (!visited.has(child.id)) queue.push(child);
-      }
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    const children = childrenById[current.unit.id] ?? [];
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      const nextPath = [...current.path, child];
+      if (child.members.some((m) => m.id === memberId)) return nextPath;
+      stack.push({ unit: child, path: nextPath });
     }
   }
-  return count;
+  return null;
 }
 
 function findDeepestExpandedIds(
@@ -193,7 +210,6 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
     member,
     familyId,
     childCount,
-    hiddenDescendantCount,
     hasNextSpouse,
     hasMultipleSpouses,
     expanded,
@@ -207,6 +223,7 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
     branchStatus,
     toggleBranch,
     retryBranch,
+    selectProfile,
     focusSubtree,
   } = data;
 
@@ -228,16 +245,22 @@ const FamilyMemberNode = memo(function FamilyMemberNode({ data }: NodeProps<Fami
   const lifespanText = formatMemberLifespan(member);
   const subLabel =
     !member.isAnonymous && member.branchName && member.birthYear ? member.branchName : null;
-  const expandLabel =
-    hiddenDescendantCount > childCount
-      ? `Mở nhánh (+${hiddenDescendantCount})`
-      : `Mở nhánh (${childCount})`;
+  const expandLabel = compactCard ? `Mở (${childCount})` : `Mở nhánh (${childCount} con)`;
 
   return (
     <div
       className={classNames}
+      role="button"
+      tabIndex={0}
       aria-label={`${member.displayName}, đời ${member.generation ?? '?'} — bấm để xem hồ sơ`}
       title="Bấm để xem hồ sơ chi tiết"
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectProfile(member.id);
+        }
+      }}
     >
       {isPrimary ? (
         isHorizontal ? (
@@ -432,7 +455,6 @@ function FamilyTreeOutline({
     const expanded = expandedIds.has(family.id);
     const children = childrenById[family.id] ?? [];
     const branchStatus = statusById[family.id];
-    const hiddenDescendantCount = expanded ? 0 : countCachedDescendants(family.id, childrenById);
     const isCurrentRoot = family.id === rootUnit.id;
 
     const matchesMember = (member: TreeMember) => {
@@ -445,10 +467,7 @@ function FamilyTreeOutline({
     const rowMatched = family.members.some(matchesMember);
     const hasFilter = Boolean(branchFilter || normalizedSearch);
     const canExpand = family.childCount > 0;
-    const expandText =
-      hiddenDescendantCount > family.childCount
-        ? `+${hiddenDescendantCount}`
-        : `${family.childCount}`;
+    const expandText = `${family.childCount} con`;
 
     const nextVisited = new Set(visited);
     nextVisited.add(family.id);
@@ -477,7 +496,7 @@ function FamilyTreeOutline({
               <button
                 type="button"
                 className="family-tree-outline-toggle"
-                aria-label={`${expanded ? 'Thu gọn' : 'Mở nhánh'} ${primary.displayName}`}
+                aria-label={`${expanded ? 'Thu gọn' : 'Mở nhánh'} ${primary.displayName} (${family.childCount} con)`}
                 aria-expanded={expanded}
                 onClick={() => toggleBranch(family.id)}
               >
@@ -598,11 +617,14 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   const [branchFilter, setBranchFilter] = useState<string>('');
   const [treeSearch, setTreeSearch] = useState<string>('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [showPortraits, setShowPortraits] = useState(true);
   const [viewMode, setViewMode] = useState<TreeViewMode>('tree-tb');
   const [compactMode, setCompactMode] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [focusedFamilyId, setFocusedFamilyId] = useState<string | null>(null);
+  const [pendingFocusMemberId, setPendingFocusMemberId] = useState<string | null>(null);
+  const [locatingViewer, setLocatingViewer] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
   const [placeTarget, setPlaceTarget] = useState<PlaceProfileTarget | null>(null);
@@ -776,9 +798,6 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
         const matchesSearch =
           !normalizedSearch || normalizeSearchText(member.displayName).includes(normalizedSearch);
         const expanded = effectiveExpandedIds.has(family.id);
-        const hiddenDescendantCount = expanded
-          ? 0
-          : countCachedDescendants(family.id, childrenById);
         const canFocusSubtree =
           !member.isSpouse && family.childCount > 0 && family.id !== effectiveRoot?.id;
 
@@ -792,7 +811,6 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             member,
             familyId: family.id,
             childCount: family.childCount,
-            hiddenDescendantCount,
             hasNextSpouse,
             hasMultipleSpouses: family.members.length > 2,
             expanded,
@@ -821,7 +839,6 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       direction,
       compactMode,
       isSemanticCompact,
-      childrenById,
       effectiveRoot?.id,
       statusById,
       toggleBranch,
@@ -864,22 +881,29 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     });
   }, []);
 
-  // Reset cờ căn khung tự động khi đổi tài khoản, gốc nhánh, hướng cây hoặc chế độ thẻ gọn.
+  // Reset cờ căn khung tự động khi đổi tài khoản, gốc nhánh hoặc hướng cây.
   useEffect(() => {
     hasAutoFocusedRef.current = false;
-  }, [viewerKey, focusedFamilyId, viewMode, compactMode]);
+  }, [viewerKey, focusedFamilyId, viewMode]);
 
-  // Căn khung thông minh lần đầu: cây lớn ưu tiên người xem hoặc nhóm gốc để chữ vẫn đọc được.
+  // Căn khung thông minh lần đầu: cây lớn ưu tiên người xem hoặc cặp gốc để Thủy tổ nằm giữa.
   useEffect(() => {
-    if (viewMode === 'outline' || !layout || nodes.length === 0 || hasAutoFocusedRef.current) {
+    if (
+      viewMode === 'outline' ||
+      !layout ||
+      nodes.length === 0 ||
+      hasAutoFocusedRef.current ||
+      pendingFocusMemberId
+    ) {
       return;
     }
     hasAutoFocusedRef.current = true;
     const raf = window.requestAnimationFrame(() => {
       if (nodes.length > SMART_FOCUS_THRESHOLD) {
-        const focusTargets = viewerNodeId
-          ? [{ id: viewerNodeId }]
-          : nodes.slice(0, Math.min(8, nodes.length)).map((n) => ({ id: n.id }));
+        const rootFocusTargets = effectiveRoot
+          ? effectiveRoot.members.map((m) => ({ id: m.id }))
+          : nodes.slice(0, 1).map((n) => ({ id: n.id }));
+        const focusTargets = viewerNodeId ? [{ id: viewerNodeId }] : rootFocusTargets;
         void fitView({
           nodes: focusTargets,
           duration: 250,
@@ -892,34 +916,197 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [viewMode, layout, nodes, viewerNodeId, fitView]);
+  }, [viewMode, layout, nodes, effectiveRoot, viewerNodeId, pendingFocusMemberId, fitView]);
 
-  // Tự động đưa camera tới các nút khớp bộ lọc chi phái hoặc tìm kiếm nhanh trên cây.
+  const matchedKey = useMemo(() => {
+    if (!branchFilter && !normalizedSearch) return '';
+    return nodes
+      .filter((n) => !n.data.dimmed)
+      .map((n) => n.id)
+      .join('|');
+  }, [branchFilter, normalizedSearch, nodes]);
+
+  // Chỉ căn lại camera khi tập người khớp lọc/tìm thực sự thay đổi (tránh giật zoom khi chọn hồ sơ hoặc zoom qua ngưỡng 0.55).
   useEffect(() => {
-    if (viewMode === 'outline' || (!branchFilter && !normalizedSearch)) return;
-    const matched = nodes.filter((n) => !n.data.dimmed).map((n) => ({ id: n.id }));
-    if (matched.length === 0) return;
+    if (viewMode === 'outline' || !matchedKey) return;
+    const matched = matchedKey.split('|').map((id) => ({ id }));
     const raf = window.requestAnimationFrame(() => {
       void fitView({ nodes: matched, duration: 280, padding: 0.28, maxZoom: 1.05 });
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [viewMode, branchFilter, normalizedSearch, nodes, fitView]);
+  }, [viewMode, matchedKey, fitView]);
 
-  const handleFocusViewer = useCallback(() => {
-    if (!viewerNodeId) return;
-    selectProfile(viewerNodeId);
+  // Sau khi mở nhánh để tới "Vị trí của tôi", đợi nút xuất hiện trong DOM/layout rồi mới căn khung.
+  useEffect(() => {
+    if (!pendingFocusMemberId) return;
     if (viewMode === 'outline') {
-      scrollToOutlineMember(viewerNodeId);
+      scrollToOutlineMember(pendingFocusMemberId);
+      setPendingFocusMemberId(null);
       return;
     }
-    void fitView({
-      nodes: [{ id: viewerNodeId }],
-      duration: 300,
-      padding: 0.35,
-      maxZoom: 1.05,
-      minZoom: 0.8,
+    if (!nodes.some((n) => n.id === pendingFocusMemberId)) return;
+    hasAutoFocusedRef.current = true;
+    const targetId = pendingFocusMemberId;
+    const raf = window.requestAnimationFrame(() => {
+      setPendingFocusMemberId((cur) => (cur === targetId ? null : cur));
+      void fitView({
+        nodes: [{ id: targetId }],
+        duration: 300,
+        padding: 0.35,
+        maxZoom: 1.05,
+        minZoom: 0.8,
+      });
     });
-  }, [viewerNodeId, viewMode, fitView, selectProfile, scrollToOutlineMember]);
+    return () => window.cancelAnimationFrame(raf);
+  }, [pendingFocusMemberId, viewMode, nodes, fitView, scrollToOutlineMember]);
+
+  useEffect(() => {
+    if (!searchOpen || searchSuggestions.length === 0) {
+      setActiveSuggestionIndex(-1);
+      return;
+    }
+    setActiveSuggestionIndex((idx) => (idx >= searchSuggestions.length ? 0 : idx));
+  }, [searchOpen, searchSuggestions.length]);
+
+  const handleFocusViewer = useCallback(async () => {
+    const targetId = user?.profileId;
+    if (!targetId) return;
+
+    if (viewerNodeId) {
+      selectProfile(viewerNodeId);
+      if (viewMode === 'outline') {
+        scrollToOutlineMember(viewerNodeId);
+        return;
+      }
+      void fitView({
+        nodes: [{ id: viewerNodeId }],
+        duration: 300,
+        padding: 0.35,
+        maxZoom: 1.05,
+        minZoom: 0.8,
+      });
+      return;
+    }
+
+    if (!rootUnit) {
+      selectProfile(targetId);
+      return;
+    }
+
+    const localPath = findFamilyPathByMemberId(rootUnit, targetId, childrenById);
+    if (localPath) {
+      hasAutoFocusedRef.current = true;
+      setFocusedFamilyId(null);
+      setRootCollapsed(false);
+      setExpandedIds((current) => {
+        const next = new Set(current);
+        for (const unit of localPath.slice(0, -1)) {
+          next.add(unit.id);
+        }
+        return next;
+      });
+      setPendingFocusMemberId(targetId);
+      selectProfile(targetId);
+      return;
+    }
+
+    setLocatingViewer(true);
+    try {
+      const parentOf = new Map<string, string[]>();
+      const visited = new Set<string>([targetId]);
+      const queue: Array<{ id: string; depth: number }> = [{ id: targetId, depth: 0 }];
+      let hitAncestorId: string | null = null;
+      let hitPath: TreeFamilyUnit[] | null = null;
+      let requests = 0;
+
+      while (queue.length > 0 && requests < 25) {
+        const current = queue.shift()!;
+        if (current.depth >= 10) continue;
+        requests += 1;
+        const detail = await profileDetailApi.getProfileDetail(current.id, {
+          profileId: user?.profileId,
+          isClanHead: isClanHead(user),
+        });
+        for (const parent of detail.relations?.parents ?? []) {
+          if (!visited.has(parent.id)) {
+            visited.add(parent.id);
+            parentOf.set(parent.id, [...(parentOf.get(parent.id) ?? []), current.id]);
+            const found = findFamilyPathByMemberId(rootUnit, parent.id, childrenById);
+            if (found) {
+              hitAncestorId = parent.id;
+              hitPath = found;
+              break;
+            }
+            queue.push({ id: parent.id, depth: current.depth + 1 });
+          }
+        }
+        if (hitPath) break;
+      }
+
+      if (!hitPath || !hitAncestorId) {
+        selectProfile(targetId);
+        return;
+      }
+
+      // Tập các hồ sơ nằm trên đường từ tổ tiên đã tải xuống tới người xem.
+      const chainSet = new Set<string>([hitAncestorId]);
+      const downQueue = [hitAncestorId];
+      while (downQueue.length > 0) {
+        const id = downQueue.shift()!;
+        for (const childId of parentOf.get(id) ?? []) {
+          if (!chainSet.has(childId)) {
+            chainSet.add(childId);
+            downQueue.push(childId);
+          }
+        }
+      }
+
+      const toExpand = hitPath.slice(0, -1).map((u) => u.id);
+      let cur: TreeFamilyUnit = hitPath[hitPath.length - 1];
+      for (let step = 0; step < 10; step++) {
+        if (cur.members.some((m) => m.id === targetId)) break;
+        toExpand.push(cur.id);
+        let children = childrenById[cur.id];
+        if (!children) {
+          const res = await queryClient.fetchQuery({
+            queryKey: ['family-tree', viewerKey, 'branch', cur.id] as const,
+            queryFn: () => treeApi.getTreeChildren(cur.id),
+            staleTime: TREE_SIGNED_URL_STALE_TIME_MS,
+          });
+          children = res.children;
+        }
+        const nextUnit = children.find((child) => child.members.some((m) => chainSet.has(m.id)));
+        if (!nextUnit) break;
+        cur = nextUnit;
+      }
+
+      hasAutoFocusedRef.current = true;
+      setFocusedFamilyId(null);
+      setRootCollapsed(false);
+      setExpandedIds((current) => {
+        const next = new Set(current);
+        for (const id of toExpand) next.add(id);
+        return next;
+      });
+      setPendingFocusMemberId(targetId);
+      selectProfile(targetId);
+    } catch {
+      selectProfile(targetId);
+    } finally {
+      setLocatingViewer(false);
+    }
+  }, [
+    user,
+    viewerNodeId,
+    rootUnit,
+    childrenById,
+    queryClient,
+    viewerKey,
+    viewMode,
+    fitView,
+    selectProfile,
+    scrollToOutlineMember,
+  ]);
 
   const handlePickSearchSuggestion = useCallback(
     (memberId: string) => {
@@ -975,22 +1162,11 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
   }, []);
 
   const handleNodeClick = useCallback(
-    (_event: unknown, node: Node) => {
+    (_event: ReactMouseEvent, node: Node) => {
       selectProfile(node.id);
     },
     [selectProfile],
   );
-
-  const fitViewOptions = useMemo(() => ({ padding: 0.18, maxZoom: 1 }), []);
-
-  const miniMapNodeColor = useCallback((node: Node) => {
-    const member = (node.data as FamilyMemberNodeData | undefined)?.member;
-    if (!member) return '#94a3b8';
-    if (member.isAnonymous) return '#a1a1aa';
-    if (member.status === 'DECEASED') return '#78716c';
-    if (member.isSpouse) return '#b4690e';
-    return '#087f6b';
-  }, []);
 
   const handleCloseDrawer = useCallback(() => {
     if (!isControlled) {
@@ -1103,7 +1279,14 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             </button>
           </div>
 
-          <div className="family-tree-search">
+          <div
+            className="family-tree-search"
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) {
+                setSearchOpen(false);
+              }
+            }}
+          >
             <Search size={15} className="family-tree-search-icon" aria-hidden="true" />
             <input
               type="search"
@@ -1112,14 +1295,39 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
               aria-label="Tìm nhanh thành viên trên cây"
               aria-expanded={searchOpen && searchSuggestions.length > 0}
               aria-controls="family-tree-search-suggestions"
+              aria-activedescendant={
+                searchOpen && activeSuggestionIndex >= 0 && searchSuggestions[activeSuggestionIndex]
+                  ? `family-tree-search-opt-${activeSuggestionIndex}`
+                  : undefined
+              }
               value={treeSearch}
               onFocus={() => setSearchOpen(true)}
-              onBlur={() => setSearchOpen(false)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') setSearchOpen(false);
+                if (e.key === 'Escape') {
+                  setSearchOpen(false);
+                  setActiveSuggestionIndex(-1);
+                  return;
+                }
+                if (searchSuggestions.length === 0) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSearchOpen(true);
+                  setActiveSuggestionIndex((idx) => (idx + 1) % searchSuggestions.length);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSearchOpen(true);
+                  setActiveSuggestionIndex((idx) =>
+                    idx <= 0 ? searchSuggestions.length - 1 : idx - 1,
+                  );
+                } else if (e.key === 'Enter' && searchOpen && activeSuggestionIndex >= 0) {
+                  e.preventDefault();
+                  const chosen = searchSuggestions[activeSuggestionIndex];
+                  if (chosen) handlePickSearchSuggestion(chosen.id);
+                }
               }}
               onChange={(e) => {
                 setTreeSearch(e.target.value);
+                setActiveSuggestionIndex(-1);
                 setSearchOpen(true);
               }}
             />
@@ -1130,12 +1338,22 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
                 aria-label="Gợi ý thành viên"
                 className="family-tree-search-dropdown"
               >
-                {searchSuggestions.map((member) => (
-                  <li key={member.id} role="option" aria-selected={activeSelectedId === member.id}>
+                {searchSuggestions.map((member, index) => (
+                  <li
+                    key={member.id}
+                    id={`family-tree-search-opt-${index}`}
+                    role="option"
+                    aria-selected={
+                      activeSuggestionIndex === index || activeSelectedId === member.id
+                    }
+                  >
                     <button
                       type="button"
-                      className="family-tree-search-option"
+                      className={`family-tree-search-option${
+                        activeSuggestionIndex === index ? ' is-active' : ''
+                      }`}
                       onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setActiveSuggestionIndex(index)}
                       onClick={() => handlePickSearchSuggestion(member.id)}
                     >
                       <strong>{member.displayName}</strong>
@@ -1164,8 +1382,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             ))}
           </select>
 
-          {viewerNodeId && (
-            <Button size="sm" variant="secondary" onClick={handleFocusViewer}>
+          {Boolean(user?.profileId) && viewerPlacement !== 'WAITING' && Boolean(rootUnit) && (
+            <Button
+              size="sm"
+              variant="secondary"
+              isLoading={locatingViewer}
+              onClick={() => void handleFocusViewer()}
+            >
               <LocateFixed size={15} aria-hidden="true" />
               Vị trí của tôi
             </Button>
@@ -1438,7 +1661,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             onNodeClick={handleNodeClick}
             onMoveEnd={handleMoveEnd}
             fitView
-            fitViewOptions={fitViewOptions}
+            fitViewOptions={TREE_FIT_VIEW_OPTIONS}
             minZoom={0.1}
             maxZoom={1.8}
           >
@@ -1448,7 +1671,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
               className="family-tree-minimap"
               pannable
               zoomable
-              nodeColor={miniMapNodeColor}
+              nodeColor={getMiniMapNodeColor}
             />
           </ReactFlow>
         )}
@@ -1472,6 +1695,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             queryClient.invalidateQueries({ queryKey: ['profiles'] }),
             queryClient.invalidateQueries({ queryKey: ['profile-detail'] }),
             queryClient.invalidateQueries({ queryKey: ['relationships'] }),
+            queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
           ]);
         }}
       />

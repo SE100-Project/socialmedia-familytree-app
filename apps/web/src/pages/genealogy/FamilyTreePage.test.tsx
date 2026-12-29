@@ -9,17 +9,46 @@ import * as apiModule from '../../lib/api';
 import { MeProvider, type Me } from '../../lib/me';
 import { FamilyTreePage } from './FamilyTreePage';
 
+const fitViewMock = vi.fn();
+let latestOnMoveEnd: ((event: unknown, viewport: { zoom: number }) => void) | undefined;
+let latestFlowNodes: Array<{ id: string; type?: string; data: Record<string, unknown> }> = [];
+let latestNodeTypes: Record<string, (props: { data: Record<string, unknown> }) => ReactNode> = {};
+
 vi.mock('@xyflow/react', () => ({
   ReactFlowProvider: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  ReactFlow: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="react-flow-mock">{children}</div>
-  ),
+  ReactFlow: ({
+    children,
+    nodes = [],
+    nodeTypes = {},
+    onMoveEnd,
+  }: {
+    children?: ReactNode;
+    nodes?: Array<{ id: string; type?: string; data: Record<string, unknown> }>;
+    nodeTypes?: Record<string, (props: { data: Record<string, unknown> }) => ReactNode>;
+    onMoveEnd?: (event: unknown, viewport: { zoom: number }) => void;
+  }) => {
+    latestFlowNodes = nodes;
+    latestNodeTypes = nodeTypes;
+    latestOnMoveEnd = onMoveEnd;
+    const MemberComp = nodeTypes.member;
+    return (
+      <div data-testid="react-flow-mock">
+        {MemberComp &&
+          nodes.map((node) => (
+            <div key={node.id} data-mock-node-id={node.id}>
+              <MemberComp data={node.data} />
+            </div>
+          ))}
+        {children}
+      </div>
+    );
+  },
   Background: () => null,
   Controls: () => null,
   MiniMap: () => null,
   Handle: () => null,
   Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
-  useReactFlow: () => ({ fitView: vi.fn() }),
+  useReactFlow: () => ({ fitView: fitViewMock }),
 }));
 
 declare global {
@@ -819,6 +848,10 @@ describe('FamilyTreePage — UX cây lớn (6 cải tiến)', () => {
     sessionStorage.clear();
     vi.stubEnv('VITE_USE_MOCK', 'false');
     apiModule.setToken('test-token-tree-large');
+    fitViewMock.mockClear();
+    latestOnMoveEnd = undefined;
+    latestFlowNodes = [];
+    latestNodeTypes = {};
   });
 
   afterEach(async () => {
@@ -1019,5 +1052,195 @@ describe('FamilyTreePage — UX cây lớn (6 cải tiến)', () => {
     await flushUi(2);
 
     expect(onSelect).toHaveBeenCalledWith('prof-child-1');
+  });
+
+  it('chọn gợi ý tìm kiếm khi nhiều kết quả khớp chỉ căn khung tới đúng người vừa chọn', async () => {
+    const onSelect = vi.fn();
+    await renderLargeTree(onSelect);
+    fitViewMock.mockClear();
+
+    const searchInput = container.querySelector('.family-tree-search-input') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      searchInput.focus();
+      setter?.call(searchInput, 'nguyen');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushUi(4);
+
+    const options = Array.from(
+      container.querySelectorAll('#family-tree-search-suggestions button.family-tree-search-option'),
+    ) as HTMLButtonElement[];
+    expect(options.length).toBeGreaterThanOrEqual(2);
+    const pickedBtn = options.find((btn) => btn.textContent?.includes('Nguyễn Chi Thứ'))!;
+    expect(pickedBtn).toBeDefined();
+
+    fitViewMock.mockClear();
+    await act(async () => {
+      pickedBtn.click();
+    });
+    await flushUi(4);
+
+    expect(onSelect).toHaveBeenCalledWith('prof-child-2');
+    expect(fitViewMock).toHaveBeenCalled();
+    const lastCall = fitViewMock.mock.calls[fitViewMock.mock.calls.length - 1]?.[0] as {
+      nodes?: Array<{ id: string }>;
+    };
+    expect(lastCall?.nodes).toEqual([{ id: 'prof-child-2' }]);
+  });
+
+  it('đang lọc chi và zoom qua mốc 0.55 không bị bật lại fitView', async () => {
+    await renderLargeTree();
+    fitViewMock.mockClear();
+
+    const branchSelect = container.querySelector(
+      '.family-tree-branch-select',
+    ) as HTMLSelectElement;
+    await act(async () => {
+      branchSelect.value = 'branch-1';
+      branchSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushUi(4);
+
+    expect(fitViewMock).toHaveBeenCalledTimes(1);
+    fitViewMock.mockClear();
+
+    expect(latestOnMoveEnd).toBeDefined();
+    await act(async () => {
+      latestOnMoveEnd?.(null, { zoom: 0.4 });
+    });
+    await flushUi(4);
+
+    expect(latestFlowNodes.some((n) => n.data.semanticCompact === true)).toBe(true);
+    expect(fitViewMock).not.toHaveBeenCalled();
+  });
+
+  it('bật/tắt "Thẻ gọn" không tự động gọi lại fitView', async () => {
+    await renderLargeTree();
+    await flushUi(2);
+    fitViewMock.mockClear();
+
+    const compactBtn = findButton('Thẻ gọn')!;
+    await act(async () => {
+      compactBtn.click();
+    });
+    await flushUi(4);
+
+    expect(compactBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(fitViewMock).not.toHaveBeenCalled();
+  });
+
+  it('hỗ trợ bàn phím: ArrowDown + Enter chọn gợi ý tìm kiếm và Enter trên thẻ mở hồ sơ', async () => {
+    const onSelect = vi.fn();
+    await renderLargeTree(onSelect);
+
+    const searchInput = container.querySelector('.family-tree-search-input') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      searchInput.focus();
+      setter?.call(searchInput, 'nguyen');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushUi(2);
+
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    await flushUi(1);
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await flushUi(2);
+
+    expect(onSelect).toHaveBeenCalledWith('prof-root');
+    expect(container.querySelector('#family-tree-search-suggestions')).toBeNull();
+
+    onSelect.mockClear();
+    const targetCard = container.querySelector(
+      '[data-mock-node-id="prof-child-2"] .family-tree-node',
+    ) as HTMLElement | null;
+    expect(targetCard).not.toBeNull();
+    expect(targetCard!.getAttribute('tabindex')).toBe('0');
+    expect(targetCard!.getAttribute('role')).toBe('button');
+
+    await act(async () => {
+      targetCard!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    });
+    await flushUi(2);
+
+    expect(onSelect).toHaveBeenCalledWith('prof-child-2');
+  });
+
+  it('"Vị trí của tôi" hiển thị và tự mở nhánh khi người xem thuộc đời 3 chưa mở', async () => {
+    const onSelect = vi.fn();
+    const gen3ViewerMe: Me = {
+      ...largeTreeViewerMe,
+      profileId: 'prof-grandchild-1',
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) return jsonResponse(gen3ViewerMe);
+      if (url.includes('/api/tree')) return jsonResponse(largeTreeResponse);
+      if (url.includes('/api/profiles/')) {
+        const emptyField = { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null };
+        return jsonResponse({
+          id: 'prof-grandchild-1',
+          displayName: 'Nguyễn Đời Ba',
+          status: 'ALIVE',
+          isAnonymous: false,
+          isOwner: true,
+          gender: 'MALE',
+          generation: 3,
+          branchId: 'branch-1',
+          branchName: 'Chi Trưởng',
+          birthDate: null,
+          deathDate: null,
+          deathCalendar: null,
+          bio: null,
+          hasAccount: true,
+          contact: { phone: emptyField, address: emptyField },
+          relations: { parents: [], spouses: [], children: [] },
+          events: [],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <MeProvider>
+              <MemoryRouter>
+                <FamilyTreePage onSelectProfile={onSelect} />
+              </MemoryRouter>
+            </MeProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(latestFlowNodes.some((n) => n.id === 'prof-grandchild-1')).toBe(false);
+    const myPosBtn = findButton('Vị trí của tôi');
+    expect(myPosBtn).toBeDefined();
+
+    fitViewMock.mockClear();
+    await act(async () => {
+      myPosBtn!.click();
+    });
+    await flushUi(5);
+
+    expect(onSelect).toHaveBeenCalledWith('prof-grandchild-1');
+    expect(latestFlowNodes.some((n) => n.id === 'prof-grandchild-1')).toBe(true);
+    const lastCall = fitViewMock.mock.calls[fitViewMock.mock.calls.length - 1]?.[0] as {
+      nodes?: Array<{ id: string }>;
+    };
+    expect(lastCall?.nodes).toEqual([{ id: 'prof-grandchild-1' }]);
   });
 });

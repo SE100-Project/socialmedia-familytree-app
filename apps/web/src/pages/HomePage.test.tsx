@@ -150,25 +150,41 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
       if (rawUrl.endsWith('/api/clans/current')) {
         return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
       }
-      if (rawUrl.includes('/api/branches')) {
-        return jsonResponse({ items: [{ id: 'branch-1', name: 'Chi Trưởng' }], nextCursor: null });
-      }
-      if (rawUrl.includes('/api/profiles')) {
+      if (rawUrl.endsWith('/api/clans/current/stats')) {
         return jsonResponse({
-          items: [
-            {
-              id: 'prof-member-1',
-              fullName: 'Nguyễn Văn An',
-              status: 'ALIVE',
-              generation: 3,
-              branchId: 'branch-1',
-            },
-          ],
-          nextCursor: null,
+          clanId: 'clan-1',
+          totalProfiles: 120,
+          aliveCount: 90,
+          deceasedCount: 25,
+          removedCount: 5,
+          branchCount: 4,
+          relationshipCount: 150,
+          maxGeneration: 6,
         });
       }
-      if (rawUrl.includes('/api/relationships')) {
-        return jsonResponse([]);
+      if (rawUrl.includes('/api/profiles/prof-member-1/detail')) {
+        return jsonResponse({
+          id: 'prof-member-1',
+          displayName: 'Nguyễn Văn An',
+          status: 'ALIVE',
+          isAnonymous: false,
+          isOwner: true,
+          gender: 'MALE',
+          generation: 3,
+          branchId: 'branch-1',
+          branchName: 'Chi Trưởng',
+          birthDate: null,
+          deathDate: null,
+          deathCalendar: null,
+          bio: null,
+          hasAccount: true,
+          contact: {
+            phone: { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null },
+            address: { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null },
+          },
+          relations: { parents: [], spouses: [], children: [] },
+          events: [],
+        });
       }
       if (rawUrl.includes('/api/posts/post-1/reaction') && method === 'PUT') {
         return jsonResponse({
@@ -280,7 +296,7 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     queryClient.clear();
   });
 
-  it('quay lại trang bảng tin thì bảng tin được tải lại và hiển thị bài viết mới của người khác', async () => {
+  it('quay lại trang bảng tin trong 30 giây dùng cache và quá 30 giây thì tải lại hiện bài viết mới của người khác', async () => {
     let postsFetchCount = 0;
     let currentPosts: FeedPostView[] = [makePost()];
     mockBaseApi(
@@ -297,9 +313,9 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     expect(postsFetchCount).toBe(1);
     expect(container.textContent).toContain('Bài viết ban đầu');
 
-    // Rời trang bảng tin (ví dụ sang trang Thành viên) sau 1 phút (chưa hết 20 phút staleTime)
+    // Rời trang bảng tin sau 15 giây (chưa quá 30 giây)
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(60 * 1000);
+      await vi.advanceTimersByTimeAsync(15 * 1000);
       root.render(
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={['/profiles']}>
@@ -313,7 +329,12 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
       );
     });
 
-    // Tài khoản khác đăng bài mới
+    // Quay lại ngay trong vòng 30 giây -> dùng cache, không refetch dư
+    await renderHome(queryClient);
+    await flushMicrotasks();
+    expect(postsFetchCount).toBe(1);
+
+    // Tài khoản khác đăng bài mới, rời trang 35 giây (> 30 giây, dù chưa hết 20 phút staleTime)
     currentPosts = [
       makePost({
         id: 'post-2',
@@ -324,12 +345,146 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
       makePost(),
     ];
 
-    // Quay lại trang bảng tin với cùng QueryClient
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/profiles']}>
+            <ToastProvider>
+              <MeProvider>
+                <div>Trang Thành viên</div>
+              </MeProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(35 * 1000);
+    });
+
+    // Quay lại sau 35 giây -> tự động tải lại và hiển thị bài viết mới của người khác
     await renderHome(queryClient);
     await flushMicrotasks();
 
     expect(postsFetchCount).toBe(2);
     expect(container.textContent).toContain('Bài viết mới từ người khác');
+    queryClient.clear();
+  });
+
+  it('tab Đã lưu vẫn cho tải thêm trang 2 khi bài đã lưu chưa tải tới', async () => {
+    localStorage.setItem(`gp_saved_posts_${memberMe.id}`, JSON.stringify(['post-page-2']));
+    let postsFetchCount = 0;
+    mockBaseApi(
+      () => [makePost()],
+      () => {
+        postsFetchCount += 1;
+        if (postsFetchCount === 1) {
+          return jsonResponse({ items: [makePost()], nextCursor: 'cursor-2' });
+        }
+        return jsonResponse({
+          items: [
+            makePost({
+              id: 'post-page-2',
+              content: 'Bài đã lưu ở trang 2',
+            }),
+          ],
+          nextCursor: null,
+        });
+      },
+    );
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const savedTab = container.querySelector('#home-feed-scope-tab-SAVED') as HTMLButtonElement;
+    expect(savedTab).not.toBeNull();
+    await act(async () => {
+      savedTab.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).not.toContain('Bạn chưa lưu bài viết nào');
+    expect(container.textContent).toContain(
+      'Các bài viết bạn đã lưu nằm ở những trang cũ hơn chưa tải tới.',
+    );
+
+    const loadMoreBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Tải thêm bài viết'),
+    );
+    expect(loadMoreBtn).toBeDefined();
+
+    await act(async () => {
+      loadMoreBtn!.click();
+    });
+    await flushMicrotasks();
+
+    expect(postsFetchCount).toBe(2);
+    expect(container.textContent).toContain('Bài đã lưu ở trang 2');
+    queryClient.clear();
+  });
+
+  it('hiển thị bảng tin ngay cả khi clanStats đang tải và hỗ trợ phím mũi tên trên Tabs', async () => {
+    let resolveStats: ((res: Response) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (rawUrl.endsWith('/api/auth/me')) return jsonResponse(memberMe);
+      if (rawUrl.endsWith('/api/health')) return jsonResponse({ status: 'ok' });
+      if (rawUrl.endsWith('/api/clans/current')) {
+        return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
+      }
+      if (rawUrl.endsWith('/api/clans/current/stats')) {
+        return new Promise<Response>((resolve) => {
+          resolveStats = resolve;
+        });
+      }
+      if (rawUrl.includes('/api/profiles/prof-member-1/detail')) {
+        return jsonResponse({}, 404);
+      }
+      if (rawUrl.includes('/api/posts')) {
+        return jsonResponse({ items: [makePost()], nextCursor: null });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    // Bảng tin vẫn hiển thị ngay dù stats chưa trả về
+    expect(container.textContent).toContain('Bài viết ban đầu');
+    expect(container.querySelector('.feed-stat-list')?.getAttribute('aria-busy')).toBe('true');
+
+    // Khi stats trả về -> hiện số liệu tổng hợp > 100 người
+    await act(async () => {
+      resolveStats?.(
+        jsonResponse({
+          clanId: 'clan-1',
+          totalProfiles: 120,
+          aliveCount: 90,
+          deceasedCount: 25,
+          removedCount: 5,
+          branchCount: 4,
+          relationshipCount: 150,
+          maxGeneration: 6,
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('120');
+    expect(container.textContent).toContain('90 / 25 (+5)');
+    expect(container.textContent).toContain('150');
+
+    // Điều hướng tab bằng phím ArrowRight (tái dùng Tabs component)
+    const allTab = container.querySelector('#home-feed-scope-tab-ALL') as HTMLButtonElement;
+    expect(allTab).not.toBeNull();
+    expect(allTab.getAttribute('aria-selected')).toBe('true');
+    await act(async () => {
+      allTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    await flushMicrotasks();
+    const clanTab = container.querySelector('#home-feed-scope-tab-TOAN_HO') as HTMLButtonElement;
+    expect(clanTab.getAttribute('aria-selected')).toBe('true');
     queryClient.clear();
   });
 
