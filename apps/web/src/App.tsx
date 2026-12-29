@@ -101,6 +101,7 @@ const SuccessionPage = lazyRoute(() =>
 const SupportTicketsPage = lazyRoute(() =>
   import('./pages/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage })),
 );
+const WorkPage = lazyRoute(() => import('./pages/WorkPage').then((m) => ({ default: m.WorkPage })));
 const TechDashboardPage = lazyRoute(() =>
   import('./pages/TechDashboardPage').then((m) => ({ default: m.TechDashboardPage })),
 );
@@ -330,6 +331,7 @@ export function App() {
               />
               <Route path="/update-requests" element={<UpdateRequestsPage />} />
               <Route path="/update-requests/new" element={<NewUpdateRequestPage />} />
+              <Route path="/work" element={<WorkPage />} />
               <Route path="/join-requests" element={<JoinRequestsPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />

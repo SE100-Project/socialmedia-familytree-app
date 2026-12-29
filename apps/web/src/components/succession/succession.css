@@ -1,0 +1,337 @@
+/* Giai đoạn 7: chuyển vai trò Trưởng họ (`sc-`). Khung hai cột, thẻ, dải báo dùng lại của `rq-`. */
+
+.sc-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sc-clan {
+  max-width: 420px;
+}
+
+.sc-steps {
+  max-width: 640px;
+}
+
+.sc-form,
+.sc-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.sc-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.sc-stack .rq-card-title {
+  margin: 0;
+}
+
+.sc-card-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sc-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sc-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.sc-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand-fill);
+  transition: width 0.2s ease;
+}
+
+.sc-track.is-met > span {
+  background: var(--success-fill);
+}
+
+.sc-branches {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sc-branch,
+.sc-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+label.sc-branch,
+label.sc-check {
+  cursor: pointer;
+}
+
+label.sc-branch:hover,
+label.sc-check:hover {
+  background: var(--bg-subtle);
+}
+
+.sc-branch.is-checked {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.sc-check.is-checked {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.sc-branch:focus-within,
+.sc-check:focus-within {
+  outline: 3px solid var(--brand-primary-ring);
+  outline-offset: 1px;
+}
+
+.sc-branch input,
+.sc-check input {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--success-fill);
+}
+
+.sc-check input {
+  accent-color: var(--brand-fill);
+}
+
+.sc-branch input:focus,
+.sc-check input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.sc-branch-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sc-branch-agree {
+  color: var(--text-secondary);
+}
+
+.sc-branch.is-checked .sc-branch-agree {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.sc-manual {
+  justify-self: start;
+  min-height: 44px;
+  margin-top: -8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-primary);
+  font: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sc-manual:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sc-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.sc-banner-row {
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.sc-banner-row > span:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.sc-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+}
+
+.sc-end {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sc-text {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.sc-text--strong {
+  font-weight: 600;
+}
+
+.sc-result:focus {
+  outline: none;
+}
+
+.sc-result .rq-banner-body {
+  display: grid;
+}
+
+/* Tình huống */
+.sc-clan-name {
+  margin: -10px 0 14px;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.sc-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sc-person-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.sc-person-name {
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sc-person-sub {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.sc-person-empty {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 50%;
+  color: var(--text-secondary);
+}
+
+.sc-arrow {
+  display: block;
+  margin: 8px 0 8px 10px;
+  color: var(--text-secondary);
+}
+
+/* Kiểm tra điều kiện */
+.sc-conditions,
+.sc-effects {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sc-conditions li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+.sc-conditions li.is-done {
+  color: var(--text-primary);
+}
+
+.sc-conditions svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.sc-conditions .is-done svg {
+  color: var(--success);
+}
+
+.sc-effects {
+  gap: 6px;
+  padding-left: 20px;
+  list-style: disc;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+.sc-effects li::marker {
+  color: var(--brand-primary);
+}
+
+@media (max-width: 639px) {
+  .sc-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sc-end .ui-btn {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-track > span {
+    transition: none;
+  }
+}

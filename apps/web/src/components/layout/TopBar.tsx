@@ -9,14 +9,14 @@ import { AllMenu } from './AllMenu';
 import { BrandMark } from './BrandMark';
 import { CreateMenu } from './CreateMenu';
 import { isNavItemActive, type Navigation } from './navigation';
-import { useInviteCount } from './use-invite-count';
+import { useNavBadge } from './use-nav-badges';
 
 export function TopBar({ nav }: { nav: Navigation }) {
   const { user } = useMe();
   const navigate = useNavigate();
   const location = useLocation();
   const t = useT();
-  const inviteCount = useInviteCount();
+  const badgeOf = useNavBadge();
   const [searchQuery, setSearchQuery] = useState('');
 
   const hasProfile = Boolean(user?.profileId);
@@ -68,21 +68,19 @@ export function TopBar({ nav }: { nav: Navigation }) {
           const Icon = item.icon;
           const active = isNavItemActive({ ...item, to: item.to.split('?')[0] }, location);
           const label = t(item.label);
-          const badgeCount = item.to === '/onboarding/invitations' ? inviteCount : 0;
-          const ariaLabel =
-            badgeCount > 0 ? t('Lời mời, {count} đang chờ', { count: badgeCount }) : undefined;
+          const badge = badgeOf(item);
           return (
             <Link
               key={item.to}
               to={item.to}
               title={label}
-              aria-label={ariaLabel}
+              aria-label={badge?.ariaLabel}
               aria-current={active ? 'page' : undefined}
               className={`topbar-tab${active ? ' is-active' : ''}`}
             >
               <span className="nav-icon-wrap" aria-hidden="true">
                 <Icon size={24} />
-                {badgeCount > 0 && <span className="nav-invite-badge">{badgeCount}</span>}
+                {badge && <span className="nav-invite-badge">{badge.text}</span>}
               </span>
               <span className="topbar-tab-label">{label}</span>
             </Link>

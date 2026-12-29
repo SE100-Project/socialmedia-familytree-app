@@ -579,11 +579,11 @@ export const en: Record<string, string> = {
   'Hồ sơ thành viên đích không còn tồn tại': 'Target member profile no longer exists.',
   'Hồ sơ thành viên đích không còn ở trạng thái còn sống':
     'Target member profile is no longer marked as living.',
-  'Hồ sơ thành viên đích đã được liên kết với một tài khoản khác (BR-05)':
+  'Hồ sơ thành viên đích đã được liên kết với một tài khoản khác':
     'Target member profile is already linked to another account.',
-  'Tài khoản của bạn đã liên kết với một hồ sơ thành viên khác (BR-05)':
+  'Tài khoản của bạn đã liên kết với một hồ sơ thành viên khác':
     'Your account is already linked to another member profile.',
-  'Xung đột liên kết hồ sơ: tài khoản hoặc hồ sơ thành viên đã được liên kết đồng thời (BR-05)':
+  'Xung đột liên kết hồ sơ: tài khoản hoặc hồ sơ thành viên đã được liên kết đồng thời':
     'This account or profile was just linked elsewhere. Please refresh and try again.',
   'Đã xác nhận lời mời và liên kết hồ sơ thành viên thành công':
     'Invitation accepted and member profile linked.',
@@ -1151,7 +1151,7 @@ export const en: Record<string, string> = {
     'This request is no longer pending (already processed or withdrawn).',
   'Vui lòng nhập lý do chuyển cấp lên Trưởng họ':
     'Please enter a reason to escalate to the clan head.',
-  'Người tạo yêu cầu không được tự chuyển cấp xử lý (BR-12)':
+  'Người tạo yêu cầu không được tự chuyển cấp xử lý':
     'You cannot escalate your own request.',
   'Yêu cầu ghi nhận qua đời của Trưởng họ thuộc thẩm quyền phê duyệt của các Trưởng chi đương nhiệm, không thể chuyển cấp':
     'A clan head passing record is reviewed by active branch heads and cannot be escalated.',
@@ -1159,16 +1159,15 @@ export const en: Record<string, string> = {
     'This request is already under the clan head’s review.',
   'Yêu cầu không còn ở trạng thái chờ duyệt hoặc đã được chuyển cấp trước đó':
     'This request is no longer pending or was already escalated.',
-  'Người duyệt không được là người tạo yêu cầu (BR-12)':
+  'Người duyệt không được là người tạo yêu cầu':
     'You cannot approve or decline your own request.',
-  'Người duyệt không được tự xử lý yêu cầu ghi nhận qua đời cho hồ sơ của chính mình (BR-12)':
+  'Người duyệt không được tự xử lý yêu cầu ghi nhận qua đời cho hồ sơ của chính mình':
     'You cannot review a passing record for your own profile.',
-  'Người duyệt không được tự phê duyệt ghi nhận qua đời cho hồ sơ của chính mình (BR-12)':
+  'Người duyệt không được tự phê duyệt ghi nhận qua đời cho hồ sơ của chính mình':
     'You cannot approve a passing record for your own profile.',
   'Yêu cầu này đã có quyết định phê duyệt': 'This request already has a decision.',
-  'Vui lòng nhập lý do từ chối (bắt buộc theo BR-12 / UC-13)':
+  'Vui lòng nhập lý do từ chối':
     'Please enter a reason for declining.',
-  'Vui lòng nhập lý do từ chối': 'Please enter a reason for declining.',
   'Yêu cầu này thuộc thẩm quyền phê duyệt của Trưởng họ':
     'This request must be reviewed by the clan head.',
   'Yêu cầu ghi nhận qua đời của Trưởng họ thuộc thẩm quyền phê duyệt của Trưởng chi đương nhiệm':
@@ -1194,7 +1193,7 @@ export const en: Record<string, string> = {
     'Cannot request hiding the active clan head’s profile.',
   'Dòng họ hiện không còn Trưởng chi nào đương nhiệm để duyệt ghi nhận qua đời của Trưởng họ. Vui lòng liên hệ Kỹ thuật viên thực hiện chuyển giao quyền Trưởng họ theo nhánh ngoại lệ':
     'No active branch head is available to review the clan head’s passing record. Please contact a technician for clan head succession.',
-  'Bạn là Trưởng chi duy nhất đương nhiệm nên không thể tự tạo yêu cầu ghi nhận qua đời của Trưởng họ (BR-12). Vui lòng để một thành viên khác tạo yêu cầu để bạn phê duyệt':
+  'Bạn là Trưởng chi duy nhất đương nhiệm nên không thể tự tạo yêu cầu ghi nhận qua đời của Trưởng họ. Vui lòng để một thành viên khác tạo yêu cầu để bạn phê duyệt':
     'As the only active branch head, you cannot create a passing record for the clan head yourself. Ask another member to submit it for you to review.',
   'Không thể đề nghị chỉnh sửa ngày sinh đang được chủ hồ sơ giới hạn theo cài đặt riêng tư':
     'Cannot request edits to a birth date restricted by privacy settings.',
@@ -1210,7 +1209,7 @@ export const en: Record<string, string> = {
     'Cannot approve edits to a bio restricted by privacy settings.',
   'Không thể phê duyệt thay đổi ảnh chân dung đang được chủ hồ sơ giới hạn theo cài đặt riêng tư':
     'Cannot approve edits to a portrait restricted by privacy settings.',
-  'Không thể chuyển ngược hồ sơ Đã mất sang trạng thái Còn sống (tài khoản liên kết đã bị khóa theo BR-06)':
+  'Không thể chuyển ngược hồ sơ Đã mất sang trạng thái Còn sống (tài khoản liên kết đã bị khóa)':
     'Cannot change a deceased profile back to living.',
   'Họ tên thành viên không được để trống': 'Member full name cannot be empty.',
   'Họ tên thành viên không được vượt quá 120 ký tự':
@@ -1218,7 +1217,7 @@ export const en: Record<string, string> = {
   'Giới tính không hợp lệ': 'Invalid gender.',
   'Loại lịch ngày mất phải là SOLAR hoặc LUNAR': 'Death calendar type must be solar or lunar.',
   'Ngày mất không được nhỏ hơn ngày sinh': 'Date of passing cannot be earlier than birth date.',
-  'Hồ sơ còn sống (ALIVE) không thể có ngày mất': 'A living profile cannot have a date of passing.',
+  'Hồ sơ còn sống không thể có ngày mất': 'A living profile cannot have a date of passing.',
   'Nơi an táng không được vượt quá 300 ký tự': 'Burial place must be at most 300 characters.',
   'Tiểu sử không được vượt quá 1000 ký tự': 'Bio must be at most 1000 characters.',
   'Vui lòng cung cấp ít nhất một trường cần cập nhật cho hồ sơ':
@@ -2215,4 +2214,859 @@ export const en: Record<string, string> = {
   'Ngày sự kiện không hợp lệ': 'Invalid event date',
   'Ngày sự kiện phải nằm trong khoảng năm 1800–2200':
     'Event date must be between the years 1800 and 2200',
+
+  // Giai đoạn 7A: bàn việc, đơn gia nhập, mời gia nhập
+  'Bàn việc': 'Work queue',
+  'Việc': 'Work',
+  'Lọc theo loại việc': 'Filter by work type',
+  'Việc mới nhất trước': 'Newest first',
+  'Việc cũ nhất trước': 'Oldest first',
+  'Chưa tải được việc {group}': 'Could not load {group} items',
+  'Cần bạn xử lý': 'Needs your attention',
+  'Không còn việc nào chờ bạn': 'Nothing is waiting for you',
+  'Đang tải việc cần xử lý': 'Loading work items',
+  'Đơn gia nhập': 'Join requests',
+  'Chỉ Trưởng họ hoặc Trưởng chi xem và xử lý được đơn gia nhập.':
+    'Only the clan head or a branch head can view and handle join requests.',
+  'Nhập lý do chuyển lên Trưởng họ.': 'Enter a reason for escalating to the clan head.',
+  'Chuyển đơn lên Trưởng họ': 'Escalate request to clan head',
+  'Chuyển lên': 'Escalate',
+  'Đã gửi lời mời tới {name}.': 'Invitation sent to {name}.',
+  'Đã gửi lời mời.': 'Invitation sent.',
+  'Mời người đã có hồ sơ': 'Invite someone who has a profile',
+  'Hồ sơ trên cây': 'Profile on the tree',
+  'Đang tải…': 'Loading…',
+  '{name} chưa có vị trí trên cây gia phả.': '{name} is not placed on the family tree yet.',
+  'Mã tài khoản của người được mời': "Invitee's account code",
+  'Xem mã tài khoản ở đâu': 'Where to find the account code',
+  'Người được mời xem mã ở trang đầu tiên sau khi đăng ký hoặc trong Tài khoản và bảo mật.':
+    'The invitee can find the code on the first page after signing up, or under Account and security.',
+  'Gửi lời mời': 'Send invitation',
+  'Bạn quyết định': 'Your decision',
+  'Khi duyệt': 'On approval',
+  'Gắn vào hồ sơ có sẵn': 'Link to an existing profile',
+  'Chưa có hồ sơ trống trong phạm vi này': 'No available profile in this scope',
+  'Tạo hồ sơ mới': 'Create a new profile',
+  'Hồ sơ trùng khớp': 'Matching profiles',
+  'Chi của hồ sơ mới': 'Branch of the new profile',
+  'Không tải được danh sách chi: {message}': 'Could not load branches: {message}',
+  'Điền theo chi của người thân, bạn có thể đổi.':
+    "Filled from the relative's branch. You can change it.",
+  'Không thuộc chi nào (toàn họ)': 'No branch (whole family)',
+  'Thử tải lại chi': 'Reload branches',
+  'Hồ sơ mới sẽ thuộc {branch}.': 'The new profile will belong to {branch}.',
+  'Hồ sơ này đã có vị trí trên cây.': 'This profile already has a place on the tree.',
+  'Chưa xác định vị trí': 'Place not decided yet',
+  'Người thân đã khai thuộc chi khác hoặc chưa thuộc chi. Hãy chuyển yêu cầu lên Trưởng họ.':
+    'The declared relative belongs to another branch or none. Escalate the request to the clan head.',
+  'Người thân trên cây': 'Relative on the tree',
+  'Người thân ở chi khác thì chuyển yêu cầu lên Trưởng họ.':
+    'If the relative is in another branch, escalate the request to the clan head.',
+  'Người thân này chưa có vị trí trên cây nên hồ sơ vẫn phải chờ xếp vị trí.':
+    'This relative is not placed on the tree yet, so the profile will still wait for placement.',
+  'Đời dự kiến': 'Expected generation',
+  'chưa xác định': 'unknown',
+  'Ghi chú (không bắt buộc)': 'Note (optional)',
+  'Duyệt và gắn hồ sơ': 'Approve and link',
+  'Duyệt và tạo hồ sơ': 'Approve and create',
+  'Từ chối đơn': 'Decline request',
+  'Đơn gia nhập của {name}': 'Join request from {name}',
+  'Chưa tải được đơn gia nhập': 'Could not load join requests',
+  'Không tìm thấy đơn này': 'This request was not found',
+  'So với hồ sơ có sẵn trên cây': 'Compared with the profile on the tree',
+  'Khớp {matched} trên {total}': '{matched} of {total} match',
+  'Người xin khai': 'Declared by applicant',
+  'Kết quả so khớp': 'Match result',
+  'Chưa khai': 'Not declared',
+  'Trên cây': 'On the tree',
+  'Chưa có': 'None',
+  'Khớp': 'Match',
+  'Khác nhau': 'Different',
+  'Thông tin đơn': 'Request details',
+  'Quan hệ đã khai': 'Declared relationship',
+  'Lời nhắn': 'Message',
+  'Mã người thân': "Relative's code",
+  'Chi muốn vào': 'Requested branch',
+  'Mã tài khoản': 'Account code',
+  'Vị trí sau khi duyệt': 'Place after approval',
+  'Chưa nối vào cây': 'Not connected to the tree',
+  'Kết quả': 'Result',
+  'Ngày xử lý': 'Handled on',
+  'Lọc đơn theo trạng thái': 'Filter requests by status',
+  'Đang tải đơn gia nhập': 'Loading join requests',
+  'Không có đơn nào đang chờ': 'No request is waiting',
+  'Không có đơn phù hợp': 'No matching request',
+  'Người xin gia nhập': 'Applicant',
+  'Chọn một lý do hoặc nói rõ hơn.': 'Choose a reason or add details.',
+  'Từ chối đơn gia nhập': 'Decline join request',
+  'Lý do hay gặp': 'Common reasons',
+  'Nói rõ hơn': 'Details',
+  'Ai thấy lý do này': 'Who sees this reason',
+  'Người xin sẽ thấy lý do này và có thể gửi lại đơn.':
+    'The applicant will see this reason and can send a new request.',
+  'Đã nhận': 'Accepted',
+  'Đã thu hồi': 'Withdrawn',
+  'Lời mời đã gửi': 'Sent invitations',
+  'gửi {date}': 'sent {date}',
+  'Thu hồi lời mời {name}': 'Withdraw invitation for {name}',
+  'Thu hồi': 'Withdraw',
+  'Thu hồi lời mời': 'Withdraw invitation',
+  'Thu hồi lời mời gắn với hồ sơ {name}?': 'Withdraw the invitation linked to {name}?',
+  'Không khai quan hệ': 'No relationship declared',
+  'người thân ({code})': 'relative ({code})',
+  'Chọn hồ sơ thành viên để gắn.': 'Choose a member profile to link.',
+  'Nhập họ tên cho hồ sơ mới.': 'Enter a full name for the new profile.',
+  'Họ và tên không quá 120 ký tự.': 'Full name can be at most 120 characters.',
+  'Chọn "Nối vào cây" hoặc "Chưa xác định vị trí".':
+    'Choose "Connect to the tree" or "Place not decided yet".',
+  'Chọn hồ sơ người thân để nối vào cây.': 'Choose a relative to connect to.',
+  'Người thân phải khác hồ sơ được gắn.': 'The relative must be different from the linked profile.',
+  'Đời phải là số nguyên từ 1 đến 50.': 'Generation must be a whole number from 1 to 50.',
+  'Thông tin không khớp': 'Details do not match',
+  'Không thuộc chi': 'Not in this branch',
+  'Trùng đơn': 'Duplicate request',
+  'Chưa tải được danh sách chi nên chưa thể tạo hồ sơ mới. Vui lòng tải lại.':
+    'Branches could not be loaded, so a new profile cannot be created yet. Please reload.',
+  'Đang tải danh sách chi, vui lòng đợi rồi thử lại.':
+    'Loading branches. Please wait and try again.',
+  'Chờ người gửi': 'Waiting for sender',
+  'Số người theo chi': 'People by branch',
+  'người trong họ': 'people in the family',
+  '{branch} chưa có Trưởng chi': '{branch} has no branch head',
+  '{count} chi chưa có Trưởng chi': '{count} branches have no branch head',
+  'Chỉ định': 'Assign',
+  'Chưa thuộc chi': 'No branch',
+  'Gia nhập': 'Joining',
+  'Phả hệ': 'Genealogy',
+  '{name} xin gia nhập': '{name} asks to join',
+  'Trưởng chi chuyển lên: {reason}': 'Escalated by branch head: {reason}',
+  'Xem thay đổi': 'View changes',
+  'Khai báo góp {amount}': 'Contribution of {amount} declared',
+  'Xem phiếu': 'View ticket',
+  'Hôm qua': 'Yesterday',
+  '{days} ngày': '{days} days',
+  'Chờ {days} ngày': 'Waiting {days} days',
+  '{label}, {count} việc đang chờ': '{label}, {count} waiting',
+
+  // Giai đoạn 7: câu máy chủ trả về
+  'Thời điểm bắt đầu (from) không được lớn hơn thời điểm kết thúc (to)':
+    'The start date cannot be after the end date',
+  'Bản ghi nhật ký thay đổi không tồn tại': 'This activity record does not exist',
+  'Bạn không có quyền xem bản ghi nhật ký ngoài phạm vi quản lý':
+    'You cannot view activity outside the scope you manage',
+  'Bạn không có quyền tra cứu nhật ký thay đổi': 'You cannot view the activity log',
+  'Kỹ thuật viên không có quyền lọc nhật ký theo chi nhánh nội bộ dòng họ':
+    'Technicians cannot filter the activity log by branch',
+  'Kỹ thuật viên chỉ được tra cứu nhật ký kỹ thuật, tài khoản và phân quyền hệ thống':
+    'Technicians can only view technical, account and permission activity',
+  'Bạn không có quyền tra cứu nhật ký của chi nhánh ngoài phạm vi quản lý':
+    'You cannot view activity of branches you do not manage',
+  'Giá trị thời gian lọc (from/to) không hợp lệ': 'The date filter is not valid',
+  'Thời điểm bắt đầu (from) phải là chuỗi ngày ISO 8601 hợp lệ': 'The start date is not valid',
+  'Thời điểm kết thúc (to) phải là chuỗi ngày ISO 8601 hợp lệ': 'The end date is not valid',
+  'Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại':
+    'Your session has ended. Please sign in again',
+  'Tài khoản đã bị khóa hoặc không tồn tại': 'This account is locked or does not exist',
+  'Đăng ký cần xác minh mã 6 số. Vui lòng dùng trang đăng ký.':
+    'Signing up needs a 6-digit code. Please use the sign-up page.',
+  'Đăng xuất thành công': 'Signed out',
+  'Tài khoản Google mới cần cung cấp số điện thoại để hoàn tất đăng ký.':
+    'A new Google account needs a phone number to finish signing up.',
+  'Tài khoản đăng nhập qua bên thứ ba không hỗ trợ đổi mật khẩu nội bộ':
+    'Accounts that sign in through another service cannot change a password here',
+  'Đổi mật khẩu thành công. Các thiết bị khác đã được đăng xuất.':
+    'Password changed. Other devices have been signed out.',
+  'Mật khẩu hiện tại không chính xác': 'The current password is incorrect',
+  'Đã cập nhật thông tin cá nhân': 'Personal information updated',
+  'Đã gỡ ảnh đại diện tài khoản': 'Account photo removed',
+  'Tệp ảnh chưa sẵn sàng hoặc không tồn tại': 'The image is not ready or does not exist',
+  'Bạn chỉ có thể dùng ảnh do chính mình tải lên': 'You can only use images you uploaded',
+  'Ảnh đại diện tài khoản phải là tệp ảnh': 'The account photo must be an image',
+  'Tệp này đang được dùng làm ảnh chân dung hồ sơ, vui lòng tải ảnh đại diện riêng':
+    'This file is used as a profile portrait. Please upload a separate account photo',
+  'Tệp này đang được đính kèm trong bài viết hoặc chứng từ, vui lòng tải ảnh đại diện riêng':
+    'This file is attached to a post or a receipt. Please upload a separate account photo',
+  'Tệp này đang nằm trong một đề nghị cập nhật hồ sơ chờ duyệt, vui lòng tải ảnh đại diện riêng':
+    'This file is part of a pending profile request. Please upload a separate account photo',
+  'Đã cập nhật ảnh đại diện tài khoản': 'Account photo updated',
+  'Chức năng chỉ dành cho tài khoản đăng ký nội bộ':
+    'This is only available for accounts with a password',
+  'Vui lòng quét mã QR vào ứng dụng Google Authenticator và xác nhận mã 6 số để kích hoạt.':
+    'Scan the QR code with Google Authenticator and confirm the 6-digit code to turn it on.',
+  'Chưa tạo yêu cầu thiết lập Google Authenticator':
+    'Google Authenticator setup has not been started',
+  'Mã xác thực không chính xác hoặc đã hết hạn': 'The code is incorrect or has expired',
+  'Kích hoạt Google Authenticator thành công. Bạn có thể sử dụng ứng dụng để khôi phục mật khẩu khi cần.':
+    'Google Authenticator is on. You can use it to recover your password.',
+  'Họ và tên phải là chuỗi văn bản': 'Full name must be text',
+  'Ngày sinh phải có định dạng YYYY-MM-DD': 'Birth date is not valid',
+  'Số điện thoại quá dài': 'Phone number is too long',
+  'Email quá dài': 'Email is too long',
+  'Mật khẩu phải từ 8 ký tự trở lên': 'Password must have at least 8 characters',
+  'Thiếu mã phiên xác minh': 'The verification session is missing',
+  'Vui lòng nhập mật khẩu hiện tại': 'Please enter your current password',
+  'Vui lòng cung cấp mã khôi phục': 'Please enter the recovery code',
+  'Bạn không có quyền quản lý hoặc phê duyệt hồ sơ thành viên này':
+    'You cannot manage or approve this member profile',
+  'Tài khoản chưa được liên kết với hồ sơ thành viên trong dòng họ để truy cập nội dung này':
+    'Your account is not linked to a clan profile, so you cannot view this',
+  'Chưa xác thực danh tính người dùng': 'You are not signed in',
+  'Bạn không có quyền hạn cần thiết để thực hiện thao tác này':
+    'You do not have permission to do this',
+  'Mã tài khoản phải là chuỗi ký tự': 'Account code must be text',
+  'Vui lòng nhập mã tài khoản người cần mời': "Please enter the invitee's account code",
+  'Mã tài khoản không vượt quá 64 ký tự': 'Account code can be at most 64 characters',
+  'ID hồ sơ thành viên không hợp lệ': 'The member profile is not valid',
+  'Trạng thái lời mời không hợp lệ': 'The invitation status is not valid',
+  'ID chi nhánh không hợp lệ': 'The branch is not valid',
+  'Kỹ thuật viên không có quyền gửi lời mời gia nhập': 'Technicians cannot send invitations',
+  'Hồ sơ thành viên đích không tồn tại': 'The chosen member profile does not exist',
+  'Không tìm thấy tài khoản với mã "{code}"': 'No account found with code "{code}"',
+  'Chỉ có thể mời liên kết vào hồ sơ thành viên đang còn sống':
+    'You can only invite someone to the profile of a living member',
+  'Hồ sơ thành viên này đã được liên kết với một tài khoản khác':
+    'This member profile is already linked to another account',
+  'Không thể tự gửi lời mời cho chính tài khoản của bạn': 'You cannot invite your own account',
+  'Tài khoản được mời hiện đang bị khóa hoặc không hoạt động':
+    'The invited account is locked or inactive',
+  'Không thể mời tài khoản Kỹ thuật viên liên kết vào hồ sơ phả hệ':
+    'A technician account cannot be linked to a clan profile',
+  'Tài khoản này đã được liên kết với một hồ sơ thành viên trong dòng họ':
+    'This account is already linked to a member profile',
+  'Hồ sơ này đang có lời mời gia nhập chờ xác nhận. Vui lòng hủy lời mời cũ trước khi gửi mới.':
+    'This profile already has a pending invitation. Withdraw it before sending a new one.',
+  'Đã gửi lời mời gia nhập và liên kết hồ sơ thành công': 'Invitation sent',
+  'Kỹ thuật viên không có quyền xem danh sách lời mời gia nhập':
+    'Technicians cannot view invitations',
+  'Bạn không có quyền xem danh sách lời mời gia nhập': 'You cannot view invitations',
+  'Bạn không có quyền xem danh sách lời mời của chi nhánh ngoài phạm vi quản lý':
+    'You cannot view invitations of branches you do not manage',
+  'Bạn không có quyền xác nhận lời mời của tài khoản khác':
+    "You cannot accept another account's invitation",
+  'Bạn không có quyền từ chối lời mời của tài khoản khác':
+    "You cannot decline another account's invitation",
+  'Kỹ thuật viên không có quyền hủy lời mời gia nhập': 'Technicians cannot withdraw invitations',
+  'Bạn không có quyền hủy lời mời gia nhập này': 'You cannot withdraw this invitation',
+  'Đã hủy lời mời gia nhập thành công': 'Invitation withdrawn',
+  'Vui lòng cung cấp mã tham chiếu (mã gia phả hoặc mã tài khoản)':
+    'Please enter a family code or an account code',
+  'Mã tham chiếu quá dài': 'The code is too long',
+  'Họ tên thành viên không vượt quá 120 ký tự': 'Full name can be at most 120 characters',
+  'Thế hệ phải là số nguyên': 'Generation must be a whole number',
+  'Thế hệ phải từ 1 trở lên': 'Generation must be 1 or higher',
+  'Thế hệ không được vượt quá 50': 'Generation cannot be higher than 50',
+  'Lý do phê duyệt không vượt quá 500 ký tự': 'The note can be at most 500 characters',
+  'Lý do chuyển cấp không vượt quá 500 ký tự': 'The reason can be at most 500 characters',
+  'Lý do từ chối không vượt quá 500 ký tự': 'The reason can be at most 500 characters',
+  'Loại quan hệ không hợp lệ': 'The relationship type is not valid',
+  'Chi nhánh không thuộc dòng họ này': 'This branch does not belong to the clan',
+  'Hình thức xin gia nhập không hợp lệ': 'This way of joining is not valid',
+  'Hồ sơ phả hệ tham chiếu không tồn tại': 'The referenced profile does not exist',
+  'Hồ sơ phả hệ tham chiếu không thuộc dòng họ này':
+    'The referenced profile does not belong to this clan',
+  'Hồ sơ phả hệ tham chiếu đã bị xóa mềm': 'The referenced profile has been removed',
+  'Hồ sơ phả hệ tham chiếu không thuộc chi nhánh đã chọn':
+    'The referenced profile is not in the chosen branch',
+  'Kỹ thuật viên không có quyền xem hàng đợi yêu cầu gia nhập':
+    'Technicians cannot view join requests',
+  'Bạn không có quyền xem danh sách yêu cầu gia nhập': 'You cannot view join requests',
+  'Kỹ thuật viên không có quyền xử lý yêu cầu gia nhập': 'Technicians cannot handle join requests',
+  'Không tìm thấy phạm vi dòng họ tương ứng': 'No matching clan scope was found',
+  'Yêu cầu không còn ở trạng thái chờ duyệt hoặc phạm vi duyệt đã thay đổi':
+    'This request is no longer pending or its review scope has changed',
+  'Đã từ chối yêu cầu gia nhập': 'Join request declined',
+  'Kỹ thuật viên không có quyền chuyển cấp yêu cầu gia nhập':
+    'Technicians cannot escalate join requests',
+  'Bạn không có quyền chuyển cấp yêu cầu gia nhập này': 'You cannot escalate this join request',
+  'Không có Trưởng họ nào khác người gửi để duyệt yêu cầu này. Vui lòng xử lý yêu cầu ở cấp chi.':
+    'No other clan head can review this request. Please handle it at branch level.',
+  'Đã chuyển cấp yêu cầu gia nhập lên Trưởng họ': 'Join request escalated to the clan head',
+  'Kỹ thuật viên không có quyền phê duyệt yêu cầu gia nhập':
+    'Technicians cannot approve join requests',
+  'Tài khoản người gửi yêu cầu hiện đang bị khóa, không thể phê duyệt liên kết':
+    "The applicant's account is locked, so it cannot be linked",
+  'Không thể xác định dòng họ cho yêu cầu này': 'The clan for this request could not be determined',
+  'Chỉ được chọn một phương án duyệt: liên kết hồ sơ có sẵn hoặc tạo hồ sơ mới':
+    'Choose one option only: link an existing profile or create a new one',
+  'Khi tạo hồ sơ mới, bắt buộc cung cấp đầy đủ họ tên và giới tính hợp lệ':
+    'A new profile needs a full name and a gender',
+  'Vui lòng chọn hồ sơ sẵn có chưa có chủ hoặc cung cấp đầy đủ thông tin hồ sơ mới':
+    'Choose an unlinked profile or fill in the new profile',
+  'Hồ sơ phả hệ được chọn không tồn tại': 'The chosen profile does not exist',
+  'Hồ sơ phả hệ không thuộc dòng họ này': 'The profile does not belong to this clan',
+  'Hồ sơ phả hệ này đã được liên kết với một tài khoản khác':
+    'This profile is already linked to another account',
+  'Hồ sơ tham chiếu đã có chủ sở hữu. Vui lòng chọn hồ sơ chưa có chủ hoặc cung cấp đầy đủ thông tin hồ sơ mới':
+    'The referenced profile is already taken. Choose an unlinked profile or fill in a new one',
+  'Chỉ có thể liên kết tài khoản với hồ sơ đang ở trạng thái Còn sống':
+    "An account can only be linked to a living member's profile",
+  'Khi chọn nối vào cây, vui lòng chọn loại quan hệ và hồ sơ người thân':
+    'To connect to the tree, choose a relationship and a relative',
+  'Vui lòng chọn phương án xếp vị trí trên cây (CONNECT hoặc UNDETERMINED)':
+    'Please choose a place on the tree',
+  'Không tìm thấy hồ sơ người thân được chọn': 'The chosen relative was not found',
+  'Hồ sơ người thân không thuộc dòng họ này': 'The relative does not belong to this clan',
+  'Không thể nối quan hệ với hồ sơ đã xóa mềm': 'You cannot connect to a removed profile',
+  'Người thân thuộc chi khác hoặc chưa thuộc chi. Vui lòng chuyển yêu cầu lên Trưởng họ để duyệt.':
+    'The relative belongs to another branch or none. Please escalate the request to the clan head.',
+  'Tài khoản này đã liên kết với một hồ sơ khác trong dòng họ':
+    'This account is already linked to another profile in the clan',
+  'Hồ sơ người thân phải khác hồ sơ được duyệt':
+    'The relative must be different from the approved profile',
+  'Hồ sơ phả hệ đã được chuyển sang chi khác trong lúc duyệt, vui lòng tải lại và thử lại':
+    'The profile moved to another branch during review. Please reload and try again',
+  'Loại lỗi không hợp lệ': 'The issue type is not valid',
+  'Vui lòng nhập tiêu đề': 'Please enter a title',
+  'Tiêu đề không được vượt quá 200 ký tự': 'The title can be at most 200 characters',
+  'Vui lòng mô tả lỗi và dữ liệu cần sửa': 'Please describe the issue and the data to correct',
+  'Mô tả không được vượt quá 3000 ký tự': 'The description can be at most 3000 characters',
+  'Vui lòng nhập lý do cần hỗ trợ': 'Please enter why you need support',
+  'Nội dung không được vượt quá 2000 ký tự': 'The content can be at most 2000 characters',
+  'Ngày sinh phải có dạng YYYY-MM-DD': 'Birth date is not valid',
+  'Ngày mất phải có dạng YYYY-MM-DD': 'Death date is not valid',
+  'Trạng thái phiếu không hợp lệ': 'The ticket status is not valid',
+  'Hồ sơ liên quan không tồn tại trong dòng họ': 'The related profile does not exist in the clan',
+  'Con trỏ phân trang không hợp lệ hoặc ngoài phạm vi được xem':
+    'This list has changed. Please reload',
+  'Chưa có thông tin nào được sửa': 'Nothing has been changed',
+  'Chỉ sửa được hồ sơ Đã mất qua phiếu hỗ trợ':
+    "Only deceased members' profiles can be corrected through a ticket",
+  'Phiếu hỗ trợ vừa được xử lý, vui lòng tải lại': 'This ticket was just handled. Please reload',
+  'Phiếu hỗ trợ đã kết thúc': 'This ticket is closed',
+  'Bạn không được thực hiện thao tác này ở trạng thái hiện tại':
+    'This action is not available in the current status',
+  'Bạn không phải Kỹ thuật viên': 'You are not a technician',
+  'Bạn không có quyền xác nhận phiếu hỗ trợ': 'You cannot confirm this ticket',
+  'Không tìm thấy dòng họ': 'Clan not found',
+  'Dòng họ chưa có Trưởng họ tiền nhiệm để thực hiện chuyển giao quyền Trưởng họ':
+    'This clan has no previous clan head to transfer the role from',
+  'Không tìm thấy hồ sơ người kế nhiệm trong dòng họ':
+    "The successor's profile was not found in the clan",
+  'Người kế nhiệm phải có hồ sơ ở trạng thái Còn sống': 'The successor must be a living member',
+  'Hồ sơ người kế nhiệm chưa được liên kết với tài khoản nào':
+    "The successor's profile is not linked to an account",
+  'Tài khoản của người kế nhiệm không tồn tại hoặc đang bị khóa':
+    "The successor's account does not exist or is locked",
+  'Kỹ thuật viên không được tự chuyển quyền Trưởng họ cho chính mình':
+    'A technician cannot transfer the clan head role to themselves',
+  'Người kế nhiệm không thể là chính Trưởng họ cũ':
+    'The successor cannot be the previous clan head',
+  'Dòng họ vẫn còn Trưởng chi đương nhiệm, không thể dùng nhánh ngoại lệ không có Trưởng chi':
+    'The clan still has branch heads, so the exception for no branch heads does not apply',
+  'Nhánh ngoại lệ không sử dụng danh sách chi đồng ý':
+    'The exception does not use the list of agreeing branches',
+  'Vui lòng nhập căn cứ biên bản họp họ cho nhánh ngoại lệ':
+    'Please enter the clan meeting minutes for the exception',
+  'Không tìm thấy hồ sơ liên kết với Trưởng họ tiền nhiệm; không thể xác minh hoặc ghi nhận tình trạng qua đời':
+    'No profile is linked to the previous clan head, so the death cannot be verified or recorded',
+  'Hồ sơ Trưởng họ tiền nhiệm đã bị xóa mềm khi chưa ghi nhận ngày mất; không thể ghi nhận qua đời':
+    "The previous clan head's profile was removed without a death date, so the death cannot be recorded",
+  'Trưởng họ cũ chưa được ghi nhận qua đời; vui lòng cung cấp ngày mất và loại lịch':
+    'The previous clan head is not recorded as deceased. Please provide the death date and calendar type',
+  'Dòng họ vẫn còn Trưởng họ đương nhiệm chưa được ghi nhận qua đời, chưa thể chuyển quyền':
+    'The current clan head is not recorded as deceased, so the role cannot be transferred yet',
+  'Dòng họ hiện không còn Trưởng chi nào đương nhiệm để thống nhất hoặc duyệt ghi nhận qua đời. Vui lòng sử dụng nhánh ngoại lệ kèm biên bản họp họ':
+    'The clan has no branch heads left to agree or to approve the death record. Please use the exception with clan meeting minutes',
+  'Không tìm thấy hồ sơ liên kết với Trưởng họ tiền nhiệm; không thể xác minh tình trạng qua đời':
+    'No profile is linked to the previous clan head, so the death cannot be verified',
+  'Trưởng họ cũ chưa được ghi nhận qua đời, chưa thể chuyển quyền':
+    'The previous clan head is not recorded as deceased, so the role cannot be transferred yet',
+  'Cần quá nửa số Trưởng chi đương nhiệm đồng ý (hiện đạt {agreed}/{total})':
+    'More than half of the branch heads must agree (now {agreed} of {total})',
+  'Dòng họ đã có Trưởng họ đương nhiệm khác': 'The clan already has another clan head',
+  'Chỉ Kỹ thuật viên của dòng họ này mới có quyền thực hiện chuyển giao quyền Trưởng họ':
+    "Only this clan's technician can transfer the clan head role",
+
+  // Giai đoạn 7B: tài khoản, nhật ký
+  'Vui lòng nhập mật khẩu hiện tại.': 'Enter your current password.',
+  'Đã sao chép khóa thiết lập.': 'Setup key copied.',
+  'Hãy chọn khóa và sao chép thủ công.': 'Select the key and copy it manually.',
+  'Khóa mới chưa được xác nhận': 'The new key has not been confirmed',
+  'Khóa cũ đã ngừng dùng. Đóng bây giờ thì bạn chưa lấy lại mật khẩu bằng ứng dụng được.':
+    'The old key no longer works. If you close now, you cannot recover your password with the app yet.',
+  'Thiết lập Google Authenticator': 'Set up Google Authenticator',
+  'Tạo khóa mới': 'Create new key',
+  'Xác nhận mã': 'Confirm code',
+  'Các bước thiết lập': 'Setup steps',
+  'Xác nhận': 'Confirm',
+  'Quét mã': 'Scan code',
+  'Tạo khóa mới thì khóa cũ ngừng dùng ngay.': 'Creating a new key stops the old one right away.',
+  'Mật khẩu hiện tại': 'Current password',
+  'Mã QR thiết lập Google Authenticator': 'QR code to set up Google Authenticator',
+  'Mở Google Authenticator, nhấn dấu cộng rồi quét mã này.':
+    'Open Google Authenticator, tap the plus sign and scan this code.',
+  'Không quét được? Nhập khóa này': 'Cannot scan? Enter this key',
+  'Ẩn khóa': 'Hide key',
+  'Hiện khóa': 'Show key',
+  'Đừng đưa mã QR hoặc khóa này cho người khác.': 'Do not share this QR code or key with anyone.',
+  'Mã 6 số từ ứng dụng': '6-digit code from the app',
+  'Mật khẩu mới phải khác mật khẩu hiện tại.':
+    'The new password must be different from the current one.',
+  'Tối thiểu 8 ký tự': 'At least 8 characters',
+  'Đủ dài': 'Long enough',
+  'Đã sao chép mã tài khoản.': 'Account code copied.',
+  'Mã tài khoản: {code}': 'Account code: {code}',
+  'Đã chép': 'Copied',
+  'Dùng để lấy lại mật khẩu khi quên': 'Used to recover a forgotten password',
+  'Thiết lập': 'Set up',
+  'Vai trò': 'Role',
+  'Đã khóa': 'Locked',
+  'Đang hoạt động': 'Active',
+  'Phiên đăng nhập hết hạn hoặc tài khoản đã bị khóa.':
+    'Your session has expired or the account is locked.',
+  'Thời gian': 'Time',
+  'Người thực hiện': 'Done by',
+  'Không có thông tin thêm': 'No further details',
+  'Nhóm việc': 'Group',
+  '7 ngày gần đây': 'Last 7 days',
+  'Bộ lọc ({count})': 'Filters ({count})',
+  'Bộ lọc': 'Filters',
+  'Việc đã làm': 'Action',
+  'Từ ngày': 'From',
+  'Đến ngày': 'To',
+  'Từ ngày phải trước hoặc trùng đến ngày.': 'The start date must not be after the end date.',
+  'Hệ thống': 'System',
+  'Đề nghị phả hệ': 'Change requests',
+  'Sổ quỹ': 'Fund ledger',
+  'Phiếu hỗ trợ': 'Support tickets',
+  'Tệp ảnh và video': 'Photos and videos',
+  'Tạo lịch giỗ': 'Memorial date added',
+  'Cập nhật lịch giỗ': 'Memorial date updated',
+  'Sửa bài viết': 'Post edited',
+  'Xóa bài viết': 'Post deleted',
+  'Ẩn bài viết': 'Post hidden',
+  'Hiện lại bài viết': 'Post restored',
+  'Ghim bài viết': 'Post pinned',
+  'Bỏ ghim bài viết': 'Post unpinned',
+  'Đổi nhãn tin chính thức': 'Official label changed',
+  'Chia sẻ lên bảng tin': 'Shared to the feed',
+  'Bày tỏ cảm xúc với bài viết': 'Reacted to a post',
+  'Sửa bình luận': 'Comment edited',
+  'Xóa bình luận': 'Comment deleted',
+  'Ẩn bình luận': 'Comment hidden',
+  'Hiện lại bình luận': 'Comment restored',
+  'Bày tỏ cảm xúc với bình luận': 'Reacted to a comment',
+  'Đổi lựa chọn vinh danh đóng góp': 'Contribution recognition changed',
+  'Đặt hồ sơ lên cây': 'Profile placed on the tree',
+  'Yêu cầu bổ sung thông tin': 'More information requested',
+  'Gửi trao đổi trên đề nghị': 'Message sent on a change request',
+  'Tự sửa hồ sơ của mình': 'Own profile edited',
+  'Đổi quyền riêng tư': 'Privacy changed',
+  'Đổi gốc cây gia phả': 'Tree root changed',
+  'Chuyển đơn gia nhập lên Trưởng họ': 'Join request escalated to clan head',
+  'Dọn tệp không còn dùng': 'Unused files removed',
+  'Xuất báo cáo đóng góp': 'Contribution report exported',
+  'Xuất báo cáo quỹ': 'Fund report exported',
+  'Tiêu đề': 'Title',
+  'Ngày dương lịch': 'Solar date',
+  'Số dư sau đó': 'Balance after',
+  'Mục đích': 'Purpose',
+  'Mức cần góp': 'Target amount',
+  'Tin chính thức': 'Official news',
+  'Đồng ý vinh danh': 'Agreed to be recognised',
+  'Đã có vị trí trên cây': 'Placed on the tree',
+  'Mã tài khoản được mời': 'Invited account code',
+  'Hết hiệu lực': 'Valid until',
+  'Cách xử lý': 'Resolution',
+  'Đang hiện': 'Visible',
+  'Đã ẩn': 'Hidden',
+  'Đã xóa': 'Deleted',
+  'Đã xác nhận': 'Confirmed',
+  'Đang xử lý': 'In progress',
+  'Đang mở': 'Open',
+  'Sắp diễn ra': 'Upcoming',
+  '{time} hôm nay': '{time} today',
+  '{time} hôm qua': '{time} yesterday',
+  'Đã cập nhật ảnh đại diện tài khoản.': 'Profile picture updated.',
+  'Không thể tải ảnh đại diện. Vui lòng thử lại.':
+    'Could not upload the picture. Please try again.',
+  'Đã gỡ ảnh đại diện tài khoản.': 'Profile picture removed.',
+  'Không thể gỡ ảnh đại diện. Vui lòng thử lại.': 'Could not remove the picture. Please try again.',
+  'Về ảnh đại diện': 'About your profile picture',
+  'Ảnh JPEG, PNG hoặc WebP, tối đa 5 MB. Ảnh này khác ảnh chân dung trên cây gia phả.':
+    'JPEG, PNG or WebP, up to 5 MB. This is separate from your portrait on the family tree.',
+  'Chọn ảnh đại diện tài khoản': 'Choose a profile picture',
+  'Đổi ảnh': 'Change picture',
+  'Tải ảnh lên': 'Upload picture',
+  'Không lưu được thông tin.': 'Could not save the information.',
+  'Thông tin cá nhân': 'Personal information',
+  'Về thông tin cá nhân': 'About your personal information',
+  'Người duyệt dùng thông tin này để đối chiếu khi bạn xin gia nhập.':
+    'Reviewers use this to verify you when you ask to join.',
+  'Địa chỉ hiện tại': 'Current address',
+  'Đã lưu hồ sơ trên cây gia phả.': 'Family tree profile saved.',
+  'Đã lưu quyền riêng tư.': 'Privacy settings saved.',
+  'Hồ sơ và quyền riêng tư': 'Profile and privacy',
+  'Hồ sơ trên cây gia phả': 'Family tree profile',
+  'Về hồ sơ trên cây gia phả': 'About your family tree profile',
+  'Họ tên, chi, đời và quan hệ chỉ đổi được qua đề nghị cập nhật.':
+    'Name, branch, generation and relationships can only be changed through a change request.',
+  'Số điện thoại liên hệ': 'Contact phone',
+  'Lưu hồ sơ cá nhân': 'Save profile',
+  'Ai được xem': 'Who can see it',
+  'Phạm vi hiển thị {field}': 'Who can see: {field}',
+  'Lưu cài đặt riêng tư': 'Save privacy settings',
+  'Nhật ký hệ thống': 'System log',
+  'Về nhật ký': 'About the activity log',
+  'Nhật ký chỉ để xem, không ai sửa hay xóa được.':
+    'The log is read-only. Nobody can edit or delete it.',
+  'Chỉ Trưởng họ, Trưởng chi hoặc Kỹ thuật viên mới xem được nhật ký.':
+    'Only the clan head, branch heads and technicians can view the log.',
+  'Không tải được nhật ký.': 'Could not load the log.',
+  'Không có việc nào khớp bộ lọc.': 'No activity matches these filters.',
+  'Chưa có việc nào được ghi lại.': 'No activity recorded yet.',
+  'Tất cả nhóm kỹ thuật': 'All technical groups',
+  'Phân quyền quản lý': 'Management roles',
+  'Hỗ trợ kỹ thuật': 'Technical support',
+  'Tất cả nhóm hoạt động': 'All groups',
+  'Hồ sơ thành viên': 'Member profile',
+  'Quan hệ gia phả': 'Family relationship',
+  'Đề nghị cập nhật phả hệ': 'Change request',
+  'Quỹ dòng họ': 'Clan fund',
+  'Đợt huy động': 'Fundraising campaign',
+  'Yêu cầu đóng góp': 'Contribution',
+  'Giao dịch sổ quỹ': 'Fund transaction',
+  'Phiếu hỗ trợ kỹ thuật': 'Support ticket',
+  'Tất cả thao tác': 'All actions',
+  'Chuyển giao quyền Trưởng họ': 'Clan head role transferred',
+  'Thu hồi quyền khi kế nhiệm': 'Role revoked on succession',
+  'Thu hồi quyền Trưởng họ cũ khi kế nhiệm': 'Former clan head role revoked',
+  'Đóng quyền Trưởng chi khi nhận chức Trưởng họ': 'Branch head role ended on becoming clan head',
+  'Tiếp nhận phiếu hỗ trợ': 'Support ticket accepted',
+  'Yêu cầu bổ sung phiếu hỗ trợ': 'More information requested on a ticket',
+  'Bổ sung thông tin phiếu hỗ trợ': 'Information added to a ticket',
+  'Sửa hồ sơ Đã mất theo phiếu': 'Deceased profile corrected via ticket',
+  'Hoàn tất phiếu hỗ trợ': 'Support ticket resolved',
+  'Từ chối phiếu hỗ trợ': 'Support ticket declined',
+  'Khóa tài khoản': 'Account locked',
+  'Thu hồi quyền quản lý': 'Management role revoked',
+  'Thay đổi vai trò': 'Role changed',
+  'Phê duyệt gia nhập': 'Join request approved',
+  'Từ chối gia nhập': 'Join request declined',
+  'Hủy yêu cầu gia nhập': 'Join request cancelled',
+  'Gửi lời mời gia nhập': 'Invitation sent',
+  'Chấp nhận lời mời': 'Invitation accepted',
+  'Từ chối lời mời': 'Invitation declined',
+  'Hủy lời mời gia nhập': 'Invitation withdrawn',
+  'Thêm hồ sơ thành viên': 'Member profile added',
+  'Cập nhật hồ sơ': 'Profile updated',
+  'Cập nhật hồ sơ thành viên': 'Profile updated',
+  'Ghi nhận qua đời': 'Death recorded',
+  'Ẩn hồ sơ thành viên': 'Member profile hidden',
+  'Tạo quan hệ gia phả': 'Relationship added',
+  'Cập nhật quan hệ': 'Relationship updated',
+  'Gỡ quan hệ gia phả': 'Relationship removed',
+  'Tạo chi phái mới': 'Branch created',
+  'Cập nhật chi phái': 'Branch updated',
+  'Duyệt đề nghị cập nhật': 'Change request approved',
+  'Từ chối đề nghị cập nhật': 'Change request declined',
+  'Tạo phiếu hỗ trợ': 'Support ticket created',
+  'Xác nhận phiếu hỗ trợ': 'Support ticket confirmed',
+  'Hủy phiếu hỗ trợ': 'Support ticket cancelled',
+  'Bài viết bảng tin': 'Feed post',
+  'Tiếp nhận xử lý phiếu hỗ trợ': 'Support ticket accepted',
+  'Sửa hồ sơ Đã mất theo phiếu hỗ trợ': 'Deceased profile corrected via ticket',
+  'Cập nhật thông tin quỹ': 'Fund updated',
+  'Tạo đợt huy động': 'Campaign created',
+  'Cập nhật đợt huy động': 'Campaign updated',
+  'Đóng đợt huy động': 'Campaign closed',
+  'Gửi yêu cầu đóng góp': 'Contribution submitted',
+  'Từ chối đóng góp': 'Contribution declined',
+  'Ghi nhận khoản chi': 'Expense recorded',
+  'Lập bút toán đảo giao dịch': 'Transaction reversed',
+  'Từ chối truy cập ngoài phạm vi quỹ': 'Fund access outside scope denied',
+  'Cập nhật quan hệ gia phả': 'Relationship updated',
+  'Chấp nhận lời mời gia nhập': 'Invitation accepted',
+  'Từ chối lời mời gia nhập': 'Invitation declined',
+  'Phê duyệt yêu cầu gia nhập': 'Join request approved',
+  'Từ chối yêu cầu gia nhập': 'Join request declined',
+  'Tạo đề nghị cập nhật phả hệ': 'Change request created',
+  'Phê duyệt đề nghị cập nhật': 'Change request approved',
+  'Hủy đề nghị cập nhật': 'Change request cancelled',
+  'Chuyển cấp duyệt đề nghị': 'Change request escalated',
+  'Mở khóa tài khoản': 'Account unlocked',
+  'Thay đổi vai trò quản lý': 'Management role changed',
+  'Bổ nhiệm vai trò quản lý': 'Management role assigned',
+  'Đăng bài viết mới': 'Post published',
+  'Tạo mới': 'Created',
+  'Cập nhật': 'Updated',
+  'Phê duyệt': 'Approved',
+  'Tên gọi': 'Name',
+  'Phân loại': 'Type',
+  'Hình thức': 'Method',
+  'Mã tham chiếu': 'Reference code',
+  'Quan hệ khai báo': 'Declared relationship',
+  'Lý do kết thúc': 'Reason for ending',
+  'Vai trò đề xuất': 'Proposed role',
+  'Tên chi phái': 'Branch name',
+  'Chờ xử lý': 'Pending',
+  'Đã phê duyệt': 'Approved',
+  'Cha/Mẹ – Con': 'Parent – child',
+  'Vợ – Chồng': 'Spouses',
+  'Ly hôn': 'Divorced',
+  'Theo mã gia phả': 'By family code',
+  'Theo mã người thân': "By relative's code",
+  'Đã ẩn để bảo mật': 'Hidden for security',
+  'Hoạt động hệ thống': 'System activity',
+  'Cập nhật dữ liệu': 'Data updated',
+  'Có': 'Yes',
+  'Không': 'No',
+  'Không có': 'None',
+
+  // Giai đoạn 7B: tài khoản, nhật ký
+  'Đã xử lý': 'Resolved',
+
+  // Giai đoạn 7B: tài khoản, nhật ký
+  'Trước khi đổi': 'Before',
+  'Sau khi đổi': 'After',
+  'Lập dòng họ': 'Family created',
+
+  // Giai đoạn 7C: kỹ thuật viên
+  'Bạn không xem được dữ liệu dòng họ': "You can't see family data",
+  'Chỉ mở khi có phiếu hỗ trợ.': 'It only opens when there is a support ticket.',
+  'Mở phiếu': 'Open ticket',
+  'Không có phiếu nào đang chờ': 'No tickets waiting',
+  'Việc gần đây': 'Recent activity',
+  'Xem nhật ký': 'View activity log',
+  'Hàng đợi kỹ thuật': 'Technical queue',
+  'Chờ bạn xác nhận': 'Waiting for you',
+  'Phiếu của tôi': 'My tickets',
+  'Tham gia dòng họ để gửi phiếu hỗ trợ': 'Join a family to send a support ticket',
+  'Gửi phiếu': 'Send ticket',
+  'Nhóm phiếu': 'Ticket groups',
+  'Chuyển vai trò Trưởng họ': 'Transfer the clan head role',
+  'Việc này đổi những gì': 'What this changes',
+  'Chỉ đổi vai trò. Quan hệ và đời trên cây gia phả giữ nguyên.':
+    'Only the role changes. Relationships and generations in the family tree stay the same.',
+  'Chỉ Kỹ thuật viên phụ trách dòng họ mới mở được trang này.':
+    'Only a technician in charge of a family can open this page.',
+  'Dòng họ {number}': 'Family {number}',
+  'Chưa tải được thông tin dòng họ': "Couldn't load the family details",
+  'Các bước chuyển vai trò': 'Steps to transfer the role',
+  'Người kế nhiệm': 'Successor',
+  'Ý kiến các chi': 'Branch agreement',
+  'Chưa làm mới được thông tin. Bạn đang xem bản đã tải trước đó.':
+    "Couldn't refresh. You're seeing the version loaded earlier.",
+  'Hồ sơ Trưởng họ cũ đang khuyết danh. Máy chủ sẽ kiểm tra ngày mất khi bạn chuyển.':
+    "The previous clan head's profile is anonymous. The server checks the date of death when you transfer.",
+  'Tải lại thông tin': 'Reload details',
+  'Biên bản họp họ': 'Clan meeting minutes',
+  'Biên bản họp họ (không bắt buộc)': 'Clan meeting minutes (optional)',
+  'Ngày họp, số biên bản, kết luận': 'Meeting date, minutes number, conclusion',
+  'Đã chuyển vai trò Trưởng họ': 'Clan head role transferred',
+  'Đã báo cho {count} người liên quan.': '{count} people were notified.',
+  'Đã ghi nhận Trưởng họ cũ qua đời.': 'The previous clan head was recorded as deceased.',
+  'Người kế nhiệm đã thôi làm Trưởng chi.': 'The successor is no longer a branch head.',
+  'Không phản hồi': 'Not responding',
+  'Bình thường': 'Normal',
+  'Đang kiểm tra': 'Checking',
+  'Máy chủ và cơ sở dữ liệu': 'Server and database',
+  'Phản hồi {ms} ms': 'Responded in {ms} ms',
+  'Kiểm tra lúc {time}': 'Checked at {time}',
+  'Các lần kiểm tra gần đây': 'Recent checks',
+  'Đã gửi phiếu tới Kỹ thuật viên.': 'Ticket sent to the technician.',
+  'Đã gửi phiếu. Trưởng chi hoặc Trưởng họ sẽ xác nhận.':
+    'Ticket sent. A branch head or the clan head will confirm it.',
+  'Chưa gửi được phiếu. Thử lại.': "Couldn't send the ticket. Try again.",
+  'Gửi phiếu hỗ trợ': 'Send a support ticket',
+  'Loại yêu cầu': 'Request type',
+  'Hồ sơ liên quan (không bắt buộc)': 'Related profile (optional)',
+  'Chưa tải được danh sách hồ sơ. Bạn có thể nhập mã hồ sơ.':
+    "Couldn't load the profile list. You can enter a profile code instead.",
+  'Mã hồ sơ cần sửa': 'Code of the profile to fix',
+  'Mã hồ sơ liên quan (không bắt buộc)': 'Related profile code (optional)',
+  'Chọn từ danh sách hồ sơ': 'Choose from the profile list',
+  'Nhập mã hồ sơ': 'Enter a profile code',
+  'Đang sai gì, cần sửa thành gì': 'What is wrong, and what should it be',
+  'Vì sao cần Kỹ thuật viên': 'Why you need a technician',
+  'Đã sửa hồ sơ và ghi vào nhật ký.': 'Profile corrected and added to the activity log.',
+  'Chưa sửa được hồ sơ. Thử lại.': "Couldn't correct the profile. Try again.",
+  'Sửa hồ sơ đã mất': 'Correct a deceased profile',
+  'Sửa được những gì': 'What you can correct',
+  'Chỉ sửa được bốn thông tin này. Quan hệ, chi, đời và trạng thái không đổi.':
+    'You can correct only these four details. Relationships, branch, generation and status stay the same.',
+  'Hồ sơ vừa được cập nhật trong lúc bạn sửa. Tải lại phiếu trước khi lưu.':
+    'This profile was updated while you were editing. Reload the ticket before saving.',
+  'Tải lại phiếu': 'Reload ticket',
+  'Đang lưu': 'Current',
+  'Sửa thành': 'Change to',
+  'Lịch của ngày mất': 'Calendar of the date of death',
+  'Chọn loại lịch': 'Choose a calendar',
+  'Căn cứ chỉnh sửa': 'Reason for the correction',
+  'Lưu chỉnh sửa': 'Save correction',
+  'Từ chối phiếu': 'Decline ticket',
+  'Yêu cầu bổ sung': 'Ask for more information',
+  'Cần người gửi bổ sung gì': 'What the sender needs to add',
+  'Bổ sung thông tin': 'Add information',
+  'Nội dung bổ sung': 'Additional information',
+  'Gửi bổ sung': 'Send information',
+  'Hoàn tất xử lý': 'Complete',
+  'Kết quả xử lý': 'Outcome',
+  'Xác nhận hoàn tất': 'Confirm completion',
+  'Đã xác nhận phiếu và chuyển tới Kỹ thuật viên.': 'Ticket confirmed and sent to the technician.',
+  'Đã hủy phiếu hỗ trợ.': 'Support ticket cancelled.',
+  'Bạn đã nhận xử lý phiếu này.': 'You are now handling this ticket.',
+  'Chưa làm được việc này. Thử lại.': "That didn't work. Try again.",
+  'Đã cập nhật phiếu.': 'Ticket updated.',
+  'Hồ sơ này không còn sửa được theo phiếu.':
+    'This profile can no longer be corrected through the ticket.',
+  'Xử lý phiếu': 'Handle ticket',
+  'Hủy phiếu': 'Cancel ticket',
+  'Xác nhận phiếu': 'Confirm ticket',
+  'Tiếp quản xử lý': 'Take over',
+  'Nhận xử lý': 'Accept ticket',
+  'Hủy phiếu này?': 'Cancel this ticket?',
+  'Phiếu đã hủy thì không mở lại được.': "A cancelled ticket can't be reopened.",
+  'Đang chờ Trưởng chi hoặc Trưởng họ xác nhận.':
+    'Waiting for a branch head or the clan head to confirm.',
+  'Đang chờ Kỹ thuật viên nhận xử lý.': 'Waiting for a technician to accept.',
+  'Người khác đang xử lý phiếu này.': 'Someone else is handling this ticket.',
+  'Đang chờ người gửi bổ sung.': 'Waiting for the sender to add information.',
+  'Chưa làm mới được phiếu. Bạn đang xem bản đã tải trước đó.':
+    "Couldn't refresh the ticket. You're seeing the version loaded earlier.",
+  'Không tìm thấy phiếu hỗ trợ': 'Support ticket not found',
+  'Bạn không có quyền xem phiếu này': "You don't have access to this ticket",
+  'Chưa tải được phiếu hỗ trợ': "Couldn't load the support ticket",
+  'Người nhận phiếu này không còn phụ trách dòng họ. Bạn có thể nhận tiếp.':
+    'The person who accepted this ticket no longer looks after this family. You can take it over.',
+  'Lý do cần hỗ trợ': 'Why support is needed',
+  'Mã hồ sơ: {code}': 'Profile code: {code}',
+  'Gửi ngày {date}': 'Sent on {date}',
+  'Hồ sơ liên quan': 'Related profile',
+  'Sao chép mã hồ sơ liên quan': 'Copy the related profile code',
+  'Quá trình xử lý': 'History',
+  'Cập nhật phiếu': 'Ticket updated',
+  'Lọc theo tình trạng': 'Filter by status',
+  'Không có phiếu nào ở tình trạng này': 'No tickets with this status',
+  'Chưa có phiếu hỗ trợ nào': 'No support tickets yet',
+  'Danh sách phiếu': 'Ticket list',
+  'Yêu cầu': 'Request',
+  'Chưa tải thêm được phiếu. Thử lại.': "Couldn't load more tickets. Try again.",
+  'Mở phiếu: {title}': 'Open ticket: {title}',
+  'Mở': 'Open',
+  'Đang tải phiếu hỗ trợ': 'Loading support tickets',
+  'Cách tính': 'How this is counted',
+  'Chỉ tính chi đang có Trưởng chi. Cần hơn nửa số chi đồng ý.':
+    'Only branches that have a branch head count. More than half must agree.',
+  '{count} trên {total} chi, cần {needed}': '{count} of {total} branches, {needed} needed',
+  'Số chi đồng ý': 'Branches that agree',
+  'Đồng ý': 'Agrees',
+  'Không tính': 'Not counted',
+  'Cần ít nhất {needed} chi đồng ý.': 'At least {needed} branches must agree.',
+  'Dòng họ không còn Trưởng chi nào, cần biên bản họp họ.':
+    'This family has no branch heads left, so clan meeting minutes are required.',
+  'Trưởng họ đã qua đời nhưng chưa được ghi nhận':
+    'The clan head has died but this has not been recorded',
+  'Vì sao cần ngày mất': 'Why the date of death is needed',
+  'Hồ sơ Trưởng họ đang là còn sống. Khi chuyển vai trò, hồ sơ được ghi nhận qua đời và tài khoản bị khóa.':
+    "The clan head's profile still says living. When the role is transferred, the death is recorded and the account is locked.",
+  'Nơi an táng (không bắt buộc)': 'Burial place (optional)',
+  'Trưởng họ cũ, còn sống theo hồ sơ': 'Previous clan head, living according to the profile',
+  'Trưởng họ cũ, đã ghi nhận qua đời': 'Previous clan head, recorded as deceased',
+  'Trưởng họ cũ, hồ sơ khuyết danh': 'Previous clan head, anonymous profile',
+  'Tình huống': 'Situation',
+  'Chưa có thông tin': 'No information',
+  'Trưởng họ đương nhiệm, còn sống': 'Current clan head, living',
+  'Trưởng họ cũ': 'Previous clan head',
+  'Chưa chọn': 'Not chosen',
+  'Có ngày mất của Trưởng họ cũ': 'Date of death of the previous clan head entered',
+  'Trưởng họ cũ đã được ghi nhận qua đời': 'Previous clan head recorded as deceased',
+  'Đã chọn người kế nhiệm': 'Successor chosen',
+  'Có biên bản họp họ': 'Clan meeting minutes entered',
+  'Hơn nửa số chi đồng ý': 'More than half of the branches agree',
+  'Kiểm tra điều kiện': 'Requirements',
+  'đã đủ': 'met',
+  'còn thiếu': 'missing',
+  'Ai được chọn': 'Who can be chosen',
+  'Người còn sống và có tài khoản đang hoạt động trong dòng họ.':
+    'A living person with an active account in this family.',
+  'Hồ sơ người kế nhiệm': "Successor's profile",
+  'Mã hồ sơ người kế nhiệm': "Successor's profile code",
+  'Lấy mã hồ sơ ở đâu': 'Where to find the profile code',
+  'Mã có trong phiếu hỗ trợ hoặc biên bản họp họ.':
+    'The code is in the support ticket or the clan meeting minutes.',
+  'Chuyển vai trò cho {name}?': 'Transfer the role to {name}?',
+  'Chuyển vai trò Trưởng họ?': 'Transfer the clan head role?',
+  'Chuyển vai trò': 'Transfer role',
+  'Có hiệu lực ngay và không hoàn tác được.': "This takes effect right away and can't be undone.",
+  '{name} nhận quyền Trưởng họ': '{name} gets the clan head role',
+  'Nếu đang là Trưởng chi, người này thôi làm Trưởng chi':
+    'If they are a branch head, they stop being one',
+  '{name} được ghi nhận qua đời ngày {date}, {calendar}, và bị khóa tài khoản':
+    '{name} is recorded as deceased on {date}, {calendar}, and the account is locked',
+  'Quyền Trưởng họ của {name} được thu hồi': '{name} loses the clan head role',
+  'Việc này được ghi vào nhật ký và báo cho người liên quan':
+    'This is added to the activity log and the people involved are notified',
+  'Dòng họ chưa từng có Trưởng họ nên chưa có vai trò để chuyển.':
+    'This family has never had a clan head, so there is no role to transfer.',
+  'Trưởng họ cũ chưa gắn với hồ sơ nào nên chưa xác minh được đã qua đời hay chưa.':
+    "The previous clan head isn't linked to a profile, so their death can't be verified.",
+  'Trưởng họ vẫn còn sống và đang giữ vai trò, chưa cần chuyển.':
+    'The clan head is living and still holds the role. No transfer is needed.',
+  'Trưởng họ cũ chưa được ghi nhận qua đời. Ghi nhận trước rồi mới chuyển vai trò.':
+    'The previous clan head has not been recorded as deceased. Record that first, then transfer the role.',
+  'Đã chuyển vai trò Trưởng họ.': 'Clan head role transferred.',
+  'Chưa chuyển được vai trò. Thử lại.': "Couldn't transfer the role. Try again.",
+  'Sai dữ liệu hồ sơ': 'Wrong profile data',
+  'Sai liên kết tài khoản': 'Wrong account link',
+  'Lỗi hệ thống': 'System error',
+  'Yêu cầu khác': 'Other request',
+  'Chờ xác nhận': 'Waiting for confirmation',
+  'Đã hoàn tất': 'Completed',
+  'Xác nhận nhu cầu can thiệp': 'Ticket confirmed',
+  'Người gửi đã hủy phiếu': 'Cancelled by the sender',
+  'Kỹ thuật viên tiếp nhận xử lý': 'Accepted by a technician',
+  'Người gửi bổ sung thông tin': 'Information added by the sender',
+  'Chỉnh sửa hồ sơ Đã mất theo phiếu': 'Deceased profile corrected',
+  'Vui lòng nhập tiêu đề phiếu hỗ trợ.': 'Enter a title for the ticket.',
+  'Tiêu đề không được vượt quá 200 ký tự.': "The title can't be longer than 200 characters.",
+  'Vui lòng mô tả lỗi và dữ liệu cần xử lý.': 'Describe the problem and the data to fix.',
+  'Mô tả không được vượt quá 3000 ký tự.': "The description can't be longer than 3000 characters.",
+  'Vui lòng nhập lý do cần Kỹ thuật viên hỗ trợ.': 'Enter why you need a technician.',
+  'Lý do không được vượt quá 1000 ký tự.': "The reason can't be longer than 1000 characters.",
+  'Mã hồ sơ phải đúng định dạng mã định danh hợp lệ.': 'Enter a valid profile code.',
+  'Vui lòng nhập nội dung.': 'Enter some text.',
+  'Nội dung không được vượt quá 2000 ký tự.': "The text can't be longer than 2000 characters.",
+  'Họ tên thành viên không được để trống.': "Enter the person's full name.",
+  'Họ tên không được vượt quá 120 ký tự.': "The full name can't be longer than 120 characters.",
+  'Không thể xóa trống ngày sinh qua thao tác sửa này.': "The date of birth can't be cleared here.",
+  'Ngày sinh không hợp lệ.': 'Enter a valid date of birth.',
+  'Ngày sinh không được ở trong tương lai.': "The date of birth can't be in the future.",
+  'Ngày mất không được để trống cho hồ sơ Đã mất.': 'Enter the date of death.',
+  'Ngày mất không hợp lệ.': 'Enter a valid date of death.',
+  'Ngày mất không được ở trong tương lai.': "The date of death can't be in the future.",
+  'Ngày mất không được trước ngày sinh.': "The date of death can't be before the date of birth.",
+  'Vui lòng chọn loại lịch ngày mất (Dương lịch hoặc Âm lịch).':
+    'Choose the calendar for the date of death (solar or lunar).',
+  'Vui lòng nhập căn cứ chỉnh sửa hồ sơ.': 'Enter the reason for the correction.',
+  'Chưa có thông tin nào thay đổi so với hồ sơ hiện tại.': 'Nothing has changed yet.',
+  'Dòng họ chưa có Trưởng họ tiền nhiệm để thực hiện chuyển giao quyền.':
+    'This family has no previous clan head to transfer the role from.',
+  'Trưởng họ tiền nhiệm chưa được ghi nhận qua đời. Vui lòng hoàn tất ghi nhận qua đời trước khi chuyển quyền.':
+    'The previous clan head has not been recorded as deceased. Record that before transferring the role.',
+  'Không tìm thấy hồ sơ liên kết với Trưởng họ tiền nhiệm; không thể xác minh tình trạng qua đời.':
+    "The previous clan head isn't linked to a profile, so their death can't be verified.",
+  'Vui lòng chọn hoặc nhập mã hồ sơ người kế nhiệm.':
+    'Choose the successor or enter their profile code.',
+  'Mã hồ sơ người kế nhiệm phải đúng định dạng mã định danh hợp lệ.':
+    'Enter a valid profile code for the successor.',
+  'Kỹ thuật viên không được tự chuyển quyền Trưởng họ cho chính mình.':
+    "A technician can't transfer the clan head role to themselves.",
+  'Người kế nhiệm không thể là chính Trưởng họ tiền nhiệm.':
+    "The successor can't be the previous clan head.",
+  'Căn cứ biên bản không được vượt quá 1000 ký tự.':
+    "The minutes can't be longer than 1000 characters.",
+  'Vui lòng nhập căn cứ biên bản họp họ cho trường hợp không còn Trưởng chi đương nhiệm.':
+    'Enter the clan meeting minutes, because there are no branch heads left.',
+  'Vui lòng nhập ngày mất của Trưởng họ tiền nhiệm.':
+    "Enter the previous clan head's date of death.",
+  'Nơi an táng không được vượt quá 200 ký tự.':
+    "The burial place can't be longer than 200 characters.",
+
+  // Giai đoạn 7C: lỗi máy chủ khi chuyển vai trò
+  'Chi được chọn không còn Trưởng chi. Tải lại rồi chọn lại.':
+    'A chosen branch no longer has a branch head. Reload and choose again.',
+
+  // Giai đoạn 7C: kết quả chuyển vai trò
+  'Trưởng họ mới: {name}': 'New clan head: {name}',
 };

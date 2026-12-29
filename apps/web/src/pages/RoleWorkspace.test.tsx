@@ -71,7 +71,7 @@ const newlyLoggedInUser: Me = {
 };
 
 describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
-  it('điều hướng Kỹ thuật viên từ "/" hoặc "/onboarding" sang Trung tâm Vận hành (/tech) và không lộ mã UC', async () => {
+  it('điều hướng Kỹ thuật viên từ "/" hoặc "/onboarding" sang trang Tổng quan (/tech) và không lộ mã UC', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.includes('/api/health')) return jsonResponse({ status: 'ok' });
@@ -81,7 +81,7 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
 
     const { container } = renderAt('/onboarding', techUser);
 
-    await screen.findByText('Trung tâm Vận hành Hệ thống', undefined, { timeout: 5000 });
+    await screen.findByRole('heading', { level: 1, name: 'Tổng quan' }, { timeout: 5000 });
     expect(screen.getAllByText('Tổng quan').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Nhật ký').length).toBeGreaterThanOrEqual(1);
     // Tài khoản và bảo mật nằm trong menu tài khoản
@@ -115,10 +115,10 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
       </QueryClientProvider>,
     );
 
-    await screen.findByText('Hoạt động ổn định', undefined, { timeout: 5000 });
+    await screen.findByText('Bình thường', undefined, { timeout: 5000 });
     expect(container.textContent).not.toContain('undefined');
-    expect(container.textContent).not.toContain('Lỗi');
-    expect(container.textContent).toMatch(/Phản hồi \d+ mili-giây/);
+    expect(container.textContent).not.toContain('Không phản hồi');
+    expect(container.textContent).toMatch(/Phản hồi \d+ ms/);
   });
 
   it('hiển thị màn hình chọn cách tham gia cho người dùng mới: ba cách tham gia, mã tài khoản, không lộ mã UC', async () => {

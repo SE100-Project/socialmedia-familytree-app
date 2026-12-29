@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SendInvitation } from '../../components/Invitations';
+import { InviteForm } from '../../components/join/InviteForm';
 import { getTreeGuideStorageKey } from '../../components/tree/TreeGuideDialog';
 import { ToastProvider } from '../../components/ui';
 import * as apiModule from '../../lib/api';
@@ -173,7 +173,7 @@ const baseTreeResponse = {
   branches: [{ id: 'branch-1', name: 'Chi Trưởng' }],
 };
 
-describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp thoại nối vào cây', () => {
+describe('FamilyTreePage & InviteForm — Chờ xếp vị trí và hộp thoại nối vào cây', () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -545,7 +545,7 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
     expect(options.some((text) => text.includes('Nguyễn Người Thân Rời'))).toBe(false);
   });
 
-  it('SendInvitation cảnh báo khi chọn hồ sơ chưa có vị trí, mở được hộp thoại nối và vẫn cho gửi lời mời', async () => {
+  it('InviteForm cảnh báo khi chọn hồ sơ chưa có vị trí, mở được hộp thoại nối và vẫn cho gửi lời mời', async () => {
     const inviteBodies: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -610,7 +610,7 @@ describe('FamilyTreePage & SendInvitation — Chờ xếp vị trí và hộp th
           <ToastProvider>
             <MeProvider>
               <MemoryRouter initialEntries={['/tree?view=chart']}>
-                <SendInvitation userId={clanHeadMe.id} />
+                <InviteForm userId={clanHeadMe.id} />
               </MemoryRouter>
             </MeProvider>
           </ToastProvider>

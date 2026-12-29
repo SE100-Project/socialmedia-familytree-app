@@ -1482,6 +1482,11 @@
     padding: 16px 16px calc(84px + env(safe-area-inset-bottom, 0px));
   }
 
+  /* Ô được chọn bằng bàn phím không nằm khuất dưới thanh này. */
+  html:has(.mobile-bar) {
+    scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
   .mobile-bar {
     position: fixed;
     left: 0;

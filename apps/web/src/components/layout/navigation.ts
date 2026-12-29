@@ -23,6 +23,7 @@ import {
   PiggyBank,
   Receipt,
   Shield,
+  UserCheck,
   UserPlus,
   Users,
   Wallet,
@@ -130,7 +131,7 @@ export function buildNavigation(user: Me | null): Navigation {
     { to: '/tree', label: 'Cây gia phả', shortLabel: 'Cây', icon: Network },
     { to: '/calendar', label: 'Lịch họ', shortLabel: 'Lịch', icon: CalendarDays },
     { to: '/funds', label: 'Quỹ họ', shortLabel: 'Quỹ', icon: PiggyBank },
-    ...(isReviewer ? [{ to: '/join-requests', label: 'Duyệt', icon: Inbox }] : []),
+    ...(isReviewer ? [{ to: '/work', label: 'Bàn việc', shortLabel: 'Việc', icon: Inbox }] : []),
   ];
 
   const personal: NavItem[] = [
@@ -153,6 +154,7 @@ export function buildNavigation(user: Me | null): Navigation {
       ...(clanHead
         ? [{ to: '/branches', label: 'Chi và Trưởng chi', icon: Building2 }]
         : []),
+      { to: '/join-requests?tab=requests', label: 'Đơn gia nhập', icon: UserCheck },
       ...(invitationsEnabled
         ? [{ to: '/join-requests?tab=invite', label: 'Mời gia nhập', icon: UserPlus }]
         : []),
