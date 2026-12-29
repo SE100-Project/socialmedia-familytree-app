@@ -108,6 +108,17 @@ describe('layoutRing', () => {
     }
   });
 
+  it('viền vợ chồng xếp theo thứ tự các con', () => {
+    const wives = [member('v1', { isSpouse: true }), member('v2', { isSpouse: true })];
+    const childOf = (id: string, wife: string) => ({ ...unit(id), parentMemberIds: ['a', wife] });
+    const ring = layoutRing(
+      unit('root', 1),
+      { root: [unit('a', 2, wives)], a: [childOf('c1', 'v2'), childOf('c2', 'v1')] },
+      branches,
+    );
+    expect(ring.cellById.get('a')!.spouses.map((s) => s.member.id)).toEqual(['v2', 'v1']);
+  });
+
   it('hai vợ chia đôi viền, ly hôn và đã mất có ký hiệu riêng', () => {
     const wives = [
       member('v1', { isSpouse: true, isDivorced: true }),

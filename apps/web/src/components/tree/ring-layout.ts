@@ -112,7 +112,7 @@ export function layoutRing(
 
     const member = family.members[0];
     if (!member) continue;
-    const spouseMembers = family.members.slice(1);
+    const spouseMembers = sortByFirstChild(family.members.slice(1), childrenById[family.id] ?? []);
     let sector: Sector;
     let spouses: RingSpouseArc[] = [];
 
@@ -148,6 +148,18 @@ export function layoutRing(
   }
 
   return { cells, cellById: new Map(cells.map((c) => [c.family.id, c])), ringCount, bands };
+}
+
+/** Cung của mỗi người vợ hoặc chồng nằm dưới con của người đó; chưa có con thì xếp cuối. */
+function sortByFirstChild(
+  spouses: readonly TreeMember[],
+  children: readonly TreeFamilyUnit[],
+): TreeMember[] {
+  const rank = (spouse: TreeMember) => {
+    const index = children.findIndex((child) => child.parentMemberIds?.includes(spouse.id));
+    return index < 0 ? children.length : index;
+  };
+  return [...spouses].sort((a, b) => rank(a) - rank(b));
 }
 
 export function lastWord(name: string): string {

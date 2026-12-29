@@ -1821,6 +1821,10 @@
   pointer-events: none;
 }
 
+.tr-ring-symbols {
+  pointer-events: none;
+}
+
 .tr-ring-mark {
   stroke: var(--text-primary);
   stroke-width: 4;

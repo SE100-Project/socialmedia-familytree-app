@@ -56,6 +56,7 @@ import {
   type UnplacedProfileItem,
 } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
+import { applyMarriageRequest, prepareMarriageRequest } from './marriage';
 
 function paginate<R extends { id: string }>(rows: R[], url: URL) {
   const cursor = url.searchParams.get('cursor');
@@ -4789,6 +4790,7 @@ async function executeMockApi<T>(
       ? db.profiles.find((p) => p.id === body.subjectId && p.clanId === user.clanId)
       : null;
     if (body.subjectId && !target) throw new ApiError('Không tìm thấy hồ sơ đích', 404);
+    const marriage = prepareMarriageRequest(db, user.clanId, body);
     const created: MockUpdateRequest = {
       id: nextUuid(),
       clanId: user.clanId,
@@ -4810,6 +4812,7 @@ async function executeMockApi<T>(
       createdAt: new Date().toISOString(),
       decision: null,
       messages: [],
+      ...marriage,
     };
     updateRequests.unshift(created);
     return { data: created, message: 'Đã gửi đề nghị cập nhật phả hệ' } as T;
@@ -4950,7 +4953,9 @@ async function executeMockApi<T>(
 
     // approve
     const body = parseBody<{ reason?: string }>(init);
-    if (found.type === 'ADD_RELATIVE' && found.proposed.operation === 'CREATE_PROFILE') {
+    if (applyMarriageRequest(db, user.clanId, found)) {
+      // Quan hệ hôn nhân đã được cập nhật.
+    } else if (found.type === 'ADD_RELATIVE' && found.proposed.operation === 'CREATE_PROFILE') {
       const prof = (found.proposed.profile ?? {}) as Record<string, unknown>;
       const now = new Date().toISOString();
       db.profiles.push({

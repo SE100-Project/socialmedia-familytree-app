@@ -12,6 +12,7 @@ export type RequestPreviewState =
       relation: 'PARENT_CHILD' | 'SPOUSE';
       first: MiniTreeNode;
       second: MiniTreeNode;
+      marital?: 'married' | 'divorced';
     }
   | {
       kind: 'profile';

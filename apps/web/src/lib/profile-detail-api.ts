@@ -26,6 +26,8 @@ export interface ProfileRelationItem {
   isAnonymous: boolean;
   generation: number | null;
   branchName: string | null;
+  /** Chỉ có ở vợ hoặc chồng. */
+  isDivorced?: boolean;
 }
 
 export interface ProfileEventItem {
@@ -241,6 +243,7 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
 
   const parentIds = new Set<string>();
   const spouseIds = new Set<string>();
+  const divorcedSpouseIds = new Set<string>();
   const childIds = new Set<string>();
 
   for (const rel of relationships) {
@@ -257,6 +260,9 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
       } else if (rel.toId === target.id && profileById.has(rel.fromId)) {
         spouseIds.add(rel.fromId);
       }
+      if (rel.endReason === 'DIVORCED') {
+        divorcedSpouseIds.add(rel.fromId === target.id ? rel.toId : rel.fromId);
+      }
     }
   }
 
@@ -264,9 +270,16 @@ export function buildProfileDetailView(input: BuildProfileDetailInput): ProfileD
     parents: Array.from(parentIds).map((id) =>
       toRelationItem(profileById.get(id)!, branchNameById),
     ),
-    spouses: Array.from(spouseIds).map((id) =>
-      toRelationItem(profileById.get(id)!, branchNameById),
-    ),
+    spouses: Array.from(spouseIds)
+      .map((id) => {
+        const spouse = profileById.get(id)!;
+        return {
+          ...toRelationItem(spouse, branchNameById),
+          isDivorced:
+            divorcedSpouseIds.has(id) && target.status !== 'REMOVED' && spouse.status !== 'REMOVED',
+        };
+      })
+      .sort((a, b) => Number(a.isDivorced) - Number(b.isDivorced)),
     children: Array.from(childIds).map((id) =>
       toRelationItem(profileById.get(id)!, branchNameById),
     ),

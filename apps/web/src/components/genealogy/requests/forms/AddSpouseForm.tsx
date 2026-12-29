@@ -7,7 +7,7 @@ import { Button, FormField, Input } from '../../../ui';
 import { ProfilePicker } from '../../ProfilePicker';
 import {
   extractRequestError,
-  extractYear,
+  formatNodeSubtitle,
   formatRequestErrorDisplay,
   type RequestErrorState,
 } from '../request-model';
@@ -20,17 +20,6 @@ import {
 } from './PersonFields';
 import { PortraitField } from './PortraitField';
 import '../requests.css';
-
-function buildSubtitle(
-  birthDate: string | null | undefined,
-  generation: number | null | undefined,
-  t: (text: string, params?: Record<string, string | number>) => string,
-): string | null {
-  const year = extractYear(birthDate);
-  const gen = generation != null ? t('Đời {generation}', { generation }) : null;
-  const parts = [year, gen].filter(Boolean);
-  return parts.length > 0 ? parts.join(', ') : null;
-}
 
 export function AddSpouseForm({
   allProfiles,
@@ -109,7 +98,7 @@ export function AddSpouseForm({
   useEffect(() => {
     const first = {
       name: subjectProfile?.fullName ?? t('Vợ hoặc chồng'),
-      subtitle: buildSubtitle(subjectProfile?.birthDate, subjectProfile?.generation, t),
+      subtitle: formatNodeSubtitle(subjectProfile?.birthDate, subjectProfile?.generation, t),
       isSelf: Boolean(user?.profileId && subjectId === user.profileId),
       isDeceased: subjectProfile?.status === 'DECEASED',
     };
@@ -118,12 +107,12 @@ export function AddSpouseForm({
       mode === 'new'
         ? {
             name: person.fullName.trim() || t('Người mới'),
-            subtitle: buildSubtitle(person.birthDate || null, subjectProfile?.generation, t),
+            subtitle: formatNodeSubtitle(person.birthDate || null, subjectProfile?.generation, t),
             isNew: true,
           }
         : {
             name: existingSpouseProfile?.fullName ?? t('Vợ hoặc chồng'),
-            subtitle: buildSubtitle(
+            subtitle: formatNodeSubtitle(
               existingSpouseProfile?.birthDate,
               existingSpouseProfile?.generation,
               t,

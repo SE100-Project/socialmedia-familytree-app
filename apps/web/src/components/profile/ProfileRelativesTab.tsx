@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useT } from '../../lib/i18n';
 import { FeedEmptyState } from '../feed/FeedStates';
+import { TreeSymbol } from '../tree/TreeSymbols';
 import { Avatar } from '../ui';
 import type { RelativeCardItem, RelativeGroupKey } from './profile-fields';
 
@@ -125,7 +126,10 @@ export function ProfileRelativesTab({
                 </span>
                 <span className="pf-rel-copy">
                   <span className="pf-rel-name">{rel.displayName}</span>
-                  <span className="pf-rel-sub">{subtitle}</span>
+                  <span className="pf-rel-sub">
+                    {rel.isDivorced && <TreeSymbol kind="divorced" size={20} />}
+                    {subtitle}
+                  </span>
                 </span>
               </button>
             );

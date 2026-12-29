@@ -6,6 +6,7 @@ import {
   EyeOff,
   Flower2,
   Heart,
+  HeartCrack,
   Lock,
   MoreHorizontal,
   X,
@@ -24,6 +25,7 @@ import {
   type SensitiveFieldView,
   type VisibilityScope,
 } from '../../lib/profile-detail-api';
+import { TreeSymbol } from '../tree/TreeSymbols';
 import {
   Avatar,
   Button,
@@ -131,7 +133,10 @@ function RelationRow({
       />
       <span className="pdr-rel-copy">
         <span className="pdr-rel-name">{displayName}</span>
-        <span className="pdr-rel-sub">{subtitle}</span>
+        <span className="pdr-rel-sub">
+          {item.isDivorced && <TreeSymbol kind="divorced" size={20} />}
+          {subtitle}
+        </span>
       </span>
       <ChevronRight size={18} aria-hidden="true" className="pdr-rel-arrow" />
     </button>
@@ -442,8 +447,14 @@ export function ProfileDetailDrawer({
                         key={`spouse-${item.id}`}
                         subtitle={
                           item.generation != null
-                            ? t('Vợ hoặc chồng, đời {generation}', { generation: item.generation })
-                            : t('Vợ hoặc chồng')
+                            ? item.isDivorced
+                              ? t('Đã ly hôn, đời {generation}', { generation: item.generation })
+                              : t('Vợ hoặc chồng, đời {generation}', {
+                                  generation: item.generation,
+                                })
+                            : item.isDivorced
+                              ? t('Đã ly hôn')
+                              : t('Vợ hoặc chồng')
                         }
                         item={item}
                         onNavigate={onNavigateProfile}
@@ -548,6 +559,18 @@ export function ProfileDetailDrawer({
               >
                 {t('Thêm vợ hoặc chồng')}
               </DrawerMenuItem>
+              {spouses.some((s) => !s.isAnonymous) && (
+                <DrawerMenuItem
+                  icon={<HeartCrack size={16} />}
+                  onSelect={() =>
+                    goTo(
+                      `/update-requests/new?type=marriage&subject=${encodeURIComponent(detail.id)}`,
+                    )
+                  }
+                >
+                  {t('Cập nhật hôn nhân')}
+                </DrawerMenuItem>
+              )}
               {detail.status === 'ALIVE' && (
                 <DrawerMenuItem
                   icon={<Flower2 size={16} />}

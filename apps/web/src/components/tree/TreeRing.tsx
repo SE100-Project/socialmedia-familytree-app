@@ -36,6 +36,7 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 const TEXT_PX = 13;
 const TEXT_MAX_PX = 15;
+const SPOUSE_SYMBOL_SCALE = 1.35;
 
 interface View {
   k: number;
@@ -169,7 +170,7 @@ const RingCellView = memo(function RingCellView({
 
       {cell.spouses.map((arc) => {
         const middle = polar(arc.radius, (arc.start + arc.end) / 2);
-        const symbolSize = iconSize * 1.35;
+        const symbolSize = iconSize * SPOUSE_SYMBOL_SCALE;
         return (
           <g
             key={arc.member.id}
@@ -206,6 +207,26 @@ const RingCellView = memo(function RingCellView({
     </g>
   );
 });
+
+/** Vẽ lại ký hiệu hôn nhân để viền chọn không đè lên. */
+function SpouseSymbols({ cell, size }: { cell: RingCell; size: number }) {
+  return (
+    <g className="tr-ring-symbols" aria-hidden="true">
+      {cell.spouses.map((arc) => {
+        const middle = polar(arc.radius, (arc.start + arc.end) / 2);
+        return (
+          <TreeSymbol
+            key={arc.member.id}
+            kind={arc.status}
+            size={size}
+            x={middle.x - size / 2}
+            y={middle.y - size / 2}
+          />
+        );
+      })}
+    </g>
+  );
+}
 
 /** Ngọn nến trắng nhỏ phía trên tên người đã mất. */
 function CandleGlyph({ x, y, size }: { x: number; y: number; size: number }) {
@@ -573,6 +594,10 @@ export function TreeRing({
               <path d={sectorPath(focusCellData.sector)} className="tr-ring-focus-halo" />
               <path d={sectorPath(focusCellData.sector)} className="tr-ring-focus-line" />
             </g>
+          )}
+          {marked && <SpouseSymbols cell={marked} size={iconSize * SPOUSE_SYMBOL_SCALE} />}
+          {focusCellData && focusCellData !== marked && (
+            <SpouseSymbols cell={focusCellData} size={iconSize * SPOUSE_SYMBOL_SCALE} />
           )}
         </g>
       </svg>
