@@ -12,6 +12,12 @@ import { AuthUser, JwtAuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { ContributionReportService } from './contribution-report.service';
 import {
+  DemographicReportDto,
+  DemographicReportQueryDto,
+  ExportDemographicReportQueryDto,
+} from './demographic-report.dto';
+import { DemographicReportService } from './demographic-report.service';
+import {
   ContributionReportDto,
   ContributionReportItemsQueryDto,
   ContributionReportQueryDto,
@@ -34,16 +40,17 @@ function sendCsv(res: Response, file: ReportFile): string {
   return file.content;
 }
 
-@ApiTags('Báo cáo (UC-34, UC-35)')
+@ApiTags('Báo cáo (UC-34, UC-35, UC-36)')
 @ApiBearerAuth()
-@ApiResponse({ status: 403, description: 'Không quản lý quỹ này' })
-@ApiResponse({ status: 404, description: 'Quỹ hoặc đợt không tồn tại hoặc ngoài phạm vi được xem' })
+@ApiResponse({ status: 403, description: 'Không có quyền xem báo cáo trong phạm vi này' })
+@ApiResponse({ status: 404, description: 'Đối tượng không tồn tại hoặc ngoài phạm vi được xem' })
 @UseGuards(JwtAuthGuard)
 @Controller('reports')
 export class ReportsController {
   constructor(
     private readonly financial: FinancialReportService,
     private readonly contributions: ContributionReportService,
+    private readonly demographics: DemographicReportService,
   ) {}
 
   @Get('financial')
@@ -92,5 +99,34 @@ export class ReportsController {
     @Res({ passthrough: true }) res: Response,
   ) {
     return sendCsv(res, await this.contributions.exportCsv(user, query));
+  }
+
+  @Get('demographics')
+  @ApiOperation({
+    summary: 'UC-36. Báo cáo nhân khẩu và biến động mới sinh / mới kết hôn theo năm',
+    description:
+      'Chỉ Trưởng họ (toàn họ hoặc theo chi) và Trưởng chi (chi mình quản lý). Đếm hồ sơ thành viên chính thức kể cả chưa có tài khoản, tách riêng hồ sơ khuyết danh (REMOVED, BR-13) và các bản ghi thiếu ngày sinh/ngày kết hôn.',
+  })
+  @ApiOkResponse({ type: DemographicReportDto })
+  @ApiResponse({ status: 400, description: 'Tham số phạm vi, trạng thái hoặc năm không hợp lệ' })
+  getDemographicReport(
+    @CurrentUser() user: AuthUser,
+    @Query() query: DemographicReportQueryDto,
+  ): Promise<DemographicReportDto> {
+    return this.demographics.getReport(user, query);
+  }
+
+  @Get('demographics/export')
+  @ApiOperation({
+    summary: 'UC-36. Xuất báo cáo nhân khẩu và biến động ra tệp CSV',
+  })
+  @ApiProduces('text/csv')
+  @ApiResponse({ status: 400, description: 'Tham số phạm vi, trạng thái, năm hoặc format không hợp lệ' })
+  async exportDemographicReport(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ExportDemographicReportQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return sendCsv(res, await this.demographics.exportCsv(user, query));
   }
 }
