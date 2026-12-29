@@ -1,4 +1,3 @@
-import dagre from '@dagrejs/dagre';
 import type { Edge, XYPosition } from '@xyflow/react';
 import type { TreeFamilyUnit, TreeMember } from '../../lib/tree-api';
 
@@ -50,27 +49,19 @@ export function layoutFamilyTree(
   const spouseGap = compact ? COMPACT_SPOUSE_GAP : SPOUSE_GAP;
   const isHorizontal = direction === 'LR';
 
-  // Đặt cả hộ gia đình (người trực hệ + vợ/chồng) thành một khối trong dagre để luôn cùng hàng (ADR-0002).
-  const graph = new dagre.graphlib.Graph().setGraph({
-    rankdir: direction,
-    nodesep: isHorizontal ? (compact ? 20 : 32) : compact ? 24 : 40,
-    ranksep: isHorizontal ? (compact ? 76 : 112) : compact ? 64 : 96,
-  });
-  graph.setDefaultEdgeLabel(() => ({}));
+  const siblingGap = isHorizontal ? (compact ? 20 : 32) : compact ? 24 : 40;
+  const rankSep = isHorizontal ? (compact ? 76 : 112) : compact ? 64 : 96;
+  const crossItemSize = isHorizontal ? nodeHeight : nodeWidth;
+  const mainItemSize = isHorizontal ? nodeWidth : nodeHeight;
 
+  // Xây cây con theo nhánh để mỗi đời con luôn nằm gọn ngay dưới cha mẹ (Tidy Tree),
+  // tránh việc dagre kéo con của nhánh này sang lấp chỗ trống dưới nhánh khác.
   const families: TreeFamilyUnit[] = [root];
+  const childIdsByFamily = new Map<string, string[]>();
   const visited = new Set<string>([root.id]);
   const edges: Edge[] = [];
 
   for (const family of families) {
-    if (isHorizontal) {
-      const unitHeight = getFamilySpan(family.members.length, nodeHeight, spouseGap);
-      graph.setNode(family.id, { width: nodeWidth, height: unitHeight });
-    } else {
-      const unitWidth = getFamilySpan(family.members.length, nodeWidth, spouseGap);
-      graph.setNode(family.id, { width: unitWidth, height: nodeHeight });
-    }
-
     const primary = family.members[0];
     if (primary) {
       for (let i = 1; i < family.members.length; i++) {
@@ -91,11 +82,12 @@ export function layoutFamilyTree(
     if (!expandedIds.has(family.id)) continue;
 
     const children = childrenById[family.id] ?? [];
+    const acceptedChildIds: string[] = [];
     for (const child of children) {
       if (visited.has(child.id)) continue;
       visited.add(child.id);
       families.push(child);
-      graph.setEdge(family.id, child.id);
+      acceptedChildIds.push(child.id);
 
       const childPrimary = child.members[0];
       const matchingSpouses =
@@ -118,44 +110,86 @@ export function layoutFamilyTree(
         });
       }
     }
+    childIdsByFamily.set(family.id, acceptedChildIds);
   }
 
-  dagre.layout(graph);
+  const unitCrossSize = new Map<string, number>();
+  const subtreeSpan = new Map<string, number>();
+  const childrenTotalSpan = new Map<string, number>();
 
-  const origin = graph.node(root.id);
-  const members: PositionedTreeMember[] = families.flatMap((family) => {
-    const center = graph.node(family.id);
+  for (const family of families) {
+    unitCrossSize.set(family.id, getFamilySpan(family.members.length, crossItemSize, spouseGap));
+  }
 
-    if (isHorizontal) {
-      const unitHeight = getFamilySpan(family.members.length, nodeHeight, spouseGap);
-      const x = center.x - origin.x;
-      const startY = center.y - origin.y - unitHeight / 2;
-
-      return family.members.map((member, index) => ({
-        family,
-        member,
-        spouseIndex: index,
-        hasNextSpouse: index < family.members.length - 1,
-        position: {
-          x,
-          y: startY + index * (nodeHeight + spouseGap),
-        },
-      }));
+  // Pass 1: tính bề rộng/cao đệ quy cho từng nhánh con từ lá lên gốc.
+  const measure = (familyId: string): number => {
+    const unitSpan = unitCrossSize.get(familyId) ?? crossItemSize;
+    const childIds = childIdsByFamily.get(familyId) ?? [];
+    if (childIds.length === 0) {
+      childrenTotalSpan.set(familyId, 0);
+      subtreeSpan.set(familyId, unitSpan);
+      return unitSpan;
     }
 
-    const unitWidth = getFamilySpan(family.members.length, nodeWidth, spouseGap);
-    const startX = center.x - origin.x - unitWidth / 2;
-    const y = center.y - origin.y;
+    let total = 0;
+    for (let i = 0; i < childIds.length; i++) {
+      if (i > 0) total += siblingGap;
+      total += measure(childIds[i]);
+    }
+    childrenTotalSpan.set(familyId, total);
+    const span = Math.max(unitSpan, total);
+    subtreeSpan.set(familyId, span);
+    return span;
+  };
+
+  measure(root.id);
+
+  // Pass 2: xếp từng hộ gia đình và căn giữa toàn bộ con ngay dưới/bên cạnh cha mẹ.
+  const placement = new Map<string, { crossStart: number; mainPos: number }>();
+
+  const place = (familyId: string, crossStart: number, depth: number) => {
+    const span = subtreeSpan.get(familyId) ?? crossItemSize;
+    const unitSpan = unitCrossSize.get(familyId) ?? crossItemSize;
+    const centerCross = crossStart + span / 2;
+
+    placement.set(familyId, {
+      crossStart: centerCross - unitSpan / 2,
+      mainPos: depth * (mainItemSize + rankSep),
+    });
+
+    const childIds = childIdsByFamily.get(familyId) ?? [];
+    if (childIds.length === 0) return;
+
+    const totalChildren = childrenTotalSpan.get(familyId) ?? 0;
+    let cursor = centerCross - totalChildren / 2;
+    for (const childId of childIds) {
+      place(childId, cursor, depth + 1);
+      cursor += (subtreeSpan.get(childId) ?? crossItemSize) + siblingGap;
+    }
+  };
+
+  place(root.id, 0, 0);
+
+  const rootPlacement = placement.get(root.id) ?? { crossStart: 0, mainPos: 0 };
+  const members: PositionedTreeMember[] = families.flatMap((family) => {
+    const familyPos = placement.get(family.id) ?? { crossStart: 0, mainPos: 0 };
+    const relativeCross = familyPos.crossStart - rootPlacement.crossStart;
+    const relativeMain = familyPos.mainPos - rootPlacement.mainPos;
 
     return family.members.map((member, index) => ({
       family,
       member,
       spouseIndex: index,
       hasNextSpouse: index < family.members.length - 1,
-      position: {
-        x: startX + index * (nodeWidth + spouseGap),
-        y,
-      },
+      position: isHorizontal
+        ? {
+            x: relativeMain,
+            y: relativeCross + index * (nodeHeight + spouseGap),
+          }
+        : {
+            x: relativeCross + index * (nodeWidth + spouseGap),
+            y: relativeMain,
+          },
     }));
   });
 

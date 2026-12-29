@@ -199,4 +199,90 @@ describe('layoutFamilyTree', () => {
       COMPACT_MEMBER_WIDTH + COMPACT_SPOUSE_GAP,
     );
   });
+
+  it('giữ các con liền kề ngay dưới cha mẹ và không trôi sang khoảng trống dưới nhánh anh em khác', () => {
+    const root: TreeFamilyUnit = {
+      id: 'root',
+      generation: 1,
+      branchId: null,
+      branchName: null,
+      members: [makeMember('root', 'Cụ Tổ', 1)],
+      childCount: 2,
+    };
+    const branchA: TreeFamilyUnit = {
+      id: 'branch-a',
+      generation: 2,
+      branchId: 'b1',
+      branchName: 'Chi Trưởng',
+      members: [makeMember('branch-a', 'Nguyễn Minh Đức', 2), makeMember('branch-a-s', 'Lê Thị Vân', 2, true)],
+      childCount: 2,
+    };
+    const branchB: TreeFamilyUnit = {
+      id: 'branch-b',
+      generation: 2,
+      branchId: 'b1',
+      branchName: 'Chi Trưởng',
+      members: [makeMember('branch-b', 'Nguyễn Quang Huy', 2)],
+      childCount: 0,
+    };
+    const branchC: TreeFamilyUnit = {
+      id: 'branch-c',
+      generation: 2,
+      branchId: 'b2',
+      branchName: 'Chi Thứ',
+      members: [makeMember('branch-c', 'Nguyễn Bảo Thành', 2)],
+      childCount: 2,
+    };
+    const childA1: TreeFamilyUnit = {
+      id: 'a1',
+      generation: 3,
+      branchId: 'b1',
+      branchName: 'Chi Trưởng',
+      members: [makeMember('a1', 'Nguyễn Thảo Nhi', 3)],
+      childCount: 0,
+    };
+    const childA2: TreeFamilyUnit = {
+      id: 'a2',
+      generation: 3,
+      branchId: 'b1',
+      branchName: 'Chi Trưởng',
+      members: [makeMember('a2', 'Nguyễn Hoàng Anh', 3)],
+      childCount: 0,
+    };
+    const childC1: TreeFamilyUnit = {
+      id: 'c1',
+      generation: 3,
+      branchId: 'b2',
+      branchName: 'Chi Thứ',
+      members: [makeMember('c1', 'Khuyết danh', 3)],
+      childCount: 0,
+    };
+    const childC2: TreeFamilyUnit = {
+      id: 'c2',
+      generation: 3,
+      branchId: 'b2',
+      branchName: 'Chi Thứ',
+      members: [makeMember('c2', 'Nguyễn Đăng Khoa', 3)],
+      childCount: 0,
+    };
+
+    const result = layoutFamilyTree(
+      root,
+      {
+        root: [branchA, branchB, branchC],
+        'branch-a': [childA1, childA2],
+        'branch-c': [childC1, childC2],
+      },
+      new Set(['root', 'branch-a', 'branch-c']),
+    );
+    const byId = new Map(result.members.map((m) => [m.member.id, m]));
+
+    // Mọi con của nhánh A phải nằm bên trái bác B (không con nào bị đẩy sang dưới B)
+    expect(byId.get('a2')!.position.x + MEMBER_WIDTH).toBeLessThan(byId.get('branch-b')!.position.x);
+    // Mọi con của nhánh C phải nằm bên phải bác B (không con nào trôi ngược sang trái dưới B)
+    expect(byId.get('c1')!.position.x).toBeGreaterThan(byId.get('branch-b')!.position.x + MEMBER_WIDTH);
+    // Hai con cùng cha nằm liền kề nhau theo đúng sibling gap
+    expect(byId.get('a2')!.position.x - (byId.get('a1')!.position.x + MEMBER_WIDTH)).toBe(40);
+    expect(byId.get('c2')!.position.x - (byId.get('c1')!.position.x + MEMBER_WIDTH)).toBe(40);
+  });
 });
