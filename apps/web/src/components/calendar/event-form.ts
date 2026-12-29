@@ -145,6 +145,9 @@ export function validateDate(
 ): string | undefined {
   const date = readDate(value);
   if (!date) {
+    if (value.calendar === 'LUNAR' && value.day && value.month && !value.year) {
+      return t('Nhập thêm năm âm lịch');
+    }
     const year = value.calendar === 'SOLAR' ? value.solar.slice(0, 4) : value.year;
     const complete =
       value.calendar === 'SOLAR' ? Boolean(value.solar) : Boolean(value.day && value.month && year);

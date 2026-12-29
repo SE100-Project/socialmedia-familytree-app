@@ -45,6 +45,7 @@ export function Combobox<T>({
   const listId = `${useId()}-list`;
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -79,6 +80,16 @@ export function Combobox<T>({
   useEffect(() => {
     setActiveIndex(0);
   }, [query, open]);
+
+  // Ô nằm sát mép dưới thì danh sách mở ra ngoài màn hình.
+  useEffect(() => {
+    if (open) listRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [open]);
+
+  function moveTo(index: number) {
+    setActiveIndex(index);
+    listRef.current?.children[index]?.scrollIntoView?.({ block: 'nearest' });
+  }
 
   function choose(item: T) {
     onChange(getKey(item));
@@ -123,10 +134,10 @@ export function Combobox<T>({
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             if (!open) setOpen(true);
-            else setActiveIndex((i) => Math.min(i + 1, filtered.length - 1));
+            else moveTo(Math.max(0, Math.min(activeIndex + 1, filtered.length - 1)));
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setActiveIndex((i) => Math.max(i - 1, 0));
+            moveTo(Math.max(activeIndex - 1, 0));
           } else if (e.key === 'Enter') {
             if (open && filtered[activeIndex]) {
               e.preventDefault();
@@ -160,7 +171,7 @@ export function Combobox<T>({
         )}
       </span>
       {open && (
-        <ul id={listId} role="listbox" className="ui-combobox-list">
+        <ul ref={listRef} id={listId} role="listbox" className="ui-combobox-list">
           {filtered.length === 0 ? (
             <li className="ui-combobox-empty" role="presentation">
               {resolvedEmptyText}

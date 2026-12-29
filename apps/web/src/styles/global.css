@@ -993,6 +993,7 @@ html.font-size-large {
 }
 
 .ui-combobox-list {
+  scroll-margin-block: 12px;
   position: absolute;
   z-index: 40;
   top: calc(100% + 4px);

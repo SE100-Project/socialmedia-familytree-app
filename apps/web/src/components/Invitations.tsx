@@ -38,6 +38,7 @@ export function ReceivedInvitations({
     select: (res) => (res?.items ?? []).filter((i) => i.status === 'PENDING'),
     retry: false,
     gcTime: 0,
+    refetchOnMount: 'always',
   });
   const respond = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: 'accept' | 'decline' }) =>

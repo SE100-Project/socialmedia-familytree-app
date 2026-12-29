@@ -69,6 +69,14 @@ export function formatStructuredRelation(t: Translate, request: JoinRequestInbox
   return prefix;
 }
 
+/** Lời người xin tự viết. Bỏ câu máy chủ ghép sẵn từ quan hệ đã chọn vì trùng với ô "Quan hệ đã khai". */
+export function requesterNote(request: JoinRequestInboxItem): string | undefined {
+  const kind = request.relationKind;
+  const note = request.declaredRelation?.trim();
+  if (!kind || kind === 'OTHER' || !note) return undefined;
+  return note.startsWith(PLACEMENT_RELATION_LABELS[kind]) ? undefined : note;
+}
+
 /** Mức độ trùng khớp giữa thông tin người xin và hồ sơ trên cây. */
 export function matchScore(request: JoinRequestInboxItem, profile: MemberProfile): number {
   const name = normalizeSearchText(request.requester.displayName ?? '');

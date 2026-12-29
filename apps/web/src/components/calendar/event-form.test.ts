@@ -60,6 +60,8 @@ describe('ô ngày sự kiện', () => {
 
   it('báo lỗi khi thiếu ngày, sai năm, tháng thiếu; lặp hằng năm thì cho ngày 30', () => {
     expect(validateDate(t, makeEventDefaults('', null).date, false)).toBe('Vui lòng chọn ngày');
+    const noYear = { ...lunar(10, 3, 2027), year: '' };
+    expect(validateDate(t, noYear, true)).toBe('Nhập thêm năm âm lịch');
     expect(validateDate(t, lunar(1, 1, 1700), false)).toBe('Năm phải từ 1800 đến 2200');
     expect(validateDate(t, lunar(30, 12, 2025), false)).toBe('Tháng này âm lịch chỉ có 29 ngày');
     expect(validateDate(t, lunar(30, 12, 2025), true)).toBeUndefined();

@@ -2079,6 +2079,7 @@ export const en: Record<string, string> = {
   'Chọn chi': 'Select branch',
   'Vui lòng chọn chi': 'Please select a branch',
   'Vui lòng chọn ngày': 'Please choose a date',
+  'Nhập thêm năm âm lịch': 'Add the lunar year',
   'Không tải được danh sách chi': 'Could not load branches',
   'Năm phải từ {min} đến {max}': 'Year must be between {min} and {max}',
   'Tháng này âm lịch chỉ có {count} ngày': 'This lunar month has only {count} {count:day|days}',

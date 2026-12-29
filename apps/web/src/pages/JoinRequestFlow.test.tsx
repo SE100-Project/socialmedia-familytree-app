@@ -231,7 +231,7 @@ describe('quyết định', () => {
       expect(reject).toHaveBeenCalledWith('jr-1', 'Thông tin không khớp. Sai năm sinh'),
     );
     expect(await screen.findByText('Đã từ chối yêu cầu gia nhập')).toBeTruthy();
-    expect(at()).toBe('/join-requests?tab=requests');
+    await waitFor(() => expect(at()).toBe('/join-requests?tab=requests'));
   });
 
   it('người khác vừa xử lý (409): báo lỗi và tải lại đơn', async () => {

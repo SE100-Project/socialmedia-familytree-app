@@ -17,6 +17,7 @@ import {
   compareWithProfile,
   formatDateKey,
   formatStructuredRelation,
+  requesterNote,
   GENDER_LABELS,
   JOIN_STATUS_META,
   requesterName,
@@ -263,7 +264,6 @@ function RequestInfoCard({
   branchNameById: Map<string, string>;
 }) {
   const t = useT();
-  const structured = Boolean(request.relationKind && request.relationKind !== 'OTHER');
   return (
     <section className="rq-card" aria-labelledby="join-info-title">
       <h2 id="join-info-title" className="rq-card-title">
@@ -271,10 +271,7 @@ function RequestInfoCard({
       </h2>
       <dl className="jr-info">
         <InfoRow label={t('Quan hệ đã khai')} value={formatStructuredRelation(t, request)} />
-        <InfoRow
-          label={t('Lời nhắn')}
-          value={structured ? request.declaredRelation : undefined}
-        />
+        <InfoRow label={t('Lời nhắn')} value={requesterNote(request)} />
         <InfoRow
           label={request.kind === 'BY_CLAN_CODE' ? t('Mã gia phả') : t('Mã người thân')}
           value={request.referenceCode}

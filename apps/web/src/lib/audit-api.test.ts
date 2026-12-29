@@ -30,6 +30,8 @@ describe('audit-api & sanitizeUiMessage', () => {
     expect(formatAuditValue('[REDACTED]')).toBe('Đã ẩn để bảo mật');
     expect(formatAuditValue('DECEASED')).toBe('Đã mất');
     expect(formatAuditValue('BRANCH_HEAD')).toBe('Trưởng chi');
+    expect(formatAuditValue('2020-05-12T00:00:00.000Z')).toBe('12/05/2020');
+    expect(formatAuditValue('2020-05-12T08:30:00.000Z')).toMatch(/\d{2}:\d{2}/);
     expect(formatEntityTypeLabel('FUND_TRANSACTION')).toBe('Giao dịch sổ quỹ');
     expect(formatActionLabel('TRANSFER_CLAN_HEAD')).toBe('Chuyển giao quyền Trưởng họ');
     expect(formatActionLabel('SUPPORT_PROFILE_CORRECTION')).toBe(

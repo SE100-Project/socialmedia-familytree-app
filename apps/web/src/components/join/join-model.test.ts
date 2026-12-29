@@ -8,6 +8,7 @@ import {
   defaultBranch,
   eligibleProfiles,
   formatStructuredRelation,
+  requesterNote,
   initialDraft,
   matchScore,
   relativeCandidates,
@@ -163,6 +164,21 @@ describe('người thân và giá trị điền sẵn', () => {
     expect(formatStructuredRelation(t, makeRequest({ relationKind: 'OTHER' }))).toBe(
       'Không khai quan hệ',
     );
+  });
+});
+
+describe('requesterNote', () => {
+  it('bỏ câu máy chủ tự ghép, giữ lời người xin viết', () => {
+    const note = (declaredRelation: string | null, relationKind = 'CHILD_OF' as const) =>
+      requesterNote(makeRequest({ relationKind, declaredRelation }));
+    expect(note('Là con của Nguyễn Văn Bình')).toBeUndefined();
+    expect(note('Cháu ở Hải Phòng, nhờ bác duyệt giúp')).toBe(
+      'Cháu ở Hải Phòng, nhờ bác duyệt giúp',
+    );
+    expect(note('  ')).toBeUndefined();
+    expect(
+      requesterNote(makeRequest({ relationKind: 'OTHER', declaredRelation: 'Cháu họ' })),
+    ).toBeUndefined();
   });
 });
 
