@@ -335,6 +335,7 @@ export function JoinRequestsPage() {
         queryClient.invalidateQueries({ queryKey: ['branches'] }),
         queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
         queryClient.invalidateQueries({ queryKey: ['tree-unplaced'] }),
+        queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
       ]);
       toast.show('success', result.message);
       setDecisionMode(null);

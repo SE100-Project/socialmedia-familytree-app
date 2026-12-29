@@ -26,7 +26,7 @@ import {
   SlidersHorizontal,
   UserRound,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   PlaceProfileDialog,
   type PlaceProfileTarget,
@@ -45,6 +45,16 @@ import { layoutFamilyTree, MEMBER_HEIGHT, MEMBER_WIDTH } from './family-tree-lay
 import './family-tree.css';
 
 const NODE_BUDGET_LIMIT = 500;
+const TREE_FIT_VIEW_OPTIONS = { padding: 0.18, maxZoom: 1 } as const;
+
+function getMiniMapNodeColor(node: Node): string {
+  const member = (node.data as FamilyMemberNodeData | undefined)?.member;
+  if (!member) return '#94a3b8';
+  if (member.isAnonymous) return '#a1a1aa';
+  if (member.status === 'DECEASED') return '#78716c';
+  if (member.isSpouse) return '#b4690e';
+  return '#087f6b';
+}
 
 type BranchStatus = UseQueryResult<TreeBranchChildrenResponse>['status'];
 
@@ -459,6 +469,13 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
     onSelectProfile?.(null);
   }, [isControlled, onSelectProfile]);
 
+  const handleNodeClick = useCallback(
+    (_event: ReactMouseEvent, node: Node) => {
+      selectProfile(node.id);
+    },
+    [selectProfile],
+  );
+
   const hasExpandableBranch = useMemo(() => {
     if (!layout) return false;
     return layout.members.some(
@@ -744,9 +761,9 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             nodesConnectable={false}
             elementsSelectable={false}
             onlyRenderVisibleElements
-            onNodeClick={(_event, node) => selectProfile(node.id)}
+            onNodeClick={handleNodeClick}
             fitView
-            fitViewOptions={{ padding: 0.18, maxZoom: 1 }}
+            fitViewOptions={TREE_FIT_VIEW_OPTIONS}
             minZoom={0.1}
             maxZoom={1.8}
           >
@@ -756,14 +773,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
               className="family-tree-minimap"
               pannable
               zoomable
-              nodeColor={(node) => {
-                const member = (node.data as FamilyMemberNodeData | undefined)?.member;
-                if (!member) return '#94a3b8';
-                if (member.isAnonymous) return '#a1a1aa';
-                if (member.status === 'DECEASED') return '#78716c';
-                if (member.isSpouse) return '#b4690e';
-                return '#087f6b';
-              }}
+              nodeColor={getMiniMapNodeColor}
             />
           </ReactFlow>
         )}
@@ -787,6 +797,7 @@ function FamilyTreeCanvas({ onSelectProfile, selectedProfileId }: FamilyTreePage
             queryClient.invalidateQueries({ queryKey: ['profiles'] }),
             queryClient.invalidateQueries({ queryKey: ['profile-detail'] }),
             queryClient.invalidateQueries({ queryKey: ['relationships'] }),
+            queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
           ]);
         }}
       />

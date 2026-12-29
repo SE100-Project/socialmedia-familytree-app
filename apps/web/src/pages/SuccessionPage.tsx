@@ -216,6 +216,7 @@ export function SuccessionPage() {
       void queryClient.invalidateQueries({ queryKey: ['family-tree'] });
       void queryClient.invalidateQueries({ queryKey: ['profiles'] });
       void queryClient.invalidateQueries({ queryKey: ['profile-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] });
       void refreshMe();
     },
     onError: (err) => {

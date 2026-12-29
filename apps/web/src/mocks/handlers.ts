@@ -4,6 +4,7 @@ import {
   computeExpectedGeneration,
   type ApproveJoinRequestPayload,
   type BranchView,
+  type ClanStats,
   type CreateClanPayload,
   type CreateJoinRequestPayload,
   type CreateProfilePayload,
@@ -34,6 +35,7 @@ import {
   type FundScope,
   type FundTransactionHistoryEntry,
   type FundTransactionView,
+  type FundsSummaryView,
   type FundView,
 } from '../lib/funds-api';
 import type {
@@ -1282,6 +1284,28 @@ async function executeMockApi<T>(
         .filter((f) => !branchParam || f.branchId === branchParam);
       const page = paginate(filtered, url);
       return { items: page.items.map(toFundView), nextCursor: page.nextCursor } as T;
+    }
+
+    if (pathname === '/funds/summary' && method === 'GET') {
+      const scopeParam = url.searchParams.get('scope') as FundScope | null;
+      const branchParam = url.searchParams.get('branchId');
+      const filtered = db.funds
+        .filter((f) => f.clanId === user.clanId && canViewBranch(f.branchId))
+        .filter((f) => !scopeParam || f.scope === scopeParam)
+        .filter((f) => !branchParam || f.branchId === branchParam)
+        .map(toFundView);
+      const summary: FundsSummaryView = filtered.reduce<FundsSummaryView>(
+        (acc, f) => ({
+          fundCount: acc.fundCount + 1,
+          currency: 'VND',
+          openingBalance: acc.openingBalance + f.openingBalance,
+          totalIncome: acc.totalIncome + f.totalIncome,
+          totalExpense: acc.totalExpense + f.totalExpense,
+          balance: acc.balance + f.balance,
+        }),
+        { fundCount: 0, currency: 'VND', openingBalance: 0, totalIncome: 0, totalExpense: 0, balance: 0 },
+      );
+      return summary as T;
     }
 
     if (pathname === '/funds' && method === 'POST') {
@@ -3460,6 +3484,37 @@ async function executeMockApi<T>(
 
   if (pathname === '/clans/current' && method === 'GET') {
     return db.clan as T;
+  }
+
+  if (pathname === '/clans/current/stats' && method === 'GET') {
+    const clanProfiles = db.profiles.filter((p) => p.clanId === user.clanId);
+    let aliveCount = 0;
+    let deceasedCount = 0;
+    let removedCount = 0;
+    let maxGeneration = 0;
+    for (const p of clanProfiles) {
+      if (p.status === 'ALIVE') aliveCount += 1;
+      else if (p.status === 'DECEASED') deceasedCount += 1;
+      else if (p.status === 'REMOVED') removedCount += 1;
+      if (typeof p.generation === 'number' && p.generation > maxGeneration) {
+        maxGeneration = p.generation;
+      }
+    }
+    const profileIds = new Set(clanProfiles.map((p) => p.id));
+    const relationshipCount = db.relationships.filter(
+      (r) => r.active !== false && profileIds.has(r.fromId) && profileIds.has(r.toId),
+    ).length;
+    const stats: ClanStats = {
+      clanId: user.clanId,
+      totalProfiles: clanProfiles.length,
+      aliveCount,
+      deceasedCount,
+      removedCount,
+      branchCount: db.branches.filter((b) => b.clanId === user.clanId).length,
+      relationshipCount,
+      maxGeneration,
+    };
+    return stats as T;
   }
 
   if (pathname === '/branches' && method === 'GET') {
