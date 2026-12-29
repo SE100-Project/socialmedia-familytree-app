@@ -107,7 +107,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 26 migration trên schema `public`
+### 4.1. Toàn bộ 27 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -137,6 +137,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 24 | `20261227160000_media_storage_purge` | Thêm `MediaAsset.storagePurgedAt` để xóa lại tệp còn sót trên kho lưu trữ; index `(status, createdAt)` và `(status, storagePurgedAt, updatedAt)` |
 | 25 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
 | 26 | `20261229190000_add_post_system_event_unique_idx` | Partial unique expression index `Post_clanId_system_embed_eventId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'eventId'))` cho bài hệ thống `EVENT`/`MEMORIAL` (B3-17 Phần 1) |
+| 27 | `20261229193000_add_post_system_campaign_unique_idx` | Partial unique expression index `Post_clanId_system_embed_campaignId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'campaignId'))` cho thẻ đợt huy động hệ thống `FUNDRAISING` (B3-17 Phần 2) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -165,6 +166,7 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
 | `Post_clanId_share_targetPostId_published_idx` | `Post` | Partial expression index trên `("clanId", ("embedPayload"->>'targetPostId')) WHERE status = 'PUBLISHED' AND "embedType" = 'SHARE' AND "embedPayload"->>'targetPostId' IS NOT NULL` tối ưu đếm lượt chia sẻ bài viết | `20261227150000_add_post_share_target_index` |
 | `Post_clanId_system_embed_eventId_key` | `Post` | Partial unique expression index trên `("clanId", "embedType", ("embedPayload"->>'eventId')) WHERE "embedType" IN ('EVENT', 'MEMORIAL') AND ("embedPayload"->>'systemGenerated') = 'true' AND ("embedPayload"->>'eventId') IS NOT NULL` đảm bảo mỗi nguồn sự kiện/lịch giỗ chỉ có 1 bài hệ thống | `20261229190000_add_post_system_event_unique_idx` |
+| `Post_clanId_system_embed_campaignId_key` | `Post` | Partial unique expression index trên `("clanId", "embedType", ("embedPayload"->>'campaignId')) WHERE "embedType" = 'FUNDRAISING' AND ("embedPayload"->>'systemGenerated') = 'true' AND ("embedPayload"->>'campaignId') IS NOT NULL` đảm bảo mỗi đợt huy động chỉ có 1 thẻ hệ thống | `20261229193000_add_post_system_campaign_unique_idx` |
 | `trg_audit_log_set_scope` | `AuditLog` | Tính `clanIds`, `branchIds` lúc ghi (hàm `fn_audit_log_scope`), ghi đè giá trị tự gán | `20261227170000_audit_log_scope` |
 
 **Phạm vi xem nhật ký (UC-40):** `clanIds`, `branchIds` được chốt tại lúc ghi. Nơi ghi nhật ký không cần truyền, nhưng phải ghi **sau** khi đã lưu dữ liệu liên quan trong cùng transaction. Thêm `entityType` mới thì phải có `clanId`/`branchId` trong `before`/`after`, hoặc thêm một nhánh vào `fn_audit_log_scope` bằng migration mới; nếu không, Trưởng họ và Trưởng chi sẽ không thấy dòng đó.

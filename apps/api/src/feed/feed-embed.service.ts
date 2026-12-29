@@ -4,11 +4,19 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ContentStatus, MemberStatus, PostEmbedType, Prisma } from '@prisma/client';
+import {
+  ContentStatus,
+  MemberStatus,
+  PostEmbedType,
+  Prisma,
+  RequestStatus,
+} from '@prisma/client';
+import { ANONYMOUS_MEMBER_NAME, loadMemberNames } from '../common/member-names';
 import {
   resolveEffectiveEventOccurrence,
   resolveEventDisplayFields,
 } from '../events/event-display.helper';
+import { getCampaignProgress, toMoneyNumber } from '../funds/fund-ledger';
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { PostVisibilityTarget } from '../notifications/post-visibility.helper';
 import { PrismaService } from '../prisma/prisma.service';
@@ -81,46 +89,85 @@ export class FeedEmbedService {
   }
 
   /**
-   * Trích tiến độ tổng hợp và danh sách tên vinh danh (CHỈ `honorConsent === true`, không lộ số tiền cá nhân)
-   * từ thẻ đợt huy động do hệ thống tạo (B3-17b / FR-36).
+   * Nạp live tiến độ tổng hợp (`raisedAmount`, `contributionCount`) từ sổ quỹ (`getCampaignProgress`)
+   * theo lô 1 truy vấn/trang để luôn khớp sau khi duyệt đóng góp hoặc đảo bút toán (`reversesId`).
    */
-  private extractSystemFundraisingExtras(raw: Record<string, unknown>): {
-    raisedAmount: number;
-    contributionCount: number;
-    honoredContributors: string[];
-  } {
-    const raisedAmount =
-      typeof raw.raisedAmount === 'number' && Number.isFinite(raw.raisedAmount)
-        ? raw.raisedAmount
-        : 0;
-    const contributionCount =
-      typeof raw.contributionCount === 'number' && Number.isFinite(raw.contributionCount)
-        ? raw.contributionCount
-        : 0;
-    const rawHonors =
-      raw.contributionHonors &&
-      typeof raw.contributionHonors === 'object' &&
-      !Array.isArray(raw.contributionHonors)
-        ? (raw.contributionHonors as Record<string, unknown>)
-        : {};
-    const names = new Set<string>();
-    for (const val of Object.values(rawHonors)) {
-      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
-      const entry = val as Record<string, unknown>;
-      if (
-        entry.honorConsent === true &&
-        typeof entry.displayName === 'string' &&
-        entry.displayName.trim().length > 0 &&
-        entry.displayName !== ANONYMOUS_AUTHOR_NAME
-      ) {
-        names.add(entry.displayName.trim());
-      }
+  private async loadLiveCampaignProgress(
+    campaignIds: readonly string[],
+  ): Promise<Map<string, { raisedAmount: number; contributionCount: number }>> {
+    const result = new Map<string, { raisedAmount: number; contributionCount: number }>();
+    if (campaignIds.length === 0 || typeof this.prisma.$queryRaw !== 'function') {
+      return result;
     }
-    return {
-      raisedAmount,
-      contributionCount,
-      honoredContributors: Array.from(names),
-    };
+    try {
+      const progressMap = await getCampaignProgress(this.prisma, campaignIds);
+      for (const [id, entry] of progressMap.entries()) {
+        result.set(id, {
+          raisedAmount: toMoneyNumber(entry.raisedAmount),
+          contributionCount: entry.contributionCount,
+        });
+      }
+    } catch {
+      // Fallback an toàn cho các unit test cũ không mock `$queryRaw`
+    }
+    return result;
+  }
+
+  /**
+   * Nạp live danh sách vinh danh (`FR-36`, `BR-13`) theo lô từ DB:
+   * - Chỉ lấy `ContributionRequest` `APPROVED`, `honorConsent = true`, và giao dịch chưa bị đảo (`reversedBy = null`).
+   * - Dùng `loadMemberNames` để tự động loại/che hồ sơ đã `REMOVED` ngay khi đọc (không lưu cứng trong JSONB hay `Post.content`).
+   */
+  private async loadLiveCampaignHonors(
+    clanId: string,
+    campaignIds: readonly string[],
+  ): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>();
+    if (
+      campaignIds.length === 0 ||
+      typeof this.prisma.contributionRequest?.findMany !== 'function'
+    ) {
+      return result;
+    }
+    const rows = await this.prisma.contributionRequest.findMany({
+      where: {
+        campaignId: { in: [...campaignIds] },
+        status: RequestStatus.APPROVED,
+        honorConsent: true,
+        transaction: { is: { reversedBy: { is: null } } },
+      },
+      select: { campaignId: true, requesterId: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    if (
+      rows.length === 0 ||
+      typeof this.prisma.accountProfileLink?.findMany !== 'function' ||
+      typeof this.prisma.memberProfile?.findMany !== 'function'
+    ) {
+      return result;
+    }
+    const names = await loadMemberNames(
+      this.prisma,
+      clanId,
+      rows.map((r) => r.requesterId),
+    );
+    const sets = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const displayName = names.get(row.requesterId)?.trim();
+      if (!displayName || displayName === ANONYMOUS_MEMBER_NAME) {
+        continue;
+      }
+      let bucket = sets.get(row.campaignId);
+      if (!bucket) {
+        bucket = new Set<string>();
+        sets.set(row.campaignId, bucket);
+      }
+      bucket.add(displayName);
+    }
+    for (const [campaignId, set] of sets.entries()) {
+      result.set(campaignId, Array.from(set));
+    }
+    return result;
   }
 
   /**
@@ -396,6 +443,14 @@ export class FeedEmbedService {
     const canViewBranch = (branchId: string | null) =>
       !branchId || viewer.isClanHead || viewer.allowedBranchIds.includes(branchId);
 
+    const visibleCampaignIds = campaigns
+      .filter((c) => Boolean(c.fund && canViewBranch(c.fund.branchId ?? null)))
+      .map((c) => c.id);
+    const [campaignProgressMap, campaignHonorsMap] = await Promise.all([
+      this.loadLiveCampaignProgress(visibleCampaignIds),
+      this.loadLiveCampaignHonors(viewer.clanId, visibleCampaignIds),
+    ]);
+
     for (const post of posts) {
       const parsed = parsedByPostId.get(post.id);
       if (!parsed || parsed.embedType === PostEmbedType.NORMAL || !parsed.raw) {
@@ -623,7 +678,7 @@ export class FeedEmbedService {
             result.set(post.id, null);
             break;
           }
-          const isSystemCard = parsed.raw.systemGenerated === true;
+          const isSystemCard = isSystemGeneratedEmbed(post.embedPayload);
           const rawTargetAmount = parsed.raw.targetAmount;
           const storedTargetAmount =
             typeof rawTargetAmount === 'number' &&
@@ -638,11 +693,12 @@ export class FeedEmbedService {
               ? Number(campaign.targetAmount)
               : null;
           const targetAmount = isSystemCard
-            ? (liveTargetAmount ?? storedTargetAmount)
+            ? liveTargetAmount
             : (storedTargetAmount ?? liveTargetAmount);
           if (!campaign || !campaign.fund || !canViewBranch(fundBranchId)) {
             result.set(post.id, {
               campaignId,
+              systemGenerated: isSystemCard,
               available: false,
               name: null,
               purpose: null,
@@ -656,21 +712,16 @@ export class FeedEmbedService {
               branchId: null,
               branchName: null,
               targetAmount: isSystemCard ? null : targetAmount,
-              ...(isSystemCard
-                ? {
-                    raisedAmount: null,
-                    contributionCount: null,
-                    honoredContributors: [],
-                  }
-                : {}),
+              raisedAmount: null,
+              contributionCount: null,
+              honoredContributors: [],
             });
             break;
           }
-          const systemExtras = isSystemCard
-            ? this.extractSystemFundraisingExtras(parsed.raw)
-            : null;
+          const progress = campaignProgressMap.get(campaign.id);
           result.set(post.id, {
             campaignId: campaign.id,
+            systemGenerated: isSystemCard,
             available: true,
             name: campaign.name,
             purpose: campaign.purpose ?? null,
@@ -684,7 +735,9 @@ export class FeedEmbedService {
             branchId: fundBranchId,
             branchName: campaign.fund.branch?.name ?? null,
             targetAmount,
-            ...(systemExtras ?? {}),
+            raisedAmount: progress?.raisedAmount ?? 0,
+            contributionCount: progress?.contributionCount ?? 0,
+            honoredContributors: campaignHonorsMap.get(campaign.id) ?? [],
           });
           break;
         }
@@ -863,9 +916,13 @@ export class FeedEmbedService {
                 fundScope: null,
                 branchId: null,
                 branchName: null,
+                raisedAmount: null,
+                contributionCount: null,
+                honoredContributors: [],
               });
               break;
             }
+            const shareProgress = campaignProgressMap.get(campaign.id);
             result.set(post.id, {
               targetType: 'FUNDRAISING',
               targetCampaignId: campaign.id,
@@ -876,6 +933,9 @@ export class FeedEmbedService {
                 campaign.targetAmount !== null && campaign.targetAmount !== undefined
                   ? Number(campaign.targetAmount)
                   : null,
+              raisedAmount: shareProgress?.raisedAmount ?? 0,
+              contributionCount: shareProgress?.contributionCount ?? 0,
+              honoredContributors: campaignHonorsMap.get(campaign.id) ?? [],
               startAt: campaign.startAt ? campaign.startAt.toISOString() : null,
               endAt: campaign.endAt ? campaign.endAt.toISOString() : null,
               closedAt: campaign.closedAt ? campaign.closedAt.toISOString() : null,

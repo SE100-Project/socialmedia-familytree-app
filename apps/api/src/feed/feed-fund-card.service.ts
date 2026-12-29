@@ -6,16 +6,20 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { ContentStatus, PostEmbedType, Prisma, RoleType } from '@prisma/client';
+import {
+  AccountStatus,
+  ContentStatus,
+  PostEmbedType,
+  Prisma,
+  RoleType,
+} from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
-import { ANONYMOUS_MEMBER_NAME, loadMemberNames } from '../common/member-names';
-import { getCampaignProgress, toMoneyNumber } from '../funds/fund-ledger';
+import { toMoneyNumber } from '../funds/fund-ledger';
 import {
   CAMPAIGN_CLOSED,
   CAMPAIGN_CREATED,
   CAMPAIGN_UPDATED,
   CampaignDomainEvent,
-  CONTRIBUTION_APPROVED,
   CONTRIBUTION_HONOR_CHANGED,
   ContributionDomainEvent,
   FUND_DOMAIN_EVENT_BUS,
@@ -36,15 +40,6 @@ export interface SyncFundCardResult {
   campaignId: string;
 }
 
-export interface StoredHonorStateEntry {
-  contributorAccountId: string;
-  honorConsent: boolean;
-  /** Chỉ lưu tên khi `honorConsent === true`; khi `false` bắt buộc là `null` (FR-36). */
-  displayName: string | null;
-  lastEventId: string;
-  occurredAt: string;
-}
-
 interface StoredCampaignSnapshot {
   name: string;
   fundName: string;
@@ -60,16 +55,12 @@ interface StoredSystemFundEmbedPayload extends StoredCampaignSnapshot {
   systemGenerated: true;
   campaignId: string;
   fundId: string;
-  raisedAmount: number;
-  contributionCount: number;
   lastCampaignOccurredAt: string | null;
   processedEventIds: string[];
-  contributionHonors: Record<string, StoredHonorStateEntry>;
 }
 
 const SYSTEM_FUNDRAISING_CATEGORY: PostCategoryDto = 'KHUYEN_HOC_THANH_TICH';
 const MAX_PROCESSED_EVENT_IDS = 200;
-const MAX_HONORED_NAMES_IN_CONTENT = 5;
 
 function parseIsoTimestamp(iso: string | null | undefined): number | null {
   if (!iso) return null;
@@ -92,10 +83,12 @@ function isCampaignEvent(event: FundDomainEvent): event is CampaignDomainEvent {
  *
  * - Mỗi đợt huy động (`campaignId`) duy nhất 1 bài hệ thống: khóa `acquireTxAdvisoryLock` + partial unique index
  *   `Post_clanId_system_embed_campaignId_key` + retry `P2002` trong transaction mới.
- * - Chống xử lý trùng theo `eventId` và chỉ áp dụng cập nhật mới hơn theo `occurredAt`.
- * - Phạm vi bài (`branchId`) bám chặt `branchId` của đợt/quỹ (`null` = `TOAN_HO`, khác `null` = `TRONG_CHI`).
- * - FR-36: chỉ vinh danh tên người đóng góp khi `honorConsent === true`, gỡ ngay tên khi `honorConsent === false`,
- *   tuyệt đối không lộ số tiền đóng góp cá nhân hay tên ngoài phạm vi/ẩn danh.
+ * - Chống xử lý trùng theo `eventId`, đọc lại trạng thái `Campaign` mới nhất từ DB và kiểm tra thứ tự `occurredAt`.
+ * - Không lưu cứng số tiền đóng góp (`raisedAmount`, `contributionCount`) hay tên vinh danh (`contributionHonors`) vào
+ *   `Post.content` / JSONB: toàn bộ số liệu và danh sách vinh danh `FR-36`/`BR-13` được `FeedEmbedService` hydrate live
+ *   từ DB khi đọc để luôn đúng sau khi đảo bút toán (`reversesId`) hoặc xóa mềm hồ sơ (`REMOVED`).
+ * - Phạm vi bài (`branchId`) bám chặt `branchId` của quỹ (`null` = `TOAN_HO`, khác `null` = `TRONG_CHI`).
+ * - Không tạo bài mới cho đợt đã đóng (`closedAt != null`) hoặc từ sự kiện `CONTRIBUTION_HONOR_CHANGED` (chống lộ danh tính ẩn danh FR-36).
  */
 @Injectable()
 export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
@@ -167,8 +160,7 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
     prevPayload: StoredSystemFundEmbedPayload | null,
   ): Promise<SyncFundCardResult> {
     const campaignId = event.entityId;
-    const isClosed = event.eventType === CAMPAIGN_CLOSED || Boolean(event.closedAt);
-    const closedAt = isClosed ? (event.closedAt ?? event.occurredAt) : null;
+    const isIncomingClose = event.eventType === CAMPAIGN_CLOSED || Boolean(event.closedAt);
 
     if (prevPayload) {
       const incomingTs = parseIsoTimestamp(event.occurredAt);
@@ -178,205 +170,51 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
           return { action: 'SKIPPED', postId: existing!.id, campaignId };
         }
         // Cùng mốc thời gian: chỉ cho phép CAMPAIGN_CLOSED ghi đè trạng thái đang mở
-        if (incomingTs === prevTs && !(isClosed && !prevPayload.isClosed)) {
+        if (incomingTs === prevTs && !(isIncomingClose && !prevPayload.isClosed)) {
           return { action: 'SKIPPED', postId: existing!.id, campaignId };
         }
       }
     }
 
-    const progress = await this.loadCampaignProgressSafe(tx, campaignId);
-    const nextPayload: StoredSystemFundEmbedPayload = {
-      systemGenerated: true,
-      campaignId,
-      fundId: event.fundId,
-      fundName: event.fundName,
-      name: event.name,
-      purpose: event.purpose,
-      targetAmount: event.targetAmount,
-      startDate: event.startDate,
-      endDate: event.endDate,
+    // State-based projection: luôn đọc lại bản ghi Campaign mới nhất trong DB sau khi lấy khóa
+    const dbCampaign = await tx.campaign.findUnique({
+      where: { id: campaignId },
+      include: { fund: true },
+    });
+    if (!dbCampaign || !dbCampaign.fund || dbCampaign.fund.clanId !== event.clanId) {
+      return { action: 'SKIPPED', postId: existing?.id ?? null, campaignId };
+    }
+
+    const effectiveBranchId = dbCampaign.fund.branchId;
+    const isClosed = Boolean(dbCampaign.closedAt);
+    const closedAt = dbCampaign.closedAt?.toISOString() ?? null;
+
+    // Không tạo bài viết mới cho đợt đã đóng (tránh đăng "[Đã đóng]" của đợt cũ lên bảng tin hôm nay)
+    if (!existing && isClosed) {
+      return { action: 'SKIPPED', postId: null, campaignId };
+    }
+
+    const snapshot: StoredCampaignSnapshot = {
+      name: dbCampaign.name,
+      fundName: dbCampaign.fund.name,
+      purpose: dbCampaign.purpose,
+      targetAmount: dbCampaign.targetAmount ? toMoneyNumber(dbCampaign.targetAmount) : null,
+      startDate: dbCampaign.startAt ? getTodayVietnamDateKey(dbCampaign.startAt) : null,
+      endDate: dbCampaign.endAt ? getTodayVietnamDateKey(dbCampaign.endAt) : null,
       isClosed,
       closedAt,
-      raisedAmount: progress?.raisedAmount ?? prevPayload?.raisedAmount ?? 0,
-      contributionCount: progress?.contributionCount ?? prevPayload?.contributionCount ?? 0,
-      lastCampaignOccurredAt: event.occurredAt,
-      processedEventIds: this.appendProcessedEventId(prevPayload?.processedEventIds, event.eventId),
-      contributionHonors: prevPayload?.contributionHonors ?? {},
     };
-
-    const nextContent = this.buildPostContent(nextPayload, event.branchId);
-
-    if (!existing) {
-      const authorId = await this.resolveAuthorId(tx, event.clanId, event.branchId, event.actorId);
-      if (!authorId) {
-        this.logger.warn(
-          `Không tìm thấy tài khoản tác giả hợp lệ để tạo thẻ đợt huy động ${campaignId} (clanId=${event.clanId})`,
-        );
-        return { action: 'SKIPPED', postId: null, campaignId };
-      }
-
-      const created = await tx.post.create({
-        data: {
-          clanId: event.clanId,
-          branchId: event.branchId,
-          authorId,
-          category: SYSTEM_FUNDRAISING_CATEGORY,
-          content: nextContent,
-          embedType: PostEmbedType.FUNDRAISING,
-          embedPayload: nextPayload as unknown as Prisma.InputJsonValue,
-          pinned: false,
-          official: false,
-          status: ContentStatus.PUBLISHED,
-        },
-        select: { id: true, branchId: true },
-      });
-
-      await this.audit.log({
-        actorId: authorId,
-        action: 'SYSTEM_FUNDRAISING_CARD_CREATED',
-        entityType: 'POST',
-        entityId: created.id,
-        after: {
-          clanId: event.clanId,
-          branchId: created.branchId,
-          campaignId,
-          fundId: event.fundId,
-          isClosed,
-          sourceEventId: event.eventId,
-        },
-        tx,
-      });
-
-      return { action: 'CREATED', postId: created.id, campaignId };
-    }
-
-    await tx.post.update({
-      where: { id: existing.id },
-      data: {
-        branchId: event.branchId,
-        content: nextContent,
-        embedPayload: nextPayload as unknown as Prisma.InputJsonValue,
-      },
-    });
-
-    await this.audit.log({
-      actorId: event.actorId || existing.authorId,
-      action: isClosed ? 'SYSTEM_FUNDRAISING_CARD_CLOSED' : 'SYSTEM_FUNDRAISING_CARD_UPDATED',
-      entityType: 'POST',
-      entityId: existing.id,
-      before: {
-        clanId: event.clanId,
-        branchId: existing.branchId,
-        isClosed: prevPayload?.isClosed ?? false,
-      },
-      after: {
-        clanId: event.clanId,
-        branchId: event.branchId,
-        campaignId,
-        isClosed,
-        closedAt,
-        sourceEventId: event.eventId,
-      },
-      tx,
-    });
-
-    return { action: 'UPDATED', postId: existing.id, campaignId };
-  }
-
-  private async applyContributionEventInTx(
-    tx: Prisma.TransactionClient,
-    event: ContributionDomainEvent,
-    existing: ExistingFundPost | null,
-    prevPayload: StoredSystemFundEmbedPayload | null,
-  ): Promise<SyncFundCardResult> {
-    const campaignId = event.campaignId;
-
-    // 1) Kiểm tra thứ tự occurredAt cho cùng contributionRequestId (entityId)
-    const prevHonors = { ...(prevPayload?.contributionHonors ?? {}) };
-    const existingHonor = prevHonors[event.entityId];
-    if (existingHonor) {
-      if (existingHonor.lastEventId === event.eventId) {
-        return { action: 'SKIPPED', postId: existing?.id ?? null, campaignId };
-      }
-      const incomingTs = parseIsoTimestamp(event.occurredAt);
-      const prevTs = parseIsoTimestamp(existingHonor.occurredAt);
-      if (incomingTs !== null && prevTs !== null) {
-        if (incomingTs < prevTs) {
-          return { action: 'SKIPPED', postId: existing?.id ?? null, campaignId };
-        }
-        // Cùng mốc ms: ưu tiên an toàn quyền riêng tư (honor-changed / honorConsent=false thắng)
-        if (incomingTs === prevTs) {
-          const incomingRevokes =
-            event.eventType === CONTRIBUTION_HONOR_CHANGED && !event.honorConsent;
-          const prevAlreadyRevoked = !existingHonor.honorConsent;
-          if (!incomingRevokes || prevAlreadyRevoked) {
-            return { action: 'SKIPPED', postId: existing?.id ?? null, campaignId };
-          }
-        }
-      }
-    }
-
-    // 2) Nạp thông tin đợt nếu chưa có thẻ hệ thống (vd. đợt cũ hoặc event đến trước CAMPAIGN_CREATED)
-    let snapshot: StoredCampaignSnapshot | null = prevPayload;
-    let effectiveBranchId: string | null = existing ? existing.branchId : event.branchId;
-    if (!snapshot) {
-      const campaign = await tx.campaign.findUnique({
-        where: { id: campaignId },
-        include: { fund: true },
-      });
-      if (!campaign || !campaign.fund || campaign.fund.clanId !== event.clanId) {
-        return { action: 'SKIPPED', postId: null, campaignId };
-      }
-      effectiveBranchId = campaign.fund.branchId;
-      snapshot = {
-        name: campaign.name,
-        fundName: campaign.fund.name,
-        purpose: campaign.purpose,
-        targetAmount: campaign.targetAmount ? toMoneyNumber(campaign.targetAmount) : null,
-        startDate: campaign.startAt ? getTodayVietnamDateKey(campaign.startAt) : null,
-        endDate: campaign.endAt ? getTodayVietnamDateKey(campaign.endAt) : null,
-        isClosed: Boolean(campaign.closedAt),
-        closedAt: campaign.closedAt?.toISOString() ?? null,
-      };
-    }
-
-    // 3) FR-36: CHỈ nạp & lưu tên khi honorConsent === true; khi false thì xóa sạch displayName (= null)
-    let resolvedDisplayName: string | null = null;
-    if (event.honorConsent) {
-      const names = await loadMemberNames(tx, event.clanId, [event.contributorAccountId]);
-      const candidate = names.get(event.contributorAccountId) ?? null;
-      resolvedDisplayName = candidate && candidate !== ANONYMOUS_MEMBER_NAME ? candidate : null;
-    }
-
-    prevHonors[event.entityId] = {
-      contributorAccountId: event.contributorAccountId,
-      honorConsent: event.honorConsent,
-      displayName: resolvedDisplayName,
-      lastEventId: event.eventId,
-      occurredAt: event.occurredAt,
-    };
-
-    const progress = await this.loadCampaignProgressSafe(tx, campaignId);
-    const nextRaisedAmount = progress?.raisedAmount ?? prevPayload?.raisedAmount ?? 0;
-    const nextContributionCount =
-      progress?.contributionCount ??
-      (event.eventType === CONTRIBUTION_APPROVED && !existingHonor
-        ? (prevPayload?.contributionCount ?? 0) + 1
-        : (prevPayload?.contributionCount ?? 0));
 
     const nextPayload: StoredSystemFundEmbedPayload = {
       systemGenerated: true,
       campaignId,
-      fundId: event.fundId,
+      fundId: dbCampaign.fundId,
       ...snapshot,
-      raisedAmount: nextRaisedAmount,
-      contributionCount: nextContributionCount,
-      lastCampaignOccurredAt: prevPayload?.lastCampaignOccurredAt ?? null,
+      lastCampaignOccurredAt: event.occurredAt,
       processedEventIds: this.appendProcessedEventId(prevPayload?.processedEventIds, event.eventId),
-      contributionHonors: prevHonors,
     };
 
-    const nextContent = this.buildPostContent(nextPayload, effectiveBranchId);
+    const nextContent = this.buildPostContent(snapshot, effectiveBranchId);
 
     if (!existing) {
       const authorId = await this.resolveAuthorId(
@@ -386,6 +224,9 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
         event.actorId,
       );
       if (!authorId) {
+        this.logger.warn(
+          `Không tìm thấy tài khoản tác giả hợp lệ để tạo thẻ đợt huy động ${campaignId} (clanId=${event.clanId})`,
+        );
         return { action: 'SKIPPED', postId: null, campaignId };
       }
 
@@ -414,10 +255,9 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
           clanId: event.clanId,
           branchId: created.branchId,
           campaignId,
-          fundId: event.fundId,
+          fundId: dbCampaign.fundId,
+          isClosed,
           sourceEventId: event.eventId,
-          contributionId: event.entityId,
-          honorConsent: event.honorConsent,
         },
         tx,
       });
@@ -425,6 +265,21 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
       return { action: 'CREATED', postId: created.id, campaignId };
     }
 
+    const sameState =
+      existing.branchId === effectiveBranchId &&
+      existing.content === nextContent &&
+      Boolean(prevPayload?.isClosed) === isClosed &&
+      (prevPayload?.closedAt ?? null) === closedAt &&
+      (prevPayload?.targetAmount ?? null) === snapshot.targetAmount &&
+      (prevPayload?.name ?? '') === snapshot.name &&
+      (prevPayload?.fundName ?? '') === snapshot.fundName &&
+      (prevPayload?.purpose ?? null) === snapshot.purpose;
+
+    if (sameState || existing.status === ContentStatus.DELETED) {
+      return { action: 'SKIPPED', postId: existing.id, campaignId };
+    }
+
+    // Không tự động khôi phục status nếu quản lý đã chủ động ẩn bài (UC-23/24)
     await tx.post.update({
       where: { id: existing.id },
       data: {
@@ -436,24 +291,125 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
 
     await this.audit.log({
       actorId: event.actorId || existing.authorId,
-      action:
-        event.eventType === CONTRIBUTION_HONOR_CHANGED
-          ? 'SYSTEM_FUNDRAISING_CARD_HONOR_UPDATED'
-          : 'SYSTEM_FUNDRAISING_CARD_CONTRIBUTION_SYNCED',
+      action: isClosed ? 'SYSTEM_FUNDRAISING_CARD_CLOSED' : 'SYSTEM_FUNDRAISING_CARD_UPDATED',
       entityType: 'POST',
       entityId: existing.id,
+      before: {
+        clanId: event.clanId,
+        branchId: existing.branchId,
+        isClosed: prevPayload?.isClosed ?? false,
+      },
       after: {
         clanId: event.clanId,
         branchId: effectiveBranchId,
         campaignId,
-        contributionId: event.entityId,
-        honorConsent: event.honorConsent,
+        isClosed,
+        closedAt,
         sourceEventId: event.eventId,
       },
       tx,
     });
 
     return { action: 'UPDATED', postId: existing.id, campaignId };
+  }
+
+  private async applyContributionEventInTx(
+    tx: Prisma.TransactionClient,
+    event: ContributionDomainEvent,
+    existing: ExistingFundPost | null,
+    _prevPayload: StoredSystemFundEmbedPayload | null,
+  ): Promise<SyncFundCardResult> {
+    const campaignId = event.campaignId;
+
+    // FR-36: Danh sách vinh danh được hydrate live từ DB khi đọc bài viết.
+    // CONTRIBUTION_HONOR_CHANGED tuyệt đối KHÔNG tạo thẻ mới và không bao giờ dùng tài khoản người góp làm authorId.
+    if (event.eventType === CONTRIBUTION_HONOR_CHANGED) {
+      return { action: 'SKIPPED', postId: existing?.id ?? null, campaignId };
+    }
+
+    // Nếu thẻ hệ thống đã tồn tại (kể cả đã ẩn/xóa), bỏ qua cập nhật ồn ào vì tiến độ & vinh danh luôn đọc live.
+    if (existing) {
+      return { action: 'SKIPPED', postId: existing.id, campaignId };
+    }
+
+    // Đợt cũ chưa có thẻ hệ thống khi duyệt đóng góp: tạo thẻ nếu đợt còn mở (không tạo cho đợt đã đóng)
+    const campaign = await tx.campaign.findUnique({
+      where: { id: campaignId },
+      include: { fund: true },
+    });
+    if (
+      !campaign ||
+      !campaign.fund ||
+      campaign.fund.clanId !== event.clanId ||
+      Boolean(campaign.closedAt)
+    ) {
+      return { action: 'SKIPPED', postId: null, campaignId };
+    }
+
+    const effectiveBranchId = campaign.fund.branchId;
+    const snapshot: StoredCampaignSnapshot = {
+      name: campaign.name,
+      fundName: campaign.fund.name,
+      purpose: campaign.purpose,
+      targetAmount: campaign.targetAmount ? toMoneyNumber(campaign.targetAmount) : null,
+      startDate: campaign.startAt ? getTodayVietnamDateKey(campaign.startAt) : null,
+      endDate: campaign.endAt ? getTodayVietnamDateKey(campaign.endAt) : null,
+      isClosed: false,
+      closedAt: null,
+    };
+
+    const nextPayload: StoredSystemFundEmbedPayload = {
+      systemGenerated: true,
+      campaignId,
+      fundId: campaign.fundId,
+      ...snapshot,
+      lastCampaignOccurredAt: null,
+      processedEventIds: this.appendProcessedEventId(undefined, event.eventId),
+    };
+
+    const authorId = await this.resolveAuthorId(
+      tx,
+      event.clanId,
+      effectiveBranchId,
+      event.actorId,
+    );
+    if (!authorId) {
+      return { action: 'SKIPPED', postId: null, campaignId };
+    }
+
+    const created = await tx.post.create({
+      data: {
+        clanId: event.clanId,
+        branchId: effectiveBranchId,
+        authorId,
+        category: SYSTEM_FUNDRAISING_CATEGORY,
+        content: this.buildPostContent(snapshot, effectiveBranchId),
+        embedType: PostEmbedType.FUNDRAISING,
+        embedPayload: nextPayload as unknown as Prisma.InputJsonValue,
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+      },
+      select: { id: true, branchId: true },
+    });
+
+    await this.audit.log({
+      actorId: authorId,
+      action: 'SYSTEM_FUNDRAISING_CARD_CREATED',
+      entityType: 'POST',
+      entityId: created.id,
+      after: {
+        clanId: event.clanId,
+        branchId: created.branchId,
+        campaignId,
+        fundId: campaign.fundId,
+        sourceEventId: event.eventId,
+        contributionId: event.entityId,
+      },
+      tx,
+    });
+
+    return { action: 'CREATED', postId: created.id, campaignId };
   }
 
   private async findExistingSystemCard(
@@ -482,41 +438,46 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async loadCampaignProgressSafe(
-    tx: Prisma.TransactionClient,
-    campaignId: string,
-  ): Promise<{ raisedAmount: number; contributionCount: number } | null> {
-    if (typeof tx.$queryRaw !== 'function') {
-      return null;
-    }
-    try {
-      const map = await getCampaignProgress(tx, [campaignId]);
-      const entry = map.get(campaignId);
-      if (!entry) return null;
-      return {
-        raisedAmount: toMoneyNumber(entry.raisedAmount),
-        contributionCount: entry.contributionCount,
-      };
-    } catch {
-      return null;
-    }
-  }
-
   private async resolveAuthorId(
     tx: Prisma.TransactionClient,
     clanId: string,
     branchId: string | null,
     actorId: string | null,
   ): Promise<string | null> {
+    const now = new Date();
     if (actorId && actorId.trim().length > 0) {
-      return actorId.trim();
+      const actor = await tx.account.findUnique({
+        where: { id: actorId.trim() },
+        select: {
+          id: true,
+          status: true,
+          roles: {
+            where: {
+              clanId,
+              OR: [{ validTo: null }, { validTo: { gt: now } }],
+            },
+            select: { type: true, branchId: true },
+          },
+        },
+      });
+      const isTechSupport = Boolean(actor?.roles.some((r) => r.type === RoleType.TECH_SUPPORT));
+      const isScopeManager = Boolean(
+        actor?.roles.some(
+          (r) =>
+            r.type === RoleType.CLAN_HEAD ||
+            (branchId !== null && r.type === RoleType.BRANCH_HEAD && r.branchId === branchId),
+        ),
+      );
+      if (actor?.status === AccountStatus.ACTIVE && isScopeManager && !isTechSupport) {
+        return actor.id;
+      }
     }
 
-    const now = new Date();
     const clanHead = await tx.roleAssignment.findFirst({
       where: {
         clanId,
         type: RoleType.CLAN_HEAD,
+        account: { status: AccountStatus.ACTIVE },
         OR: [{ validTo: null }, { validTo: { gt: now } }],
       },
       select: { accountId: true },
@@ -530,6 +491,7 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
           clanId,
           branchId,
           type: RoleType.BRANCH_HEAD,
+          account: { status: AccountStatus.ACTIVE },
           OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
         select: { accountId: true },
@@ -552,48 +514,19 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
     return list;
   }
 
-  private buildPostContent(payload: StoredSystemFundEmbedPayload, branchId: string | null): string {
+  private buildPostContent(snapshot: StoredCampaignSnapshot, branchId: string | null): string {
     const scopePrefix = branchId ? 'Đợt huy động quỹ chi' : 'Đợt huy động quỹ dòng họ';
-    const statusPrefix = payload.isClosed ? '[Đã đóng] ' : '';
+    const statusPrefix = snapshot.isClosed ? '[Đã đóng] ' : '';
     const segments: string[] = [
-      `${statusPrefix}${scopePrefix}: ${payload.name} (${payload.fundName})`,
+      `${statusPrefix}${scopePrefix}: ${snapshot.name} (${snapshot.fundName})`,
     ];
 
-    if (payload.purpose?.trim()) {
-      segments.push(payload.purpose.trim());
+    if (snapshot.purpose?.trim()) {
+      segments.push(snapshot.purpose.trim());
     }
 
-    if (payload.targetAmount && payload.targetAmount > 0) {
-      segments.push(`Mục tiêu: ${payload.targetAmount.toLocaleString('vi-VN')} VND`);
-    }
-
-    if (payload.startDate && payload.endDate) {
-      segments.push(`Thời gian: ${payload.startDate} đến ${payload.endDate}`);
-    }
-
-    if (payload.isClosed) {
+    if (snapshot.isClosed) {
       segments.push('Đợt huy động đã kết thúc tiếp nhận đóng góp.');
-    }
-
-    // FR-36: Chỉ liệt kê tên người đóng góp có `honorConsent === true`, KHÔNG ghi số tiền cá nhân
-    const honoredNames = Array.from(
-      new Set(
-        Object.values(payload.contributionHonors)
-          .filter(
-            (entry) =>
-              entry.honorConsent &&
-              typeof entry.displayName === 'string' &&
-              entry.displayName.trim().length > 0 &&
-              entry.displayName !== ANONYMOUS_MEMBER_NAME,
-          )
-          .map((entry) => entry.displayName!.trim()),
-      ),
-    );
-    if (honoredNames.length > 0) {
-      const visible = honoredNames.slice(0, MAX_HONORED_NAMES_IN_CONTENT);
-      const extra = honoredNames.length - visible.length;
-      const suffix = extra > 0 ? ` và ${extra} thành viên khác` : '';
-      segments.push(`Ghi nhận đóng góp: ${visible.join(', ')}${suffix}`);
     }
 
     return segments.join(' · ');
@@ -605,33 +538,6 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const obj = raw as Record<string, unknown>;
     if (obj.systemGenerated !== true || typeof obj.campaignId !== 'string') return null;
-
-    const rawHonors =
-      obj.contributionHonors &&
-      typeof obj.contributionHonors === 'object' &&
-      !Array.isArray(obj.contributionHonors)
-        ? (obj.contributionHonors as Record<string, unknown>)
-        : {};
-    const contributionHonors: Record<string, StoredHonorStateEntry> = {};
-    for (const [key, val] of Object.entries(rawHonors)) {
-      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
-      const item = val as Record<string, unknown>;
-      if (
-        typeof item.contributorAccountId === 'string' &&
-        typeof item.honorConsent === 'boolean' &&
-        typeof item.lastEventId === 'string' &&
-        typeof item.occurredAt === 'string'
-      ) {
-        contributionHonors[key] = {
-          contributorAccountId: item.contributorAccountId,
-          honorConsent: item.honorConsent,
-          displayName:
-            item.honorConsent && typeof item.displayName === 'string' ? item.displayName : null,
-          lastEventId: item.lastEventId,
-          occurredAt: item.occurredAt,
-        };
-      }
-    }
 
     const processedEventIds = Array.isArray(obj.processedEventIds)
       ? obj.processedEventIds.filter((id): id is string => typeof id === 'string')
@@ -649,12 +555,9 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
       endDate: typeof obj.endDate === 'string' ? obj.endDate : null,
       isClosed: Boolean(obj.isClosed),
       closedAt: typeof obj.closedAt === 'string' ? obj.closedAt : null,
-      raisedAmount: typeof obj.raisedAmount === 'number' ? obj.raisedAmount : 0,
-      contributionCount: typeof obj.contributionCount === 'number' ? obj.contributionCount : 0,
       lastCampaignOccurredAt:
         typeof obj.lastCampaignOccurredAt === 'string' ? obj.lastCampaignOccurredAt : null,
       processedEventIds,
-      contributionHonors,
     };
   }
 }

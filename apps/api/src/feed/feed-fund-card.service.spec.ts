@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import {
+  AccountStatus,
   ContentStatus,
   FundScope,
   MemberStatus,
   PostEmbedType,
   Prisma,
+  RequestStatus,
   RoleType,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
@@ -59,7 +62,24 @@ interface MockCampaignRow {
   };
 }
 
-describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ & FR-36)', () => {
+interface MockContributionRow {
+  id: string;
+  campaignId: string;
+  requesterId: string;
+  amount: number;
+  status: RequestStatus;
+  honorConsent: boolean;
+  reversed: boolean;
+  createdAt: Date;
+}
+
+interface MockAccountRow {
+  id: string;
+  status: AccountStatus;
+  roles: Array<{ type: RoleType; clanId: string; branchId: string | null; validTo: Date | null }>;
+}
+
+describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ, live hydration & FR-36)', () => {
   const clanId = '11111111-1111-4111-8111-111111111111';
   const branchA = '22222222-2222-4222-8222-222222222221';
   const branchB = '22222222-2222-4222-8222-222222222222';
@@ -76,6 +96,24 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
   const donorPublicAccountId = 'acc-donor-public';
   const donorAnonAccountId = 'acc-donor-anon';
   const donorRemovedAccountId = 'acc-donor-removed';
+  const techSupportAccountId = 'acc-tech-support';
+  const lockedAccountId = 'acc-locked';
+
+  const clanHeadUser: AuthUser = {
+    id: clanHeadAccountId,
+    profileId: 'prof-clan-head',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-clan-head' }],
+    roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+  };
+
+  const formerClanHeadUser: AuthUser = {
+    id: clanHeadAccountId,
+    profileId: 'prof-clan-head',
+    clanId,
+    profileLinks: [{ clanId, profileId: 'prof-clan-head' }],
+    roles: [],
+  };
 
   const memberA: AuthUser = {
     id: 'acc-member-a',
@@ -95,13 +133,10 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
 
   function makeHarness(options?: {
     simulateUniqueRaceOnFirstCreate?: boolean;
-    progressByCampaignId?: Record<string, { raisedAmount: number; contributionCount: number }>;
+    initialContributions?: MockContributionRow[];
   }) {
     const posts: MockPostRow[] = [];
-    const progressMap = options?.progressByCampaignId ?? {
-      [clanCampaignId]: { raisedAmount: 3_500_000, contributionCount: 2 },
-      [branchACampaignId]: { raisedAmount: 1_000_000, contributionCount: 1 },
-    };
+    const contributions: MockContributionRow[] = [...(options?.initialContributions ?? [])];
 
     const campaigns: MockCampaignRow[] = [
       {
@@ -144,6 +179,14 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
 
     const profiles = [
       {
+        id: 'prof-clan-head',
+        clanId,
+        branchId: branchA,
+        accountId: clanHeadAccountId,
+        fullName: 'Trưởng Họ',
+        status: MemberStatus.ALIVE,
+      },
+      {
         id: 'prof-member-a',
         clanId,
         branchId: branchA,
@@ -185,11 +228,46 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
       },
     ];
 
+    const accounts: MockAccountRow[] = [
+      {
+        id: clanHeadAccountId,
+        status: AccountStatus.ACTIVE,
+        roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null, validTo: null }],
+      },
+      {
+        id: branchHeadAAccountId,
+        status: AccountStatus.ACTIVE,
+        roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA, validTo: null }],
+      },
+      {
+        id: donorAnonAccountId,
+        status: AccountStatus.ACTIVE,
+        roles: [],
+      },
+      {
+        id: donorPublicAccountId,
+        status: AccountStatus.ACTIVE,
+        roles: [],
+      },
+      {
+        id: techSupportAccountId,
+        status: AccountStatus.ACTIVE,
+        roles: [{ type: RoleType.TECH_SUPPORT, clanId, branchId: null, validTo: null }],
+      },
+      {
+        id: lockedAccountId,
+        status: AccountStatus.LOCKED,
+        roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null, validTo: null }],
+      },
+    ];
+
     let seq = 1;
     let racePending = Boolean(options?.simulateUniqueRaceOnFirstCreate);
 
     const matchesPostWhere = (row: MockPostRow, where?: Record<string, any>): boolean => {
       if (!where) return true;
+      if (typeof where.id === 'string' && row.id !== where.id) return false;
+      if (Array.isArray(where.id?.in) && !where.id.in.includes(row.id)) return false;
       if (where.clanId && row.clanId !== where.clanId) return false;
       if (where.embedType && row.embedType !== where.embedType) return false;
       if (where.status && row.status !== where.status) return false;
@@ -213,6 +291,24 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
       return true;
     };
 
+    const hydratePostRow = (p: MockPostRow) => ({
+      ...p,
+      branch:
+        p.branchId === branchA
+          ? { name: 'Chi Trưởng' }
+          : p.branchId === branchB
+            ? { name: 'Chi Thứ' }
+            : null,
+      author: {
+        id: p.authorId,
+        displayName: 'Trưởng họ',
+        avatarMedia: null,
+        profile: null,
+      },
+      attachments: [],
+      _count: { comments: 0 },
+    });
+
     const auditLogs: Array<Record<string, unknown>> = [];
     const audit = {
       log: jest.fn(async (entry: Record<string, unknown>) => {
@@ -231,13 +327,20 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
           : ((sql as { values?: readonly unknown[] })?.values ?? []);
         if (text.includes('ContributionRequest')) {
           const ids = (values[0] as string[]) ?? [];
-          return ids
-            .filter((id) => progressMap[id])
-            .map((id) => ({
-              campaignId: id,
-              raisedAmount: new Prisma.Decimal(progressMap[id].raisedAmount),
-              contributionCount: progressMap[id].contributionCount,
-            }));
+          const buckets = new Map<string, { raised: number; count: number }>();
+          for (const c of contributions) {
+            if (!ids.includes(c.campaignId)) continue;
+            if (c.status !== RequestStatus.APPROVED || c.reversed) continue;
+            const cur = buckets.get(c.campaignId) ?? { raised: 0, count: 0 };
+            cur.raised += c.amount;
+            cur.count += 1;
+            buckets.set(c.campaignId, cur);
+          }
+          return Array.from(buckets.entries()).map(([campaignId, v]) => ({
+            campaignId,
+            raisedAmount: new Prisma.Decimal(v.raised),
+            contributionCount: v.count,
+          }));
         }
         return [];
       }),
@@ -245,6 +348,12 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
         findMany: jest.fn(async () => []),
       },
       memberProfile: {
+        findFirst: jest.fn(
+          async ({ where }: any) =>
+            profiles.find(
+              (p) => p.id === where.id && (!where.clanId || p.clanId === where.clanId),
+            ) ?? null,
+        ),
         findUnique: jest.fn(
           async ({ where }: any) => profiles.find((p) => p.id === where.id) ?? null,
         ),
@@ -254,6 +363,24 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
               (!where?.clanId || p.clanId === where.clanId) &&
               (!where?.accountId?.in || where.accountId.in.includes(p.accountId)),
           ),
+        ),
+      },
+      contributionRequest: {
+        findMany: jest.fn(async ({ where }: any) =>
+          contributions
+            .filter((c) => {
+              if (where?.campaignId?.in && !where.campaignId.in.includes(c.campaignId)) {
+                return false;
+              }
+              if (where?.status && c.status !== where.status) return false;
+              if (where?.honorConsent !== undefined && c.honorConsent !== where.honorConsent) {
+                return false;
+              }
+              if (where?.transaction?.is?.reversedBy?.is === null && c.reversed) return false;
+              return true;
+            })
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+            .map((c) => ({ campaignId: c.campaignId, requesterId: c.requesterId })),
         ),
       },
       campaign: {
@@ -269,19 +396,31 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
           ),
         ),
       },
+      account: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          const acc = accounts.find((a) => a.id === where.id);
+          if (!acc) return null;
+          return {
+            id: acc.id,
+            status: acc.status,
+            roles: acc.roles.filter((r) => r.clanId === clanId && !r.validTo),
+          };
+        }),
+      },
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: any) => {
-          if (where.type === RoleType.CLAN_HEAD && where.clanId === clanId) {
-            return { accountId: clanHeadAccountId };
-          }
-          if (
-            where.type === RoleType.BRANCH_HEAD &&
-            where.clanId === clanId &&
-            where.branchId === branchA
-          ) {
-            return { accountId: branchHeadAAccountId };
-          }
-          return null;
+          const requireStatus = where.account?.status as AccountStatus | undefined;
+          const matching = accounts.find((a) => {
+            if (requireStatus && a.status !== requireStatus) return false;
+            return a.roles.some(
+              (r) =>
+                r.clanId === where.clanId &&
+                r.type === where.type &&
+                (where.branchId === undefined || r.branchId === where.branchId) &&
+                !r.validTo,
+            );
+          });
+          return matching ? { accountId: matching.id } : null;
         }),
       },
       reaction: {
@@ -289,29 +428,15 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
         findMany: jest.fn(async () => []),
       },
       post: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          const p = posts.find((row) => row.id === where.id);
+          return p ? hydratePostRow(p) : null;
+        }),
         findFirst: jest.fn(async ({ where }: any) => {
           return posts.find((p) => matchesPostWhere(p, where)) ?? null;
         }),
         findMany: jest.fn(async ({ where }: any) =>
-          posts
-            .filter((p) => matchesPostWhere(p, where))
-            .map((p) => ({
-              ...p,
-              branch:
-                p.branchId === branchA
-                  ? { name: 'Chi Trưởng' }
-                  : p.branchId === branchB
-                    ? { name: 'Chi Thứ' }
-                    : null,
-              author: {
-                id: p.authorId,
-                displayName: 'Trưởng họ',
-                avatarMedia: null,
-                profile: null,
-              },
-              attachments: [],
-              _count: { comments: 0 },
-            })),
+          posts.filter((p) => matchesPostWhere(p, where)).map(hydratePostRow),
         ),
         create: jest.fn(async ({ data }: any) => {
           if (racePending) {
@@ -361,10 +486,13 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
           if (!target) throw new Error('Not found');
           if ('branchId' in data) target.branchId = data.branchId;
           if ('content' in data) target.content = data.content;
+          if ('category' in data) target.category = data.category;
+          if ('status' in data) target.status = data.status;
+          if ('pinned' in data) target.pinned = data.pinned;
           if ('embedPayload' in data) {
             target.embedPayload = data.embedPayload as Record<string, unknown>;
           }
-          return target;
+          return hydratePostRow(target);
         }),
       },
     };
@@ -377,7 +505,18 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     const policy = new PolicyService();
     const feedService = new FeedService(prisma as unknown as PrismaService, policy, audit);
 
-    return { service, fundBus, feedService, posts, campaigns, auditLogs, prisma };
+    return {
+      service,
+      fundBus,
+      feedService,
+      posts,
+      campaigns,
+      profiles,
+      accounts,
+      contributions,
+      auditLogs,
+      prisma,
+    };
   }
 
   function buildCampaignEvent(overrides: Partial<CampaignDomainEvent> = {}): CampaignDomainEvent {
@@ -420,10 +559,9 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     };
   }
 
-  it('tạo, cập nhật, đóng đợt huy động (mỗi đợt 1 thẻ) và chống trùng theo eventId + ngược thứ tự occurredAt', async () => {
+  it('tạo, cập nhật, đóng đợt huy động (state-based projection), nội dung gọn và không lưu snapshot contributionHonors', async () => {
     const { service, feedService, posts, campaigns, auditLogs } = makeHarness();
 
-    // 1) CAMPAIGN_CREATED -> tạo 1 thẻ FUNDRAISING
     const created = await service.handleFundEvent(buildCampaignEvent());
     expect(created).toEqual({
       action: 'CREATED',
@@ -433,37 +571,32 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     expect(posts).toHaveLength(1);
     expect(posts[0].embedType).toBe(PostEmbedType.FUNDRAISING);
     expect(posts[0].branchId).toBeNull();
-    expect(posts[0].content).toContain('Khuyến học mùa xuân 2027');
+    expect(posts[0].content).toBe(
+      'Đợt huy động quỹ dòng họ: Khuyến học mùa xuân 2027 (Quỹ Khuyến học Toàn họ) · Trao học bổng con cháu học giỏi',
+    );
+    expect(posts[0].embedPayload).not.toHaveProperty('contributionHonors');
+    expect(posts[0].embedPayload).not.toHaveProperty('raisedAmount');
+    expect(posts[0].embedPayload).not.toHaveProperty('contributionCount');
 
-    // 2) Phát lại đúng eventId cũ -> SKIPPED, không tạo bài thứ 2 và không ghi thêm AuditLog
+    // Replay eventId cũ -> SKIPPED
     const duplicate = await service.handleFundEvent(buildCampaignEvent());
-    expect(duplicate).toEqual({
-      action: 'SKIPPED',
-      postId: 'post-1',
-      campaignId: clanCampaignId,
-    });
-    expect(posts).toHaveLength(1);
+    expect(duplicate.action).toBe('SKIPPED');
     expect(auditLogs).toHaveLength(1);
 
-    // 3) CAMPAIGN_UPDATED mới hơn -> cập nhật trên cùng 1 bài
+    // CAMPAIGN_UPDATED mới hơn -> cập nhật theo trạng thái thật trong DB
+    campaigns[0].name = 'Khuyến học mùa xuân 2027 (Mở rộng)';
+    campaigns[0].targetAmount = new Prisma.Decimal(60_000_000);
     const updated = await service.handleFundEvent(
       buildCampaignEvent({
         eventType: CAMPAIGN_UPDATED,
         eventId: 'evt-camp-2',
-        name: 'Khuyến học mùa xuân 2027 (Mở rộng)',
-        targetAmount: 60_000_000,
         occurredAt: '2027-01-02T10:00:00.000Z',
       }),
     );
-    expect(updated).toEqual({
-      action: 'UPDATED',
-      postId: 'post-1',
-      campaignId: clanCampaignId,
-    });
-    expect(posts).toHaveLength(1);
+    expect(updated.action).toBe('UPDATED');
     expect(posts[0].content).toContain('Khuyến học mùa xuân 2027 (Mở rộng)');
 
-    // 4) CAMPAIGN_UPDATED có occurredAt CŨ HƠN đến muộn -> SKIPPED, không ghi đè dữ liệu mới
+    // Event cũ hơn đến muộn -> SKIPPED
     const staleUpdate = await service.handleFundEvent(
       buildCampaignEvent({
         eventType: CAMPAIGN_UPDATED,
@@ -475,34 +608,33 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     expect(staleUpdate.action).toBe('SKIPPED');
     expect(posts[0].content).not.toContain('Tên cũ đến muộn');
 
-    // 5) CAMPAIGN_CLOSED -> cập nhật trạng thái đã đóng trên thẻ
+    // CAMPAIGN_CLOSED -> cập nhật trạng thái đã đóng trên thẻ hiện có
     const closedAt = '2027-03-31T16:59:59.000Z';
     campaigns[0].closedAt = new Date(closedAt);
     const closed = await service.handleFundEvent(
       buildCampaignEvent({
         eventType: CAMPAIGN_CLOSED,
         eventId: 'evt-camp-3',
-        name: 'Khuyến học mùa xuân 2027 (Mở rộng)',
         closedAt,
         occurredAt: closedAt,
       }),
     );
-    expect(closed).toEqual({
-      action: 'UPDATED',
-      postId: 'post-1',
-      campaignId: clanCampaignId,
-    });
+    expect(closed.action).toBe('UPDATED');
     expect(posts[0].content).toContain('[Đã đóng]');
-    expect(posts[0].embedPayload?.isClosed).toBe(true);
-    expect(posts[0].embedPayload?.closedAt).toBe(closedAt);
 
-    // Khi đọc qua FeedService -> hydrate isClosed = true
+    // Xóa targetAmount trên DB -> systemGenerated trả live null (không kẹt giá trị cũ)
+    campaigns[0].targetAmount = null;
     const feed = await feedService.listPosts(memberA, {});
     expect(feed.items[0].embedPayload).toMatchObject({
       campaignId: clanCampaignId,
+      systemGenerated: true,
       available: true,
       isClosed: true,
       closedAt,
+      targetAmount: null,
+      raisedAmount: 0,
+      contributionCount: 0,
+      honoredContributors: [],
     });
   });
 
@@ -521,106 +653,213 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     expect(posts).toHaveLength(1);
   });
 
-  it('tuân thủ chặt FR-36 & BR-13: chỉ vinh danh khi honorConsent=true, gỡ tên ngay khi honor-changed=false, chặn event cũ đến sau, không lộ tên ẩn danh/REMOVED', async () => {
-    const { service, feedService, posts } = makeHarness();
+  it('[P1] hydrate live FR-36 & BR-13: phản ánh ngay đảo bút toán (reversesId), xóa mềm REMOVED và không rò rỉ qua bài chia sẻ (SHARE)', async () => {
+    const { service, feedService, posts, profiles, contributions } = makeHarness({
+      initialContributions: [
+        {
+          id: contrib1Id,
+          campaignId: clanCampaignId,
+          requesterId: donorPublicAccountId,
+          amount: 2_000_000,
+          status: RequestStatus.APPROVED,
+          honorConsent: true,
+          reversed: false,
+          createdAt: new Date('2027-01-05T09:00:00.000Z'),
+        },
+        {
+          id: contrib2Id,
+          campaignId: clanCampaignId,
+          requesterId: donorAnonAccountId,
+          amount: 1_500_000,
+          status: RequestStatus.APPROVED,
+          honorConsent: false,
+          reversed: false,
+          createdAt: new Date('2027-01-05T10:00:00.000Z'),
+        },
+      ],
+    });
 
     await service.handleFundEvent(buildCampaignEvent());
+    const sysPostId = '66666666-6666-4666-8666-666666666601';
+    posts[0].id = sysPostId;
 
-    // 1) Đóng góp 1 có honorConsent = true -> hiện tên "Nguyễn Văn Công Khai", KHÔNG lộ số tiền đóng góp cá nhân
-    const approvedPublic = await service.handleFundEvent(
-      buildContributionEvent({
-        eventId: 'evt-c1-approve',
-        entityId: contrib1Id,
-        contributorAccountId: donorPublicAccountId,
-        honorConsent: true,
-        occurredAt: '2027-01-05T09:00:00.000Z',
-      }),
+    // Bài thủ công nhúng cùng đợt + bài SHARE (targetType=POST) + bài SHARE (targetType=FUNDRAISING)
+    posts.push(
+      {
+        id: 'manual-fund-post',
+        clanId,
+        branchId: null,
+        authorId: memberA.id,
+        category: 'KHUYEN_HOC_THANH_TICH',
+        content: 'Cùng chung tay nhé!',
+        embedType: PostEmbedType.FUNDRAISING,
+        embedPayload: { campaignId: clanCampaignId },
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2027-01-06T00:00:00.000Z'),
+      },
+      {
+        id: 'share-post',
+        clanId,
+        branchId: null,
+        authorId: memberA.id,
+        category: 'KHUYEN_HOC_THANH_TICH',
+        content: 'Chia sẻ bài quỹ',
+        embedType: PostEmbedType.SHARE,
+        embedPayload: { targetType: 'POST', targetPostId: sysPostId },
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2027-01-07T00:00:00.000Z'),
+      },
+      {
+        id: 'share-fund',
+        clanId,
+        branchId: null,
+        authorId: memberA.id,
+        category: 'KHUYEN_HOC_THANH_TICH',
+        content: 'Chia sẻ đợt huy động',
+        embedType: PostEmbedType.SHARE,
+        embedPayload: { targetType: 'FUNDRAISING', targetCampaignId: clanCampaignId },
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2027-01-08T00:00:00.000Z'),
+      },
     );
-    expect(approvedPublic.action).toBe('UPDATED');
-    expect(posts[0].content).toContain('Nguyễn Văn Công Khai');
 
-    // 2) Đóng góp 2 có honorConsent = false (ẩn danh) -> TUYỆT ĐỐI không hiện "Trần Thị Ẩn Danh"
-    await service.handleFundEvent(
-      buildContributionEvent({
-        eventId: 'evt-c2-approve-anon',
-        entityId: contrib2Id,
-        contributorAccountId: donorAnonAccountId,
-        honorConsent: false,
-        occurredAt: '2027-01-05T10:00:00.000Z',
-      }),
-    );
-    expect(posts[0].content).not.toContain('Trần Thị Ẩn Danh');
-    expect(JSON.stringify(posts[0].embedPayload)).not.toContain('Trần Thị Ẩn Danh');
-
-    // 3) Đóng góp 3 từ hồ sơ REMOVED dù honorConsent = true -> che theo BR-13, không hiện tên thật
-    await service.handleFundEvent(
-      buildContributionEvent({
-        eventId: 'evt-c3-removed',
-        entityId: contrib3Id,
-        contributorAccountId: donorRemovedAccountId,
-        honorConsent: true,
-        occurredAt: '2027-01-05T11:00:00.000Z',
-      }),
-    );
-    expect(posts[0].content).not.toContain('Lê Văn Đã Xóa Mềm');
-    expect(JSON.stringify(posts[0].embedPayload)).not.toContain('Lê Văn Đã Xóa Mềm');
-
-    // 4) Người đóng góp 1 đổi ý -> CONTRIBUTION_HONOR_CHANGED (honorConsent = false) -> GỠ NGAY TÊN!
-    const revoked = await service.handleFundEvent(
-      buildContributionEvent({
-        eventType: CONTRIBUTION_HONOR_CHANGED,
-        eventId: 'evt-c1-revoke',
-        entityId: contrib1Id,
-        contributorAccountId: donorPublicAccountId,
-        honorConsent: false,
-        occurredAt: '2027-01-06T08:00:00.000Z',
-      }),
-    );
-    expect(revoked.action).toBe('UPDATED');
-    expect(posts[0].content).not.toContain('Nguyễn Văn Công Khai');
-    expect(JSON.stringify(posts[0].embedPayload)).not.toContain('Nguyễn Văn Công Khai');
-
-    // 5) Event CONTRIBUTION_APPROVED (honorConsent = true) cũ hơn (T1 < T2) đến muộn -> SKIPPED, không hiện lại tên!
-    const lateOldApprove = await service.handleFundEvent(
-      buildContributionEvent({
-        eventType: CONTRIBUTION_APPROVED,
-        eventId: 'evt-c1-late-replay-new-id',
-        entityId: contrib1Id,
-        contributorAccountId: donorPublicAccountId,
-        honorConsent: true,
-        occurredAt: '2027-01-05T09:30:00.000Z',
-      }),
-    );
-    expect(lateOldApprove.action).toBe('SKIPPED');
-    expect(posts[0].content).not.toContain('Nguyễn Văn Công Khai');
-
-    // 6) Người đóng góp 2 đổi ý từ ẩn danh sang đồng ý -> hiện tên "Trần Thị Ẩn Danh" trên cả content & hydrated payload
-    await service.handleFundEvent(
-      buildContributionEvent({
-        eventType: CONTRIBUTION_HONOR_CHANGED,
-        eventId: 'evt-c2-opt-in',
-        entityId: contrib2Id,
-        contributorAccountId: donorAnonAccountId,
-        honorConsent: true,
-        occurredAt: '2027-01-07T08:00:00.000Z',
-      }),
-    );
-    const feed = await feedService.listPosts(memberA, {});
-    expect(feed.items[0].content).toContain('Trần Thị Ẩn Danh');
-    expect(feed.items[0].content).not.toContain('Nguyễn Văn Công Khai');
-    expect(feed.items[0].embedPayload).toMatchObject({
-      campaignId: clanCampaignId,
-      available: true,
+    // 1) Ban đầu: 3.500.000đ / 2 lượt, chỉ vinh danh Nguyễn Văn Công Khai (không lộ Trần Thị Ẩn Danh)
+    const initial = await feedService.listPosts(memberA, {});
+    const sysInitial = initial.items.find((i) => i.id === sysPostId)!;
+    expect(sysInitial.content).not.toContain('Nguyễn Văn Công Khai');
+    expect(sysInitial.embedPayload).toMatchObject({
+      systemGenerated: true,
       raisedAmount: 3_500_000,
       contributionCount: 2,
-      honoredContributors: ['Trần Thị Ẩn Danh'],
+      honoredContributors: ['Nguyễn Văn Công Khai'],
     });
+    const manualInitial = initial.items.find((i) => i.id === 'manual-fund-post')!;
+    expect(manualInitial.embedPayload).toMatchObject({
+      systemGenerated: false,
+      raisedAmount: 3_500_000,
+      contributionCount: 2,
+      honoredContributors: ['Nguyễn Văn Công Khai'],
+    });
+    const shareFundInitial = initial.items.find((i) => i.id === 'share-fund')!;
+    expect(shareFundInitial.embedPayload).toMatchObject({
+      targetType: 'FUNDRAISING',
+      raisedAmount: 3_500_000,
+      contributionCount: 2,
+      honoredContributors: ['Nguyễn Văn Công Khai'],
+    });
+
+    // 2) Hồ sơ người góp công khai chuyển sang REMOVED sau khi duyệt -> biến mất ngay (BR-13)
+    profiles.find((p) => p.accountId === donorPublicAccountId)!.status = MemberStatus.REMOVED;
+    const afterRemove = await feedService.listPosts(memberA, {});
+    expect(JSON.stringify(afterRemove)).not.toContain('Nguyễn Văn Công Khai');
+    expect(afterRemove.items.find((i) => i.id === sysPostId)!.embedPayload).toMatchObject({
+      raisedAmount: 3_500_000,
+      contributionCount: 2,
+      honoredContributors: [],
+    });
+
+    // 3) Khôi phục trạng thái rồi đảo cả 2 giao dịch đóng góp -> về 0đ / 0 lượt / []
+    profiles.find((p) => p.accountId === donorPublicAccountId)!.status = MemberStatus.ALIVE;
+    contributions[0].reversed = true;
+    contributions[1].reversed = true;
+    const afterReverse = await feedService.listPosts(memberA, {});
+    expect(afterReverse.items.find((i) => i.id === sysPostId)!.embedPayload).toMatchObject({
+      raisedAmount: 0,
+      contributionCount: 0,
+      honoredContributors: [],
+    });
+    expect(afterReverse.items.find((i) => i.id === 'share-fund')!.embedPayload).toMatchObject({
+      raisedAmount: 0,
+      contributionCount: 0,
+      honoredContributors: [],
+    });
+  });
+
+  it('[P1][P2] không tạo thẻ mới từ CONTRIBUTION_HONOR_CHANGED hoặc CAMPAIGN_CLOSED; siết resolveAuthorId và bảo vệ bài hệ thống', async () => {
+    const { service, feedService, posts, campaigns, accounts } = makeHarness();
+
+    // 1) Người góp ẩn danh tắt hiện tên trên đợt chưa có thẻ -> SKIPPED (không tạo thẻ, không lộ danh tính làm authorId)
+    const honorOnly = await service.handleFundEvent(
+      buildContributionEvent({
+        eventType: CONTRIBUTION_HONOR_CHANGED,
+        eventId: 'evt-honor-anon',
+        contributorAccountId: donorAnonAccountId,
+        honorConsent: false,
+        actorId: donorAnonAccountId,
+      }),
+    );
+    expect(honorOnly.action).toBe('SKIPPED');
+    expect(posts).toHaveLength(0);
+
+    // 2) Đóng đợt cũ chưa từng có thẻ -> SKIPPED (không đăng bài "[Đã đóng]" của đợt cũ)
+    campaigns[0].closedAt = new Date('2025-03-01T00:00:00.000Z');
+    const closeOld = await service.handleFundEvent(
+      buildCampaignEvent({
+        eventType: CAMPAIGN_CLOSED,
+        eventId: 'evt-close-old',
+        closedAt: '2025-03-01T00:00:00.000Z',
+      }),
+    );
+    expect(closeOld.action).toBe('SKIPPED');
+    expect(posts).toHaveLength(0);
+
+    // 3) Duyệt đóng góp khi đợt còn mở nhưng actorId là thành viên thường / KTV / LOCKED -> fallback sang CLAN_HEAD ACTIVE
+    campaigns[0].closedAt = null;
+    const fromBadActor = await service.handleFundEvent(
+      buildContributionEvent({
+        eventType: CONTRIBUTION_APPROVED,
+        eventId: 'evt-approve-bad-actor',
+        actorId: techSupportAccountId,
+      }),
+    );
+    expect(fromBadActor.action).toBe('CREATED');
+    expect(posts[0].authorId).toBe(clanHeadAccountId);
+
+    // Đợt chi A khi CLAN_HEAD bị LOCKED -> fallback sang BRANCH_HEAD ACTIVE
+    accounts.find((a) => a.id === clanHeadAccountId)!.status = AccountStatus.LOCKED;
+    await service.handleFundEvent(
+      buildCampaignEvent({
+        eventId: 'evt-branch-fallback',
+        entityId: branchACampaignId,
+        branchId: branchA,
+        fundId: branchAFundId,
+        actorId: lockedAccountId,
+      }),
+    );
+    expect(posts[1].authorId).toBe(branchHeadAAccountId);
+
+    // 4) Bài quỹ hệ thống không cho tự sửa content/category và chặn cựu quản lý xóa không lý do
+    const sysId = posts[0].id;
+    await expect(
+      feedService.updatePost(clanHeadUser, sysId, { content: 'Sửa tay' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(feedService.deletePost(formerClanHeadUser, sysId)).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(feedService.deletePost(clanHeadUser, sysId)).rejects.toThrow(BadRequestException);
+    await expect(
+      feedService.deletePost(clanHeadUser, sysId, { reason: 'Gỡ bài quỹ trùng' }),
+    ).resolves.toMatchObject({ status: ContentStatus.DELETED });
+
+    // Thẻ đã DELETED -> event đóng góp về sau bỏ qua, không cập nhật ồn ào
+    const afterDelete = await service.handleFundEvent(
+      buildContributionEvent({
+        eventType: CONTRIBUTION_APPROVED,
+        eventId: 'evt-after-delete',
+      }),
+    );
+    expect(afterDelete.action).toBe('SKIPPED');
   });
 
   it('cô lập chặt phạm vi chi (branchId === null -> TOAN_HO, khác null -> TRONG_CHI) và nhận sự kiện tự động qua FundDomainEventBus', async () => {
     const { service, fundBus, feedService, posts } = makeHarness();
 
-    // Đợt quỹ Chi A phát qua FundDomainEventBus
     fundBus.publishEvent(
       buildCampaignEvent({
         eventId: 'evt-branch-a-create',
@@ -637,7 +876,6 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     expect(posts).toHaveLength(1);
     expect(posts[0].branchId).toBe(branchA);
 
-    // Thành viên Chi A xem được; thành viên Chi B KHÔNG thấy thẻ quỹ Chi A
     const feedA = await feedService.listPosts(memberA, {});
     const feedB = await feedService.listPosts(memberB, {});
     expect(feedA.items).toHaveLength(1);
@@ -645,7 +883,6 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     expect(feedA.items[0].branchId).toBe(branchA);
     expect(feedB.items).toHaveLength(0);
 
-    // Hủy đăng ký bus khi destroy module
     service.onModuleDestroy();
     fundBus.publishEvent(buildCampaignEvent({ eventId: 'evt-after-destroy' }));
     await new Promise((resolvePromise) => setImmediate(resolvePromise));
