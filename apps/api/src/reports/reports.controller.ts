@@ -99,7 +99,7 @@ export class ReportsController {
     summary:
       'UC-38. Thống kê tương tác bảng tin theo tháng và phạm vi — số bài, bình luận, cảm xúc (BR-11)',
     description:
-      'Tổng hợp theo quy tắc v_tuong_tac_bai_viet (chỉ tính bài PUBLISHED, bình luận PUBLISHED và cảm xúc trên bài đó; loại trừ HIDDEN/DELETED; tháng rỗng trả 0). Tuyệt đối không chấm điểm gắn kết (BR-11).',
+      'Mở cho mọi thành viên đã liên kết hồ sơ trong dòng họ theo đúng phạm vi bảng tin được xem (khác với báo cáo quỹ UC-34/UC-35 chỉ dành cho Trưởng họ/Trưởng chi); chặn Kỹ thuật viên, tài khoản chưa liên kết hồ sơ hoặc lọc chi ngoài phạm vi bằng 403. Nếu chỉ truyền một trong hai tham số fromMonth hoặc toMonth, hệ thống thống kê đúng 1 tháng đó. Tổng hợp theo quy tắc v_tuong_tac_bai_viet (chỉ tính bài PUBLISHED, bình luận PUBLISHED và cảm xúc trên bài đó; loại trừ HIDDEN/DELETED; tháng rỗng trả 0). Tuyệt đối không chấm điểm gắn kết (BR-11).',
   })
   @ApiOkResponse({ type: EngagementReportDto })
   @ApiResponse({ status: 400, description: 'Tham số tháng/năm hoặc phạm vi không hợp lệ' })

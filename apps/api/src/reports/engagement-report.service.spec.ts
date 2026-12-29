@@ -303,6 +303,32 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
         totalInteractions: 9,
       },
     ]);
+    expect(headReport.byCategory).toEqual([
+      {
+        category: 'KHUYEN_HOC_THANH_TICH',
+        categoryLabel: 'Khuyến học–Thành tích',
+        postCount: 1,
+        commentCount: 4,
+        reactionCount: 5,
+        totalInteractions: 9,
+      },
+      {
+        category: 'BAO_HY',
+        categoryLabel: 'Báo hỷ',
+        postCount: 1,
+        commentCount: 2,
+        reactionCount: 3,
+        totalInteractions: 5,
+      },
+      {
+        category: 'KY_NIEM_GIA_DINH',
+        categoryLabel: 'Kỷ niệm gia đình',
+        postCount: 1,
+        commentCount: 1,
+        reactionCount: 2,
+        totalInteractions: 3,
+      },
+    ]);
 
     // Xác nhận dùng SQL CTE (không kéo findMany vào RAM) và chuẩn ADR-0013 UTC -> Asia/Ho_Chi_Minh
     expect(prisma.post.findMany).not.toHaveBeenCalled();
@@ -322,6 +348,9 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
       expect(serializedKeys).not.toContain(forbidden);
       expect(Object.keys(headReport.totals).join(' ').toLowerCase()).not.toContain(forbidden);
       expect(Object.keys(headReport.months[0]).join(' ').toLowerCase()).not.toContain(forbidden);
+      expect(Object.keys(headReport.byCategory[0]).join(' ').toLowerCase()).not.toContain(
+        forbidden,
+      );
     }
     expect(headReport.note).toContain('BR-11');
 
@@ -389,6 +418,98 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
       totalInteractions: 0,
     });
     expect(noBranchReport.months).toHaveLength(3);
+  });
+
+  it('gộp chuyên mục cũ lẫn mã chuẩn, giữ nhãn cho mã legacy và hỗ trợ truyền 1 đầu tháng', async () => {
+    const posts: MockPost[] = [
+      {
+        id: 'cat-1',
+        clanId,
+        branchId: null,
+        category: 'BAO_HY',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-01-05T09:00:00.000+07:00'),
+        comments: [{ id: 'cc1', status: ContentStatus.PUBLISHED }],
+        reactions: [{ id: 'cr1' }],
+      },
+      {
+        id: 'cat-2',
+        clanId,
+        branchId: null,
+        category: 'Báo hỷ',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-01-10T09:00:00.000+07:00'),
+        comments: [{ id: 'cc2', status: ContentStatus.PUBLISHED }],
+        reactions: [{ id: 'cr2' }, { id: 'cr3' }],
+      },
+      {
+        id: 'cat-3',
+        clanId,
+        branchId: null,
+        category: 'báo hỉ',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-01-15T09:00:00.000+07:00'),
+        comments: [],
+        reactions: [{ id: 'cr4' }],
+      },
+      {
+        id: 'cat-4',
+        clanId,
+        branchId: null,
+        category: 'THONG_BAO',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-03-08T09:00:00.000+07:00'),
+        comments: [{ id: 'cc3', status: ContentStatus.PUBLISHED }],
+        reactions: [],
+      },
+    ];
+
+    const { controller } = makeHarness(posts);
+
+    const combined = await controller.getEngagementReport(clanHead, {
+      fromMonth: '2026-01',
+      toMonth: '2026-03',
+    });
+    expect(combined.byCategory).toEqual([
+      {
+        category: 'BAO_HY',
+        categoryLabel: 'Báo hỷ',
+        postCount: 3,
+        commentCount: 2,
+        reactionCount: 4,
+        totalInteractions: 6,
+      },
+      {
+        category: 'THONG_BAO',
+        categoryLabel: 'Thông báo',
+        postCount: 1,
+        commentCount: 1,
+        reactionCount: 0,
+        totalInteractions: 1,
+      },
+    ]);
+
+    const onlyFrom = await controller.getEngagementReport(clanHead, { fromMonth: '2026-01' });
+    expect(onlyFrom.fromMonth).toBe('2026-01');
+    expect(onlyFrom.toMonth).toBe('2026-01');
+    expect(onlyFrom.months).toHaveLength(1);
+    expect(onlyFrom.totals).toEqual({
+      postCount: 3,
+      commentCount: 2,
+      reactionCount: 4,
+      totalInteractions: 6,
+    });
+
+    const onlyTo = await controller.getEngagementReport(clanHead, { toMonth: '2026-03' });
+    expect(onlyTo.fromMonth).toBe('2026-03');
+    expect(onlyTo.toMonth).toBe('2026-03');
+    expect(onlyTo.months).toHaveLength(1);
+    expect(onlyTo.totals).toEqual({
+      postCount: 1,
+      commentCount: 1,
+      reactionCount: 0,
+      totalInteractions: 1,
+    });
   });
 
   it('kiểm soát quyền phạm vi chi/dòng họ, chặn KTV và validate tham số thời gian', async () => {

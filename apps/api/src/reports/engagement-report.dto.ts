@@ -25,7 +25,8 @@ export class EngagementReportQueryDto {
 
   @ApiPropertyOptional({
     example: '2026-01',
-    description: 'Tháng bắt đầu (YYYY-MM, giờ Việt Nam). Khoảng tối đa 24 tháng.',
+    description:
+      'Tháng bắt đầu (YYYY-MM, giờ Việt Nam). Nếu chỉ truyền fromMonth mà bỏ trống toMonth thì hệ thống thống kê đúng 1 tháng đó (toMonth = fromMonth). Khoảng tối đa 24 tháng.',
   })
   @IsOptional()
   @trimString()
@@ -36,7 +37,7 @@ export class EngagementReportQueryDto {
   @ApiPropertyOptional({
     example: '2026-12',
     description:
-      'Tháng kết thúc (YYYY-MM, giờ Việt Nam, tính cả tháng này). Khoảng tối đa 24 tháng.',
+      'Tháng kết thúc (YYYY-MM, giờ Việt Nam, tính cả tháng này). Nếu chỉ truyền toMonth mà bỏ trống fromMonth thì hệ thống thống kê đúng 1 tháng đó (fromMonth = toMonth). Khoảng tối đa 24 tháng.',
   })
   @IsOptional()
   @trimString()
@@ -87,8 +88,11 @@ export class EngagementMonthPointDto extends EngagementTotalsDto {
 }
 
 export class EngagementCategorySummaryDto extends EngagementTotalsDto {
-  @ApiProperty({ example: 'Báo hỷ', description: 'Chuyên mục bài viết' })
+  @ApiProperty({ example: 'BAO_HY', description: 'Mã chuyên mục bài viết đã chuẩn hóa' })
   category: string;
+
+  @ApiProperty({ example: 'Báo hỷ', description: 'Nhãn hiển thị của chuyên mục bài viết' })
+  categoryLabel: string;
 }
 
 /**

@@ -7,6 +7,7 @@ import {
 import { ContentStatus, Prisma } from '@prisma/client';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { normalizePostCategoryInput, resolveCategoryLabel } from '../feed/dto/feed-constants';
 import { getTodayVietnamDateKey, resolveMemberClanId } from '../genealogy/genealogy.helpers';
 import {
   buildPostVisibilityScope,
@@ -114,7 +115,10 @@ export class EngagementReportService {
       m.reactionCount += reactions;
       monthMap.set(row.month, m);
 
-      const c = categoryMap.get(row.category) ?? {
+      const normalizedCategory = normalizePostCategoryInput(row.category);
+      const categoryKey =
+        typeof normalizedCategory === 'string' ? normalizedCategory : row.category;
+      const c = categoryMap.get(categoryKey) ?? {
         postCount: 0,
         commentCount: 0,
         reactionCount: 0,
@@ -122,7 +126,7 @@ export class EngagementReportService {
       c.postCount += posts;
       c.commentCount += comments;
       c.reactionCount += reactions;
-      categoryMap.set(row.category, c);
+      categoryMap.set(categoryKey, c);
     }
 
     let totalPosts = 0;
@@ -148,6 +152,7 @@ export class EngagementReportService {
     const byCategory: EngagementCategorySummaryDto[] = Array.from(categoryMap.entries())
       .map(([category, entry]) => ({
         category,
+        categoryLabel: resolveCategoryLabel(category),
         postCount: entry.postCount,
         commentCount: entry.commentCount,
         reactionCount: entry.reactionCount,
