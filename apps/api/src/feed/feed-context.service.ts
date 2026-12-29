@@ -36,6 +36,7 @@ import {
   PostAuthorDto,
   PostCategoryDto,
   PostMediaItemDto,
+  PostTagViewDto,
   PostViewDto,
   REACTION_KINDS,
   ReactionKindDto,
@@ -656,6 +657,7 @@ export class FeedContextService {
     hydratedEmbedPayload: Record<string, unknown> | null = null,
     shareCount = 0,
     mentions?: ResolvedMentionDto[],
+    tags?: PostTagViewDto[],
   ): PostViewDto {
     const author = this.mapSafeAuthor(post.authorId, post.author, authorAvatarUrl);
     const images = media
@@ -689,6 +691,7 @@ export class FeedContextService {
       commentCount: post._count?.comments ?? 0,
       shareCount,
       ...(mentions !== undefined ? { mentions } : {}),
+      ...(tags !== undefined ? { tags } : {}),
     };
   }
 

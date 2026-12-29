@@ -35,6 +35,7 @@ import {
   ReactionKindDto,
 } from './feed-constants';
 import { ResolvedMentionDto } from './mention.dto';
+import { PostTagViewDto } from './tag.dto';
 
 function parseOptionalQueryBoolean(value: unknown): unknown {
   if (value === undefined || value === null || value === '') return undefined;
@@ -333,6 +334,14 @@ export class ListPostsQueryDto {
   @Transform(({ value }) => parseOptionalQueryBoolean(value))
   @IsBoolean({ message: 'pinned phải là kiểu boolean (true/false)' })
   pinned?: boolean;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Lọc các bài viết có gắn thẻ đã xác nhận (APPROVED) của hồ sơ thành viên này',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'taggedProfileId phải là UUID hợp lệ' })
+  taggedProfileId?: string;
 
   @ApiPropertyOptional({
     description:
@@ -659,6 +668,12 @@ export class PostViewDto {
     description: 'Danh sách thành viên được nhắc tên hợp lệ trong bài viết (B3-16)',
   })
   mentions?: ResolvedMentionDto[];
+
+  @ApiPropertyOptional({
+    type: () => [PostTagViewDto],
+    description: 'Danh sách thẻ thành viên đã xác nhận (APPROVED) trong bài viết / ảnh (B3-18)',
+  })
+  tags?: PostTagViewDto[];
 }
 
 export class PaginatedPostsResponseDto {

@@ -16,6 +16,7 @@ import { FeedMediaService } from './feed-media.service';
 import { FeedMentionService } from './feed-mention.service';
 import { FeedModerationService } from './feed-moderation.service';
 import { FeedShareService } from './feed-share.service';
+import { PostTagService } from './post-tag.service';
 import { PostService } from './post.service';
 import { ReactionService } from './reaction.service';
 
@@ -48,6 +49,7 @@ export class FeedService {
   private readonly reactionService: ReactionService;
   private readonly commentService: CommentService;
   private readonly feedModeration: FeedModerationService;
+  private readonly postTagService: PostTagService;
   private readonly postService: PostService;
 
   constructor(
@@ -65,6 +67,7 @@ export class FeedService {
     @Optional() commentService?: CommentService,
     @Optional() feedModeration?: FeedModerationService,
     @Optional() postService?: PostService,
+    @Optional() postTagService?: PostTagService,
   ) {
     const ctx = feedContext ?? new FeedContextService(prisma, policy, media);
     const fMedia = feedMedia ?? new FeedMediaService(prisma, ctx, media);
@@ -80,14 +83,16 @@ export class FeedService {
     const mod =
       feedModeration ??
       new FeedModerationService(prisma, policy, audit, ctx, fMedia, fEmbed, mention, share, react);
+    const tags = postTagService ?? new PostTagService(prisma, audit, ctx, mention, notifications);
     this.feedMention = mention;
     this.feedShare = share;
     this.reactionService = react;
     this.commentService = comment;
     this.feedModeration = mod;
+    this.postTagService = tags;
     this.postService =
       postService ??
-      new PostService(prisma, policy, audit, ctx, fMedia, fEmbed, mention, share, react, mod);
+      new PostService(prisma, policy, audit, ctx, fMedia, fEmbed, mention, share, react, mod, tags);
   }
 
   createPost(user: AuthUser, dto: FeedDto.CreatePostDto): Promise<FeedDto.PostViewDto> {
@@ -218,6 +223,50 @@ export class FeedService {
     dto: FeedDto.PutReactionDto,
   ): Promise<FeedDto.ReactionResultDto> {
     return this.reactionService.putReaction(user, postId, dto);
+  }
+
+  createPostTags(
+    user: AuthUser,
+    postId: string,
+    dto: FeedDto.CreatePostTagsDto,
+  ): Promise<FeedDto.PostTagViewDto[]> {
+    return this.postTagService.createTags(user, postId, dto);
+  }
+
+  listPostTags(user: AuthUser, postId: string): Promise<FeedDto.PostTagViewDto[]> {
+    return this.postTagService.listPostTags(user, postId);
+  }
+
+  listPendingTags(
+    user: AuthUser,
+    query: FeedDto.ListPendingTagsQueryDto = {},
+  ): Promise<FeedDto.PaginatedPendingTagsResponseDto> {
+    return this.postTagService.listPendingTagsForUser(user, query);
+  }
+
+  respondToPostTag(
+    user: AuthUser,
+    postId: string,
+    tagId: string,
+    dto: FeedDto.RespondPostTagDto,
+  ): Promise<FeedDto.PostTagViewDto> {
+    return this.postTagService.respondToTag(user, postId, tagId, dto);
+  }
+
+  removePostTag(
+    user: AuthUser,
+    postId: string,
+    tagId: string,
+  ): Promise<FeedDto.RemovePostTagResultDto> {
+    return this.postTagService.removeTag(user, postId, tagId);
+  }
+
+  listProfilePosts(
+    user: AuthUser,
+    profileId: string,
+    query: FeedDto.ListHomeFeedQueryDto = {},
+  ): Promise<PaginatedResult<FeedDto.PostViewDto>> {
+    return this.postService.listProfilePosts(user, profileId, query);
   }
 
   private notifyCommentCreatedInTx(
