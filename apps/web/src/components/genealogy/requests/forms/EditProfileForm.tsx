@@ -244,7 +244,7 @@ export function EditProfileForm({
       if (generation.trim()) {
         const genNum = Number(generation);
         if (!Number.isInteger(genNum) || genNum < 1 || genNum > 50) {
-          nextGenError = 'Đời / thế hệ phải là số nguyên từ 1 đến 50.';
+          nextGenError = 'Đời phải là số nguyên từ 1 đến 50.';
           focusTarget ??= () => generationRef.current?.focus();
         }
       }
@@ -346,7 +346,7 @@ export function EditProfileForm({
             </FormField>
 
             <FormField
-              label={t('Đời / Thế hệ')}
+              label={t('Đời')}
               htmlFor="edit-generation"
               errorId="edit-generation-error"
               error={generationError ? t(generationError) : undefined}

@@ -76,7 +76,7 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
   burialPlace: 'Nơi an táng',
   bio: 'Tiểu sử',
   status: 'Tình trạng',
-  generation: 'Đời / Thế hệ',
+  generation: 'Đời',
   branchId: 'Thuộc chi',
   portraitMediaId: 'Ảnh chân dung',
 };

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import type { JoinRequestRecord, MyJoinRequestItem } from '../../lib/genealogy-api';
 import { useLanguage, useT } from '../../lib/i18n';
 import { translateServerMessage } from '../../lib/i18n/server-messages';
-import { Button, Modal, StatusBadge } from '../ui';
+import { Button, Dialog, StatusBadge } from '../ui';
 import { JoinHistory } from './JoinHistory';
 import { joinRelationText } from './join-relation';
 
@@ -140,14 +140,15 @@ export function JoinPending({
         </Button>
       </div>
 
-      <Modal
+      <Dialog
         isOpen={confirmCancelOpen}
         onClose={() => {
           if (!cancelling) onCloseCancelModal();
         }}
         title={t('Hủy yêu cầu gia nhập?')}
+        mobile="card"
         footer={
-          <div className="ob-form-actions">
+          <>
             <Button
               type="button"
               variant="secondary"
@@ -164,11 +165,11 @@ export function JoinPending({
             >
               {t('Hủy yêu cầu')}
             </Button>
-          </div>
+          </>
         }
       >
         <p>{t('Bạn có thể gửi lại bất cứ lúc nào.')}</p>
-      </Modal>
+      </Dialog>
     </section>
   );
 

@@ -1083,6 +1083,15 @@
   object-fit: cover;
 }
 
+/* Khung ảnh cắt phần tràn, nên vòng tiêu điểm vẽ đè lên ảnh, viền trắng bên trong cho ảnh tối. */
+.fd-media-btn:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--brand-primary);
+  box-shadow: inset 0 0 0 2px var(--text-on-fill);
+}
+
 .fd-media--1 {
   grid-template-columns: minmax(0, 1fr);
 }

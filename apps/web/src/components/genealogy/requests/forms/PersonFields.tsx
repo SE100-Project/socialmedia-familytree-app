@@ -160,7 +160,7 @@ export function PersonFields({
           </FormField>
 
           <FormField
-            label={t('Đời / Thế hệ')}
+            label={t('Đời')}
             htmlFor={`${idPrefix}-generation`}
             errorId={`${idPrefix}-generation-error`}
             hint={t('Để trống nếu muốn tự suy khi nối quan hệ')}

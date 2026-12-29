@@ -14,7 +14,6 @@
   max-width: 640px;
 }
 
-.sc-form,
 .sc-stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

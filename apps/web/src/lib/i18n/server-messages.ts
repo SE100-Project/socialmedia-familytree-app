@@ -97,11 +97,6 @@ const SERVER_MESSAGE_PATTERNS: readonly ServerMessagePattern[] = [
     extract: (match) => ({ field: match[1] }),
   },
   {
-    pattern: /^(\S+) phải là UUID hợp lệ$/,
-    template: 'Dữ liệu định danh không hợp lệ.',
-    extract: () => ({}),
-  },
-  {
     pattern: /^Chi "(.+)" đã tồn tại trong dòng họ$/,
     template: 'Chi "{name}" đã tồn tại trong dòng họ',
     extract: (match) => ({ name: match[1] }),
@@ -127,6 +122,66 @@ const SERVER_MESSAGE_PATTERNS: readonly ServerMessagePattern[] = [
     extract: (match) => ({ code: match[1] }),
   },
   {
+    pattern: /^Bình luận trả lời chỉ hỗ trợ tối đa (\d+) cấp lồng nhau$/,
+    template: 'Chỉ trả lời bình luận được tối đa {max} cấp',
+    extract: (match) => ({ max: Number(match[1]) }),
+  },
+  {
+    pattern: /^Tối đa (\d+) lượt nhắc tên mỗi (?:bình luận|bài viết|nội dung)$/,
+    template: 'Chỉ nhắc tên được tối đa {max} người',
+    extract: (match) => ({ max: Number(match[1]) }),
+  },
+  {
+    pattern: /^Lý do(?: kiểm duyệt)? tối đa (\d+) ký tự$/,
+    template: 'Lý do tối đa {max} ký tự',
+    extract: (match) => ({ max: Number(match[1]) }),
+  },
+  {
+    pattern: /^Mỗi bài viết tối đa (\d+) (?:tệp|ảnh) đính kèm$/,
+    template: 'Mỗi bài viết tối đa {max} ảnh hoặc video',
+    extract: (match) => ({ max: Number(match[1]) }),
+  },
+  {
+    pattern: /^Mỗi bài viết chỉ hỗ trợ tối đa (\d+) video$/,
+    template: 'Mỗi bài viết tối đa {max} video',
+    extract: (match) => ({ max: Number(match[1]) }),
+  },
+  {
+    pattern: /^Không tìm thấy tệp media đính kèm \(.+\)$/,
+    template: 'Không tìm thấy tệp đính kèm',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Không thể tính ngày âm lịch (\S+) cho năm (\d+)$/,
+    template: 'Không tính được ngày âm lịch {date} cho năm {year}',
+    extract: (match) => ({ date: match[1], year: match[2] }),
+  },
+  {
+    pattern: /^Ngày.* phải nằm trong khoảng năm 1800–2200$/,
+    template: 'Ngày phải nằm trong khoảng năm 1800–2200',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Ngày.* âm lịch phải có (?:tháng từ 01 đến 12|ngày từ 01 đến 30)$/,
+    template: 'Ngày âm lịch không hợp lệ',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Ngày.* không được lớn hơn ngày hiện tại$/,
+    template: 'Không chọn được ngày trong tương lai',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Không thể xóa tệp media đang được sử dụng .+$/,
+    template: 'Tệp này đang được dùng nên chưa xóa được. Gỡ tệp khỏi nơi đang dùng trước.',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Chuyên mục(?: lọc)? không hợp lệ \(.+\)$/,
+    template: 'Chuyên mục không hợp lệ',
+    extract: () => ({}),
+  },
+  {
     pattern: /^Chi \S+ không thuộc dòng họ hoặc không có Trưởng chi đương nhiệm hợp lệ$/,
     template: 'Chi được chọn không còn Trưởng chi. Tải lại rồi chọn lại.',
     extract: () => ({}),
@@ -144,15 +199,19 @@ const INTERNAL_NOTE = new RegExp(
     `\\s*\\((?:bắt buộc theo )?${RULE_CODES}\\)`,
     `\\s+theo ${RULE_CODES}`,
     // Tên trường hoặc hằng số trong ngoặc: "(deathDate)", "(ALIVE)".
-    '\\s*\\((?:gender|[A-Z_]{4,}|[a-z]+(?:[A-Z][a-z]+)+(?:\\s*=\\s*\\w+)?)\\)',
+    '\\s*\\((?:gender|[A-Z_]{4,}(?:, [A-Z_]{4,})*|[a-z]+(?:[A-Z][a-z]+)+(?:\\s*=\\s*\\w+)?)\\)',
   ].join('|'),
   'g',
 );
 
-/** Bỏ mã quy tắc và tên trường nội bộ khỏi câu lỗi máy chủ. */
+/** Bỏ mã quy tắc, tên trường và cách nói nội bộ khỏi câu lỗi máy chủ. */
 export function stripInternalNotes(message: string): string {
-  return message.replace(INTERNAL_NOTE, '');
+  return message.replace(INTERNAL_NOTE, '').replace(/xóa mềm/g, 'xóa');
 }
+
+// Câu chỉ gặp khi ứng dụng gọi API sai kiểu dữ liệu; người dùng không sửa được theo câu đó.
+const DEVELOPER_ONLY =
+  /\b(?:UUID|ISO 8601|JSON|boolean|cursor|scope|limit|idempotency-?key|bytes|YYYY|Authorization)\b|mã định danh|vị trí trang|\b[a-z]+[A-Z]\w*|\b[A-Z]{2,}(?:_[A-Z]+)+\b|phải là (?:true|(?:một )?(?:chuỗi|mảng|danh sách|đối tượng|kiểu|giá trị|số nguyên không âm))|(?:là|nhận|chọn|:) [A-Z]{4,}\b/;
 
 export function translateServerMessage(t: Translate, rawMessage: string): string {
   const message = stripInternalNotes(rawMessage);
@@ -161,6 +220,9 @@ export function translateServerMessage(t: Translate, rawMessage: string): string
     if (match) {
       return t(entry.template, entry.extract(match));
     }
+  }
+  if (DEVELOPER_ONLY.test(message)) {
+    return t('Dữ liệu gửi lên chưa đúng. Tải lại trang rồi thử lại.');
   }
   return t(message);
 }

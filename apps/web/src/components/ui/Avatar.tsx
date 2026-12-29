@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../../lib/i18n';
 import { getInitials } from '../../lib/text';
 
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | number;
@@ -43,6 +44,7 @@ export function Avatar({
   alt,
   decorative = false,
 }: AvatarProps) {
+  const t = useT();
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -64,7 +66,7 @@ export function Avatar({
       {showImage ? (
         <img
           src={src!}
-          alt={decorative ? '' : (alt ?? name ?? 'Ảnh đại diện')}
+          alt={decorative ? '' : (alt ?? name ?? t('Ảnh đại diện'))}
           className="ui-avatar-img"
           loading="lazy"
           onError={() => setFailed(true)}

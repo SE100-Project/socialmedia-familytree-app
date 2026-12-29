@@ -158,7 +158,7 @@ export function CreateClanWizard({ onBackToOptions, onCreated }: CreateClanWizar
     if (relationToAncestor === 'UNKNOWN' && creatorGeneration.trim()) {
       const parsed = Number(creatorGeneration.trim());
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
-        errors.creatorGeneration = 'Đời / thế hệ phải là số nguyên từ 1 đến 50.';
+        errors.creatorGeneration = 'Đời phải là số nguyên từ 1 đến 50.';
       } else {
         optionalGenNum = parsed;
       }
@@ -765,7 +765,7 @@ export function CreateClanWizard({ onBackToOptions, onCreated }: CreateClanWizar
 
               {relationToAncestor === 'UNKNOWN' && (
                 <FormField
-                  label={t('Đời / Thế hệ (tùy chọn)')}
+                  label={t('Đời (không bắt buộc)')}
                   htmlFor="init-creator-generation"
                   errorId="init-creator-generation-error"
                   error={createErrors.creatorGeneration ? t(createErrors.creatorGeneration) : undefined}

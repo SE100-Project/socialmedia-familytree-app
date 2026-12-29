@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import { RouteErrorBoundary } from './components/layout/RouteErrorBoundary';
 import { Spinner, ToastProvider } from './components/ui';
+import { usePageHeading } from './hooks/usePageHeading';
 import { initFontSize } from './lib/font-size';
 import { initLanguage } from './lib/i18n';
 import { lazyRoute } from './lib/lazy-route';
@@ -174,6 +175,8 @@ export function App() {
     initFontSize();
     initLanguage();
   }, []);
+
+  usePageHeading();
 
   return (
     <ToastProvider>

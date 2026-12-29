@@ -1,23 +1,31 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Modal } from './Modal';
+import { Dialog } from './Dialog';
 
 afterEach(() => {
   cleanup();
-  document.body.style.overflow = '';
+  vi.restoreAllMocks();
+  document.body.removeAttribute('style');
 });
 
-describe('Modal accessibility and focus trap', () => {
+/** Giả lập máy có thanh cuộn chiếm chỗ. */
+function mockScrollbar(width: number) {
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(
+    window.innerWidth - width,
+  );
+}
+
+describe('Dialog: tiêu điểm và khóa cuộn', () => {
   it('assigns unique aria-labelledby IDs when two modals are open', () => {
     render(
       <>
-        <Modal isOpen onClose={() => {}} title="Hộp thoại thứ nhất">
+        <Dialog isOpen onClose={() => {}} title="Hộp thoại thứ nhất">
           <p>Nội dung 1</p>
-        </Modal>
-        <Modal isOpen onClose={() => {}} title="Hộp thoại thứ hai">
+        </Dialog>
+        <Dialog isOpen onClose={() => {}} title="Hộp thoại thứ hai">
           <p>Nội dung 2</p>
-        </Modal>
+        </Dialog>
       </>,
     );
 
@@ -37,9 +45,9 @@ describe('Modal accessibility and focus trap', () => {
   it('calls onClose when Escape is pressed', () => {
     const onClose = vi.fn();
     render(
-      <Modal isOpen onClose={onClose} title="Xác nhận">
+      <Dialog isOpen onClose={onClose} title="Xác nhận">
         <button type="button">OK</button>
-      </Modal>,
+      </Dialog>,
     );
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -50,14 +58,14 @@ describe('Modal accessibility and focus trap', () => {
     render(
       <>
         <button type="button">Ngoài modal</button>
-        <Modal isOpen onClose={() => {}} title="Chỉnh sửa">
-          <button type="button">Đầu</button>
+        <Dialog isOpen onClose={() => {}} title="Chỉnh sửa">
+          <button type="button">Giữa</button>
           <button type="button">Cuối</button>
-        </Modal>
+        </Dialog>
       </>,
     );
 
-    const firstBtn = screen.getByRole('button', { name: 'Đầu' });
+    const firstBtn = screen.getByRole('button', { name: 'Đóng' });
     const lastBtn = screen.getByRole('button', { name: 'Cuối' });
 
     await waitFor(() => {
@@ -81,11 +89,11 @@ describe('Modal accessibility and focus trap', () => {
           <button type="button" onClick={() => setOpen(true)}>
             Mở hộp thoại
           </button>
-          <Modal isOpen={open} onClose={() => setOpen(false)} title="Chi tiết">
+          <Dialog isOpen={open} onClose={() => setOpen(false)} title="Chi tiết">
             <button type="button" onClick={() => setOpen(false)}>
-              Đóng
+              Xong
             </button>
-          </Modal>
+          </Dialog>
         </>
       );
     }
@@ -95,12 +103,11 @@ describe('Modal accessibility and focus trap', () => {
     trigger.focus();
     fireEvent.click(trigger);
 
-    const closeBtn = screen.getByRole('button', { name: 'Đóng' });
     await waitFor(() => {
-      expect(document.activeElement).toBe(closeBtn);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Đóng' }));
     });
 
-    fireEvent.click(closeBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'Xong' }));
     expect(document.activeElement).toBe(trigger);
   });
 
@@ -116,12 +123,12 @@ describe('Modal accessibility and focus trap', () => {
           <button type="button" onClick={() => setFirst(false)}>
             Đóng lớp 1
           </button>
-          <Modal isOpen={first} onClose={() => setFirst(false)} title="Lớp 1">
+          <Dialog isOpen={first} onClose={() => setFirst(false)} title="Lớp 1">
             <p>A</p>
-          </Modal>
-          <Modal isOpen={second} onClose={() => setSecond(false)} title="Lớp 2">
+          </Dialog>
+          <Dialog isOpen={second} onClose={() => setSecond(false)} title="Lớp 2">
             <p>B</p>
-          </Modal>
+          </Dialog>
         </>
       );
     }
@@ -142,21 +149,22 @@ describe('Modal accessibility and focus trap', () => {
 
     render(
       <>
-        <Modal isOpen onClose={onCloseBottom} title="Modal dưới">
+        <Dialog isOpen onClose={onCloseBottom} title="Hộp dưới">
           <button type="button">Nút dưới</button>
-        </Modal>
-        <Modal isOpen onClose={onCloseTop} title="Modal trên">
+        </Dialog>
+        <Dialog isOpen onClose={onCloseTop} title="Hộp trên">
           <button type="button">Nút trên 1</button>
           <button type="button">Nút trên 2</button>
-        </Modal>
+        </Dialog>
       </>,
     );
 
-    const topBtn1 = screen.getByRole('button', { name: 'Nút trên 1' });
+    const topDialog = screen.getByRole('dialog', { name: 'Hộp trên' });
+    const topClose = within(topDialog).getByRole('button', { name: 'Đóng' });
     const topBtn2 = screen.getByRole('button', { name: 'Nút trên 2' });
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(topBtn1);
+      expect(document.activeElement).toBe(topClose);
     });
 
     // Shift+Tab wraps inside top modal instead of jumping to bottom modal
@@ -167,5 +175,44 @@ describe('Modal accessibility and focus trap', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onCloseTop).toHaveBeenCalledTimes(1);
     expect(onCloseBottom).not.toHaveBeenCalled();
+  });
+
+  it('bù bề rộng thanh cuộn một lần khi hai hộp chồng nhau và trả lại giá trị cũ khi đóng hết', () => {
+    mockScrollbar(15);
+    document.body.style.paddingRight = '4px';
+    const dialogs = (first: boolean, second: boolean) => (
+      <>
+        <Dialog isOpen={first} onClose={() => {}} title="Lớp 1">
+          <p>A</p>
+        </Dialog>
+        <Dialog isOpen={second} onClose={() => {}} title="Lớp 2">
+          <p>B</p>
+        </Dialog>
+      </>
+    );
+
+    const { rerender } = render(dialogs(true, false));
+    expect(document.body.style.paddingRight).toBe('19px');
+
+    rerender(dialogs(true, true));
+    expect(document.body.style.paddingRight).toBe('19px');
+
+    rerender(dialogs(false, true));
+    expect(document.body.style.paddingRight).toBe('19px');
+
+    rerender(dialogs(false, false));
+    expect(document.body.style.paddingRight).toBe('4px');
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  it('không thêm khoảng bù khi thanh cuộn không chiếm chỗ', () => {
+    mockScrollbar(0);
+    render(
+      <Dialog isOpen onClose={() => {}} title="Xác nhận">
+        <p>A</p>
+      </Dialog>,
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.body.style.paddingRight).toBe('');
   });
 });

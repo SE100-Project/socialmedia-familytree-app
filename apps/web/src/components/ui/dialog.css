@@ -110,7 +110,7 @@
     flex-direction: row-reverse;
     justify-content: flex-end;
     padding: 10px 16px 10px 8px;
-    gap: 4px;
+    gap: 8px;
   }
 
   .dlg-backdrop--mobile-full .dlg-close-icon-desktop {

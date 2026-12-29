@@ -123,6 +123,7 @@ const EXTRA_ACTION_LABELS: Record<string, string> = {
 };
 
 const EXTRA_FIELD_LABELS: Record<string, string> = {
+  generation: 'Đời',
   title: 'Tiêu đề',
   subject: 'Tiêu đề',
   description: 'Nội dung',

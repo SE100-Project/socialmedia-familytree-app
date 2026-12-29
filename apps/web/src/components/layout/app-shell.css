@@ -35,6 +35,24 @@
   fill: var(--gold);
 }
 
+/* Liên kết tới nội dung chính, chỉ hiện khi nhận tiêu điểm bàn phím */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 60;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-link);
+  font-weight: 600;
+  box-shadow: var(--shadow-lg);
+}
+
+.skip-link:not(:focus) {
+  transform: translateY(-80px);
+}
+
 /* Shell layout & lớp phủ khi menu trên thanh trên mở */
 .app-shell {
   min-height: 100vh;

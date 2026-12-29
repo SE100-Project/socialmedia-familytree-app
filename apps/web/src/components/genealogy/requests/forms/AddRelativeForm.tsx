@@ -104,7 +104,7 @@ export function AddRelativeForm({
     if (person.generation?.trim()) {
       const genNum = Number(person.generation);
       if (!Number.isInteger(genNum) || genNum < 1 || genNum > 50) {
-        nextErrors.generation = 'Đời / thế hệ phải là số nguyên từ 1 đến 50.';
+        nextErrors.generation = 'Đời phải là số nguyên từ 1 đến 50.';
         focusTarget ??= () => generationRef.current?.focus();
       }
     }

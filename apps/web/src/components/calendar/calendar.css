@@ -82,10 +82,6 @@
   border-color: var(--brand-primary);
 }
 
-.cal-pill:focus-visible {
-  outline-offset: -3px;
-}
-
 .cal-pill[aria-pressed='true'] {
   background: var(--bg-chrome);
   border-color: var(--bg-chrome);

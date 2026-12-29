@@ -41,7 +41,7 @@ export const en: Record<string, string> = {
   'Đề nghị sửa cây': 'Propose a tree update',
   'Khai báo đóng góp': 'Report a contribution',
   'Lập phiếu chi': 'Create a payment voucher',
-  'Mở đợt vận động': 'Start a fundraiser',
+  'Mở đợt vận động': 'Start a fundraising drive',
   'Tạo chi mới': 'Create a branch',
   'Tài khoản và bảo mật': 'Account and security',
   'Quyền riêng tư': 'Privacy',
@@ -85,14 +85,14 @@ export const en: Record<string, string> = {
   'Không sao chép được, vui lòng chép thủ công': 'Could not copy, please copy manually',
   'Thông báo ({count} chưa đọc)': 'Notifications ({count} unread)',
   'Thông báo gần đây': 'Recent notifications',
-  'Bạn có {count} thông báo chưa đọc': 'You have {count} unread notifications',
+  'Bạn có {count} thông báo chưa đọc': 'You have {count} unread {count:notification|notifications}',
   'Không có thông báo chưa đọc': 'No unread notifications',
   'Đang tải thông báo': 'Loading notifications',
   'Không tải được thông báo.': 'Could not load notifications.',
   'Thử lại': 'Retry',
   'Chưa có thông báo nào': 'No notifications yet',
   'Không thể đánh dấu thông báo đã đọc.': 'Could not mark notification as read.',
-  'Đã đánh dấu {count} thông báo là đã đọc.': 'Marked {count} notifications as read.',
+  'Đã đánh dấu {count} thông báo là đã đọc.': 'Marked {count} {count:notification|notifications} as read.',
   'Không thể đánh dấu tất cả là đã đọc.': 'Could not mark all as read.',
   'Không thể hiển thị trang này': 'Unable to display this page',
   'Quay lại': 'Back',
@@ -175,7 +175,7 @@ export const en: Record<string, string> = {
   'Đã có tài khoản?': 'Already have an account?',
   'Nhập mã 6 số': 'Enter the 6-digit code',
   'Mã đã gửi tới {target}, dùng được trong {minutes} phút.':
-    'Code sent to {target}, valid for {minutes} minutes.',
+    'Code sent to {target}, valid for {minutes} {minutes:minute|minutes}.',
   'Mã dùng thử': 'Demo code',
   'Chưa nhận được mã?': "Didn't get a code?",
   'Gửi lại sau {time}': 'Resend in {time}',
@@ -208,7 +208,7 @@ export const en: Record<string, string> = {
   'Liên kết chỉ dùng được một lần. Các thiết bị khác sẽ bị đăng xuất.':
     'This link can only be used once. Other devices will be logged out.',
   'Hãy đổi trong {minutes} phút. Các thiết bị khác sẽ bị đăng xuất.':
-    'Change it within {minutes} minutes. Other devices will be logged out.',
+    'Change it within {minutes} {minutes:minute|minutes}. Other devices will be logged out.',
   'Các thiết bị khác sẽ bị đăng xuất.': 'Other devices will be logged out.',
   'Mật khẩu mới': 'New password',
   'Nhập mật khẩu mới': 'Enter new password',
@@ -406,7 +406,6 @@ export const en: Record<string, string> = {
   'Xóa đời trung gian thứ {index}': 'Remove intermediate generation {index}',
   'Xóa': 'Remove',
   'Họ tên đời {generation}': 'Full name for gen {generation}',
-  'Đời / Thế hệ (tùy chọn)': 'Generation (optional)',
   'Bỏ trống nếu chưa rõ': 'Leave blank if unsure',
   'Bạn sẽ là Trưởng họ và có quyền quản lý toàn họ.':
     'You will be the clan head and manage the whole family.',
@@ -460,7 +459,7 @@ export const en: Record<string, string> = {
     'Please enter the setup code provided by the administrator.',
   'Vui lòng nhập họ tên cụ tổ.': "Please enter the ancestor's full name.",
   'Vui lòng nhập họ tên của bạn.': 'Please enter your full name.',
-  'Đời / thế hệ phải là số nguyên từ 1 đến 50.':
+  'Đời phải là số nguyên từ 1 đến 50.':
     'Generation must be a whole number from 1 to 50.',
   'Vui lòng thêm ít nhất 1 đời trung gian hoặc chọn "Chưa rõ / sẽ nối sau".':
     'Please add at least 1 intermediate generation or choose "Not sure / connect later".',
@@ -488,7 +487,7 @@ export const en: Record<string, string> = {
   'Đăng nhập không thành công. Vui lòng thử lại.': 'Log in failed. Please try again.',
   'Đăng ký không thành công. Vui lòng thử lại.': 'Sign up failed. Please try again.',
   'Bạn đã nhập sai mật khẩu quá số lần cho phép. Vui lòng thử lại sau {minutes} phút.':
-    'Too many incorrect password attempts. Please try again in {minutes} minutes.',
+    'Too many incorrect password attempts. Please try again in {minutes} {minutes:minute|minutes}.',
   'Tài khoản đã bị khóa': 'This account is locked.',
   'Tài khoản không ở trạng thái hoạt động': 'This account is not active.',
   'Tài khoản không hợp lệ hoặc đã bị khóa': 'This account is invalid or locked.',
@@ -538,9 +537,9 @@ export const en: Record<string, string> = {
   'Bạn đã thử khôi phục mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.':
     'Too many password recovery attempts. Please try again in 15 minutes.',
   'Nếu tài khoản tồn tại và có email, liên kết đặt lại mật khẩu đã được gửi. Liên kết có hiệu lực trong {minutes} phút.':
-    'If the account exists and has an email, a password reset link has been sent. It is valid for {minutes} minutes.',
+    'If the account exists and has an email, a password reset link has been sent. It is valid for {minutes} {minutes:minute|minutes}.',
   'Xác thực Google Authenticator thành công. Vui lòng đặt mật khẩu mới với token này trong vòng {minutes} phút.':
-    'Google Authenticator verified. Please set a new password within {minutes} minutes.',
+    'Google Authenticator verified. Please set a new password within {minutes} {minutes:minute|minutes}.',
   'Mã khôi phục không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện lại.':
     'Recovery link or code is invalid or expired. Please try again.',
   'Đặt lại mật khẩu mới thành công! Mọi thiết bị đã được đăng xuất, hãy đăng nhập bằng mật khẩu mới.':
@@ -679,14 +678,14 @@ export const en: Record<string, string> = {
   'Thương': 'Care',
   'Vui': 'Joy',
   'Bạn và 1 người': 'You and 1 other',
-  'Bạn và {count} người': 'You and {count} others',
+  'Bạn và {count} người': 'You and {count} {count:other|others}',
   '1 người': '1 person',
-  '{count} người': '{count} people',
+  '{count} người': '{count} {count:person|people}',
   '1 cảm xúc': '1 reaction',
-  '{count} cảm xúc': '{count} reactions',
+  '{count} cảm xúc': '{count} {count:reaction|reactions}',
   'Bình luận': 'Comment',
   '1 bình luận': '1 comment',
-  '{count} bình luận': '{count} comments',
+  '{count} bình luận': '{count} {count:comment|comments}',
   'Lưu': 'Save',
   'Đã lưu': 'Saved',
   'Bài của {name}': "{name}'s post",
@@ -700,7 +699,7 @@ export const en: Record<string, string> = {
   'Thử tải lại bình luận': 'Retry loading comments',
   'Xem thêm bình luận': 'Load more comments',
   'Xem 1 phản hồi': 'View 1 reply',
-  'Xem {count} phản hồi': 'View {count} replies',
+  'Xem {count} phản hồi': 'View {count} {count:reply|replies}',
   'Thu gọn phản hồi': 'Hide replies',
   'Đang tải phản hồi…': 'Loading replies…',
   'Chưa có phản hồi nào.': 'No replies yet.',
@@ -736,7 +735,7 @@ export const en: Record<string, string> = {
   'Ảnh {index} trong bài viết của {name}': "Photo {index} in {name}'s post",
   'Video {file} của {name}': "Video {file} by {name}",
   '1 bài': '1 post',
-  '{count} bài': '{count} posts',
+  '{count} bài': '{count} {count:post|posts}',
   'Bài đã lưu nằm ở đâu?': 'Where are saved posts stored?',
   'Danh sách này chỉ lưu trên trình duyệt đang dùng.':
     'This list is only saved in your current browser.',
@@ -750,9 +749,9 @@ export const en: Record<string, string> = {
   'hôm qua': 'yesterday',
   '{count} phút trước': '{count} min ago',
   '1 giờ trước': '1 hour ago',
-  '{count} giờ trước': '{count} hours ago',
+  '{count} giờ trước': '{count} {count:hour|hours} ago',
   '1 ngày trước': '1 day ago',
-  '{count} ngày trước': '{count} days ago',
+  '{count} ngày trước': '{count} {count:day|days} ago',
   'Tổng quan gia phả': 'Family overview',
   'Chưa kết nối': 'Disconnected',
   'Hồ sơ phả hệ': 'Family profiles',
@@ -793,7 +792,7 @@ export const en: Record<string, string> = {
   'Đổi ảnh đại diện': 'Change profile photo',
   'Xem trang như người trong họ': 'View page as a family member',
   'Các mục trang cá nhân': 'Profile sections',
-  '{count} người trong họ': '{count} people in the family',
+  '{count} người trong họ': '{count} {count:person|people} in the family',
   'Kết hôn với {name}': 'Married to {name}',
   'Sống ở {place}': 'Lives in {place}',
   'Quê {place}': 'From {place}',
@@ -954,7 +953,6 @@ export const en: Record<string, string> = {
   'Loại lịch ngày mất': 'Calendar type',
   'Nơi an táng': 'Burial place',
   'Tiểu sử': 'Bio',
-  'Đời / Thế hệ': 'Generation',
   'Ảnh chân dung': 'Portrait photo',
   'Khuyết danh (ẩn thông tin, giữ liên kết cây)': 'Unnamed (hide details, keep tree links)',
   'Ngày cưới': 'Wedding date',
@@ -1080,7 +1078,7 @@ export const en: Record<string, string> = {
   'Loại lịch ngày giỗ': 'Death anniversary calendar',
   'Tiểu sử ngắn': 'Short bio',
   'Ghi chú ngắn về vai vế, quê quán': 'Short note about family role or hometown',
-  'Ảnh chân dung (tùy chọn)': 'Portrait photo (optional)',
+  'Ảnh chân dung (không bắt buộc)': 'Portrait photo (optional)',
   'JPEG, PNG hoặc WebP, tối đa 5MB.': 'JPEG, PNG, or WebP, up to 5MB.',
   'Chọn ảnh chân dung hồ sơ': 'Select profile portrait',
   'Chọn ảnh khác': 'Choose another photo',
@@ -1126,7 +1124,6 @@ export const en: Record<string, string> = {
   'Vui lòng chọn hồ sơ cần ẩn.': 'Please select a profile to hide.',
 
   // Câu lỗi máy chủ của luồng đề nghị cập nhật phả hệ
-  'Dữ liệu định danh không hợp lệ.': 'Invalid identifier.',
   'Trường đề nghị chỉnh sửa không hợp lệ: {field}': 'Invalid profile edit field: {field}.',
   'Trường đề nghị ghi nhận qua đời không hợp lệ: {field}': 'Invalid death record field: {field}.',
   'Vui lòng nhập lý do đề nghị cập nhật phả hệ':
@@ -1247,7 +1244,7 @@ export const en: Record<string, string> = {
   'Danh sách thành viên': 'Member list',
   'Xem chi tiết': 'View details',
   'Đang hiện 1 người': 'Showing 1 person',
-  'Đang hiện {count} người': 'Showing {count} people',
+  'Đang hiện {count} người': 'Showing {count} {count:person|people}',
 
   'Đóng chi tiết hồ sơ': 'Close profile details',
   'Đang tải hồ sơ…': 'Loading profile…',
@@ -1286,8 +1283,8 @@ export const en: Record<string, string> = {
   'Chưa tải hồ sơ': 'Profile not loaded',
 
   '{name}, mã {code}. {branches} chi, {members} người.':
-    '{name}, code {code}. {branches} branches, {members} people.',
-  '{branches} chi, {members} người.': '{branches} branches, {members} people.',
+    '{name}, code {code}. {branches} {branches:branch|branches}, {members} {members:person|people}.',
+  '{branches} chi, {members} người.': '{branches} {branches:branch|branches}, {members} {members:person|people}.',
   'Đang tải danh sách chi': 'Loading branches',
   'Chưa tải được danh sách chi': 'Could not load branches',
   'Chưa có chi nào trong dòng họ': 'No branches in the family yet',
@@ -1299,7 +1296,6 @@ export const en: Record<string, string> = {
   'Chưa có Trưởng chi': 'No branch head',
   'Đổi Trưởng chi': 'Change branch head',
   'Chỉ định Trưởng chi': 'Assign branch head',
-  'Chỉ định Trưởng {name}': 'Assign head of {name}',
   'Chỉ định {name}': 'Assign {name}',
   'Tìm theo tên hoặc đời': 'Search by name or generation',
   'Chọn Trưởng chi': 'Choose branch head',
@@ -1390,13 +1386,13 @@ export const en: Record<string, string> = {
   'Bạn đã gia nhập, đang chờ xếp vị trí trên cây.':
     'You have joined and are waiting to be placed on the tree.',
   'Không tải được danh sách chờ xếp vị trí.': 'Could not load unplaced profiles.',
-  '{count} hồ sơ chờ xếp vị trí': '{count} profiles waiting to be placed',
+  '{count} hồ sơ chờ xếp vị trí': '{count} {count:profile|profiles} waiting to be placed',
   'Xem': 'View',
   'Còn {count} hồ sơ ngoài chi bạn quản lý, do Trưởng họ xử lý.':
-    '{count} more unplaced profiles outside your branch, handled by the clan head.',
-  '{count} hồ sơ chưa có vị trí trên cây': '{count} profiles not yet placed on the tree',
+    '{count} more unplaced {count:profile|profiles} outside your branch, handled by the clan head.',
+  '{count} hồ sơ chưa có vị trí trên cây': '{count} {count:profile|profiles} not yet placed on the tree',
   'Đang mở {count} người, cây có thể chậm':
-    'Showing {count} people; the tree may run slowly',
+    'Showing {count} {count:person|people}; the tree may run slowly',
   'Cách đọc cây gia phả': 'How to read the family tree',
   'Màu cho biết chi. Dấu nhỏ cho biết tình trạng.':
     'Colors indicate branches. Small badges show status.',
@@ -1446,7 +1442,7 @@ export const en: Record<string, string> = {
   'Thu phóng vòng đời': 'Zoom the generation rings',
   'Thông tin cây gia phả': 'Family tree details',
   'Đường về cội nguồn của bạn': 'Your line back to the root',
-  '{branch}, {count} người': '{branch}, {count} people',
+  '{branch}, {count} người': '{branch}, {count} {count:person|people}',
   'Viền ngoài là vợ hoặc chồng': 'The outer rim is the spouse',
   'Vợ hoặc chồng của {name}: {spouse}, {status}': 'Spouse of {name}: {spouse}, {status}',
   'Vợ của ông {name}': 'Wife of {name}',
@@ -1553,23 +1549,23 @@ export const en: Record<string, string> = {
   'Thu và chi theo tháng': 'Monthly income and expense',
   'Tháng': 'Month',
 
-  '{count} lượt góp, hôm nay là ngày cuối': '{count} contributions, last day today',
-  '{count} lượt góp, còn {days} ngày': '{count} contributions, {days} days left',
-  '{count} lượt góp, bắt đầu {date}': '{count} contributions, starts {date}',
-  '{count} lượt góp': '{count} contributions',
-  'Sửa đợt': 'Edit campaign',
-  'Đóng đợt': 'Close campaign',
+  '{count} lượt góp, hôm nay là ngày cuối': '{count} {count:contribution|contributions}, last day today',
+  '{count} lượt góp, còn {days} ngày': '{count} {count:contribution|contributions}, {days} {days:day|days} left',
+  '{count} lượt góp, bắt đầu {date}': '{count} {count:contribution|contributions}, starts {date}',
+  '{count} lượt góp': '{count} {count:contribution|contributions}',
+  'Sửa đợt': 'Edit drive',
+  'Đóng đợt': 'Close drive',
   'Bảng vinh danh': 'Honour roll',
   'Tiến độ {name}': 'Progress for {name}',
   'Cần {amount}': 'Goal {amount}',
-  'Góp cho đợt này': 'Contribute to this campaign',
+  'Góp cho đợt này': 'Contribute to this drive',
 
   'Quỹ áp dụng': 'Fund',
   'Tất cả quỹ': 'All funds',
   'Tất cả trạng thái': 'All statuses',
-  'Đang tải đợt vận động': 'Loading campaigns',
-  'Không có đợt vận động phù hợp': 'No matching campaigns',
-  'Chưa có đợt vận động nào': 'No campaigns yet',
+  'Đang tải đợt vận động': 'Loading fundraising drives',
+  'Không có đợt vận động phù hợp': 'No matching drives',
+  'Chưa có đợt vận động nào': 'No fundraising drives yet',
 
   'Khoản đảo': 'Reversal',
   'Khoản thay thế': 'Replacement',
@@ -1581,7 +1577,7 @@ export const en: Record<string, string> = {
   'Tất cả khoản': 'All entries',
   'Khoản thu': 'Income',
   'Khoản chi': 'Expense',
-  'Đang hiện {count} khoản': 'Showing {count} entries',
+  'Đang hiện {count} khoản': 'Showing {count} {count:entry|entries}',
   '{shown} trên {total} khoản': '{shown} of {total} entries',
   'Thao tác cho khoản {description}': 'Actions for {description}',
   'Đảo khoản này': 'Reverse this entry',
@@ -1612,7 +1608,7 @@ export const en: Record<string, string> = {
   'Thu {amount}': 'Income {amount}',
   'Chi {amount}': 'Expense {amount}',
   'Thông tin quỹ': 'Fund information',
-  'Xem tất cả đợt': 'See all campaigns',
+  'Xem tất cả đợt': 'See all drives',
   'Thu và chi 6 tháng gần đây': 'Income and expense, last 6 months',
 
   'Đã bật hiển thị tên trong bảng vinh danh.': 'Your name will now appear on the honour roll.',
@@ -1624,18 +1620,18 @@ export const en: Record<string, string> = {
   'Tổng hợp đóng góp của tôi': 'My contribution summary',
   'Tổng hợp đóng góp': 'Contribution summary',
   'Đã ghi nhận năm {year}': 'Recorded in {year}',
-  '{count} lần góp': '{count} contributions',
+  '{count} lần góp': '{count} {count:contribution|contributions}',
   'Đang chờ đối chiếu': 'Pending verification',
-  '{count} khoản': '{count} entries',
+  '{count} khoản': '{count} {count:entry|entries}',
   'Tổng từ trước tới nay': 'All-time total',
   'Từ năm {year}': 'Since {year}',
   'Các lần góp': 'Contributions',
   'Lọc theo trạng thái': 'Filter by status',
   'Đang tải đóng góp của tôi': 'Loading my contributions',
   'Bạn chưa khai báo khoản nào': 'You have not declared any contributions yet',
-  'Góp cho': 'Campaign',
+  'Góp cho': 'Drive',
 
-  'Đợt vận động': 'Campaigns',
+  'Đợt vận động': 'Fundraising drives',
   'Thao tác quỹ': 'Fund actions',
   'Sửa quỹ': 'Edit fund',
   'Đang tải danh sách quỹ': 'Loading funds',
@@ -1643,13 +1639,13 @@ export const en: Record<string, string> = {
   'Hơn 50 khoản': 'Over 50 entries',
   'Tổng {amount}': 'Total {amount}',
   'Chi trong tháng': 'Expense this month',
-  '{count} phiếu chi': '{count} expenses',
+  '{count} phiếu chi': '{count} {count:expense|expenses}',
   'Danh sách quỹ quản lý': 'Managed funds',
   'Theo chi': 'Branch',
-  'Quản lý quỹ và đợt vận động': 'Manage funds and campaigns',
+  'Quản lý quỹ và đợt vận động': 'Manage funds and fundraising drives',
   'Chọn quỹ xem sổ': 'Select fund ledger',
 
-  'Tất cả đợt': 'All campaigns',
+  'Tất cả đợt': 'All drives',
   'Đang tải đóng góp': 'Loading contributions',
   'Không có khoản góp nào đang chờ đối chiếu': 'No contributions awaiting verification',
   'Không có khoản góp nào phù hợp': 'No matching contributions',
@@ -1657,7 +1653,7 @@ export const en: Record<string, string> = {
   'Ngày chuyển': 'Transfer date',
   'Biên lai': 'Receipt',
   'Thay Trưởng họ': 'On behalf of clan head',
-  '{count} tệp': '{count} files',
+  '{count} tệp': '{count} {count:file|files}',
   'Đối chiếu': 'Verify',
   'Người khác sẽ đối chiếu': 'Another manager will verify',
   'Đã xác nhận đóng góp {amount} và ghi nhận khoản thu vào sổ quỹ.':
@@ -1707,27 +1703,27 @@ export const en: Record<string, string> = {
   'Mục đích quỹ không được vượt quá 1000 ký tự.': 'Fund purpose must be at most 1000 characters.',
   'Vui lòng chọn chi phái áp dụng cho quỹ chi.': 'Please select a branch for this branch fund.',
 
-  'Đã đóng đợt vận động "{name}".': 'Closed campaign "{name}".',
-  'Đóng đợt vận động': 'Close campaign',
+  'Đã đóng đợt vận động "{name}".': 'Closed fundraising drive "{name}".',
+  'Đóng đợt vận động': 'Close drive',
   'Xác nhận đóng đợt': 'Confirm closing',
   'Đang đóng đợt "{name}" (đã ghi nhận {amount}, hạn kết thúc {date}).':
-    'Closing campaign "{name}" (recorded {amount}, ends {date}).',
+    'Closing fundraising drive "{name}" (recorded {amount}, ends {date}).',
   'Đợt vận động này chưa đến ngày kết thúc. Vui lòng ghi rõ lý do đóng sớm.':
-    'This campaign has not reached its end date yet. Please provide a reason for closing early.',
+    'This drive has not reached its end date yet. Please provide a reason for closing early.',
   'Lý do đóng sớm': 'Reason for closing early',
-  'Ghi chú đóng đợt (tùy chọn)': 'Closing note (optional)',
+  'Ghi chú đóng đợt (không bắt buộc)': 'Closing note (optional)',
   'VD: Đã đạt đủ kinh phí sớm hơn kế hoạch...': 'e.g. Goal reached ahead of schedule...',
   'Nhập ghi chú tổng kết (nếu có)...': 'Enter a closing summary (optional)...',
   'Vui lòng nhập lý do khi đóng đợt huy động sớm hơn ngày kết thúc.':
-    'Please enter a reason when closing a campaign before its end date.',
+    'Please enter a reason when closing a drive before its end date.',
   'Lý do không được vượt quá 500 ký tự.': 'Reason must be at most 500 characters.',
 
-  'Sửa đợt vận động': 'Edit campaign',
-  'Mở đợt': 'Start campaign',
-  'Đã cập nhật đợt vận động "{name}".': 'Updated campaign "{name}".',
-  'Đã tạo đợt vận động "{name}".': 'Created campaign "{name}".',
+  'Sửa đợt vận động': 'Edit drive',
+  'Mở đợt': 'Start drive',
+  'Đã cập nhật đợt vận động "{name}".': 'Updated fundraising drive "{name}".',
+  'Đã tạo đợt vận động "{name}".': 'Created fundraising drive "{name}".',
   'Quỹ áp dụng:': 'Fund:',
-  'Tên đợt vận động': 'Campaign name',
+  'Tên đợt vận động': 'Drive name',
   'VD: Vận động khuyến học 2027': 'e.g. Scholarship Drive 2027',
   'Mục tiêu (VNĐ)': 'Target (VND)',
   'Hiển thị: {amount}': 'Preview: {amount}',
@@ -1745,11 +1741,11 @@ export const en: Record<string, string> = {
   'Mô tả kế hoạch sử dụng số tiền vận động...':
     'Describe how the funds raised will be used...',
   'Vui lòng chọn quỹ áp dụng.': 'Please select a fund.',
-  'Vui lòng nhập tên đợt huy động.': 'Please enter a campaign name.',
+  'Vui lòng nhập tên đợt huy động.': 'Please enter a drive name.',
   'Tên đợt huy động không được vượt quá 200 ký tự.':
-    'Campaign name must be at most 200 characters.',
+    'Drive name must be at most 200 characters.',
   'Nội dung đợt huy động không được vượt quá 2000 ký tự.':
-    'Campaign message must be at most 2000 characters.',
+    'Drive message must be at most 2000 characters.',
   'Đối tượng vận động không được vượt quá 300 ký tự.':
     'Audience must be at most 300 characters.',
   'Vui lòng nhập mục tiêu số tiền.': 'Please enter a target amount.',
@@ -1769,10 +1765,10 @@ export const en: Record<string, string> = {
   'Mã quỹ đã được sử dụng trong dòng họ': 'This fund code is already in use.',
   'Mã quỹ đã được dùng': 'This fund code is already in use.',
   'Quỹ đã được cập nhật bởi người khác': 'This fund was updated by someone else.',
-  'Đợt huy động đã được cập nhật bởi người khác': 'This campaign was updated by someone else.',
-  'Đợt huy động đã đóng, không thể chỉnh sửa': 'Closed campaigns cannot be edited.',
-  'Đợt huy động đã được đóng trước đó': 'This campaign was already closed.',
-  'Không tìm thấy đợt huy động': 'Campaign not found.',
+  'Đợt huy động đã được cập nhật bởi người khác': 'This drive was updated by someone else.',
+  'Đợt huy động đã đóng, không thể chỉnh sửa': 'Closed drives cannot be edited.',
+  'Đợt huy động đã được đóng trước đó': 'This drive was already closed.',
+  'Không tìm thấy đợt huy động': 'Fundraising drive not found.',
   'Yêu cầu đóng góp đã được xử lý trước đó': 'This contribution request was already processed.',
   'Yêu cầu đã được xử lý trước đó': 'This request was already processed.',
   'Bạn không được tự xử lý yêu cầu đóng góp của chính mình':
@@ -1793,8 +1789,8 @@ export const en: Record<string, string> = {
   'Ảnh tối đa 5 MB, PDF tối đa 10 MB': 'Images up to 5 MB, PDF up to 10 MB',
   'Giữ lại chứng từ từ khoản chi gốc': 'Keep vouchers from original expense',
   'Đã đạt giới hạn {max} tệp': 'Reached limit of {max} files',
-  'Đang tải {count} chứng từ.': 'Uploading {count} vouchers.',
-  'Đã tải xong {count} chứng từ.': 'Uploaded {count} vouchers.',
+  'Đang tải {count} chứng từ.': 'Uploading {count} {count:voucher|vouchers}.',
+  'Đã tải xong {count} chứng từ.': 'Uploaded {count} {count:voucher|vouchers}.',
   'Danh sách chứng từ đã chọn': 'Selected vouchers',
   'Giữ lại từ bản gốc': 'Kept from original',
   'Không có chứng từ đính kèm.': 'No vouchers attached.',
@@ -1841,16 +1837,16 @@ export const en: Record<string, string> = {
   'Giải thích cách khai báo đóng góp': 'How contribution declaration works',
   'Bạn chuyển tiền ngoài ứng dụng. Người giữ quỹ đối chiếu xong thì khoản góp mới được cộng vào quỹ.':
     'You transfer money outside the app. Once a fund manager verifies it, the contribution is added to the fund.',
-  'Chọn đợt vận động': 'Select campaign',
+  'Chọn đợt vận động': 'Select drive',
   'Thời gian hợp lệ: {start} – {end} (đợt đã hết hạn).':
-    'Valid period: {start} – {end} (campaign has ended).',
+    'Valid period: {start} – {end} (the drive has ended).',
   'Thời gian hợp lệ: {start} – {end}.': 'Valid period: {start} – {end}.',
   'Gợi ý số tiền': 'Suggested amounts',
   'VD: Nguyen Van A ung ho khuyen hoc 2027': 'e.g. Nguyen Van A scholarship support 2027',
   'Hiện tên tôi trong bảng vinh danh': 'Show my name on the honour roll',
   'Giải thích về bảng vinh danh': 'About the honour roll',
   'Chỉ hiện tên, không hiện số tiền.': 'Only your name is shown, never the amount.',
-  'Vui lòng chọn đợt huy động.': 'Please select a campaign.',
+  'Vui lòng chọn đợt huy động.': 'Please select a drive.',
   'Vui lòng nhập số tiền.': 'Please enter an amount.',
   'Số tiền phải là số nguyên dương (VNĐ).': 'Amount must be a positive whole number (VND).',
   'Số tiền phải lớn hơn 0.': 'Amount must be greater than 0.',
@@ -1859,7 +1855,7 @@ export const en: Record<string, string> = {
   'Ngày chuyển tiền không hợp lệ.': 'Invalid transfer date.',
   'Ngày chuyển tiền không được ở trong tương lai.': 'Transfer date cannot be in the future.',
   'Ngày chuyển tiền phải nằm trong thời gian của đợt huy động.':
-    'Transfer date must be within the campaign period.',
+    'Transfer date must be within the drive period.',
   'Vui lòng nhập nội dung chuyển tiền.': 'Please enter the transfer note.',
   'Nội dung chuyển tiền không được vượt quá 500 ký tự.':
     'Transfer note must be at most 500 characters.',
@@ -1946,14 +1942,14 @@ export const en: Record<string, string> = {
 
   'Chỉ hiện tên người đã đồng ý công khai, sắp xếp theo thời gian, không hiện số tiền và không xếp hạng.':
     'Shows only members who opted in, sorted by date, with no amounts or rankings.',
-  'Tất cả đợt vận động': 'All campaigns',
+  'Tất cả đợt vận động': 'All drives',
   'Đang tải bảng vinh danh…': 'Loading honour roll…',
   'Không thể tải bảng vinh danh': 'Could not load honour roll',
   'Chưa có lượt ghi nhận nào trong phạm vi này.': 'No entries on the honour roll yet.',
 
-  'Đã mở đợt vận động "{name}".': 'Started campaign "{name}".',
-  'Không thể tải thông tin đợt vận động': 'Could not load campaign details',
-  'Tên đợt': 'Campaign name',
+  'Đã mở đợt vận động "{name}".': 'Started fundraising drive "{name}".',
+  'Không thể tải thông tin đợt vận động': 'Could not load the fundraising drive',
+  'Tên đợt': 'Drive name',
   'Mục tiêu': 'Target',
   'Dành cho': 'Audience',
   'Bắt đầu': 'Start date',
@@ -1965,10 +1961,10 @@ export const en: Record<string, string> = {
   'Rời trang': 'Leave page',
   'Nội dung bạn đã nhập sẽ không được lưu nếu rời khỏi trang này.':
     'Your changes will not be saved if you leave this page.',
-  'Không thể hiển thị biểu mẫu đợt vận động': 'Unable to display campaign form',
+  'Không thể hiển thị biểu mẫu đợt vận động': 'Unable to display the fundraising drive form',
   'Không thể hiển thị quỹ dòng họ': 'Unable to display family funds',
   'Không thể hiển thị trang báo cáo': 'Unable to display reports',
-  '{count} mục': '{count} items',
+  '{count} mục': '{count} {count:item|items}',
   'Từ {start} đến {end}': 'From {start} to {end}',
   'Giải thích cách điều chỉnh khoản chi': 'How expense adjustment works',
 
@@ -2085,7 +2081,7 @@ export const en: Record<string, string> = {
   'Vui lòng chọn ngày': 'Please choose a date',
   'Không tải được danh sách chi': 'Could not load branches',
   'Năm phải từ {min} đến {max}': 'Year must be between {min} and {max}',
-  'Tháng này âm lịch chỉ có {count} ngày': 'This lunar month has only {count} days',
+  'Tháng này âm lịch chỉ có {count} ngày': 'This lunar month has only {count} {count:day|days}',
   'Vì sao không đổi được ngày': 'Why the date cannot be changed',
   'Ngày giỗ lấy từ ngày mất trong hồ sơ. Muốn đổi thì sửa hồ sơ.':
     'This date comes from the date of death on the profile. Edit the profile to change it.',
@@ -2132,9 +2128,9 @@ export const en: Record<string, string> = {
   'Sự kiện họ': 'Family event',
   'Sắp tới': 'Upcoming',
   'Ngày mai': 'Tomorrow',
-  'Còn {count} ngày': '{count} days left',
-  '{count} ngày': '{count} days',
-  '{count} sự kiện': '{count} events',
+  'Còn {count} ngày': '{count} {count:day|days} left',
+  '{count} ngày': '{count} {count:day|days}',
+  '{count} sự kiện': '{count} {count:event|events}',
   '+{count} nữa': '+{count} more',
   'Không có sự kiện': 'No events',
   'Vòng năm của dòng họ': 'Family year ring',
@@ -2148,7 +2144,7 @@ export const en: Record<string, string> = {
   'Chỉ trong chi': 'Branch only',
   'Hiện sự kiện đã hủy': 'Show cancelled events',
   'Thêm ngày giỗ từ hồ sơ': 'Add death anniversaries from profiles',
-  'Đã thêm {count} ngày giỗ': 'Added {count} death anniversaries',
+  'Đã thêm {count} ngày giỗ': 'Added {count} death {count:anniversary|anniversaries}',
   'Không có ngày giỗ mới': 'No new death anniversaries',
   'Sự kiện này dành cho chi khác': 'This event is for another branch',
   'Không tìm thấy sự kiện': 'Event not found',
@@ -2192,7 +2188,7 @@ export const en: Record<string, string> = {
   'Ngày bắt đầu (from) không được lớn hơn ngày kết thúc (to)':
     'Start date cannot be after end date',
   'Khoảng thời gian truy vấn không được vượt quá {days} ngày':
-    'The date range cannot exceed {days} days',
+    'The date range cannot exceed {days} {days:day|days}',
   'Sự kiện phạm vi Toàn họ không được gán chi nhánh cụ thể':
     'A clan-wide event cannot belong to a branch',
   'Vui lòng chọn chi nhánh cho sự kiện phạm vi Trong chi':
@@ -2208,9 +2204,9 @@ export const en: Record<string, string> = {
   'Năm âm lịch {year} không có tháng {month} nhuận':
     'Lunar year {year} has no leap month {month}',
   'Tháng {month} âm lịch năm {year} chỉ có {days} ngày':
-    'Lunar month {month} of {year} has only {days} days',
+    'Lunar month {month} of {year} has only {days} {days:day|days}',
   'Tháng {month} nhuận âm lịch năm {year} chỉ có {days} ngày':
-    'Leap lunar month {month} of {year} has only {days} days',
+    'Leap lunar month {month} of {year} has only {days} {days:day|days}',
   'Ngày sự kiện không hợp lệ': 'Invalid event date',
   'Ngày sự kiện phải nằm trong khoảng năm 1800–2200':
     'Event date must be between the years 1800 and 2200',
@@ -2321,7 +2317,6 @@ export const en: Record<string, string> = {
     'Choose "Connect to the tree" or "Place not decided yet".',
   'Chọn hồ sơ người thân để nối vào cây.': 'Choose a relative to connect to.',
   'Người thân phải khác hồ sơ được gắn.': 'The relative must be different from the linked profile.',
-  'Đời phải là số nguyên từ 1 đến 50.': 'Generation must be a whole number from 1 to 50.',
   'Thông tin không khớp': 'Details do not match',
   'Không thuộc chi': 'Not in this branch',
   'Trùng đơn': 'Duplicate request',
@@ -2333,7 +2328,7 @@ export const en: Record<string, string> = {
   'Số người theo chi': 'People by branch',
   'người trong họ': 'people in the family',
   '{branch} chưa có Trưởng chi': '{branch} has no branch head',
-  '{count} chi chưa có Trưởng chi': '{count} branches have no branch head',
+  '{count} chi chưa có Trưởng chi': '{count} {count:branch has|branches have} no branch head',
   'Chỉ định': 'Assign',
   'Chưa thuộc chi': 'No branch',
   'Gia nhập': 'Joining',
@@ -2344,8 +2339,8 @@ export const en: Record<string, string> = {
   'Khai báo góp {amount}': 'Contribution of {amount} declared',
   'Xem phiếu': 'View ticket',
   'Hôm qua': 'Yesterday',
-  '{days} ngày': '{days} days',
-  'Chờ {days} ngày': 'Waiting {days} days',
+  '{days} ngày': '{days} {days:day|days}',
+  'Chờ {days} ngày': 'Waiting {days} {days:day|days}',
   '{label}, {count} việc đang chờ': '{label}, {count} waiting',
 
   // Giai đoạn 7: câu máy chủ trả về
@@ -2723,7 +2718,7 @@ export const en: Record<string, string> = {
   'Quan hệ gia phả': 'Family relationship',
   'Đề nghị cập nhật phả hệ': 'Change request',
   'Quỹ dòng họ': 'Clan fund',
-  'Đợt huy động': 'Fundraising campaign',
+  'Đợt huy động': 'Fundraising drive',
   'Yêu cầu đóng góp': 'Contribution',
   'Giao dịch sổ quỹ': 'Fund transaction',
   'Phiếu hỗ trợ kỹ thuật': 'Support ticket',
@@ -2767,9 +2762,9 @@ export const en: Record<string, string> = {
   'Tiếp nhận xử lý phiếu hỗ trợ': 'Support ticket accepted',
   'Sửa hồ sơ Đã mất theo phiếu hỗ trợ': 'Deceased profile corrected via ticket',
   'Cập nhật thông tin quỹ': 'Fund updated',
-  'Tạo đợt huy động': 'Campaign created',
-  'Cập nhật đợt huy động': 'Campaign updated',
-  'Đóng đợt huy động': 'Campaign closed',
+  'Tạo đợt huy động': 'Fundraising drive created',
+  'Cập nhật đợt huy động': 'Fundraising drive updated',
+  'Đóng đợt huy động': 'Fundraising drive closed',
   'Gửi yêu cầu đóng góp': 'Contribution submitted',
   'Từ chối đóng góp': 'Contribution declined',
   'Ghi nhận khoản chi': 'Expense recorded',
@@ -2854,7 +2849,7 @@ export const en: Record<string, string> = {
   'Biên bản họp họ (không bắt buộc)': 'Clan meeting minutes (optional)',
   'Ngày họp, số biên bản, kết luận': 'Meeting date, minutes number, conclusion',
   'Đã chuyển vai trò Trưởng họ': 'Clan head role transferred',
-  'Đã báo cho {count} người liên quan.': '{count} people were notified.',
+  'Đã báo cho {count} người liên quan.': '{count} {count:person|people} were notified.',
   'Đã ghi nhận Trưởng họ cũ qua đời.': 'The previous clan head was recorded as deceased.',
   'Người kế nhiệm đã thôi làm Trưởng chi.': 'The successor is no longer a branch head.',
   'Không phản hồi': 'Not responding',
@@ -2952,7 +2947,7 @@ export const en: Record<string, string> = {
   'Số chi đồng ý': 'Branches that agree',
   'Đồng ý': 'Agrees',
   'Không tính': 'Not counted',
-  'Cần ít nhất {needed} chi đồng ý.': 'At least {needed} branches must agree.',
+  'Cần ít nhất {needed} chi đồng ý.': 'At least {needed} {needed:branch|branches} must agree.',
   'Dòng họ không còn Trưởng chi nào, cần biên bản họp họ.':
     'This family has no branch heads left, so clan meeting minutes are required.',
   'Trưởng họ đã qua đời nhưng chưa được ghi nhận':
@@ -3069,4 +3064,504 @@ export const en: Record<string, string> = {
 
   // Giai đoạn 7C: kết quả chuyển vai trò
   'Trưởng họ mới: {name}': 'New clan head: {name}',
+
+  // Giai đoạn 8: câu báo lỗi của máy chủ
+  'Dữ liệu gửi lên chưa đúng. Tải lại trang rồi thử lại.':
+    'Something was wrong with the data sent. Reload the page and try again.',
+  'Chỉ trả lời bình luận được tối đa {max} cấp': 'Replies can only go {max} levels deep',
+  'Chỉ nhắc tên được tối đa {max} người': 'You can mention at most {max} people',
+  'Lý do tối đa {max} ký tự': "The reason can't be longer than {max} characters",
+  'Mỗi bài viết tối đa {max} ảnh hoặc video': 'A post can have at most {max} photos or videos',
+  'Mỗi bài viết tối đa {max} video': 'A post can have at most {max} videos',
+  'Không tìm thấy tệp đính kèm': 'Attached file not found',
+  'Không tính được ngày âm lịch {date} cho năm {year}':
+    "Couldn't work out the lunar date {date} for {year}",
+  'Ngày phải nằm trong khoảng năm 1800–2200': 'The date must be between 1800 and 2200',
+  'Ngày âm lịch không hợp lệ': 'Enter a valid lunar date',
+  'Không chọn được ngày trong tương lai': "The date can't be in the future",
+  'Tệp này đang được dùng nên chưa xóa được. Gỡ tệp khỏi nơi đang dùng trước.':
+    "This file is in use, so it can't be deleted. Remove it from where it is used first.",
+  'Chuyên mục không hợp lệ': 'Choose a valid category',
+  'Vui lòng nhập số điện thoại hoặc email': 'Enter your phone number or email',
+  'Tài khoản không hợp lệ': 'This account is not valid',
+  'Vui lòng nhập họ và tên': 'Enter your full name',
+  'Họ và tên không được vượt quá 120 ký tự': "The full name can't be longer than 120 characters",
+  'Vui lòng nhập số điện thoại': 'Enter your phone number',
+  'Mật khẩu không được vượt quá 128 ký tự': "The password can't be longer than 128 characters",
+  'Mã xác minh phải gồm đúng 6 chữ số': 'The verification code must have 6 digits',
+  'Vui lòng nhập mật khẩu': 'Enter your password',
+  'Mã xác thực phải gồm đúng 6 chữ số': 'The authentication code must have 6 digits',
+  'Vui lòng cung cấp Google ID Token': "Couldn't sign in with Google. Try again.",
+  'Dữ liệu này đã tồn tại. Vui lòng kiểm tra lại.': 'This already exists. Check and try again.',
+  'Dữ liệu liên quan không hợp lệ hoặc không còn tồn tại.':
+    'Something this depends on is not valid or no longer exists.',
+  'Không tìm thấy dữ liệu cần thao tác.': 'The item you are working on was not found.',
+  'Dữ liệu vừa được người khác thay đổi. Vui lòng thử lại.':
+    'Someone else just changed this. Try again.',
+  'Đã hủy sự kiện thành công': 'Event cancelled',
+  'Ngày bắt đầu không được lớn hơn ngày kết thúc': "The start date can't be after the end date",
+  'Không thể quy đổi ngày âm lịch sang dương lịch':
+    "Couldn't convert the lunar date to a solar date",
+  'Không thể quy đổi ngày lặp âm lịch sang dương lịch':
+    "Couldn't convert the repeating lunar date to a solar date",
+  'Không tìm thấy bình luận cha trong bài viết': 'The comment you are replying to was not found',
+  'Nội dung bình luận không được để trống': 'Write a comment first',
+  'Bình luận cha đã bị ẩn hoặc đã xóa, không thể gửi trả lời':
+    'The comment you are replying to was hidden or deleted',
+  'Vui lòng cung cấp nội dung hoặc trạng thái cần cập nhật': 'Nothing to update',
+  'Không thể gộp sửa nội dung và thay đổi trạng thái kiểm duyệt bình luận trong cùng một yêu cầu':
+    'Edit the comment and change its visibility separately',
+  'Nội dung bình luận tối đa 2000 ký tự': "A comment can't be longer than 2000 characters",
+  'Không tìm thấy bình luận trong dòng họ': 'Comment not found',
+  'Chỉ tác giả bình luận mới có quyền chỉnh sửa nội dung bình luận':
+    'Only the author can edit this comment',
+  'Bạn không có quyền xóa bình luận này': "You can't delete this comment",
+  'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ẩn hoặc khôi phục bình luận':
+    'Only the clan head or the branch head can hide or restore comments',
+  'Bài viết đã bị xóa, không thể thao tác bình luận':
+    "This post was deleted, so its comments can't be changed",
+  'Bài viết đã bị ẩn, không thể thao tác bình luận':
+    "This post is hidden, so its comments can't be changed",
+  'Bài viết đã bị ẩn, không thể chỉnh sửa bình luận':
+    "This post is hidden, so its comments can't be edited",
+  'Bình luận đã bị xóa, không thể chỉnh sửa hoặc thay đổi trạng thái':
+    "This comment was deleted and can't be changed",
+  'Bình luận đang bị quản lý ẩn để kiểm duyệt, tác giả không thể tự xóa':
+    "This comment is hidden for review, so you can't delete it",
+  'Không thể chỉnh sửa nội dung bình luận đã bị ẩn': "A hidden comment can't be edited",
+  'Kiểm duyệt bình luận bắt buộc phải nhập lý do':
+    'Enter a reason for hiding or restoring the comment',
+  'Không tìm thấy bài viết': 'Post not found',
+  'Không tìm thấy bình luận trong bài viết': 'Comment not found in this post',
+  'Bình luận này đã bị xóa trước đó': 'This comment was already deleted',
+  'Kiểm duyệt xóa bình luận bắt buộc phải nhập lý do': 'Enter a reason for deleting the comment',
+  'Vui lòng nhập nội dung bình luận': 'Write a comment first',
+  'Từ khóa tìm kiếm tối đa 100 ký tự': "The search can't be longer than 100 characters",
+  'Chú thích ảnh tối đa 300 ký tự': "A photo caption can't be longer than 300 characters",
+  'Nội dung bài viết không được để trống': 'Write something in the post first',
+  'Nội dung bài viết tối đa 5000 ký tự': "A post can't be longer than 5000 characters",
+  'Lời nhắn chia sẻ tối đa 5000 ký tự': "The message can't be longer than 5000 characters",
+  'Loại cảm xúc không hợp lệ': 'Choose a valid reaction',
+  'Bạn không có quyền xem hoặc tương tác với bài viết của chi khác':
+    "You can't view or react to posts from another branch",
+  'Bài viết đã bị ẩn hoặc đã xóa, không thể tương tác': 'This post was hidden or deleted',
+  'Con trỏ phân trang không hợp lệ': "Couldn't load more. Reload the page.",
+  'Con trỏ phân trang không hợp lệ hoặc nằm ngoài phạm vi xem':
+    "Couldn't load more. Reload the page.",
+  'Con trỏ phân trang không hợp lệ hoặc không thuộc tài khoản của bạn':
+    "Couldn't load more. Reload the page.",
+  'Con trỏ phân trang sổ quỹ không hợp lệ hoặc ngoài quỹ này':
+    "Couldn't load more. Reload the page.",
+  'Không tìm thấy hồ sơ tưởng niệm trong dòng họ': 'Memorial profile not found',
+  'Không thể nhúng hồ sơ đã xóa (Khuyết danh)': "An anonymous profile can't be added to a post",
+  'Không tìm thấy sự kiện trong dòng họ': 'Event not found',
+  'Bạn không có quyền nhúng sự kiện của chi khác': "You can't add another branch's event to a post",
+  'Không thể nhúng sự kiện đã bị hủy': "A cancelled event can't be added to a post",
+  'Không thể nhúng sự kiện nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác':
+    'A branch event can only be posted within that branch',
+  'Không tìm thấy đợt vận động quỹ trong dòng họ': 'Fundraising drive not found',
+  'Bạn không có quyền nhúng đợt vận động quỹ của chi khác':
+    "You can't add another branch's fundraising drive to a post",
+  'Không thể nhúng đợt vận động quỹ đã đóng': "A closed fundraising drive can't be added to a post",
+  'Không thể nhúng đợt vận động quỹ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác':
+    'A branch fundraising drive can only be posted within that branch',
+  'Không tìm thấy bài viết gốc để chia sẻ': 'The post you are sharing was not found',
+  'Không thể chia sẻ bài viết đã bị ẩn hoặc đã xóa': "A hidden or deleted post can't be shared",
+  'Không thể chia sẻ bài viết nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác':
+    'A branch post can only be shared within that branch',
+  'Bạn chỉ có thể đính kèm tệp media do chính mình tải lên':
+    'You can only attach files you uploaded',
+  'Không thể đính kèm tệp media thuộc dòng họ khác': "Files from another family can't be attached",
+  'Tệp đính kèm chưa hoàn tất xác nhận tải lên (chưa ở trạng thái READY)':
+    'The file is still uploading. Wait a moment and try again.',
+  'Bài viết chỉ hỗ trợ đính kèm tệp ảnh hoặc video': 'Posts can only have photos or videos',
+  'Tệp này đang được dùng làm ảnh đại diện tài khoản, vui lòng tải tệp riêng cho bài viết':
+    'This file is used as a profile photo. Upload another one for the post.',
+  'Tệp này đang được dùng làm ảnh chân dung hồ sơ, vui lòng tải tệp riêng cho bài viết':
+    'This file is used as a portrait. Upload another one for the post.',
+  'Tệp media này đã được đính kèm vào một bài viết khác':
+    'This file is already attached to another post',
+  'Tệp này đang nằm trong một đề nghị cập nhật hồ sơ chờ duyệt, vui lòng tải tệp riêng cho bài viết':
+    'This file is part of a pending profile request. Upload another one for the post.',
+  'Không tìm thấy chi phái trong dòng họ': 'Branch not found',
+  'Bạn không có quyền xem album ảnh của chi khác': "You can't view another branch's photos",
+  'Bạn không có quyền truy vấn thành viên thuộc chi khác':
+    "You can't search members of another branch",
+  'Vui lòng cung cấp trạng thái pinned hoặc official cần cập nhật': 'Nothing to update',
+  'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ghim hoặc đánh dấu thông báo chính thức':
+    'Only the clan head or the branch head can pin posts or make official announcements',
+  'Không thể ghim hoặc thay đổi trạng thái thông báo của bài viết đã bị ẩn hoặc đã xóa':
+    "A hidden or deleted post can't be pinned or marked as an announcement",
+  'Bạn không có quyền xóa bài viết này': "You can't delete this post",
+  'Bài viết này đã bị xóa trước đó': 'This post was already deleted',
+  'Bài viết đang bị quản lý ẩn để kiểm duyệt, tác giả không thể tự xóa':
+    "This post is hidden for review, so you can't delete it",
+  'Kiểm duyệt xóa bài viết bắt buộc phải nhập lý do': 'Enter a reason for deleting the post',
+  'Không tìm thấy hồ sơ thành viên trong dòng họ để chia sẻ':
+    'The profile you are sharing was not found',
+  'Bạn không có quyền chia sẻ hồ sơ của chi khác': "You can't share a profile from another branch",
+  'Không thể chia sẻ hồ sơ đã xóa (Khuyết danh)': "An anonymous profile can't be shared",
+  'Không thể chia sẻ hồ sơ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác':
+    'A branch profile can only be shared within that branch',
+  'Không tìm thấy sự kiện trong dòng họ để chia sẻ': 'The event you are sharing was not found',
+  'Bạn không có quyền chia sẻ sự kiện của chi khác': "You can't share another branch's event",
+  'Không thể chia sẻ sự kiện đã bị hủy': "A cancelled event can't be shared",
+  'Không thể chia sẻ sự kiện nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác':
+    'A branch event can only be shared within that branch',
+  'Không tìm thấy đợt vận động quỹ trong dòng họ để chia sẻ':
+    'The fundraising drive you are sharing was not found',
+  'Bạn không có quyền chia sẻ đợt vận động quỹ của chi khác':
+    "You can't share another branch's fundraising drive",
+  'Không thể chia sẻ đợt vận động quỹ đã đóng': "A closed fundraising drive can't be shared",
+  'Không thể chia sẻ đợt vận động quỹ nội bộ chi ra phạm vi Toàn họ hoặc sang chi khác':
+    'A branch fundraising drive can only be shared within that branch',
+  'Bạn chưa thuộc chi phái nào để chia sẻ phạm vi Trong chi':
+    "You don't belong to a branch yet, so you can't share with one",
+  'Bạn không có quyền chia sẻ vào chi phái khác': "You can't share to another branch",
+  'Bạn chưa thuộc chi phái nào để đăng bài phạm vi Trong chi':
+    "You don't belong to a branch yet, so you can't post to one",
+  'Bạn không có quyền đăng bài vào chi phái khác': "You can't post to another branch",
+  'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền đăng thông báo chính thức hoặc ghim bài viết':
+    'Only the clan head or the branch head can pin posts or make official announcements',
+  'Tệp ảnh này đã được đính kèm vào một bài viết khác':
+    'This photo is already attached to another post',
+  'Bạn không có quyền xem bảng tin của chi khác': "You can't view another branch's feed",
+  'Vui lòng cung cấp nội dung, chuyên mục hoặc trạng thái cần cập nhật': 'Nothing to update',
+  'Không thể gộp sửa nội dung và thay đổi trạng thái kiểm duyệt trong cùng một yêu cầu':
+    'Edit the post and change its visibility separately',
+  'Chỉ tác giả bài viết mới có quyền chỉnh sửa nội dung hoặc chuyên mục bài viết':
+    'Only the author can edit this post',
+  'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ẩn hoặc khôi phục bài viết':
+    'Only the clan head or the branch head can hide or restore posts',
+  'Bài viết đã bị xóa, không thể chỉnh sửa hoặc thay đổi trạng thái':
+    "This post was deleted and can't be changed",
+  'Không thể chỉnh sửa nội dung bài viết đã bị ẩn': "A hidden post can't be edited",
+  'Kiểm duyệt nội dung bắt buộc phải nhập lý do': 'Enter a reason for hiding or restoring the post',
+  'Bình luận đã bị ẩn hoặc đã xóa, không thể thả cảm xúc': 'This comment was hidden or deleted',
+  'Vui lòng nhập lý do khi đóng đợt trước ngày kết thúc':
+    'Enter a reason for closing the drive before its end date',
+  'Ngày kết thúc không được trước ngày bắt đầu': "The end date can't be before the start date",
+  'Ngày kết thúc không được ở trong quá khứ': "The end date can't be in the past",
+  'Yêu cầu đã bị từ chối, không đổi được lựa chọn hiện tên':
+    "This contribution was declined, so the name setting can't be changed",
+  'Bạn không quản lý quỹ nào': "You don't manage any fund",
+  'Đợt huy động đã đóng, không nhận thêm đóng góp':
+    'This fundraising drive is closed and takes no more contributions',
+  'Ngày chuyển tiền không được ở tương lai': "The transfer date can't be in the future",
+  'Ngày chuyển tiền phải nằm trong thời gian của đợt huy động':
+    'The transfer date must be within the fundraising drive',
+  'Biên lai không tồn tại hoặc chưa tải lên xong':
+    'The receipt was not found or is still uploading',
+  'Biên lai phải là ảnh hoặc tệp PDF': 'A receipt must be a photo or a PDF',
+  'Tệp đang dùng làm ảnh đại diện, chân dung hoặc ảnh bài viết. Vui lòng tải biên lai lên riêng':
+    'This file is used as a photo elsewhere. Upload the receipt separately',
+  'Mã quỹ gồm 2–40 ký tự: chữ không dấu, số, gạch ngang hoặc gạch dưới':
+    'A fund code has 2–40 characters: unaccented letters, numbers, hyphens or underscores',
+  'Tên quỹ không được để trống': 'Enter the fund name',
+  'Tên quỹ không được vượt quá 200 ký tự': "The fund name can't be longer than 200 characters",
+  'Mục đích quỹ không được để trống': 'Enter what the fund is for',
+  'Mục đích quỹ không được vượt quá 1000 ký tự':
+    "The fund purpose can't be longer than 1000 characters",
+  'Tên đợt huy động không được để trống': 'Enter the name of the fundraising drive',
+  'Tên đợt huy động không được vượt quá 200 ký tự':
+    "The drive name can't be longer than 200 characters",
+  'Nội dung đợt huy động không được vượt quá 2000 ký tự':
+    "The drive description can't be longer than 2000 characters",
+  'Đối tượng tham gia không được vượt quá 300 ký tự':
+    "The participants field can't be longer than 300 characters",
+  'Mục tiêu phải là số nguyên (VND)': 'The goal must be a whole number (VND)',
+  'Mục tiêu phải lớn hơn 0': 'The goal must be more than 0',
+  'Mục tiêu vượt quá giới hạn cho phép': 'The goal is over the limit',
+  'Lý do không được vượt quá 500 ký tự': "The reason can't be longer than 500 characters",
+  'Trạng thái đợt huy động không hợp lệ': 'Choose a valid drive status',
+  'Số tiền phải là số nguyên (VND)': 'The amount must be a whole number (VND)',
+  'Số tiền phải lớn hơn 0': 'The amount must be more than 0',
+  'Số tiền vượt quá giới hạn cho phép': 'The amount is over the limit',
+  'Vui lòng nhập nội dung chuyển tiền': 'Enter the transfer note',
+  'Nội dung chuyển tiền không được vượt quá 500 ký tự':
+    "The transfer note can't be longer than 500 characters",
+  'Vui lòng đính kèm biên lai': 'Attach a receipt',
+  'Biên lai bị lặp': 'The same receipt is attached twice',
+  'Trạng thái yêu cầu không hợp lệ': 'Choose a valid status',
+  'Số tiền chi phải là số nguyên (VND)': 'The amount must be a whole number (VND)',
+  'Số tiền chi phải lớn hơn 0': 'The amount must be more than 0',
+  'Số tiền chi vượt quá giới hạn cho phép': 'The amount is over the limit',
+  'Vui lòng nhập người thụ hưởng': 'Enter who receives the money',
+  'Người thụ hưởng không được vượt quá 150 ký tự':
+    "The recipient can't be longer than 150 characters",
+  'Vui lòng nhập nội dung chi': 'Enter what the expense is for',
+  'Nội dung chi không được vượt quá 1000 ký tự':
+    "The expense description can't be longer than 1000 characters",
+  'Khoản chi bắt buộc có ít nhất 1 chứng từ': 'An expense needs at least one supporting document',
+  'Danh sách chứng từ bị lặp': 'The same document is attached twice',
+  'Vui lòng nhập lý do lập bút toán đảo': 'Enter a reason for the reversal',
+  'Vui lòng nhập lý do điều chỉnh khoản chi': 'Enter a reason for correcting the expense',
+  'Khoản chi thay thế bắt buộc có ít nhất 1 chứng từ':
+    'The replacement expense needs at least one supporting document',
+  'Từ khóa tìm kiếm tối đa 200 ký tự': "The search can't be longer than 200 characters",
+  'Khóa chống gửi lặp đã được dùng cho một giao dịch chi khác':
+    'This expense was already submitted. Reload the page to check.',
+  'Không được lập bút toán đảo cho một bút toán đảo': "A reversal can't be reversed",
+  'Không được điều chỉnh một bút toán đảo': "A reversal can't be corrected",
+  'Chỉ hỗ trợ điều chỉnh một bước cho khoản chi; với khoản thu vui lòng lập bút toán đảo':
+    'Only expenses can be corrected in one step. For income, make a reversal instead',
+  'Số dư quỹ không đủ sau khi điều chỉnh khoản chi':
+    'The fund balance is not enough for this correction',
+  'Chứng từ không tồn tại hoặc chưa tải lên xong':
+    'The document was not found or is still uploading',
+  'Chứng từ chỉ chấp nhận ảnh (JPEG, PNG, WebP) hoặc PDF':
+    'Documents must be photos (JPEG, PNG, WebP) or PDF files',
+  'Tệp đang được dùng làm ảnh đại diện, chân dung, ảnh bài viết hoặc biên lai đóng góp. Vui lòng tải chứng từ riêng':
+    'This file is used elsewhere. Upload the document separately',
+  'Chứng từ này đã được gắn cho một quỹ khác. Vui lòng tải chứng từ riêng cho quỹ hiện tại':
+    'This document belongs to another fund. Upload it separately for this fund',
+  'Chứng từ không tồn tại hoặc không thuộc quyền sử dụng của bạn':
+    "The document was not found or you can't use it",
+  'Bạn không có quyền quản lý quỹ này': "You can't manage this fund",
+  'Số tiền vượt quá giới hạn biểu diễn an toàn': 'The amount is over the limit',
+  'Quỹ toàn họ không được gán chi': "A family fund can't belong to a branch",
+  'Vui lòng chọn chi cho quỹ chi': 'Choose a branch for the branch fund',
+  'Cần ít nhất một trường để cập nhật chi': 'Nothing to update',
+  'Không tìm thấy thông tin dòng họ': 'Family not found',
+  'Họ tên tổ tiên không được để trống': "Enter the ancestor's full name",
+  'Họ tên thành viên đời trung gian không được để trống':
+    'Enter the full name of each person in between',
+  'Họ tên người khởi tạo không được để trống': 'Enter your full name',
+  'Tên dòng họ không được để trống': 'Enter the family name',
+  'Mã dòng họ không được chỉ chứa khoảng trắng': "The family code can't be blank",
+  'Mã dòng họ chỉ được gồm chữ cái, số, dấu gạch ngang hoặc gạch dưới':
+    'The family code can only have letters, numbers, hyphens or underscores',
+  'Tên chi không được để trống': 'Enter the branch name',
+  'Vui lòng nhập lý do nối hồ sơ vào cây gia phả':
+    'Enter a reason for adding the profile to the tree',
+  'Lý do không vượt quá 1000 ký tự': "The reason can't be longer than 1000 characters",
+  'Loại yêu cầu cập nhật phả hệ không hợp lệ': 'Choose a valid request type',
+  'Loại yêu cầu không hợp lệ': 'Choose a valid request type',
+  'Lý do chuyển cấp không được vượt quá 1000 ký tự':
+    "The reason can't be longer than 1000 characters",
+  'Không thể nối quan hệ với chính hồ sơ này': "A profile can't be related to itself",
+  'Không tìm thấy hồ sơ thành viên được chọn': 'The chosen profile was not found',
+  'Hai hồ sơ phải thuộc cùng một dòng họ': 'Both profiles must be in the same family',
+  'Không thể nối quan hệ cho hồ sơ đã xóa': "An anonymous profile can't be given new relationships",
+  'Hồ sơ này đã có vị trí trên cây gia phả': 'This profile is already on the family tree',
+  'Người thân được chọn chưa có vị trí trên cây. Vui lòng chọn người đã có trên cây gia phả.':
+    'The chosen relative is not on the tree yet. Choose someone who is.',
+  'Đã hủy yêu cầu cập nhật phả hệ thành công': 'Request withdrawn',
+  'Đã chuyển cấp yêu cầu cập nhật phả hệ lên Trưởng họ': 'Request escalated to the clan head',
+  'Đã phê duyệt và áp dụng thay đổi phả hệ thành công': 'Request approved and changes applied',
+  'Đã từ chối yêu cầu cập nhật phả hệ': 'Request declined',
+  'Loại yêu cầu cập nhật phả hệ không được hỗ trợ': 'This request type is not supported',
+  'Yêu cầu thiếu thông tin hồ sơ đối tượng': "The request doesn't say which profile it is for",
+  'Yêu cầu thiếu thông tin phiên bản cơ sở': 'This request is out of date. Reload the page.',
+  'Phiên bản cơ sở không hợp lệ': 'This request is out of date. Reload the page.',
+  'Hồ sơ còn sống không thể có loại lịch ngày mất': "A living person can't have a date of death",
+  'Tệp ảnh chân dung chưa sẵn sàng hoặc không tồn tại':
+    'The portrait was not found or is still uploading',
+  'Ảnh chân dung hồ sơ phải là tệp ảnh': 'A portrait must be a photo',
+  'Tệp ảnh này đang được dùng làm ảnh đại diện tài khoản, vui lòng tải ảnh chân dung riêng':
+    'This photo is used as a profile photo. Upload the portrait separately.',
+  'Tệp ảnh này đang được đính kèm trong bài viết hoặc chứng từ, vui lòng tải ảnh chân dung riêng':
+    'This photo is used in a post or a document. Upload the portrait separately.',
+  'Ảnh chân dung này đã được gắn cho một hồ sơ thành viên khác':
+    'This portrait belongs to another profile',
+  'Không thể dùng ảnh thuộc dòng họ khác': "Photos from another family can't be used",
+  'Bạn chỉ có thể gắn ảnh chân dung do chính mình tải lên':
+    'You can only use a portrait you uploaded',
+  'Không thể tạo hồ sơ ở trạng thái đã xóa': "A new profile can't start as deleted",
+  'Không thể tìm kiếm theo tên trên hồ sơ đã xóa (Khuyết danh)':
+    "Anonymous profiles can't be searched by name",
+  'Không thể chỉnh sửa ngày sinh đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)':
+    "The owner keeps their date of birth private, so you can't edit it",
+  'Không thể chỉnh sửa tiểu sử đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)':
+    "The owner keeps their bio private, so you can't edit it",
+  'Không thể chỉnh sửa ảnh chân dung đang được chủ hồ sơ đặt ở chế độ riêng tư (Chỉ tôi)':
+    "The owner keeps their portrait private, so you can't edit it",
+  'Không thể chỉnh sửa hồ sơ đã xóa': "An anonymous profile can't be edited",
+  'Không thể xóa hồ sơ qua cập nhật trực tiếp; vui lòng sử dụng thao tác xóa':
+    'Use the delete action to delete a profile',
+  'Không thể đánh dấu Đã mất trực tiếp qua cập nhật hồ sơ; vui lòng sử dụng quy trình ghi nhận qua đời':
+    'Use the "record a death" action to mark someone as deceased',
+  'Hồ sơ đã bị thay đổi bởi một phiên làm việc khác, vui lòng tải lại trước khi lưu':
+    'This profile was changed somewhere else. Reload before saving.',
+  'Không thể ghi nhận qua đời cho hồ sơ đã xóa':
+    "A death can't be recorded for an anonymous profile",
+  'Hồ sơ đã được ghi nhận qua đời trước đó': 'This death was already recorded',
+  'Hồ sơ đã bị thay đổi hoặc đã được ghi nhận qua đời bởi thao tác khác, vui lòng tải lại':
+    'This profile was changed somewhere else. Reload the page.',
+  'Hồ sơ đã được xóa trước đó': 'This profile was already deleted',
+  'Không thể xóa hồ sơ của Trưởng họ đang đương nhiệm':
+    "The current clan head's profile can't be deleted",
+  'Hồ sơ đã được cập nhật hoặc xóa bởi thao tác khác, vui lòng tải lại':
+    'This profile was changed somewhere else. Reload the page.',
+  'Không thể tạo quan hệ với chính mình': "A profile can't be related to itself",
+  'Không tìm thấy hồ sơ thành viên được liên kết': 'The related profile was not found',
+  'Không thể thiết lập quan hệ cho hồ sơ đã xóa':
+    "An anonymous profile can't be given new relationships",
+  'Quan hệ này đã tồn tại': 'This relationship already exists',
+  'Quan hệ tạo vòng lặp tổ tiên': 'This relationship would make someone their own ancestor',
+  'Quan hệ tạo vòng lặp tổ tiên trực tiếp':
+    'This relationship would make someone their own ancestor',
+  'Không thể kết thúc quan hệ của hồ sơ đã xóa để bảo toàn cấu trúc cây':
+    'Relationships of an anonymous profile are kept so the tree stays whole',
+  'Không thể chỉnh sửa quan hệ của hồ sơ đã xóa để bảo toàn cấu trúc cây':
+    'Relationships of an anonymous profile are kept so the tree stays whole',
+  'Không thể chỉnh sửa quan hệ phả hệ đã kết thúc': "A relationship that has ended can't be edited",
+  'Quan hệ cha/mẹ - con này đã tồn tại': 'This parent and child relationship already exists',
+  'Hai hồ sơ đang có quan hệ vợ/chồng, không thể tạo quan hệ cha/mẹ - con':
+    "These two are married, so they can't be parent and child",
+  'Quan hệ vợ/chồng này đã tồn tại': 'This marriage already exists',
+  'Không thể tạo quan hệ vợ/chồng giữa cha/mẹ và con': "A parent and child can't be married",
+  'Không thể tạo quan hệ vợ/chồng giữa hai người có quan hệ huyết thống trực hệ':
+    "Two people in the same direct line can't be married",
+  'Thêm cha/mẹ cho gốc cây sẽ đổi gốc của cả dòng họ, chỉ Trưởng họ được thực hiện. Vui lòng chuyển yêu cầu lên Trưởng họ.':
+    'Adding a parent to the root changes the whole tree. Only the clan head can do this. Escalate the request to the clan head.',
+  'Hệ thống chưa sẵn sàng, vui lòng thử lại sau': 'The system is not ready. Try again later.',
+  'Vai vế đề xuất không vượt quá 120 ký tự':
+    "The suggested relationship can't be longer than 120 characters",
+  'Tài khoản Kỹ thuật viên không có quyền xem lời mời gia nhập dòng họ':
+    "Technician accounts can't view invites",
+  'Tài khoản Kỹ thuật viên không được phép xác nhận lời mời và liên kết hồ sơ phả hệ':
+    "Technician accounts can't accept invites",
+  'Tên người thân không vượt quá 120 ký tự':
+    "The relative's name can't be longer than 120 characters",
+  'Quan hệ khai báo không vượt quá 200 ký tự':
+    "The relationship can't be longer than 200 characters",
+  'Thiếu thông tin hồ sơ để liên kết khi phê duyệt yêu cầu gia nhập':
+    'Choose a profile to link before approving',
+  'Hồ sơ phả hệ này đã được liên kết với một tài khoản khác hoặc không còn hợp lệ':
+    'This profile is linked to another account or is no longer valid',
+  'Xung đột liên kết hồ sơ: tài khoản hoặc hồ sơ phả hệ đã được liên kết đồng thời':
+    'This account or profile was just linked somewhere else. Reload the page.',
+  'Bạn không có quyền từ chối yêu cầu gia nhập cho phạm vi này':
+    "You can't decline this join request",
+  'Bạn không có quyền duyệt yêu cầu thuộc phạm vi này': "You can't approve this request",
+  'Bạn không có quyền duyệt yêu cầu gia nhập cho phạm vi này':
+    "You can't approve this join request",
+  'Vui lòng cung cấp tên tệp': 'The file has no name',
+  'Tên tệp không vượt quá 200 ký tự': "The file name can't be longer than 200 characters",
+  'Kích thước tệp phải là số nguyên': "Couldn't read the file. Choose another one.",
+  'Kích thước tệp phải lớn hơn 0': 'The file is empty',
+  'Kích thước tệp vượt quá giới hạn tối đa 100MB': 'The file is larger than 100 MB',
+  'Tệp này đang được dùng làm chứng từ tài chính, vui lòng tải ảnh khác lên':
+    'This file is used as a fund document. Upload another photo.',
+  'Ảnh đại diện và ảnh chân dung chỉ chấp nhận định dạng ảnh (JPEG, PNG, WebP)':
+    'Profile photos and portraits must be JPEG, PNG or WebP',
+  'Tệp PDF chỉ được dùng làm chứng từ': 'PDF files can only be used as documents',
+  'Định dạng tệp không được hỗ trợ': 'This file type is not supported',
+  'Bạn có quá nhiều tệp đang tải lên dở dang. Vui lòng thử lại sau.':
+    'Too many files are still uploading. Try again later.',
+  'Không tìm thấy tệp media': 'File not found',
+  'Bạn không có quyền xác nhận tệp media này': "You can't use this file",
+  'Chưa nhận được tệp tải lên trên kho lưu trữ. Vui lòng thử tải lại.':
+    "The upload didn't arrive. Upload the file again.",
+  'Bạn không có quyền xem chứng từ này': "You can't view this document",
+  'Bạn không có quyền truy cập tệp thuộc dòng họ khác': "You can't open files from another family",
+  'Bạn không có quyền truy cập tệp cá nhân này': "You can't open this private file",
+  'Tài khoản chưa được liên kết với hồ sơ thành viên trong dòng họ để truy cập ảnh bài viết này':
+    'Join the family to see this photo',
+  'Bạn không có quyền truy cập ảnh thuộc phạm vi chi khác':
+    "You can't view photos from another branch",
+  'Bạn chỉ có thể xóa tệp do chính mình tải lên': 'You can only delete files you uploaded',
+  'Đã xóa tệp media': 'File deleted',
+  'Dịch vụ lưu trữ tệp (Object Storage) chưa được cấu hình trên máy chủ':
+    'File uploads are not available right now',
+  'Không đọc được nội dung tệp từ Object Storage': "Couldn't open the file. Try again.",
+  'Kênh thông báo thời gian thực hiện đang tạm tắt, vui lòng dùng phương án hỏi định kỳ.':
+    'Live notifications are off for now',
+  'Không tìm thấy thông báo': 'Notification not found',
+  'Định dạng xuất chỉ hỗ trợ csv': 'Reports can only be exported as CSV',
+  'Đợt huy động không thuộc quỹ đã chọn': "This fundraising drive isn't part of the chosen fund",
+  'Vui lòng chọn hồ sơ cần sửa': 'Choose the profile to fix',
+  'Vui lòng nhập nội dung': 'Enter some text',
+  'Không tìm thấy hồ sơ gốc trên cây gia phả': 'The starting profile was not found on the tree',
+  'Kỹ thuật viên không có quyền xem danh sách hồ sơ chờ xếp vị trí':
+    "Technicians can't view profiles waiting to be placed",
+  'Chỉ Trưởng họ hoặc Trưởng chi mới có quyền xem danh sách hồ sơ chờ xếp vị trí':
+    'Only the clan head or a branch head can view profiles waiting to be placed',
+  'Không tìm thấy hồ sơ trên cây gia phả': 'Profile not found on the tree',
+
+  // Giai đoạn 8: câu báo lỗi về hồ sơ khuyết danh
+  'Không thể thay đổi hoặc kết thúc quan hệ của hồ sơ đã xóa để bảo toàn cấu trúc cây':
+    'Relationships of an anonymous profile are kept so the tree stays whole',
+  'Không thể thực hiện yêu cầu trên hồ sơ đã xóa':
+    "This request can't be applied to an anonymous profile",
+  'Không thể cập nhật hồ sơ đã xóa': "An anonymous profile can't be edited",
+  'Hồ sơ Trưởng họ tiền nhiệm đã bị xóa khi chưa ghi nhận ngày mất; không thể ghi nhận qua đời':
+    "The previous clan head's profile was deleted before the death was recorded, so it can't be recorded now",
+  'Hồ sơ phả hệ tham chiếu đã bị xóa': 'The related profile was deleted',
+  'Không thể nối quan hệ với hồ sơ đã xóa': "An anonymous profile can't be given new relationships",
+  'Chỉ hỗ trợ báo cáo theo cá nhân (person); báo cáo theo hộ gia đình chưa được hỗ trợ':
+    'Reports are only available per person for now',
+
+  // Giai đoạn 8: khung trang, hộp nối hồ sơ
+  'Tới nội dung chính': 'Skip to main content',
+  'Đời (không bắt buộc)': 'Generation (optional)',
+  'Chọn Trưởng chi cho {branch}': 'Choose a head for {branch}',
+  'Nối {name} vào cây': 'Add {name} to the tree',
+  '{name} là gì của người thân?': 'How is {name} related to them?',
+  'Chọn một người thân trên cây.': 'Choose a relative on the tree.',
+  'Nhập lý do nối hồ sơ.': 'Enter a reason.',
+  'Đã nối trực tiếp {name} vào cây gia phả.': '{name} was added to the tree.',
+  'Đã gửi đề nghị nối {name} vào cây gia phả.': 'Request sent to add {name} to the tree.',
+  'hồ sơ này': 'this profile',
+  'Chỉ gồm người trong chi bạn quản lý. Người ở chi khác thì nhờ Trưởng họ nối.':
+    'Only people in the branch you manage. For another branch, ask the clan head.',
+  'Đang tải danh sách hồ sơ': 'Loading profiles',
+  'Không tải được danh sách hồ sơ.': "Couldn't load the profiles.",
+  'Đời dự kiến:': 'Expected generation:',
+  'Ví dụ: Con trưởng của ông Nguyễn Văn A': 'For example: Eldest son of Nguyễn Văn A',
+  'Đã xảy ra sự cố hiển thị': 'Something went wrong',
+  'Không thể hiển thị mục này': "This section can't be shown",
+  'Đã có lỗi ngoài dự kiến.': 'Something unexpected happened.',
+  'Tải lại trang': 'Reload the page',
+
+  // Giai đoạn 8: vòng chờ
+  'Đang tải': 'Loading',
+
+  // Giai đoạn 8: thông báo và tải tệp
+  'Yêu cầu quá thời gian chờ. Thay đổi có thể đã được ghi nhận, vui lòng tải lại để kiểm tra trước khi gửi lại.':
+    'This took too long. Your change may have been saved, so reload and check before sending it again.',
+  'Yêu cầu quá thời gian chờ. Vui lòng thử lại.': 'This took too long. Try again.',
+  'Không thể xử lý yêu cầu. Vui lòng thử lại.': 'Something went wrong. Try again.',
+  'Giao dịch gốc': 'Original transaction',
+  'Bút toán đảo': 'Reversal',
+  'Khoản chi thay thế': 'Replacement expense',
+  'Số tiền chi': 'Expense amount',
+  'Đã đăng xuất trên thiết bị này, nhưng chưa thể thu hồi phiên trên máy chủ.':
+    "You're signed out on this device, but the server couldn't end the session.",
+  'Không đọc được tệp đã chọn.': "Couldn't read the chosen file.",
+  'Đã hủy tải tệp lên.': 'Upload cancelled.',
+  'Không thể tải tệp lên kho lưu trữ. Vui lòng thử lại.': "Couldn't upload the file. Try again.",
+  'Tải tệp lên quá thời gian chờ. Vui lòng kiểm tra kết nối mạng và thử lại.':
+    'The upload took too long. Check your connection and try again.',
+  'Lỗi kết nối khi tải tệp lên kho lưu trữ. Vui lòng thử lại.':
+    'The connection dropped during the upload. Try again.',
+  'Kết nối tải tệp bị gián đoạn quá lâu. Vui lòng kiểm tra mạng và thử lại.':
+    'The upload stopped for too long. Check your connection and try again.',
+  'Tải ảnh lên quá thời gian chờ. Vui lòng kiểm tra kết nối mạng và thử lại.':
+    'The upload took too long. Check your connection and try again.',
+  'Không thể tải ảnh lên kho lưu trữ. Vui lòng thử lại.': "Couldn't upload the photo. Try again.",
+  'Nhắc tên': 'Mentions',
+  'Chia sẻ': 'Share',
+  'Mở hộp duyệt gia nhập': 'Open join requests',
+  'Mở bảng tin': 'Open the feed',
+  'Cập nhật trạng thái': 'Status update',
+  'Xem trạng thái gia nhập': 'View join status',
+  'Xem lời mời gia nhập': 'View invite',
+  'Xem danh sách lời mời': 'View invites',
+  'Xem đề nghị phả hệ': 'View family tree request',
+  'Xem đề nghị của tôi': 'View my request',
+  'Mở phiếu hỗ trợ': 'Open support ticket',
+  'Xem phiếu hỗ trợ': 'View support ticket',
+  'Xử lý phiếu hỗ trợ': 'Handle support ticket',
+  'Cập nhật quyền mới': 'View new permissions',
+  'Xem kế nhiệm Trưởng họ': 'View clan head succession',
+  'Đối chiếu đóng góp': 'Review contribution',
+  'Xem đóng góp': 'View contribution',
+  'Xem kết quả đóng góp': 'View contribution result',
+  'Xem bảng tin': 'View the feed',
+  'Cập nhật vai trò': 'Role update',
+  'Bạn có thông báo mới.': 'You have a new notification.',
+  'Không tải được dịch vụ đăng nhập Google': "Couldn't load Google sign-in",
+  'Chưa chọn hồ sơ cần nối vào cây.': 'Choose a profile to add to the tree.',
 };

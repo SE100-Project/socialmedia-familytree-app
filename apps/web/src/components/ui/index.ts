@@ -4,7 +4,6 @@ export * from './Dialog';
 export * from './FormField';
 export * from './HelpTip';
 export * from './Input';
-export * from './Modal';
 export * from './Spinner';
 export * from './Stepper';
 export * from './Table';

@@ -138,7 +138,7 @@ export function CloseCampaignDialog({
           )}
 
           <FormField
-            label={earlyClose ? t('Lý do đóng sớm') : t('Ghi chú đóng đợt (tùy chọn)')}
+            label={earlyClose ? t('Lý do đóng sớm') : t('Ghi chú đóng đợt (không bắt buộc)')}
             htmlFor="close-campaign-reason"
             errorId="close-campaign-reason-error"
             required={earlyClose}

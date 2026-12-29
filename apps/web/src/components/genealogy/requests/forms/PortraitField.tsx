@@ -109,7 +109,7 @@ export function PortraitField({
 
   return (
     <FormField
-      label={t('Ảnh chân dung (tùy chọn)')}
+      label={t('Ảnh chân dung (không bắt buộc)')}
       hint={
         isPrivate
           ? t('Đang ẩn theo cài đặt riêng tư của thành viên — giữ nguyên khi gửi đề nghị')

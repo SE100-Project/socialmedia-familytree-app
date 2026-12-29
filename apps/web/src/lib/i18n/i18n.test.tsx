@@ -56,6 +56,21 @@ describe('i18n', () => {
     expect(translate('vi', 'Đời {generation}', { generation: 4 })).toBe('Đời 4');
   });
 
+  it('câu tiếng Anh chọn số ít hoặc số nhiều theo con số', () => {
+    expect(translate('en', '{count} hồ sơ chờ xếp vị trí', { count: 1 })).toBe(
+      '1 profile waiting to be placed',
+    );
+    expect(translate('en', '{count} hồ sơ chờ xếp vị trí', { count: 3 })).toBe(
+      '3 profiles waiting to be placed',
+    );
+    expect(translate('en', '{count} lượt góp, còn {days} ngày', { count: '1', days: 0 })).toBe(
+      '1 contribution, 0 days left',
+    );
+    expect(translate('vi', '{count} hồ sơ chờ xếp vị trí', { count: 1 })).toBe(
+      '1 hồ sơ chờ xếp vị trí',
+    );
+  });
+
   it('vẫn đổi được ngôn ngữ trong phiên khi localStorage bị chặn', () => {
     const storageProto = Object.getPrototypeOf(window.localStorage) as Storage;
     vi.spyOn(storageProto, 'getItem').mockImplementation(() => {

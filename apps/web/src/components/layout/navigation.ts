@@ -274,7 +274,7 @@ export function getUserAvatarText(
   const knownName = user?.displayName?.trim() || profileDisplayName?.trim() || null;
   if (knownName) return getInitials(knownName);
   if (isPureTechSupport(user)) return 'KT';
-  return getInitials(user?.email ?? user?.phone, 'TV');
+  return getInitials(user?.email ?? user?.phone, 'TV', { person: false });
 }
 
 export function formatProfileSubtitle(

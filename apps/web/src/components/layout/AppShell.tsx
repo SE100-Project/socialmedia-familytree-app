@@ -7,6 +7,7 @@ import { MobileBar } from './MobileBar';
 import { buildNavigation } from './navigation';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { SideMenu } from './SideMenu';
+import { MAIN_CONTENT_ID, SkipLink } from './SkipLink';
 import { TopBar } from './TopBar';
 import './app-shell.css';
 
@@ -35,10 +36,11 @@ export function AppShell() {
 
   return (
     <div className="app-shell">
+      <SkipLink />
       <TopBar nav={nav} />
       <div className="shell-body">
         {showSideMenu && <SideMenu nav={nav} />}
-        <main className="app-main">
+        <main id={MAIN_CONTENT_ID} className="app-main" tabIndex={-1}>
           <RouteErrorBoundary title={t('Không thể hiển thị trang này')}>
             <Suspense fallback={<Spinner fullPage />}>
               <Outlet />

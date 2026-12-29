@@ -199,7 +199,7 @@ describe('BranchesPage — Chi và Trưởng chi', () => {
     await screen.findByText('Chi Ba');
 
     fireEvent.click(screen.getByRole('button', { name: /Chỉ định Trưởng chi/i }));
-    await screen.findByRole('dialog', { name: 'Chỉ định Trưởng Chi Ba' });
+    await screen.findByRole('dialog', { name: 'Chọn Trưởng chi cho Chi Ba' });
 
     const eligibleOption = await screen.findByRole('radio', { name: /Nguyễn Văn Phú/i });
     const noAccountOption = screen.getByRole('radio', { name: /Nguyễn Gia Bảo/i });

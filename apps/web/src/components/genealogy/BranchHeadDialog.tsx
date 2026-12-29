@@ -143,7 +143,7 @@ export function BranchHeadDialog({ branch, onClose }: BranchHeadDialogProps) {
       onClose={() => {
         if (!assignMutation.isPending) onClose();
       }}
-      title={branch ? t('Chỉ định Trưởng {name}', { name: branch.name }) : ''}
+      title={branch ? t('Chọn Trưởng chi cho {branch}', { branch: branch.name }) : ''}
       size="md"
       footer={
         <>
