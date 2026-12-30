@@ -248,7 +248,7 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
       });
 
       await this.audit.log({
-        actorId: authorId,
+        actorId: event.actorId?.trim() || null,
         action: 'SYSTEM_FUNDRAISING_CARD_CREATED',
         entityType: 'POST',
         entityId: created.id,
@@ -272,6 +272,8 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
       Boolean(prevPayload?.isClosed) === isClosed &&
       (prevPayload?.closedAt ?? null) === closedAt &&
       (prevPayload?.targetAmount ?? null) === snapshot.targetAmount &&
+      (prevPayload?.startDate ?? null) === snapshot.startDate &&
+      (prevPayload?.endDate ?? null) === snapshot.endDate &&
       (prevPayload?.name ?? '') === snapshot.name &&
       (prevPayload?.fundName ?? '') === snapshot.fundName &&
       (prevPayload?.purpose ?? null) === snapshot.purpose;
@@ -291,7 +293,7 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
     });
 
     await this.audit.log({
-      actorId: event.actorId || existing.authorId,
+      actorId: event.actorId?.trim() || null,
       action: isClosed ? 'SYSTEM_FUNDRAISING_CARD_CLOSED' : 'SYSTEM_FUNDRAISING_CARD_UPDATED',
       entityType: 'POST',
       entityId: existing.id,
@@ -395,7 +397,7 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
     });
 
     await this.audit.log({
-      actorId: authorId,
+      actorId: event.actorId?.trim() || null,
       action: 'SYSTEM_FUNDRAISING_CARD_CREATED',
       entityType: 'POST',
       entityId: created.id,
@@ -493,11 +495,33 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    const eligibleManagerAccountWhere: Prisma.AccountWhereInput = {
+      status: AccountStatus.ACTIVE,
+      roles: {
+        none: {
+          clanId,
+          type: RoleType.TECH_SUPPORT,
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
+        },
+      },
+      OR: [
+        { profile: { is: { clanId, status: { not: MemberStatus.REMOVED } } } },
+        {
+          accountProfileLinks: {
+            some: {
+              clanId,
+              profile: { status: { not: MemberStatus.REMOVED } },
+            },
+          },
+        },
+      ],
+    };
+
     const clanHead = await tx.roleAssignment.findFirst({
       where: {
         clanId,
         type: RoleType.CLAN_HEAD,
-        account: { status: AccountStatus.ACTIVE },
+        account: eligibleManagerAccountWhere,
         OR: [{ validTo: null }, { validTo: { gt: now } }],
       },
       select: { accountId: true },
@@ -511,7 +535,7 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
           clanId,
           branchId,
           type: RoleType.BRANCH_HEAD,
-          account: { status: AccountStatus.ACTIVE },
+          account: eligibleManagerAccountWhere,
           OR: [{ validTo: null }, { validTo: { gt: now } }],
         },
         select: { accountId: true },

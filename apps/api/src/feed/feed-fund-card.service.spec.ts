@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import {
   AccountStatus,
   ContentStatus,
@@ -455,9 +455,30 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
       },
       roleAssignment: {
         findFirst: jest.fn(async ({ where }: any) => {
-          const requireStatus = where.account?.status as AccountStatus | undefined;
+          const accWhere = where.account;
+          const requireStatus = accWhere?.status as AccountStatus | undefined;
+          const forbidTechSupport = accWhere?.roles?.none?.type === RoleType.TECH_SUPPORT;
+          const requireValidProfile = Array.isArray(accWhere?.OR);
           const matching = accounts.find((a) => {
             if (requireStatus && a.status !== requireStatus) return false;
+            if (
+              forbidTechSupport &&
+              a.roles.some(
+                (r) => r.clanId === where.clanId && r.type === RoleType.TECH_SUPPORT && !r.validTo,
+              )
+            ) {
+              return false;
+            }
+            if (requireValidProfile) {
+              const directOk =
+                a.profile &&
+                a.profile.clanId === where.clanId &&
+                a.profile.status !== MemberStatus.REMOVED;
+              const linkOk = a.accountProfileLinks.some(
+                (l) => l.clanId === where.clanId && l.profile.status !== MemberStatus.REMOVED,
+              );
+              if (!directOk && !linkOk) return false;
+            }
             return a.roles.some(
               (r) =>
                 r.clanId === where.clanId &&
@@ -1037,5 +1058,149 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     expect(honorSqlText).toContain('PARTITION BY "campaignId"');
     expect(honorSqlText).toContain('f."clanId" =');
     expect(honorSqlText).toContain('NOT EXISTS');
+  });
+
+  it('[P1][P2] sửa riêng startDate/endDate cập nhật thẻ, giữ 2 người trùng họ tên trong vinh danh, fallback resolveAuthorId bỏ qua REMOVED/TECH_SUPPORT, AuditLog.actorId khớp event và log cảnh báo khi $queryRaw lỗi', async () => {
+    const sameNameAcc1 = 'acc-same-name-1';
+    const sameNameAcc2 = 'acc-same-name-2';
+    const { service, feedService, campaigns, profiles, accounts, posts, auditLogs, prisma } =
+      makeHarness({
+        initialContributions: [
+          {
+            id: 'c-same-1',
+            campaignId: clanCampaignId,
+            requesterId: sameNameAcc1,
+            amount: 500_000,
+            status: RequestStatus.APPROVED,
+            honorConsent: true,
+            reversed: false,
+            createdAt: new Date('2027-01-05T10:00:00.000Z'),
+          },
+          {
+            id: 'c-same-2',
+            campaignId: clanCampaignId,
+            requesterId: sameNameAcc2,
+            amount: 700_000,
+            status: RequestStatus.APPROVED,
+            honorConsent: true,
+            reversed: false,
+            createdAt: new Date('2027-01-06T10:00:00.000Z'),
+          },
+        ],
+      });
+    profiles.push(
+      {
+        id: 'prof-same-1',
+        clanId,
+        branchId: branchA,
+        accountId: sameNameAcc1,
+        fullName: 'Nguyễn Văn Hùng',
+        status: MemberStatus.ALIVE,
+      },
+      {
+        id: 'prof-same-2',
+        clanId,
+        branchId: branchB,
+        accountId: sameNameAcc2,
+        fullName: 'Nguyễn Văn Hùng',
+        status: MemberStatus.ALIVE,
+      },
+    );
+
+    // 1) Tạo thẻ với actorId rỗng -> Post.authorId fallback CLAN_HEAD, nhưng AuditLog.actorId = null (đồng bộ PR #121)
+    const created = await service.handleFundEvent(
+      buildCampaignEvent({ eventId: 'evt-init-empty-actor', actorId: '' }),
+    );
+    expect(created.action).toBe('CREATED');
+    expect(posts[0].authorId).toBe(clanHeadAccountId);
+    expect(auditLogs[0].actorId).toBeNull();
+
+    // 2) Chỉ gia hạn endDate (không đổi name/purpose/targetAmount) -> PHẢI UPDATED (không SKIPPED)
+    campaigns[0].endAt = new Date('2027-05-31T23:59:59.999+07:00');
+    const extendedEnd = await service.handleFundEvent(
+      buildCampaignEvent({
+        eventType: CAMPAIGN_UPDATED,
+        eventId: 'evt-extend-end',
+        endDate: '2027-05-31',
+        actorId: '',
+        occurredAt: '2027-01-02T08:00:00.000Z',
+      }),
+    );
+    expect(extendedEnd.action).toBe('UPDATED');
+    expect((posts[0].embedPayload as Record<string, unknown>).endDate).toBe('2027-05-31');
+    expect(auditLogs[1].actorId).toBeNull();
+
+    // Chỉ dời startDate -> PHẢI UPDATED
+    campaigns[0].startAt = new Date('2027-01-15T00:00:00.000+07:00');
+    const movedStart = await service.handleFundEvent(
+      buildCampaignEvent({
+        eventType: CAMPAIGN_UPDATED,
+        eventId: 'evt-move-start',
+        startDate: '2027-01-15',
+        endDate: '2027-05-31',
+        occurredAt: '2027-01-03T08:00:00.000Z',
+      }),
+    );
+    expect(movedStart.action).toBe('UPDATED');
+    expect((posts[0].embedPayload as Record<string, unknown>).startDate).toBe('2027-01-15');
+
+    // 3) Hai người đóng góp khác nhau trùng họ tên đều phải xuất hiện trong honoredContributors (không gộp bằng Set theo tên)
+    const feedOk = await feedService.listPosts(memberA, {});
+    expect(feedOk.items[0].embedPayload).toMatchObject({
+      raisedAmount: 1_200_000,
+      contributionCount: 2,
+      honoredContributors: ['Nguyễn Văn Hùng', 'Nguyễn Văn Hùng'],
+    });
+
+    // 4) Khi $queryRaw gặp lỗi DB ở loadLiveCampaignProgress & loadLiveCampaignHonors -> ghi Logger.warn và trả null (không giả 0đ / 0 lượt / [])
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const defaultQueryRaw = prisma.$queryRaw.getMockImplementation();
+    try {
+      prisma.$queryRaw.mockImplementation(async (sql: unknown, ...rest: unknown[]) => {
+        const text = Array.isArray(sql)
+          ? sql.join('?')
+          : ((sql as { strings?: readonly string[] })?.strings ?? []).join('?');
+        if (text.includes('ContributionRequest') || text.includes('ranked_honors')) {
+          throw new Error('DB connection timeout');
+        }
+        return defaultQueryRaw(sql, ...rest);
+      });
+      const feedOnErr = await feedService.listPosts(memberA, {});
+      expect(feedOnErr.items[0].embedPayload).toMatchObject({
+        raisedAmount: null,
+        contributionCount: null,
+        honoredContributors: null,
+      });
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      prisma.$queryRaw.mockImplementation(defaultQueryRaw);
+      warnSpy.mockRestore();
+    }
+
+    // 5) Fallback resolveAuthorId: CLAN_HEAD có hồ sơ REMOVED và CLAN_HEAD kiêm TECH_SUPPORT đều bị bỏ qua -> chọn BRANCH_HEAD hợp lệ
+    const clanHeadAcc = accounts.find((a) => a.id === clanHeadAccountId)!;
+    clanHeadAcc.profile = { id: 'prof-clan-head', clanId, status: MemberStatus.REMOVED };
+    accounts.push({
+      id: 'acc-clan-head-tech',
+      status: AccountStatus.ACTIVE,
+      profile: { id: 'prof-ch-tech', clanId, status: MemberStatus.ALIVE },
+      accountProfileLinks: [],
+      roles: [
+        { type: RoleType.CLAN_HEAD, clanId, branchId: null, validTo: null },
+        { type: RoleType.TECH_SUPPORT, clanId, branchId: null, validTo: null },
+      ],
+    });
+
+    const branchCreated = await service.handleFundEvent(
+      buildCampaignEvent({
+        eventId: 'evt-fallback-filter',
+        entityId: branchACampaignId,
+        branchId: branchA,
+        fundId: branchAFundId,
+        actorId: techSupportAccountId,
+      }),
+    );
+    expect(branchCreated.action).toBe('CREATED');
+    expect(posts.find((p) => p.id === branchCreated.postId)!.authorId).toBe(branchHeadAAccountId);
   });
 });
