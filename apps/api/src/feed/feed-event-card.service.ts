@@ -281,6 +281,7 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
       embedPayload: Prisma.JsonValue | null;
       status: ContentStatus;
       authorId: string;
+      pinned: boolean;
     },
     event: ClanEventDomainEvent,
     dbEventId: string,
@@ -307,12 +308,20 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
 
     // Không tự động khôi phục status nếu quản lý đã chủ động ẩn bài (UC-23/24);
     // vẫn cập nhật branchId/content/embedPayload để phạm vi & trạng thái luôn nhất quán.
+    // Khi đổi phạm vi chi (branchId khác trước), bỏ ghim để tránh bài ghim ở chi cũ
+    // tự động trở thành bài ghim ở toàn họ hoặc chi mới.
+    const previousBranchId = existing.branchId;
+    const previousContent = existing.content;
+    const branchChanged = previousBranchId !== effectiveBranchId;
+    const shouldUnpin = branchChanged && Boolean(existing.pinned);
+
     await tx.post.update({
       where: { id: existing.id },
       data: {
         branchId: effectiveBranchId,
         content: nextContent,
         embedPayload: nextPayload as unknown as Prisma.InputJsonValue,
+        ...(shouldUnpin ? { pinned: false } : {}),
       },
     });
 
@@ -323,9 +332,10 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
       entityId: existing.id,
       before: {
         clanId: event.clanId,
-        branchId: existing.branchId,
+        branchId: previousBranchId,
         cancelled: Boolean(prevPayload?.cancelled),
-        content: existing.content,
+        content: previousContent,
+        ...(shouldUnpin ? { pinned: true } : {}),
       },
       after: {
         clanId: event.clanId,
@@ -335,6 +345,7 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
         sourceEventId: event.eventId,
         eventId: dbEventId,
         profileId: sourceProfileId,
+        ...(shouldUnpin ? { pinned: false } : {}),
       },
       reason: event.reason,
       tx,
@@ -375,6 +386,7 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
         embedPayload: true,
         status: true,
         authorId: true,
+        pinned: true,
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });

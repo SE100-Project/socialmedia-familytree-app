@@ -1332,4 +1332,75 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
     expect(afterDelete.action).toBe('SKIPPED');
     expect(auditLogs).toHaveLength(auditCountBefore);
   });
+
+  it('tự động bỏ ghim (pinned: false) và ghi audit khi thẻ hệ thống đổi phạm vi chi, giữ nguyên pinned khi cùng chi', async () => {
+    const { service, events, posts, auditLogs } = makeHarness();
+    const scopedEventId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    events.push({
+      id: scopedEventId,
+      clanId,
+      branchId: branchA,
+      title: 'Họp mặt Chi Trưởng',
+      description: 'Nội dung ban đầu',
+      location: 'Nhà thờ chi',
+      calendar: CalendarType.SOLAR,
+      originalDate: '2027-10-15',
+      solarDate: new Date('2027-10-15T00:00:00.000Z'),
+      recurringYearly: false,
+      sourceProfileId: null,
+      cancelled: false,
+      branch: { name: 'Chi Trưởng' },
+    });
+
+    const created = await service.handleClanEvent(
+      buildClanEvent({
+        eventId: 'evt-pin-create',
+        entityId: scopedEventId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+        title: 'Họp mặt Chi Trưởng',
+      }),
+    );
+    expect(created.action).toBe('CREATED');
+    const card = posts.find((p) => p.id === created.postId)!;
+    const targetEvent = events.find((e) => e.id === scopedEventId)!;
+    card.pinned = true;
+
+    // Cập nhật nội dung trong CÙNG chi -> giữ nguyên pinned = true, không ghi đè pinned
+    targetEvent.title = 'Họp mặt Chi Trưởng (cập nhật)';
+    const sameBranchUpdate = await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_UPDATED,
+        eventId: 'evt-pin-same-branch',
+        entityId: scopedEventId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+        title: 'Họp mặt Chi Trưởng (cập nhật)',
+      }),
+    );
+    expect(sameBranchUpdate.action).toBe('UPDATED');
+    expect(card.pinned).toBe(true);
+    const sameBranchAudit = auditLogs[auditLogs.length - 1]!;
+    expect(sameBranchAudit.after).not.toHaveProperty('pinned');
+
+    // Chuyển sự kiện từ Chi Trưởng sang TOAN_HO -> bắt buộc bỏ ghim pinned: false và ghi audit
+    targetEvent.branchId = null;
+    targetEvent.branch = null;
+    const moveScopeUpdate = await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_UPDATED,
+        eventId: 'evt-pin-move-scope',
+        entityId: scopedEventId,
+        scope: 'TOAN_HO',
+        branchId: null,
+        title: 'Họp mặt Chi Trưởng (cập nhật)',
+      }),
+    );
+    expect(moveScopeUpdate.action).toBe('UPDATED');
+    expect(card.branchId).toBeNull();
+    expect(card.pinned).toBe(false);
+    const moveScopeAudit = auditLogs[auditLogs.length - 1]!;
+    expect(moveScopeAudit.before).toMatchObject({ branchId: branchA, pinned: true });
+    expect(moveScopeAudit.after).toMatchObject({ branchId: null, pinned: false });
+  });
 });
