@@ -36,6 +36,9 @@ interface TestProfile {
   generation: number | null;
   createdAt: Date;
   portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+  account?: {
+    avatarMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+  } | null;
   privacy?: { avatarScope: VisibilityScope } | null;
 }
 
@@ -1281,6 +1284,70 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
         'https://signed.local/private.thumb.webp',
       );
       expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it('fallback sang account.avatarMedia (READY) khi portraitMedia rỗng, tôn trọng avatarScope và ẩn với hồ sơ REMOVED', async () => {
+      const accountAvatar = {
+        storageKey: 'avatars/account-avatar.webp',
+        thumbnailKey: 'avatars/account-avatar.thumb.webp',
+        status: MediaStatus.READY,
+      };
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/account-avatar.thumb.webp');
+
+      const profilesWithAccountAvatar: TestProfile[] = sampleProfiles.map((p) => {
+        if (p.id === rootId) {
+          return {
+            ...p,
+            accountId: 'acc-root',
+            portraitMedia: null,
+            account: { avatarMedia: accountAvatar },
+            privacy: { avatarScope: VisibilityScope.CLAN },
+          };
+        }
+        if (p.id === childSpouseId) {
+          return {
+            ...p,
+            accountId: 'acc-child',
+            portraitMedia: null,
+            account: { avatarMedia: accountAvatar },
+            privacy: { avatarScope: VisibilityScope.PRIVATE },
+          };
+        }
+        if (p.id === childRemovedId) {
+          return {
+            ...p,
+            status: MemberStatus.REMOVED,
+            accountId: 'acc-removed',
+            portraitMedia: null,
+            account: { avatarMedia: accountAvatar },
+          };
+        }
+        return p;
+      });
+
+      const { service } = createHarness({
+        profiles: profilesWithAccountAvatar,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolvePreferredSignedUrl },
+      });
+
+      const regularMember: AuthUser = {
+        id: 'acc-regular',
+        profileId: grandChildId,
+        clanId,
+        profileLinks: [{ clanId, profileId: grandChildId }],
+        roles: [],
+      };
+
+      const res = await service.getTreeRoot(regularMember, { depth: 2 });
+      expect(res.root?.members.find((m) => m.id === rootId)?.portraitUrl).toBe(
+        'https://signed.local/account-avatar.thumb.webp',
+      );
+      expect(res.nodes.find((n) => n.id === childSpouseId)?.data.portraitUrl).toBeNull();
+      expect(res.nodes.find((n) => n.id === childRemovedId)?.data.portraitUrl).toBeNull();
     });
   });
 

@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -16,6 +17,7 @@ import {
 } from 'class-validator';
 import { Gender, JoinRelationKind, JoinRequestKind, RequestStatus } from '@prisma/client';
 import { CursorPaginationDto } from '../common/pagination.dto';
+import { PERSON_NAME_INVALID_MESSAGE, PERSON_NAME_REGEX } from '../common/person-name';
 import { PlacementRelation } from '../genealogy/genealogy.helpers';
 
 export { PlacementRelation };
@@ -112,6 +114,7 @@ export class CreateProfileDataDto {
   @IsString()
   @IsNotEmpty({ message: 'Họ tên thành viên không được để trống' })
   @MaxLength(120, { message: 'Họ tên thành viên không vượt quá 120 ký tự' })
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   fullName: string;
 
   @ApiProperty({ enum: Gender, example: Gender.MALE })
