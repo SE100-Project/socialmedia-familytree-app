@@ -72,7 +72,7 @@ export function MenuPage() {
         <section className="card menu-section-card">
           <h2 className="menu-card-title">{t('Dòng họ')}</h2>
           <div className="menu-row-list">
-            {nav.personal.map((item) => {
+            {[...nav.mobileOverflow, ...nav.personal].map((item) => {
               const Icon = item.icon;
               return (
                 <Link key={item.to} to={item.to} className="menu-row">

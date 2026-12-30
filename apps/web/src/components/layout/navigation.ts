@@ -4,6 +4,8 @@ import {
   BarChart3,
   Bookmark,
   Building2,
+  CalendarDays,
+  CalendarPlus,
   ClipboardCheck,
   ContactRound,
   FilePenLine,
@@ -53,6 +55,8 @@ export type NavGroup = {
 export type Navigation = {
   tabs: NavItem[];
   mobile: NavItem[];
+  /** Tab không đủ chỗ ở thanh dưới điện thoại, hiện trong trang "Thêm". */
+  mobileOverflow: NavItem[];
   personal: NavItem[];
   groups: NavGroup[];
   create: NavItem[];
@@ -63,6 +67,7 @@ export function buildNavigation(user: Me | null): Navigation {
     return {
       tabs: [],
       mobile: [],
+      mobileOverflow: [],
       personal: [],
       groups: [],
       create: [],
@@ -95,6 +100,7 @@ export function buildNavigation(user: Me | null): Navigation {
     return {
       tabs,
       mobile: [...tabs],
+      mobileOverflow: [],
       personal: [],
       groups: [],
       create: [],
@@ -112,6 +118,7 @@ export function buildNavigation(user: Me | null): Navigation {
     return {
       tabs,
       mobile: [...tabs],
+      mobileOverflow: [],
       personal: [],
       groups: [],
       create: [],
@@ -121,6 +128,7 @@ export function buildNavigation(user: Me | null): Navigation {
   const tabs: NavItem[] = [
     { to: '/', label: 'Bảng tin', icon: Home, end: true },
     { to: '/tree', label: 'Cây gia phả', shortLabel: 'Cây', icon: Network },
+    { to: '/calendar', label: 'Lịch họ', shortLabel: 'Lịch', icon: CalendarDays },
     { to: '/funds', label: 'Quỹ họ', shortLabel: 'Quỹ', icon: PiggyBank },
     ...(isReviewer ? [{ to: '/join-requests', label: 'Duyệt', icon: Inbox }] : []),
   ];
@@ -176,6 +184,7 @@ export function buildNavigation(user: Me | null): Navigation {
     ? [
         { to: '/?new=1', label: 'Viết bài', icon: PenLine },
         { to: '/update-requests/new?type=relative', label: 'Đề nghị thêm người', icon: UserPlus },
+        { to: '/calendar/new', label: 'Tạo sự kiện', icon: CalendarPlus },
         { to: '/funds?tab=expenses&new=1', label: 'Lập phiếu chi', icon: Receipt },
         { to: '/funds/campaigns/new', label: 'Mở đợt vận động', icon: Megaphone },
         ...(clanHead ? [{ to: '/branches?new=1', label: 'Tạo chi mới', icon: Building2 }] : []),
@@ -191,9 +200,13 @@ export function buildNavigation(user: Me | null): Navigation {
         },
       ];
 
+  // Thanh dưới có tối đa 5 ô gồm cả "Thêm".
+  const isOverflow = (item: NavItem) => isReviewer && item.to === '/funds';
+
   return {
     tabs,
-    mobile: [...tabs],
+    mobile: tabs.filter((item) => !isOverflow(item)),
+    mobileOverflow: tabs.filter(isOverflow),
     personal,
     groups,
     create,

@@ -64,10 +64,11 @@ function assertUniqueTargets(items: NavItem[]) {
 }
 
 describe('buildNavigation', () => {
-  it('thành viên thường: 3 tab, đủ mục cá nhân, không có nhóm quản lý', () => {
+  it('thành viên thường: 4 tab, đủ mục cá nhân, không có nhóm quản lý', () => {
     const nav = buildNavigation(member);
-    expect(nav.tabs.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Quỹ họ']);
+    expect(nav.tabs.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Quỹ họ']);
     expect(nav.mobile.map((i) => i.to)).toEqual(nav.tabs.map((i) => i.to));
+    expect(nav.mobileOverflow).toEqual([]);
     expect(nav.personal.map((i) => i.label)).toEqual([
       'Thành viên',
       'Chi phái',
@@ -96,7 +97,15 @@ describe('buildNavigation', () => {
 
   it('Trưởng chi: thêm tab Duyệt, bỏ Quan hệ phả hệ khỏi personal, có nhóm Quản lý chi không gồm Chi và Trưởng chi', () => {
     const nav = buildNavigation(branchHead);
-    expect(nav.tabs.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Quỹ họ', 'Duyệt']);
+    expect(nav.tabs.map((i) => i.label)).toEqual([
+      'Bảng tin',
+      'Cây gia phả',
+      'Lịch họ',
+      'Quỹ họ',
+      'Duyệt',
+    ]);
+    expect(nav.mobile.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Duyệt']);
+    expect(nav.mobileOverflow.map((i) => i.to)).toEqual(['/funds']);
     expect(nav.personal.map((i) => i.label)).toEqual([
       'Thành viên',
       'Chi phái',
@@ -114,6 +123,7 @@ describe('buildNavigation', () => {
     expect(nav.create.map((i) => i.label)).toEqual([
       'Viết bài',
       'Đề nghị thêm người',
+      'Tạo sự kiện',
       'Lập phiếu chi',
       'Mở đợt vận động',
     ]);
@@ -124,7 +134,15 @@ describe('buildNavigation', () => {
 
   it('Trưởng họ: bỏ Chi phái và Quan hệ phả hệ khỏi personal, có Quản lý toàn họ và Tạo chi mới', () => {
     const nav = buildNavigation(clanHead);
-    expect(nav.tabs.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Quỹ họ', 'Duyệt']);
+    expect(nav.tabs.map((i) => i.label)).toEqual([
+      'Bảng tin',
+      'Cây gia phả',
+      'Lịch họ',
+      'Quỹ họ',
+      'Duyệt',
+    ]);
+    expect(nav.mobile.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Duyệt']);
+    expect(nav.mobileOverflow.map((i) => i.to)).toEqual(['/funds']);
     expect(nav.personal.map((i) => i.label)).toEqual([
       'Thành viên',
       'Đề nghị của tôi',
@@ -137,6 +155,7 @@ describe('buildNavigation', () => {
     expect(nav.create.map((i) => i.label)).toEqual([
       'Viết bài',
       'Đề nghị thêm người',
+      'Tạo sự kiện',
       'Lập phiếu chi',
       'Mở đợt vận động',
       'Tạo chi mới',

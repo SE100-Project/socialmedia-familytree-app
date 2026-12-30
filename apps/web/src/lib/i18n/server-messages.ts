@@ -8,6 +8,26 @@ interface ServerMessagePattern {
 
 const SERVER_MESSAGE_PATTERNS: readonly ServerMessagePattern[] = [
   {
+    pattern: /^Năm âm lịch (\d+) không có tháng (\d+) nhuận$/,
+    template: 'Năm âm lịch {year} không có tháng {month} nhuận',
+    extract: (match) => ({ year: match[1], month: match[2] }),
+  },
+  {
+    pattern: /^Tháng (\d+) âm lịch năm (\d+) chỉ có (\d+) ngày$/,
+    template: 'Tháng {month} âm lịch năm {year} chỉ có {days} ngày',
+    extract: (match) => ({ month: match[1], year: match[2], days: match[3] }),
+  },
+  {
+    pattern: /^Tháng (\d+) nhuận âm lịch năm (\d+) chỉ có (\d+) ngày$/,
+    template: 'Tháng {month} nhuận âm lịch năm {year} chỉ có {days} ngày',
+    extract: (match) => ({ month: match[1], year: match[2], days: match[3] }),
+  },
+  {
+    pattern: /^Khoảng thời gian truy vấn không được vượt quá (\d+) ngày$/,
+    template: 'Khoảng thời gian truy vấn không được vượt quá {days} ngày',
+    extract: (match) => ({ days: match[1] }),
+  },
+  {
     pattern: /^Bạn đã nhập sai mật khẩu quá số lần cho phép\. Vui lòng thử lại sau (\d+) phút\.$/,
     template: 'Bạn đã nhập sai mật khẩu quá số lần cho phép. Vui lòng thử lại sau {minutes} phút.',
     extract: (match) => ({ minutes: Number(match[1]) }),
