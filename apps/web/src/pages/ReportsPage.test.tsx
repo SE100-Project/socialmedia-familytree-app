@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import { fundLedgerApi } from '../lib/fund-ledger-api';
 import { fundsApi } from '../lib/funds-api';
+import { genealogyApi } from '../lib/genealogy-api';
 import { setLanguage } from '../lib/i18n';
 import type { Me } from '../lib/me';
 import { reportsApi } from '../lib/reports-api';
@@ -87,9 +88,10 @@ describe('ReportsPage (Giai đoạn 5C)', () => {
     expect(contribSpy).not.toHaveBeenCalled();
   });
 
-  it('ẩn tab Nhân khẩu và Tương tác, đồng thời đưa ?tab=demographics|engagement về Tài chính', async () => {
+  it('ẩn tab Nhân khẩu (?tab=demographics về Tài chính) và hiển thị tab Tương tác (UC-38) kèm ghi chú BR-11', async () => {
     session.user = clanHead;
     vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(genealogyApi, 'listBranches').mockResolvedValue({ items: [], nextCursor: null });
     vi.spyOn(reportsApi, 'getFinancialReport').mockResolvedValue({
       from: '2026-01-01',
       to: '2026-12-31',
@@ -97,10 +99,40 @@ describe('ReportsPage (Giai đoạn 5C)', () => {
       currency: 'VND',
       funds: [],
     });
+    vi.spyOn(reportsApi, 'getEngagementReport').mockResolvedValue({
+      clanId: 'clan-1',
+      scope: 'ALL',
+      branchId: null,
+      branchName: null,
+      fromMonth: '2026-01',
+      toMonth: '2026-12',
+      totals: { postCount: 4, commentCount: 7, reactionCount: 12, totalInteractions: 19 },
+      months: Array.from({ length: 12 }, (_, idx) => ({
+        month: `2026-${String(idx + 1).padStart(2, '0')}`,
+        label: `${String(idx + 1).padStart(2, '0')}/2026`,
+        postCount: idx === 11 ? 4 : 0,
+        commentCount: idx === 11 ? 7 : 0,
+        reactionCount: idx === 11 ? 12 : 0,
+        totalInteractions: idx === 11 ? 19 : 0,
+      })),
+      byCategory: [
+        {
+          category: 'BAO_HY',
+          categoryLabel: 'Báo hỷ',
+          postCount: 4,
+          commentCount: 7,
+          reactionCount: 12,
+          totalInteractions: 19,
+        },
+      ],
+      countingRule: 'Chỉ tính bài viết PUBLISHED.',
+      note: 'Số liệu mô tả trung lập, không chấm điểm gắn kết (BR-11).',
+      generatedAt: '2026-12-30T10:00:00.000Z',
+    });
 
     const first = renderPage('/reports?tab=demographics');
     expect(screen.queryByRole('tab', { name: 'Nhân khẩu' })).toBeNull();
-    expect(screen.queryByRole('tab', { name: 'Tương tác' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Tương tác' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Tài chính' }).getAttribute('aria-selected')).toBe(
       'true',
     );
@@ -110,9 +142,12 @@ describe('ReportsPage (Giai đoạn 5C)', () => {
     first.unmount();
 
     renderPage('/reports?tab=engagement');
-    await waitFor(() => {
-      expect(screen.getByTestId('location-probe').textContent).toBe('/reports?tab=financial');
-    });
+    expect(screen.getByRole('tab', { name: 'Tương tác' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(await screen.findByText('Báo hỷ')).toBeTruthy();
+    expect(screen.getByText(/BR-11/)).toBeTruthy();
+    expect(screen.getByTestId('location-probe').textContent).toBe('/reports?tab=engagement');
   });
 
   it('Tài chính: không hiện ô tổng khi nhiều quỹ, chọn 1 quỹ mới hiện 3 ô và biểu đồ, kiểm lỗi ngày, đóng khung kỳ bằng Escape và xuất CSV', async () => {

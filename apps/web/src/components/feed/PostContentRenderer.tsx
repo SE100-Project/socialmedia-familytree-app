@@ -175,6 +175,33 @@ function formatVnd(amount: number): string {
   return `${Math.round(amount).toLocaleString('vi-VN')} đ`;
 }
 
+export function renderTextWithMentions(text: string): ReactNode {
+  const regex = /@\[([^\]]+)\]\(([0-9a-fA-F-]{36})\)/g;
+  const parts: ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const displayName = match[1];
+    const profileId = match[2];
+    parts.push(
+      <Link
+        key={`${match.index}-${profileId}`}
+        to={`/profile/${encodeURIComponent(profileId)}`}
+        className="fd-mention"
+      >
+        @{displayName}
+      </Link>,
+    );
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex === 0) return text;
+  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
+  return parts;
+}
+
 function DefaultEmbedCard({
   embedType,
   post,
@@ -272,6 +299,7 @@ function DefaultEmbedCard({
 
   if (embedType === 'MEMORIAL') {
     const fullName = readPayloadString(payload, ['fullName', 'displayName']);
+    const profileId = readPayloadString(payload, ['profileId', 'sourceProfileId']);
     const branchName = readPayloadString(payload, ['branchName']);
     const generation = readPayloadNumber(payload, 'generation');
     const deathDate = readPayloadString(payload, ['deathDate']);
@@ -292,7 +320,15 @@ function DefaultEmbedCard({
           <Icon size={15} aria-hidden="true" />
           <span>{t(meta.labelKey)}</span>
         </div>
-        {fullName && <div className="fd-embed-title">{fullName}</div>}
+        {fullName && (
+          <div className="fd-embed-title">
+            {profileId ? (
+              <Link to={`/profile/${encodeURIComponent(profileId)}`}>{fullName}</Link>
+            ) : (
+              fullName
+            )}
+          </div>
+        )}
         {parts.length > 0 && <p className="fd-embed-desc">{parts.join(' · ')}</p>}
       </div>
     );
@@ -316,7 +352,11 @@ function DefaultEmbedCard({
           <Icon size={15} aria-hidden="true" />
           <span>{t(meta.labelKey)}</span>
         </div>
-        {name && <div className="fd-embed-title">{name}</div>}
+        {name && (
+          <div className="fd-embed-title">
+            <Link to="/funds">{name}</Link>
+          </div>
+        )}
         {metaParts.length > 0 && <p className="fd-embed-meta">{metaParts.join(' · ')}</p>}
         {purpose && <p className="fd-embed-desc">{purpose}</p>}
       </div>
@@ -404,7 +444,7 @@ export function PostContentRenderer({
         </div>
       )}
 
-      {post.content && <p className="fd-body">{post.content}</p>}
+      {post.content && <p className="fd-body">{renderTextWithMentions(post.content)}</p>}
 
       {renderedEmbed}
 

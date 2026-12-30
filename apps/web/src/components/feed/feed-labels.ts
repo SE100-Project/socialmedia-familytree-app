@@ -5,10 +5,12 @@ import {
   resolvePostCategoryLabel,
   type FeedPostCategory,
   type FeedPostScope,
+  type FeedPostView,
   type FeedReactionKind,
 } from '../../lib/feed-api';
 import { REACTION_LABELS } from '../../lib/feed-format';
 import type { Translate } from '../../lib/i18n/server-messages';
+import { getManagedBranchIds, isClanHead, isPureTechSupport, type Me } from '../../lib/me';
 
 export const REACTION_ORDER: readonly FeedReactionKind[] = ['LOVE', 'LIKE', 'CARE', 'JOY'];
 
@@ -127,4 +129,14 @@ export function formatFeedError(err: unknown): string {
   if (err instanceof ApiError && err.message) return err.message;
   if (err instanceof Error && err.message) return err.message;
   return FEED_DEFAULT_ERROR;
+}
+
+export function canModerateFeedPost(
+  user: Me | null | undefined,
+  post: Pick<FeedPostView, 'scope' | 'branchId'>,
+): boolean {
+  if (!user || isPureTechSupport(user)) return false;
+  if (isClanHead(user)) return true;
+  if (post.scope !== 'TRONG_CHI' || !post.branchId) return false;
+  return getManagedBranchIds(user).includes(post.branchId);
 }

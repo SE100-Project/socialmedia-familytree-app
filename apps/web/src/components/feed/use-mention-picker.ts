@@ -1,0 +1,118 @@
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  feedApi,
+  type FeedMentionCandidate,
+  type FeedPostScope,
+} from '../../lib/feed-api';
+
+const MENTION_TOKEN_RE = /@\[[^\]]+\]\(([0-9a-fA-F-]{36})\)/g;
+
+/** Trích xuất danh sách UUID duy nhất từ các token `@[Họ Tên](profileId)` còn tồn tại trong văn bản. */
+export function extractMentionedProfileIds(text: string): string[] {
+  const ids = new Set<string>();
+  MENTION_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MENTION_TOKEN_RE.exec(text)) !== null) {
+    ids.add(match[1]);
+  }
+  return Array.from(ids);
+}
+
+function detectActiveMentionQuery(
+  text: string,
+  cursorPos: number,
+): { start: number; end: number; query: string } | null {
+  const safeCursor = Math.max(0, Math.min(cursorPos, text.length));
+  const before = text.slice(0, safeCursor);
+  const match = /(?:^|\s)@([^\s@\[\]]{0,40})$/.exec(before);
+  if (!match) return null;
+  const query = match[1];
+  const start = safeCursor - query.length - 1;
+  return { start, end: safeCursor, query };
+}
+
+export interface UseMentionPickerOptions {
+  value: string;
+  onChange: (nextValue: string) => void;
+  postId?: string;
+  scope?: FeedPostScope;
+  branchId?: string | null;
+  enabled?: boolean;
+}
+
+export function useMentionPicker({
+  value,
+  onChange,
+  postId,
+  scope,
+  branchId,
+  enabled = true,
+}: UseMentionPickerOptions) {
+  const [activeRange, setActiveRange] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+
+  useEffect(() => {
+    if (!activeRange) {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(activeRange.query);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [activeRange]);
+
+  const candidatesQuery = useQuery({
+    queryKey: ['feed', 'mention-candidates', postId ?? '', scope ?? '', branchId ?? '', debouncedQuery],
+    queryFn: () =>
+      feedApi.listMentionCandidates({
+        q: debouncedQuery || undefined,
+        postId,
+        scope,
+        branchId: branchId ?? undefined,
+        limit: 8,
+      }),
+    enabled: Boolean(enabled && activeRange),
+    staleTime: 30_000,
+  });
+
+  const handleCursorChange = useCallback(
+    (nextText: string, cursorPos: number | null) => {
+      if (!enabled || cursorPos == null) {
+        setActiveRange(null);
+        return;
+      }
+      setActiveRange(detectActiveMentionQuery(nextText, cursorPos));
+    },
+    [enabled],
+  );
+
+  const selectCandidate = useCallback(
+    (candidate: FeedMentionCandidate) => {
+      if (!activeRange) return;
+      const token = `@[${candidate.fullName}](${candidate.profileId}) `;
+      const next = `${value.slice(0, activeRange.start)}${token}${value.slice(activeRange.end)}`;
+      onChange(next);
+      setActiveRange(null);
+    },
+    [activeRange, onChange, value],
+  );
+
+  const close = useCallback(() => setActiveRange(null), []);
+
+  const candidates = activeRange ? (candidatesQuery.data ?? []) : [];
+
+  return {
+    isOpen: Boolean(enabled && activeRange && (candidates.length > 0 || candidatesQuery.isLoading)),
+    candidates,
+    isLoading: candidatesQuery.isLoading,
+    handleCursorChange,
+    selectCandidate,
+    close,
+  };
+}

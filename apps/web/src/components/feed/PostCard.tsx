@@ -1,9 +1,19 @@
-import { BadgeCheck, Bookmark, MessageCircle, Pin } from 'lucide-react';
+import {
+  BadgeCheck,
+  Bookmark,
+  EyeOff,
+  MessageCircle,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  Share2,
+  Trash2,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { FeedPostView, FeedReactionKind } from '../../lib/feed-api';
 import { useLanguage, useT } from '../../lib/i18n';
 import { formatFullDateTime, formatRelative } from '../../lib/i18n/relative-time';
-import { Avatar } from '../ui';
+import { Avatar, DropdownMenu, DropdownMenuItem } from '../ui';
 import {
   getPostCategoryDisplayLabel,
   getPostScopeLabel,
@@ -23,12 +33,19 @@ export type PostCardProps = {
   isOwn: boolean;
   isSaved: boolean;
   reactionPending: boolean;
+  canModerate?: boolean;
   embedRenderers?: PostEmbedRendererRegistry;
   variant?: 'card' | 'dialog';
   onReact: (kind: FeedReactionKind | null) => void;
   onOpenComments: () => void;
   onToggleSave: () => void;
   onOpenPhoto: (items: LightboxItem[], index: number) => void;
+  onPinToggle?: () => void;
+  onOfficialToggle?: () => void;
+  onEdit?: () => void;
+  onHide?: () => void;
+  onDelete?: () => void;
+  onShare?: () => void;
   onMediaLoaded?: (key: string) => void;
   onMediaError?: (key: string) => void;
 };
@@ -53,12 +70,19 @@ export function PostCard({
   isOwn,
   isSaved,
   reactionPending,
+  canModerate = false,
   embedRenderers,
   variant = 'card',
   onReact,
   onOpenComments,
   onToggleSave,
   onOpenPhoto,
+  onPinToggle,
+  onOfficialToggle,
+  onEdit,
+  onHide,
+  onDelete,
+  onShare,
   onMediaLoaded,
   onMediaError,
 }: PostCardProps) {
@@ -144,12 +168,61 @@ export function PostCard({
           </div>
         </div>
 
-        {post.pinned && (
-          <span className="fd-post-pin" title={t('Đã ghim')}>
-            <Pin size={20} aria-hidden="true" />
-            <span className="visually-hidden">{t('Đã ghim')}</span>
-          </span>
-        )}
+        <div className="fd-post-head-right">
+          {post.pinned && (
+            <span className="fd-post-pin" title={t('Đã ghim')}>
+              <Pin size={20} aria-hidden="true" />
+              <span className="visually-hidden">{t('Đã ghim')}</span>
+            </span>
+          )}
+
+          {((canModerate && (onPinToggle || onOfficialToggle || onHide || onDelete)) ||
+            (isOwn && (onEdit || onDelete))) && (
+            <DropdownMenu
+              floating
+              align="end"
+              label={t('Tùy chọn bài viết')}
+              trigger={(triggerProps) => (
+                <button
+                  type="button"
+                  className="fd-post-menu-btn"
+                  aria-label={t('Tùy chọn bài viết')}
+                  {...triggerProps}
+                >
+                  <MoreHorizontal size={20} aria-hidden="true" />
+                </button>
+              )}
+            >
+              {canModerate && onPinToggle && (
+                <DropdownMenuItem icon={<Pin size={16} />} onSelect={onPinToggle}>
+                  {post.pinned ? t('Bỏ ghim bài viết') : t('Ghim bài viết')}
+                </DropdownMenuItem>
+              )}
+              {canModerate && onOfficialToggle && (
+                <DropdownMenuItem icon={<BadgeCheck size={16} />} onSelect={onOfficialToggle}>
+                  {post.official
+                    ? t('Bỏ đánh dấu thông báo chính thức')
+                    : t('Đánh dấu thông báo chính thức')}
+                </DropdownMenuItem>
+              )}
+              {isOwn && onEdit && (
+                <DropdownMenuItem icon={<Pencil size={16} />} onSelect={onEdit}>
+                  {t('Chỉnh sửa bài viết')}
+                </DropdownMenuItem>
+              )}
+              {canModerate && onHide && (
+                <DropdownMenuItem icon={<EyeOff size={16} />} onSelect={onHide}>
+                  {t('Ẩn bài viết')}
+                </DropdownMenuItem>
+              )}
+              {(isOwn || canModerate) && onDelete && (
+                <DropdownMenuItem icon={<Trash2 size={16} />} tone="danger" onSelect={onDelete}>
+                  {t('Xóa bài viết')}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenu>
+          )}
+        </div>
       </header>
 
       <PostContentRenderer
@@ -200,6 +273,12 @@ export function PostCard({
             <MessageCircle size={20} aria-hidden="true" />
             <span>{t('Bình luận')}</span>
           </button>
+          {onShare && post.status === 'PUBLISHED' && (
+            <button type="button" className="fd-action-btn" onClick={onShare}>
+              <Share2 size={20} aria-hidden="true" />
+              <span>{t('Chia sẻ')}</span>
+            </button>
+          )}
         </div>
 
         <button

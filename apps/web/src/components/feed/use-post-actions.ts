@@ -1,10 +1,22 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
-import { feedApi, type FeedPostView, type FeedReactionKind } from '../../lib/feed-api';
+import {
+  feedApi,
+  type FeedPostCategory,
+  type FeedPostScope,
+  type FeedPostView,
+  type FeedReactionKind,
+} from '../../lib/feed-api';
 import { useT } from '../../lib/i18n';
 import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { useToast } from '../ui';
-import { cancelFeedCaches, updatePostInFeedCaches } from './feed-cache';
+import {
+  cancelFeedCaches,
+  invalidateFeedCaches,
+  prependPostToFeedCaches,
+  removePostFromFeedCaches,
+  updatePostInFeedCaches,
+} from './feed-cache';
 import { formatFeedError } from './feed-labels';
 import { applyOptimisticReaction } from './PostCommentsPanel';
 
@@ -62,6 +74,100 @@ export function usePostActions() {
     [reactionMutation.isPending, reactionMutation.variables?.postId],
   );
 
+  const pinMutation = useMutation({
+    mutationFn: ({
+      postId,
+      pinned,
+      official,
+    }: {
+      postId: string;
+      pinned?: boolean;
+      official?: boolean;
+    }) => feedApi.pinPost(postId, { pinned, official }),
+    onSuccess: (updated, vars) => {
+      updatePostInFeedCaches(queryClient, updated.id, (prev) => ({ ...prev, ...updated }));
+      invalidateFeedCaches(queryClient);
+      if (vars.pinned !== undefined) {
+        toast.show('success', vars.pinned ? t('Đã ghim bài viết') : t('Đã bỏ ghim bài viết'));
+      } else if (vars.official !== undefined) {
+        toast.show(
+          'success',
+          vars.official
+            ? t('Đã đánh dấu thông báo chính thức')
+            : t('Đã bỏ đánh dấu thông báo chính thức'),
+        );
+      }
+    },
+    onError: (err) => {
+      toast.show('error', translateServerMessage(t, formatFeedError(err)));
+    },
+  });
+
+  const editPostMutation = useMutation({
+    mutationFn: ({
+      postId,
+      content,
+      category,
+    }: {
+      postId: string;
+      content: string;
+      category: FeedPostCategory;
+    }) => feedApi.updatePost(postId, { content, category }),
+    onSuccess: (updated) => {
+      updatePostInFeedCaches(queryClient, updated.id, (prev) => ({ ...prev, ...updated }));
+      toast.show('success', t('Đã cập nhật bài viết'));
+    },
+    onError: (err) => {
+      toast.show('error', translateServerMessage(t, formatFeedError(err)));
+    },
+  });
+
+  const hidePostMutation = useMutation({
+    mutationFn: ({ postId, reason }: { postId: string; reason?: string }) =>
+      feedApi.updatePost(postId, { status: 'HIDDEN', reason }),
+    onSuccess: (_res, vars) => {
+      removePostFromFeedCaches(queryClient, vars.postId);
+      toast.show('success', t('Đã ẩn bài viết'));
+    },
+    onError: (err) => {
+      toast.show('error', translateServerMessage(t, formatFeedError(err)));
+    },
+  });
+
+  const deletePostMutation = useMutation({
+    mutationFn: ({ postId, reason }: { postId: string; reason?: string }) =>
+      feedApi.deletePost(postId, reason),
+    onSuccess: (_res, vars) => {
+      removePostFromFeedCaches(queryClient, vars.postId);
+      toast.show('success', t('Đã xóa bài viết'));
+    },
+    onError: (err) => {
+      toast.show('error', translateServerMessage(t, formatFeedError(err)));
+    },
+  });
+
+  const sharePostMutation = useMutation({
+    mutationFn: ({
+      postId,
+      message,
+      scope,
+      branchId,
+    }: {
+      postId: string;
+      message?: string;
+      scope: FeedPostScope;
+      branchId?: string;
+    }) => feedApi.sharePost(postId, { message, scope, branchId }),
+    onSuccess: (created) => {
+      prependPostToFeedCaches(queryClient, created);
+      invalidateFeedCaches(queryClient);
+      toast.show('success', t('Đã chia sẻ bài viết'));
+    },
+    onError: (err) => {
+      toast.show('error', translateServerMessage(t, formatFeedError(err)));
+    },
+  });
+
   const incrementCommentCount = useCallback(
     (postId: string) => {
       updatePostInFeedCaches(queryClient, postId, (post) => ({
@@ -76,5 +182,15 @@ export function usePostActions() {
     reactToPost,
     isReactingPost,
     incrementCommentCount,
+    pinPost: pinMutation.mutateAsync,
+    isPinning: pinMutation.isPending,
+    editPost: editPostMutation.mutateAsync,
+    isEditingPost: editPostMutation.isPending,
+    hidePost: hidePostMutation.mutateAsync,
+    isHidingPost: hidePostMutation.isPending,
+    deletePost: deletePostMutation.mutateAsync,
+    isDeletingPost: deletePostMutation.isPending,
+    sharePost: sharePostMutation.mutateAsync,
+    isSharingPost: sharePostMutation.isPending,
   };
 }

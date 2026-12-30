@@ -41,6 +41,51 @@ export function updatePostInFeedCaches(
   );
 }
 
+export function removePostFromFeedCaches(queryClient: QueryClient, postId: string): void {
+  queryClient.setQueriesData<InfiniteData<FeedPostsPage, string | undefined>>(
+    { queryKey: ['feed', 'posts'] },
+    (old) => {
+      if (!old) return old;
+      return {
+        ...old,
+        pages: old.pages.map((page) => ({
+          ...page,
+          items: page.items.filter((post) => post.id !== postId),
+        })),
+      };
+    },
+  );
+
+  queryClient.setQueriesData<PaginatedResult<FeedPostView>>(
+    { queryKey: ['feed', 'profile-posts'] },
+    (old) => {
+      if (!old || !Array.isArray(old.items)) return old;
+      return {
+        ...old,
+        items: old.items.filter((post) => post.id !== postId),
+      };
+    },
+  );
+}
+
+export function prependPostToFeedCaches(queryClient: QueryClient, created: FeedPostView): void {
+  queryClient.setQueriesData<InfiniteData<FeedPostsPage, string | undefined>>(
+    { queryKey: ['feed', 'posts'] },
+    (old) => {
+      if (!old || old.pages.length === 0) return old;
+      const firstPage = old.pages[0];
+      if (firstPage.items.some((p) => p.id === created.id)) return old;
+      return {
+        ...old,
+        pages: [
+          { ...firstPage, items: [created, ...firstPage.items] },
+          ...old.pages.slice(1),
+        ],
+      };
+    },
+  );
+}
+
 export function invalidateFeedCaches(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ['feed', 'posts'] });
   void queryClient.invalidateQueries({ queryKey: ['feed', 'profile-posts'] });
