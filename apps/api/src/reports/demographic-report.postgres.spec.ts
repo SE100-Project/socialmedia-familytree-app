@@ -8,6 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import {
   AccountStatus,
+  CalendarType,
   Gender,
   MemberStatus,
   PrismaClient,
@@ -15,6 +16,7 @@ import {
   RelationType,
   RequestStatus,
   RoleType,
+  VisibilityScope,
 } from '@prisma/client';
 import { HttpExceptionFilter } from '../common/http-exception.filter';
 import { StorageClient } from '../media/storage.client';
@@ -162,6 +164,50 @@ describePg('Báo cáo nhân khẩu và biến động trên PostgreSQL (B2-13 / 
         status: MemberStatus.DECEASED,
       },
     });
+    // Cụ Thủy tổ mất âm lịch năm 1750 -> không được lỗi 400 khi truy vấn năm 2026
+    await prisma.memberProfile.create({
+      data: {
+        clanId,
+        branchId: branchB,
+        fullName: 'Cụ Thủy Tổ',
+        gender: Gender.MALE,
+        generation: 1,
+        deathDate: new Date('1750-05-15T00:00:00.000Z'),
+        deathCalendar: CalendarType.LUNAR,
+        status: MemberStatus.DECEASED,
+      },
+    });
+    // Hồ sơ mất 20/12 âm lịch 2025 -> rơi vào 07/02/2026 dương lịch
+    await prisma.memberProfile.create({
+      data: {
+        clanId,
+        branchId: branchB,
+        fullName: 'Cụ Âm Lịch',
+        gender: Gender.FEMALE,
+        generation: 1,
+        deathDate: new Date('2025-12-20T00:00:00.000Z'),
+        deathCalendar: CalendarType.LUNAR,
+        status: MemberStatus.DECEASED,
+      },
+    });
+    // Hồ sơ đặt birthDateScope = PRIVATE (sinh năm 2026) để kiểm chứng ẩn với Trưởng chi
+    const privateBirthA = await prisma.memberProfile.create({
+      data: {
+        clanId,
+        branchId: branchA,
+        fullName: 'Bé Riêng Tư',
+        gender: Gender.MALE,
+        generation: 3,
+        birthDate: new Date('2026-11-05T00:00:00.000Z'),
+        status: MemberStatus.ALIVE,
+      },
+    });
+    await prisma.privacySetting.create({
+      data: {
+        profileId: privateBirthA.id,
+        birthDateScope: VisibilityScope.PRIVATE,
+      },
+    });
     // Hồ sơ REMOVED (BR-13)
     const removedA = await prisma.memberProfile.create({
       data: {
@@ -245,27 +291,42 @@ describePg('Báo cáo nhân khẩu và biến động trên PostgreSQL (B2-13 / 
     const { status, body } = await get('clanHead', '/reports/demographics?year=2026');
     expect(status).toBe(200);
     expect(body.summary).toMatchObject({
-      totalProfiles: 6, // clanHead, headA, headB, memberA, babyA, cụ B (bỏ removedA và PENDING)
-      aliveCount: 5,
-      deceasedCount: 1,
+      totalProfiles: 9, // clanHead, headA, headB, memberA, babyA, privateBirthA, cụ B, cụ Thủy Tổ, cụ Âm Lịch (bỏ removedA và PENDING)
+      aliveCount: 6,
+      deceasedCount: 3,
       removedCount: 1,
       linkedAccountCount: 4,
-      unlinkedProfileCount: 2,
+      unlinkedProfileCount: 5,
       branchCount: 3,
       unknownGenerationCount: 1,
     });
     expect(body.byBranch.map((b: any) => [b.branchName, b.count])).toEqual([
-      ['Chi A', 3],
-      ['Chi B', 2],
+      ['Chi A', 4],
+      ['Chi B', 4],
       ['Chi Trống', 0],
       ['Chưa phân chi', 1],
     ]);
-    expect(body.changes.birthCount).toBe(1);
-    expect(body.changes.deathCount).toBe(1);
+    expect(body.changes.birthCount).toBe(2);
+    expect(body.changes.hiddenBirthCount).toBe(0);
+    expect(body.changes.deathCount).toBe(2); // Cụ B (dương 2026) + Cụ Âm Lịch (20/12 Ất Tỵ -> 07/02/2026)
     expect(body.changes.marriageCount).toBe(2);
     expect(body.changes.missingMarriageDateCount).toBe(1);
     expect(JSON.stringify(body)).not.toContain('Tên Nhạy Cảm');
     expect(JSON.stringify(body)).not.toContain('Hồ Sơ Chờ Duyệt');
+
+    // Trưởng chi không thấy Bé Riêng Tư trong cả births lẫn byMonth
+    const headARes = await get('headA', '/reports/demographics?year=2026');
+    expect(headARes.status).toBe(200);
+    expect(headARes.body.changes.birthCount).toBe(2);
+    expect(headARes.body.changes.hiddenBirthCount).toBe(1);
+    expect(headARes.body.changes.births.map((b: any) => b.fullName)).toEqual(['Bé An']);
+    expect(headARes.body.changes.byMonth.reduce((s: number, m: any) => s + m.birthCount, 0)).toBe(1);
+    expect(headARes.body.changes.byMonth[10].birthCount).toBe(0); // tháng 11 bị ẩn
+
+    // Năm 2025 không cộng nhầm Cụ Âm Lịch
+    const year2025 = await get('clanHead', '/reports/demographics?year=2025');
+    expect(year2025.status).toBe(200);
+    expect(year2025.body.changes.deathCount).toBe(0);
 
     const emptyBranch = await get('clanHead', `/reports/demographics?branchId=${branchEmpty}&year=2026`);
     expect(emptyBranch.status).toBe(200);
@@ -291,6 +352,7 @@ describePg('Báo cáo nhân khẩu và biến động trên PostgreSQL (B2-13 / 
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     const csv = bytes.toString('utf8');
     expect(csv).not.toContain('Tên Nhạy Cảm');
+    expect(csv).not.toContain('Bé Riêng Tư');
 
     const log = await prisma.auditLog.findFirstOrThrow({
       where: { action: 'EXPORT_DEMOGRAPHIC_REPORT', actorId: ids.headA },

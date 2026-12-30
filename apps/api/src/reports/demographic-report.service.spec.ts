@@ -71,7 +71,42 @@ function matchProfileWhere(
   where: any,
 ): boolean {
   if (!where) return true;
+  if (where.id !== undefined) {
+    if (typeof where.id === 'string' && profile.id !== where.id) return false;
+    if (Array.isArray(where.id?.in) && !where.id.in.includes(profile.id)) return false;
+    if (Array.isArray(where.id?.notIn) && where.id.notIn.includes(profile.id)) return false;
+  }
   if (where.clanId !== undefined && profile.clanId !== where.clanId) return false;
+  if (where.accountId !== undefined) {
+    if (where.accountId === null) {
+      if (profile.accountId !== null) return false;
+    } else if (typeof where.accountId === 'string') {
+      if (profile.accountId !== where.accountId) return false;
+    } else if (where.accountId?.not !== undefined) {
+      if (profile.accountId === where.accountId.not) return false;
+    }
+  }
+  if (where.deathCalendar !== undefined) {
+    const cal = profile.deathCalendar ?? null;
+    if (where.deathCalendar === null) {
+      if (cal !== null) return false;
+    } else if (typeof where.deathCalendar === 'string') {
+      if (cal !== where.deathCalendar) return false;
+    }
+  }
+  if (where.privacy?.is !== undefined) {
+    const p = profile.privacy ?? null;
+    if (where.privacy.is === null) {
+      if (p !== null) return false;
+    } else {
+      if (!p) return false;
+      const scopeCond = where.privacy.is.birthDateScope;
+      if (scopeCond !== undefined) {
+        if (typeof scopeCond === 'string' && p.birthDateScope !== scopeCond) return false;
+        if (scopeCond?.not !== undefined && p.birthDateScope === scopeCond.not) return false;
+      }
+    }
+  }
   if (where.branchId !== undefined) {
     if (where.branchId === null) {
       if (profile.branchId !== null) return false;
@@ -107,6 +142,9 @@ function matchProfileWhere(
       if (where.deathDate.gte && t < where.deathDate.gte.getTime()) return false;
       if (where.deathDate.lt && t >= where.deathDate.lt.getTime()) return false;
     }
+  }
+  if (Array.isArray(where.AND)) {
+    if (!where.AND.every((clause: any) => matchProfileWhere(profile, clause))) return false;
   }
   if (Array.isArray(where.OR)) {
     const anyMatch = where.OR.some((clause: any) => {
@@ -530,6 +568,111 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
           }));
         }),
       },
+      $queryRaw: jest.fn(async (sqlObj: any) => {
+        const text: string = Array.isArray(sqlObj?.strings) ? sqlObj.strings.join('?') : '';
+        const values: any[] = Array.isArray(sqlObj?.values) ? sqlObj.values : [];
+        const allBranchIds = new Set(data.branches.map((b) => b.id));
+        const allProfileIds = new Set(data.profiles.map((p) => p.id));
+
+        const extractStatuses = () => {
+          const matched = values.filter(
+            (v) => v === MemberStatus.ALIVE || v === MemberStatus.DECEASED,
+          );
+          return matched.length > 0 ? Array.from(new Set(matched)) : [MemberStatus.ALIVE, MemberStatus.DECEASED];
+        };
+        const extractBranchIds = () => {
+          if (!text.includes('"branchId" IN')) return null;
+          return Array.from(new Set(values.filter((v) => allBranchIds.has(v))));
+        };
+        const targetClanId =
+          values.find((v) => v === clanId || v === otherClanId) ?? clanId;
+        const statuses = extractStatuses();
+        const targetBranchIds = extractBranchIds();
+
+        const matchesFilteredProfile = (p: MockProfile) =>
+          p.clanId === targetClanId &&
+          statuses.includes(p.status) &&
+          (!targetBranchIds || (p.branchId !== null && targetBranchIds.includes(p.branchId)));
+
+        if (text.includes('FROM "MemberProfile" mp')) {
+          const dates = values.filter((v) => v instanceof Date) as Date[];
+          const start = dates[0]?.getTime() ?? 0;
+          const end = dates[1]?.getTime() ?? Infinity;
+          const hasPrivacyFilter = text.includes('ps."birthDateScope" <> \'PRIVATE\'');
+          const accountEqIdx = text.indexOf('mp."accountId" = ?');
+          let viewerAccId: string | null = null;
+          let ownedProfileIds: string[] = [];
+          if (hasPrivacyFilter && accountEqIdx !== -1) {
+            const prefix = text.slice(0, accountEqIdx);
+            const paramIndex = (prefix.match(/\?/g) ?? []).length;
+            viewerAccId = values[paramIndex] ?? null;
+            if (text.includes('mp."id" IN (')) {
+              ownedProfileIds = values.filter((v) => typeof v === 'string' && allProfileIds.has(v));
+            }
+          }
+
+          const counts = new Map<number, number>();
+          for (const p of data.profiles) {
+            if (!matchesFilteredProfile(p) || !p.birthDate) continue;
+            const t = p.birthDate.getTime();
+            if (t < start || t >= end) continue;
+            if (hasPrivacyFilter && p.privacy?.birthDateScope === VisibilityScope.PRIVATE) {
+              const isOwner =
+                (viewerAccId !== null && p.accountId === viewerAccId) ||
+                ownedProfileIds.includes(p.id);
+              if (!isOwner) continue;
+            }
+            const month = p.birthDate.getUTCMonth() + 1;
+            counts.set(month, (counts.get(month) ?? 0) + 1);
+          }
+          return Array.from(counts.entries()).map(([month, count]) => ({ month, count }));
+        }
+
+        if (text.includes('r."startDate" IS NULL')) {
+          const pairs = new Set<string>();
+          for (const r of data.relationships) {
+            if (r.type !== RelationType.SPOUSE || !r.active || r.startDate !== null) continue;
+            const pf = profileMap.get(r.fromId);
+            const pt = profileMap.get(r.toId);
+            if (!pf || !pt || pf.clanId !== targetClanId || pt.clanId !== targetClanId) continue;
+            if (!matchesFilteredProfile(pf) && !matchesFilteredProfile(pt)) continue;
+            pairs.add([r.fromId, r.toId].sort().join(':'));
+          }
+          return [{ count: pairs.size }];
+        }
+
+        if (text.includes('DISTINCT ON')) {
+          const dates = values.filter((v) => v instanceof Date) as Date[];
+          const start = dates[0]?.getTime() ?? 0;
+          const end = dates[1]?.getTime() ?? Infinity;
+          const sorted = data.relationships
+            .filter((r) => {
+              if (r.type !== RelationType.SPOUSE || !r.active || !r.startDate) return false;
+              const t = r.startDate.getTime();
+              if (t < start || t >= end) return false;
+              const pf = profileMap.get(r.fromId);
+              const pt = profileMap.get(r.toId);
+              if (!pf || !pt || pf.clanId !== targetClanId || pt.clanId !== targetClanId) return false;
+              return matchesFilteredProfile(pf) || matchesFilteredProfile(pt);
+            })
+            .sort((a, b) => {
+              const dt = a.startDate!.getTime() - b.startDate!.getTime();
+              return dt !== 0 ? dt : a.id.localeCompare(b.id);
+            });
+          const seenPairs = new Set<string>();
+          const counts = new Map<number, number>();
+          for (const r of sorted) {
+            const pairKey = [r.fromId, r.toId].sort().join(':');
+            if (seenPairs.has(pairKey)) continue;
+            seenPairs.add(pairKey);
+            const month = r.startDate!.getUTCMonth() + 1;
+            counts.set(month, (counts.get(month) ?? 0) + 1);
+          }
+          return Array.from(counts.entries()).map(([month, count]) => ({ month, count }));
+        }
+
+        throw new Error(`Unexpected $queryRaw SQL in test mock: ${text}`);
+      }),
       $transaction: jest.fn(async (fn: any, options?: unknown) => {
         transactionCalls.push({ options });
         return fn(prisma);
@@ -795,7 +938,7 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
       });
     });
 
-    it('Trưởng chi không nhận danh sách mới sinh có birthDateScope=PRIVATE', async () => {
+    it('Trưởng chi không nhận danh sách mới sinh hay tháng sinh của hồ sơ birthDateScope=PRIVATE; Trưởng họ và chủ hồ sơ vẫn xem được', async () => {
       const data = createDefaultData();
       const privateBirthProfile = data.profiles.find((p) => p.id === 'p-a-2')!;
       privateBirthProfile.privacy = {
@@ -810,42 +953,110 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
       };
       const { service } = makeHarness(data);
 
-      const report = await service.getReport(branchHeadA, { year: 2026 });
+      const branchReport = await service.getReport(branchHeadA, { year: 2026 });
+      expect(branchReport.changes.hiddenBirthCount).toBe(1);
+      expect(branchReport.changes.birthCount).toBe(1);
+      expect(branchReport.changes.births.map((item) => item.profileId)).not.toContain('p-a-2');
+      expect(branchReport.changes.byMonth.reduce((sum, m) => sum + m.birthCount, 0)).toBe(0);
 
-      expect(report.changes.hiddenBirthCount).toBe(1);
-      expect(report.changes.birthCount).toBe(1);
-      expect(report.changes.births.map((item) => item.profileId)).not.toContain('p-a-2');
+      // Trưởng họ vẫn xem được đầy đủ
+      const clanReport = await service.getReport(clanHead, { year: 2026 });
+      expect(clanReport.changes.hiddenBirthCount).toBe(0);
+      expect(clanReport.changes.births.map((item) => item.profileId)).toContain('p-a-2');
+      expect(clanReport.changes.byMonth[3].birthCount).toBe(1); // p-a-2 sinh tháng 4
+
+      // Chủ hồ sơ kiêm Trưởng chi vẫn xem được chính mình
+      const ownerHead: AuthUser = {
+        id: 'acc-owner-bh',
+        profileId: 'p-a-2',
+        clanId,
+        profileLinks: [{ clanId, profileId: 'p-a-2' }],
+        roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA }],
+      };
+      const ownerReport = await service.getReport(ownerHead, { year: 2026 });
+      expect(ownerReport.changes.hiddenBirthCount).toBe(0);
+      expect(ownerReport.changes.births.map((item) => item.profileId)).toContain('p-a-2');
+      expect(ownerReport.changes.byMonth[3].birthCount).toBe(1);
     });
 
-    it('byMonth đếm toàn tập khi số bản ghi mới sinh lớn hơn giới hạn danh sách', async () => {
+    it('cắt đúng giới hạn marriages khi vượt 500 cặp và vẫn đếm đủ marriageCount & byMonth', async () => {
       const data = createDefaultData();
-      for (let i = 0; i < 700; i += 1) {
-        data.profiles.push({
-          id: `p-month-${i}`,
-          clanId,
-          branchId: branchA,
-          accountId: null,
-          hasProfileLink: false,
-          fullName: `Người Tháng ${i}`,
-          gender: Gender.MALE,
-          birthDate: d(`2026-${i < 100 ? '10' : i < 400 ? '11' : '12'}-${String((i % 28) + 1).padStart(2, '0')}`),
-          deathDate: null,
-          generation: 5,
-          status: MemberStatus.ALIVE,
-          createdAt: d('2026-12-01'),
+      const extraCount = 550;
+      for (let i = 0; i < extraCount; i += 1) {
+        const idA = `p-m-a-${i}`;
+        const idB = `p-m-b-${i}`;
+        data.profiles.push(
+          {
+            id: idA,
+            clanId,
+            branchId: branchA,
+            accountId: null,
+            hasProfileLink: false,
+            fullName: `Chồng ${i}`,
+            gender: Gender.MALE,
+            birthDate: d('1990-01-01'),
+            deathDate: null,
+            generation: 4,
+            status: MemberStatus.ALIVE,
+            createdAt: d('2026-01-01'),
+          },
+          {
+            id: idB,
+            clanId,
+            branchId: branchB,
+            accountId: null,
+            hasProfileLink: false,
+            fullName: `Vợ ${i}`,
+            gender: Gender.FEMALE,
+            birthDate: d('1992-01-01'),
+            deathDate: null,
+            generation: 4,
+            status: MemberStatus.ALIVE,
+            createdAt: d('2026-01-01'),
+          },
+        );
+        const mm = String((i % 12) + 1).padStart(2, '0');
+        const dd = String((i % 28) + 1).padStart(2, '0');
+        data.relationships.push({
+          id: `rel-bulk-${i}`,
+          type: RelationType.SPOUSE,
+          fromId: idA,
+          toId: idB,
+          startDate: d(`2026-${mm}-${dd}`),
+          active: true,
         });
       }
       const { service } = makeHarness(data);
 
       const report = await service.getReport(clanHead, { year: 2026 });
-
-      expect(report.changes.birthCount).toBe(702);
-      expect(report.changes.byMonth.reduce((sum, month) => sum + month.birthCount, 0)).toBe(702);
-      expect(report.changes.birthsTruncated).toBe(true);
+      const expectedTotal = 2 + extraCount;
+      expect(report.changes.marriageCount).toBe(expectedTotal);
+      expect(report.changes.marriagesTruncated).toBe(true);
+      expect(report.changes.marriages).toHaveLength(500);
+      expect(report.changes.byMonth.reduce((sum, m) => sum + m.marriageCount, 0)).toBe(
+        expectedTotal,
+      );
     });
 
-    it('quy đổi ngày mất âm lịch sang dương lịch trước khi đếm theo năm', async () => {
+    it('không lỗi 400 khi có ngày mất âm lịch trước năm 1800 và quy đổi chính xác ngày mất âm lịch', async () => {
       const data = createDefaultData();
+      // Cụ Thủy tổ mất âm lịch năm 1750 -> không được crash 400 khi xem năm 2026
+      data.profiles.push({
+        id: 'p-ancestor-1750',
+        clanId,
+        branchId: null,
+        accountId: null,
+        hasProfileLink: false,
+        fullName: 'Cụ Thủy Tổ',
+        gender: Gender.MALE,
+        birthDate: null,
+        deathDate: d('1750-05-15'),
+        deathCalendar: CalendarType.LUNAR,
+        generation: 0,
+        status: MemberStatus.DECEASED,
+        createdAt: d('2026-01-01'),
+      });
+      // Hồ sơ mất 20/12 âm lịch 2025 -> rơi vào 07/02/2026 dương lịch
       const deceased = data.profiles.find((p) => p.id === 'p-a-dec')!;
       deceased.deathCalendar = CalendarType.LUNAR;
       deceased.deathDate = d('2025-12-20');
@@ -854,8 +1065,30 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
       const report2026 = await service.getReport(clanHead, { year: 2026 });
       const report2025 = await service.getReport(clanHead, { year: 2025 });
 
-      expect(report2026.changes.deathCount).toBeGreaterThanOrEqual(1);
-      expect(report2025.changes.deathCount).toBeLessThan(report2026.changes.deathCount);
+      expect(report2026.changes.deathCount).toBe(1);
+      expect(report2025.changes.deathCount).toBe(0);
+    });
+
+    it('tài khoản kiêm CLAN_HEAD + BRANCH_HEAD nhận managedBranchIds nhất quán ở mọi scope', async () => {
+      const dualHead: AuthUser = {
+        id: 'acc-dual-head',
+        profileId: 'prof-clan-head',
+        clanId,
+        profileLinks: [{ clanId, profileId: 'prof-clan-head' }],
+        roles: [
+          { type: RoleType.CLAN_HEAD, clanId, branchId: null },
+          { type: RoleType.BRANCH_HEAD, clanId, branchId: branchA },
+        ],
+      };
+      const { service } = makeHarness();
+
+      const defaultReport = await service.getReport(dualHead, { year: 2026 });
+      const clanReport = await service.getReport(dualHead, { scope: 'CLAN', year: 2026 });
+      const branchReport = await service.getReport(dualHead, { branchId: branchA, year: 2026 });
+
+      expect(defaultReport.managedBranchIds).toEqual([branchA]);
+      expect(clanReport.managedBranchIds).toEqual([branchA]);
+      expect(branchReport.managedBranchIds).toEqual([branchA]);
     });
 
     it('chi rỗng hoặc năm không có biến động trả 0 và danh sách rỗng; không truyền year tự mặc định theo giờ VN', async () => {

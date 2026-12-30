@@ -21,13 +21,8 @@ import {
   resolveMemberClanId,
   toUtcDateKey,
 } from '../genealogy/genealogy.helpers';
-import {
-  ANONYMOUS_PROFILE_NAME,
-  canViewerSeeScope,
-  isProfileOwner,
-  mapPrivacySettingsDto,
-} from '../genealogy/profile-privacy.mapper';
-import { convertLunarToSolar, parseAndValidateOriginalDate } from '../events/lunar-calendar';
+import { ANONYMOUS_PROFILE_NAME } from '../genealogy/profile-privacy.mapper';
+import { convertLunarToSolar } from '../events/lunar-calendar';
 import { PrismaService } from '../prisma/prisma.service';
 import { CsvCell, toCsv } from './csv';
 import {
@@ -71,7 +66,7 @@ const COUNTING_RULE =
   'Tổng nhân khẩu đếm theo hồ sơ thành viên chính thức (kể cả chưa có tài khoản), không đếm tài khoản và không đếm yêu cầu đang chờ duyệt. ' +
   'Hồ sơ đã xóa mềm/khuyết danh (REMOVED) được tách riêng theo BR-13, không cộng vào tổng chính thức và được che tên trong danh sách kết hôn. ' +
   'Biến động mới sinh tính theo ngày sinh thực tế (birthDate), mới kết hôn tính theo ngày kết hôn của quan hệ vợ/chồng đang hiệu lực (Relationship SPOUSE.startDate), qua đời tính theo ngày mất (deathDate) — không dùng ngày tạo tài khoản. ' +
-  'Danh sách mới sinh che hồ sơ có birthDateScope = PRIVATE khỏi Trưởng chi; số ẩn được báo riêng; ngày mất âm lịch được quy đổi sang dương lịch trước khi xét năm. ' +
+  'Danh sách mới sinh và thống kê theo tháng (byMonth.birthCount) của Trưởng chi che hồ sơ có birthDateScope = PRIVATE; số ẩn được báo riêng ở hiddenBirthCount; ngày mất âm lịch được quy đổi sang dương lịch trước khi xét năm. ' +
   'Các bản ghi chưa có ngày được đếm riêng ở mục thiếu ngày và không gán vào năm báo cáo.';
 
 const SPOUSE_SELECT = {
@@ -306,6 +301,42 @@ export class DemographicReportService {
     };
   }
 
+  private async resolveManagedBranchScope(
+    clanId: string,
+    managedBranchIds: string[],
+  ): Promise<ResolvedDemographicScope> {
+    if (managedBranchIds.length === 1) {
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: managedBranchIds[0] },
+        select: { id: true, clanId: true, name: true },
+      });
+      if (!branch || branch.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
+      }
+      return {
+        clanId,
+        scope: 'BRANCH',
+        branchId: branch.id,
+        branchName: branch.name,
+        scopeLabel: branch.name,
+        managedBranchIds,
+        targetBranchIds: [branch.id],
+        auditBranchId: branch.id,
+      };
+    }
+
+    return {
+      clanId,
+      scope: 'BRANCH',
+      branchId: null,
+      branchName: null,
+      scopeLabel: 'Các chi được quản lý',
+      managedBranchIds,
+      targetBranchIds: managedBranchIds,
+      auditBranchId: null,
+    };
+  }
+
   private async resolveScope(
     user: AuthUser,
     query: DemographicReportQueryDto,
@@ -343,7 +374,7 @@ export class DemographicReportService {
         branchId: null,
         branchName: null,
         scopeLabel: 'Toàn họ',
-        managedBranchIds: [],
+        managedBranchIds,
         targetBranchIds: null,
         auditBranchId: null,
       };
@@ -376,35 +407,7 @@ export class DemographicReportService {
       if (isClanHead) {
         throw new BadRequestException('Vui lòng chọn branchId khi lọc phạm vi theo chi (BRANCH)');
       }
-      if (managedBranchIds.length === 1) {
-        const branch = await this.prisma.branch.findUnique({
-          where: { id: managedBranchIds[0] },
-          select: { id: true, clanId: true, name: true },
-        });
-        if (!branch || branch.clanId !== clanId) {
-          throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
-        }
-        return {
-          clanId,
-          scope: 'BRANCH',
-          branchId: branch.id,
-          branchName: branch.name,
-          scopeLabel: branch.name,
-          managedBranchIds,
-          targetBranchIds: [branch.id],
-          auditBranchId: branch.id,
-        };
-      }
-      return {
-        clanId,
-        scope: 'BRANCH',
-        branchId: null,
-        branchName: null,
-        scopeLabel: 'Các chi được quản lý',
-        managedBranchIds,
-        targetBranchIds: managedBranchIds,
-        auditBranchId: null,
-      };
+      return this.resolveManagedBranchScope(clanId, managedBranchIds);
     }
 
     // Mặc định (không truyền scope & branchId)
@@ -415,42 +418,13 @@ export class DemographicReportService {
         branchId: null,
         branchName: null,
         scopeLabel: 'Toàn họ',
-        managedBranchIds: [],
+        managedBranchIds,
         targetBranchIds: null,
         auditBranchId: null,
       };
     }
 
-    if (managedBranchIds.length === 1) {
-      const branch = await this.prisma.branch.findUnique({
-        where: { id: managedBranchIds[0] },
-        select: { id: true, clanId: true, name: true },
-      });
-      if (!branch || branch.clanId !== clanId) {
-        throw new NotFoundException('Không tìm thấy chi phái trong dòng họ');
-      }
-      return {
-        clanId,
-        scope: 'BRANCH',
-        branchId: branch.id,
-        branchName: branch.name,
-        scopeLabel: branch.name,
-        managedBranchIds,
-        targetBranchIds: [branch.id],
-        auditBranchId: branch.id,
-      };
-    }
-
-    return {
-      clanId,
-      scope: 'BRANCH',
-      branchId: null,
-      branchName: null,
-      scopeLabel: 'Các chi được quản lý',
-      managedBranchIds,
-      targetBranchIds: managedBranchIds,
-      auditBranchId: null,
-    };
+    return this.resolveManagedBranchScope(clanId, managedBranchIds);
   }
 
   private async build(
@@ -459,6 +433,15 @@ export class DemographicReportService {
     maxChangeItems: number,
   ): Promise<{ scope: ResolvedDemographicScope; report: DemographicReportDto }> {
     const scope = await this.resolveScope(user, query);
+    const isClanHead = this.policy.isClanHead(user, scope.clanId);
+    const viewerOwnedProfileIds = Array.from(
+      new Set(
+        [
+          user.profileId ?? null,
+          ...user.profileLinks.filter((l) => l.clanId === scope.clanId).map((l) => l.profileId),
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    );
     const statusFilter: DemographicStatusFilterDto = query.status ?? 'ALL';
     const yearDefaulted = query.year === undefined;
     const year = query.year ?? Number(getTodayVietnamDateKey().slice(0, 4));
@@ -466,6 +449,9 @@ export class DemographicReportService {
     // Cột birthDate, deathDate, Relationship.startDate là @db.Date nên luôn so sánh biên UTC 00:00.
     const yearStart = new Date(Date.UTC(year, 0, 1));
     const yearEndExclusive = new Date(Date.UTC(year + 1, 0, 1));
+    const lunarDeathWindowStart = new Date(Date.UTC(year - 1, 0, 1));
+    const yearStartKey = toUtcDateKey(yearStart);
+    const yearEndKey = toUtcDateKey(yearEndExclusive);
 
     const scopeProfileBaseWhere: Prisma.MemberProfileWhereInput = {
       clanId: scope.clanId,
@@ -484,6 +470,28 @@ export class DemographicReportService {
       status: { in: activeStatuses },
     };
 
+    const privateBirthFilter: Prisma.MemberProfileWhereInput = {
+      privacy: { is: { birthDateScope: VisibilityScope.PRIVATE } },
+      ...(viewerOwnedProfileIds.length > 0 ? { id: { notIn: viewerOwnedProfileIds } } : {}),
+      OR: [{ accountId: null }, { accountId: { not: user.id } }],
+    };
+
+    const visibleBirthWhere: Prisma.MemberProfileWhereInput = isClanHead
+      ? {
+          ...filteredProfileWhere,
+          birthDate: { gte: yearStart, lt: yearEndExclusive },
+        }
+      : {
+          ...filteredProfileWhere,
+          birthDate: { gte: yearStart, lt: yearEndExclusive },
+          OR: [
+            { privacy: { is: null } },
+            { privacy: { is: { birthDateScope: { not: VisibilityScope.PRIVATE } } } },
+            { accountId: user.id },
+            ...(viewerOwnedProfileIds.length > 0 ? [{ id: { in: viewerOwnedProfileIds } }] : []),
+          ],
+        };
+
     const marriageBaseWhere: Prisma.RelationshipWhereInput = {
       type: RelationType.SPOUSE,
       active: true,
@@ -491,6 +499,21 @@ export class DemographicReportService {
       to: { clanId: scope.clanId },
       OR: [{ from: filteredProfileWhere }, { to: filteredProfileWhere }],
     };
+
+    const statusSqlList = Prisma.join(
+      activeStatuses.map((status) => Prisma.sql`${status}::"MemberStatus"`),
+    );
+    const branchFilterSql = (alias: 'mp' | 'pf' | 'pt') =>
+      scope.targetBranchIds
+        ? Prisma.sql`AND ${Prisma.raw(alias)}."branchId" IN (${Prisma.join(scope.targetBranchIds)})`
+        : Prisma.empty;
+    const profileMatchSql = (alias: 'pf' | 'pt') =>
+      Prisma.sql`(${Prisma.raw(alias)}."clanId" = ${scope.clanId} AND ${Prisma.raw(alias)}."status" IN (${statusSqlList}) ${branchFilterSql(alias)})`;
+    const birthPrivacySql = isClanHead
+      ? Prisma.empty
+      : viewerOwnedProfileIds.length > 0
+        ? Prisma.sql`AND (ps."profileId" IS NULL OR ps."birthDateScope" <> 'PRIVATE'::"VisibilityScope" OR mp."accountId" = ${user.id} OR mp."id" IN (${Prisma.join(viewerOwnedProfileIds)}))`
+        : Prisma.sql`AND (ps."profileId" IS NULL OR ps."birthDateScope" <> 'PRIVATE'::"VisibilityScope" OR mp."accountId" = ${user.id})`;
 
     const snapshot = await this.prisma.$transaction(
       async (tx) => {
@@ -546,7 +569,18 @@ export class DemographicReportService {
                 where: {
                   ...filteredProfileWhere,
                   status: MemberStatus.DECEASED,
-                  deathDate: { not: null },
+                  OR: [
+                    {
+                      AND: [
+                        { OR: [{ deathCalendar: CalendarType.SOLAR }, { deathCalendar: null }] },
+                        { deathDate: { gte: yearStart, lt: yearEndExclusive } },
+                      ],
+                    },
+                    {
+                      deathCalendar: CalendarType.LUNAR,
+                      deathDate: { gte: lunarDeathWindowStart, lt: yearEndExclusive },
+                    },
+                  ],
                 },
                 select: {
                   id: true,
@@ -556,18 +590,33 @@ export class DemographicReportService {
                 orderBy: [{ deathDate: 'asc' }, { id: 'asc' }],
               });
 
-        const birthTotal = await tx.memberProfile.count({
-          where: {
-            ...filteredProfileWhere,
-            birthDate: { gte: yearStart, lt: yearEndExclusive },
-          },
-        });
+        const hiddenBirthCount = isClanHead
+          ? 0
+          : await tx.memberProfile.count({
+              where: {
+                ...filteredProfileWhere,
+                birthDate: { gte: yearStart, lt: yearEndExclusive },
+                ...privateBirthFilter,
+              },
+            });
+
+        const birthMonthSqlRows = await tx.$queryRaw<Array<{ month: number; count: number }>>(
+          Prisma.sql`
+            SELECT EXTRACT(MONTH FROM mp."birthDate")::int AS month, COUNT(*)::int AS count
+            FROM "MemberProfile" mp
+            LEFT JOIN "PrivacySetting" ps ON ps."profileId" = mp."id"
+            WHERE mp."clanId" = ${scope.clanId}
+              AND mp."status" IN (${statusSqlList})
+              ${branchFilterSql('mp')}
+              AND mp."birthDate" >= ${yearStart}::date
+              AND mp."birthDate" < ${yearEndExclusive}::date
+              ${birthPrivacySql}
+            GROUP BY 1
+          `,
+        );
 
         const birthRows = await tx.memberProfile.findMany({
-          where: {
-            ...filteredProfileWhere,
-            birthDate: { gte: yearStart, lt: yearEndExclusive },
-          },
+          where: visibleBirthWhere,
           select: {
             id: true,
             fullName: true,
@@ -579,34 +628,47 @@ export class DemographicReportService {
             accountId: true,
             accountProfileLink: { select: { id: true } },
             branch: { select: { name: true } },
-            privacy: {
-              select: {
-                phoneScope: true,
-                emailScope: true,
-                addressScope: true,
-                hometownScope: true,
-                birthDateScope: true,
-                bioScope: true,
-                avatarScope: true,
-                updatedAt: true,
-              },
-            },
           },
           orderBy: [{ birthDate: 'asc' }, { fullName: 'asc' }, { id: 'asc' }],
+          take: maxChangeItems + 1,
         });
 
-        const birthMonthRows = await tx.memberProfile.findMany({
-          where: {
-            ...filteredProfileWhere,
-            birthDate: { gte: yearStart, lt: yearEndExclusive },
-          },
-          select: { birthDate: true },
-        });
+        const missingMarriageSqlRows = await tx.$queryRaw<Array<{ count: number }>>(
+          Prisma.sql`
+            SELECT COUNT(DISTINCT (LEAST(r."fromId", r."toId"), GREATEST(r."fromId", r."toId")))::int AS count
+            FROM "Relationship" r
+            INNER JOIN "MemberProfile" pf ON pf."id" = r."fromId"
+            INNER JOIN "MemberProfile" pt ON pt."id" = r."toId"
+            WHERE r."type" = 'SPOUSE'::"RelationType"
+              AND r."active" = true
+              AND r."startDate" IS NULL
+              AND pf."clanId" = ${scope.clanId}
+              AND pt."clanId" = ${scope.clanId}
+              AND (${profileMatchSql('pf')} OR ${profileMatchSql('pt')})
+          `,
+        );
 
-        const missingMarriageRows = await tx.relationship.findMany({
-          where: { ...marriageBaseWhere, startDate: null },
-          select: { id: true, fromId: true, toId: true },
-        });
+        const marriageMonthSqlRows = await tx.$queryRaw<Array<{ month: number; count: number }>>(
+          Prisma.sql`
+            SELECT EXTRACT(MONTH FROM sub."startDate")::int AS month, COUNT(*)::int AS count
+            FROM (
+              SELECT DISTINCT ON (LEAST(r."fromId", r."toId"), GREATEST(r."fromId", r."toId"))
+                r."startDate"
+              FROM "Relationship" r
+              INNER JOIN "MemberProfile" pf ON pf."id" = r."fromId"
+              INNER JOIN "MemberProfile" pt ON pt."id" = r."toId"
+              WHERE r."type" = 'SPOUSE'::"RelationType"
+                AND r."active" = true
+                AND r."startDate" >= ${yearStart}::date
+                AND r."startDate" < ${yearEndExclusive}::date
+                AND pf."clanId" = ${scope.clanId}
+                AND pt."clanId" = ${scope.clanId}
+                AND (${profileMatchSql('pf')} OR ${profileMatchSql('pt')})
+              ORDER BY LEAST(r."fromId", r."toId"), GREATEST(r."fromId", r."toId"), r."startDate" ASC, r."id" ASC
+            ) sub
+            GROUP BY 1
+          `,
+        );
 
         const marriageRows = await tx.relationship.findMany({
           where: {
@@ -620,6 +682,7 @@ export class DemographicReportService {
             to: { select: SPOUSE_SELECT },
           },
           orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+          take: maxChangeItems * 2 + 1,
         });
 
         return {
@@ -630,10 +693,11 @@ export class DemographicReportService {
           missingBirthDateCount,
           missingDeathDateCount,
           deathRows,
-          birthTotal,
+          hiddenBirthCount,
+          birthMonthSqlRows,
           birthRows,
-          birthMonthRows,
-          missingMarriageRows,
+          missingMarriageDateCount: Number(missingMarriageSqlRows[0]?.count ?? 0),
+          marriageMonthSqlRows,
           marriageRows,
         };
       },
@@ -812,37 +876,8 @@ export class DemographicReportService {
       }));
 
     // 3. Biến động mới sinh & mới kết hôn trong năm
-    const viewerBranchId = scope.branchId;
-    const viewerContext = {
-      user,
-      clanId: scope.clanId,
-      viewerBranchId,
-      policy: this.policy,
-    };
-
-    const visibleBirthRows: typeof snapshot.birthRows = [];
-    let hiddenBirthCount = 0;
-    for (const row of snapshot.birthRows) {
-      if (!row.birthDate) continue;
-      const privacy = mapPrivacySettingsDto(row.id, row.privacy);
-      const owner = isProfileOwner(
-        { id: row.id, accountId: row.accountId },
-        user,
-      );
-      const birthDateVisible = canViewerSeeScope(
-        privacy.birthDateScope,
-        row.branchId,
-        owner,
-        viewerContext,
-      ).allowed;
-      if (!birthDateVisible) {
-        hiddenBirthCount += 1;
-        continue;
-      }
-      visibleBirthRows.push(row);
-    }
-
-    const births: DemographicBirthItemDto[] = visibleBirthRows
+    const births: DemographicBirthItemDto[] = snapshot.birthRows
+      .filter((row) => row.birthDate !== null)
       .slice(0, maxChangeItems)
       .map((row) => ({
         profileId: row.id,
@@ -857,72 +892,68 @@ export class DemographicReportService {
       }));
 
     const seenMarriagePairs = new Set<string>();
-    const marriages: DemographicMarriageItemDto[] = [];
+    const allDeduplicatedMarriages: DemographicMarriageItemDto[] = [];
     for (const row of snapshot.marriageRows) {
       if (!row.startDate) continue;
       const canonicalPair = [row.from.id, row.to.id].sort().join(':');
       if (seenMarriagePairs.has(canonicalPair)) continue;
       seenMarriagePairs.add(canonicalPair);
-      marriages.push({
+      allDeduplicatedMarriages.push({
         relationshipId: row.id,
         marriageDate: toUtcDateKey(row.startDate),
         spouseA: mapSpouseDto(row.from),
         spouseB: mapSpouseDto(row.to),
       });
     }
-
-    const seenMissingMarriagePairs = new Set<string>();
-    for (const row of snapshot.missingMarriageRows) {
-      const canonicalPair = [row.fromId, row.toId].sort().join(':');
-      seenMissingMarriagePairs.add(canonicalPair);
-    }
-    const missingMarriageDateCount = seenMissingMarriagePairs.size;
+    const marriages = allDeduplicatedMarriages.slice(0, maxChangeItems);
 
     let deathCount = 0;
     for (const row of snapshot.deathRows) {
       if (!row.deathDate) continue;
       let solarDeathDateKey: string;
       if (row.deathCalendar === CalendarType.LUNAR) {
-        const lunarDateKey = toUtcDateKey(row.deathDate);
-        const parsed = parseAndValidateOriginalDate(CalendarType.LUNAR, lunarDateKey, {
-          strictMonthLength: false,
-          fieldLabel: 'Ngày mất',
-        });
-        const converted = convertLunarToSolar(
-          parsed.day,
-          parsed.month,
-          parsed.year,
-          parsed.isLeapMonth,
-        );
+        const lunarYear = row.deathDate.getUTCFullYear();
+        const lunarMonth = row.deathDate.getUTCMonth() + 1;
+        const lunarDay = row.deathDate.getUTCDate();
+        let converted = convertLunarToSolar(lunarDay, lunarMonth, lunarYear, false);
+        if (!converted && lunarDay === 30) {
+          converted = convertLunarToSolar(29, lunarMonth, lunarYear, false);
+        }
         if (!converted) continue;
         solarDeathDateKey = converted;
       } else {
         solarDeathDateKey = toUtcDateKey(row.deathDate);
       }
-      if (solarDeathDateKey >= yearStart.toISOString().slice(0, 10) &&
-          solarDeathDateKey < yearEndExclusive.toISOString().slice(0, 10)) {
+      if (solarDeathDateKey >= yearStartKey && solarDeathDateKey < yearEndKey) {
         deathCount += 1;
       }
     }
 
-    const visibleBirthCount = snapshot.birthTotal - hiddenBirthCount;
-    const birthsTruncated = visibleBirthCount > maxChangeItems;
-    const marriagesTruncated = marriages.length > maxChangeItems;
-    const marriageCount = marriages.length;
-
     const monthBirthCounts = Array.from({ length: 12 }, () => 0);
-    for (const row of snapshot.birthMonthRows) {
-      if (!row.birthDate) continue;
-      const monthKey = toUtcDateKey(row.birthDate);
-      const monthIdx = Number(monthKey.slice(5, 7)) - 1;
-      if (monthIdx >= 0 && monthIdx < 12) monthBirthCounts[monthIdx] += 1;
+    let visibleBirthTotal = 0;
+    for (const row of snapshot.birthMonthSqlRows) {
+      const monthIdx = Number(row.month) - 1;
+      const count = Number(row.count);
+      if (monthIdx >= 0 && monthIdx < 12) {
+        monthBirthCounts[monthIdx] += count;
+        visibleBirthTotal += count;
+      }
     }
 
     const monthMarriageCounts = Array.from({ length: 12 }, () => 0);
-    for (const item of marriages) {
-      const monthIdx = Number(item.marriageDate.slice(5, 7)) - 1;
-      if (monthIdx >= 0 && monthIdx < 12) monthMarriageCounts[monthIdx] += 1;
+    let marriageCount = 0;
+    for (const row of snapshot.marriageMonthSqlRows) {
+      const monthIdx = Number(row.month) - 1;
+      const count = Number(row.count);
+      if (monthIdx >= 0 && monthIdx < 12) {
+        monthMarriageCounts[monthIdx] += count;
+        marriageCount += count;
+      }
     }
+
+    const birthCount = visibleBirthTotal + snapshot.hiddenBirthCount;
+    const birthsTruncated = visibleBirthTotal > maxChangeItems;
+    const marriagesTruncated = marriageCount > maxChangeItems;
 
     const byMonth: DemographicMonthChangeDto[] = Array.from({ length: 12 }, (_, idx) => {
       const mm = String(idx + 1).padStart(2, '0');
@@ -967,12 +998,12 @@ export class DemographicReportService {
       changes: {
         year,
         yearDefaulted,
-        birthCount: snapshot.birthTotal,
-        hiddenBirthCount,
+        birthCount,
+        hiddenBirthCount: snapshot.hiddenBirthCount,
         marriageCount,
         deathCount,
         missingBirthDateCount: snapshot.missingBirthDateCount,
-        missingMarriageDateCount,
+        missingMarriageDateCount: snapshot.missingMarriageDateCount,
         missingDeathDateCount: snapshot.missingDeathDateCount,
         birthsTruncated,
         marriagesTruncated,
