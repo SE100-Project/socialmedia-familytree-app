@@ -297,4 +297,71 @@ describePg('Ghi nhận ly hôn trên PostgreSQL thật (ADR-0014)', () => {
     });
     expect(auditCount).toBe(1);
   });
+
+  it('hai lần khôi phục hôn nhân đồng thời chỉ một lần thành công, lần kia ném 409 ConflictException', async () => {
+    const pA = await prisma.memberProfile.create({
+      data: {
+        clanId,
+        branchId,
+        fullName: 'Khôi phục đồng thời A',
+        gender: Gender.MALE,
+        status: MemberStatus.ALIVE,
+        generation: 2,
+      },
+    });
+    const pB = await prisma.memberProfile.create({
+      data: {
+        clanId,
+        branchId,
+        fullName: 'Khôi phục đồng thời B',
+        gender: Gender.FEMALE,
+        status: MemberStatus.ALIVE,
+        generation: 2,
+      },
+    });
+    const concRel = await prisma.relationship.create({
+      data: {
+        type: RelationType.SPOUSE,
+        fromId: pA.id,
+        toId: pB.id,
+        startDate: new Date('2018-01-01T00:00:00.000Z'),
+        active: true,
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate: new Date('2024-06-01T00:00:00.000Z'),
+      },
+    });
+
+    const settled = await Promise.allSettled([
+      prisma.$transaction((tx) =>
+        relationshipService.applyRestoreMarriageInTx(tx, {
+          clanId,
+          relationshipId: concRel.id,
+          actorId,
+        }),
+      ),
+      prisma.$transaction((tx) =>
+        relationshipService.applyRestoreMarriageInTx(tx, {
+          clanId,
+          relationshipId: concRel.id,
+          actorId,
+        }),
+      ),
+    ]);
+
+    const fulfilled = settled.filter((r) => r.status === 'fulfilled');
+    const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toBeInstanceOf(ConflictException);
+
+    const saved = await prisma.relationship.findUniqueOrThrow({ where: { id: concRel.id } });
+    expect(saved.active).toBe(true);
+    expect(saved.endReason).toBeNull();
+    expect(saved.endDate).toBeNull();
+
+    const auditCount = await prisma.auditLog.count({
+      where: { entityId: concRel.id, action: 'RESTORE_MARRIAGE' },
+    });
+    expect(auditCount).toBe(1);
+  });
 });

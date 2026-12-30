@@ -3004,5 +3004,73 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
         }),
       ).rejects.toThrow(new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó'));
     });
+
+    it('che BR-13 trong before.relationship (endReason/endDate) khi một trong hai hồ sơ đã chuyển sang REMOVED', async () => {
+      const { service, profileService, relationshipService, store } = harness;
+
+      const spouseMasked = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Người phối ngẫu cần ẩn',
+        gender: Gender.FEMALE,
+        generation: 4,
+      });
+      const spouseRel = await relationshipService.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: profileA.id,
+        toId: spouseMasked.id,
+        startDate: '2016-01-01',
+      });
+      await harness.prisma.$transaction((tx: any) =>
+        relationshipService.applyRecordDivorceInTx(tx, {
+          clanId,
+          relationshipId: spouseRel.id,
+          actorId: clanHead.id,
+          endDate: new Date('2021-07-15T00:00:00.000Z'),
+        }),
+      );
+
+      const restoreReq = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        subjectId: profileA.id,
+        proposed: {
+          operation: 'RESTORE_MARRIAGE',
+          relationshipId: spouseRel.id,
+        },
+        reason: 'Đề nghị khôi phục hôn nhân',
+      });
+
+      // Trước khi xóa mềm: lịch sử giữ nguyên endReason/endDate
+      const beforeMask = await service.getRequestById(clanHead, restoreReq.id);
+      expect(
+        (beforeMask.before as { relationship: Record<string, unknown> }).relationship,
+      ).toMatchObject({
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate: '2021-07-15T00:00:00.000Z',
+      });
+
+      // Sau khi một đầu chuyển sang REMOVED: listRequests & getRequestById đều che về null
+      const storedSpouse = store.profiles.find((p) => p.id === spouseMasked.id)!;
+      storedSpouse.status = MemberStatus.REMOVED;
+
+      const detailAfterMask = await service.getRequestById(clanHead, restoreReq.id);
+      expect(
+        (detailAfterMask.before as { relationship: Record<string, unknown> }).relationship,
+      ).toMatchObject({
+        endReason: null,
+        endDate: null,
+      });
+
+      const listAfterMask = await service.listRequests(clanHead, {
+        type: ProfileRequestType.ADD_RELATIVE,
+      });
+      const listed = listAfterMask.items.find((r) => r.id === restoreReq.id)!;
+      expect(
+        (listed.before as { relationship: Record<string, unknown> }).relationship,
+      ).toMatchObject({
+        endReason: null,
+        endDate: null,
+      });
+    });
   });
 });

@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   AccountStatus,
   Branch,
+  CalendarType,
   Clan,
   Gender,
   MemberProfile,
@@ -2156,6 +2157,56 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
       expect(listedAfterRemoved[0].endDate).toBeNull();
       expect('from' in listedAfterRemoved[0]).toBe(false);
       expect('to' in listedAfterRemoved[0]).toBe(false);
+    });
+
+    it('ADR-0014: assertCanRecordDivorce kiểm tra chéo endDate với birthDate/deathDate (cho phép DECEASED nếu endDate <= deathDate hoặc null)', () => {
+      const baseRel = {
+        type: RelationType.SPOUSE,
+        active: true,
+        startDate: new Date('2000-01-01T00:00:00.000Z'),
+        endReason: null,
+      };
+      const husband = {
+        birthDate: new Date('1975-06-15T00:00:00.000Z'),
+        deathDate: new Date('2020-05-10T00:00:00.000Z'),
+        deathCalendar: CalendarType.SOLAR,
+        status: MemberStatus.DECEASED,
+      };
+      const wife = {
+        birthDate: new Date('1980-03-20T00:00:00.000Z'),
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+      };
+
+      expect(() =>
+        relationshipService.assertCanRecordDivorce(
+          { ...baseRel, startDate: null },
+          new Date('1979-12-31T00:00:00.000Z'),
+          [husband, wife],
+        ),
+      ).toThrow(new BadRequestException('Ngày ly hôn không được trước ngày sinh của vợ hoặc chồng'));
+
+      expect(() =>
+        relationshipService.assertCanRecordDivorce(
+          baseRel,
+          new Date('2020-05-11T00:00:00.000Z'),
+          [husband, wife],
+        ),
+      ).toThrow(new BadRequestException('Ngày ly hôn không được sau ngày mất của vợ hoặc chồng'));
+
+      // Cho phép hồ sơ DECEASED khi endDate <= deathDate hoặc endDate === null
+      expect(() =>
+        relationshipService.assertCanRecordDivorce(
+          baseRel,
+          new Date('2020-05-10T00:00:00.000Z'),
+          [husband, wife],
+        ),
+      ).not.toThrow();
+
+      expect(() =>
+        relationshipService.assertCanRecordDivorce(baseRel, null, [husband, wife]),
+      ).not.toThrow();
     });
   });
 

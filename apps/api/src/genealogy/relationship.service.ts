@@ -8,6 +8,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  CalendarType,
   MemberProfile,
   MemberStatus,
   Prisma,
@@ -19,6 +20,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { convertLunarToSolar, getLunarMonthMetadata } from '../events/lunar-calendar';
 import { PrismaService } from '../prisma/prisma.service';
 import { TreeRepository } from '../tree/tree.repository';
 import { CreateRelationshipDto, ListRelationshipsQueryDto } from './dto';
@@ -381,6 +383,11 @@ export class RelationshipService {
   assertCanRecordDivorce(
     rel: Pick<Relationship, 'type' | 'active' | 'startDate' | 'endReason'>,
     endDate: Date | null,
+    spouses?: readonly (
+      | Pick<MemberProfile, 'birthDate' | 'deathDate' | 'deathCalendar' | 'status'>
+      | null
+      | undefined
+    )[],
   ): void {
     if (rel.type !== RelationType.SPOUSE) {
       throw new BadRequestException('Chỉ ghi nhận ly hôn cho quan hệ vợ chồng');
@@ -396,6 +403,31 @@ export class RelationshipService {
     }
     if (endDate) {
       assertDateNotFutureVietnam(endDate, 'Ngày ly hôn');
+      const endKey = toUtcDateKey(endDate);
+      for (const spouse of spouses ?? []) {
+        if (!spouse) continue;
+        if (spouse.birthDate && endKey < toUtcDateKey(spouse.birthDate)) {
+          throw new BadRequestException('Ngày ly hôn không được trước ngày sinh của vợ hoặc chồng');
+        }
+        if (spouse.deathDate) {
+          const deathKey = toUtcDateKey(spouse.deathDate);
+          let effectiveDeathKey = deathKey;
+          if (spouse.deathCalendar === CalendarType.LUNAR) {
+            const [year, month, day] = deathKey.split('-').map(Number);
+            // Hồ sơ không lưu tháng nhuận: nếu năm có tháng nhuận trùng số, lấy ngày muộn hơn để tránh chặn nhầm.
+            const isLeapMonth = getLunarMonthMetadata(month, year, true) !== null;
+            const meta = getLunarMonthMetadata(month, year, isLeapMonth);
+            const solarKey =
+              meta && convertLunarToSolar(Math.min(day, meta.daysInMonth), month, year, isLeapMonth);
+            if (solarKey) {
+              effectiveDeathKey = solarKey;
+            }
+          }
+          if (endKey > effectiveDeathKey) {
+            throw new BadRequestException('Ngày ly hôn không được sau ngày mất của vợ hoặc chồng');
+          }
+        }
+      }
     }
   }
 
@@ -455,8 +487,28 @@ export class RelationshipService {
     const existing = await tx.relationship.findUnique({
       where: { id: relationshipId },
       include: {
-        from: { select: { id: true, clanId: true, branchId: true, status: true } },
-        to: { select: { id: true, clanId: true, branchId: true, status: true } },
+        from: {
+          select: {
+            id: true,
+            clanId: true,
+            branchId: true,
+            status: true,
+            birthDate: true,
+            deathDate: true,
+            deathCalendar: true,
+          },
+        },
+        to: {
+          select: {
+            id: true,
+            clanId: true,
+            branchId: true,
+            status: true,
+            birthDate: true,
+            deathDate: true,
+            deathCalendar: true,
+          },
+        },
       },
     });
 
@@ -473,7 +525,7 @@ export class RelationshipService {
       );
     }
 
-    this.assertCanRecordDivorce(existing, endDate);
+    this.assertCanRecordDivorce(existing, endDate, [existing.from, existing.to]);
 
     const result = await tx.relationship.updateMany({
       where: { id: relationshipId, active: true, endReason: null },

@@ -1902,10 +1902,12 @@ export class ProfileUpdateRequestService {
           throw new BadRequestException('Ngày ly hôn phải đúng định dạng ISO 8601 (YYYY-MM-DD)');
         }
         parsedEndDate = parseStrictIsoDate(raw.endDate, 'Ngày ly hôn');
-        assertDateNotFutureVietnam(parsedEndDate, 'Ngày ly hôn');
         normalizedEndDate = toUtcDateKey(parsedEndDate);
       }
-      this.relationshipService.assertCanRecordDivorce(existingRel, parsedEndDate);
+      this.relationshipService.assertCanRecordDivorce(existingRel, parsedEndDate, [
+        existingRel.from,
+        existingRel.to,
+      ]);
 
       return {
         ...commonRelResult,
@@ -2403,9 +2405,6 @@ export class ProfileUpdateRequestService {
             typeof proposed.endDate === 'string'
               ? parseStrictIsoDate(proposed.endDate, 'Ngày ly hôn')
               : null;
-          if (parsedEndDate) {
-            assertDateNotFutureVietnam(parsedEndDate, 'Ngày ly hôn');
-          }
           const divorcedRel = await this.relationshipService.applyRecordDivorceInTx(tx, {
             clanId: req.clanId,
             relationshipId,
@@ -3276,6 +3275,16 @@ export class ProfileUpdateRequestService {
           }
         }
       }
+      const beforeRel = beforeObj.relationship;
+      if (beforeRel && typeof beforeRel === 'object' && !Array.isArray(beforeRel)) {
+        const relObj = beforeRel as Record<string, unknown>;
+        for (const idKey of ['fromId', 'toId'] as const) {
+          const endpointId = relObj[idKey];
+          if (typeof endpointId === 'string' && endpointId.length > 0) {
+            collectedProfileIds.add(endpointId);
+          }
+        }
+      }
     }
 
     const subjectIds = Array.from(collectedProfileIds);
@@ -3407,6 +3416,23 @@ export class ProfileUpdateRequestService {
               [key]: sanitizeSnapshotObject(nestedObj, nestedId),
             };
           }
+        }
+      }
+
+      const relSnapshot = nextBefore.relationship;
+      if (relSnapshot && typeof relSnapshot === 'object' && !Array.isArray(relSnapshot)) {
+        const relObj = relSnapshot as Record<string, unknown>;
+        const hasRemovedEndpoint = (['fromId', 'toId'] as const).some((idKey) => {
+          const endpointId = relObj[idKey];
+          if (typeof endpointId !== 'string' || endpointId.length === 0) return false;
+          const endpoint = subjectMap.get(endpointId);
+          return !endpoint || endpoint.status === MemberStatus.REMOVED;
+        });
+        if (hasRemovedEndpoint && ('endReason' in relObj || 'endDate' in relObj)) {
+          const maskedRel: Record<string, unknown> = { ...relObj };
+          if ('endReason' in maskedRel) maskedRel.endReason = null;
+          if ('endDate' in maskedRel) maskedRel.endDate = null;
+          nextBefore = { ...nextBefore, relationship: maskedRel };
         }
       }
 
