@@ -215,13 +215,17 @@ export function ProfilePostsTab({
               {posts.map((post) => {
                 const postPhotos = extractPostLightboxItems(post);
                 const firstPhoto = postPhotos[0];
-                const firstLine = post.content.split(/\r?\n/)[0]?.trim() || post.content;
+                const firstLine = post.content.split(/\r?\n/)[0]?.trim() || post.content.trim();
+                const photoOnlyLabel =
+                  firstPhoto && !firstLine
+                    ? firstPhoto.caption?.trim() || t('Xem bài viết có ảnh')
+                    : undefined;
                 return (
                   <button
                     key={post.id}
                     type="button"
                     className="pf-grid-item"
-                    aria-label={firstPhoto && !firstLine ? t('Xem bài viết có ảnh') : undefined}
+                    aria-label={photoOnlyLabel}
                     onClick={() => onOpenComments(post)}
                   >
                     {firstPhoto ? (

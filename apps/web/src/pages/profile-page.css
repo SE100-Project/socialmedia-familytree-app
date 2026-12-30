@@ -160,8 +160,10 @@
   inset: -4px;
 }
 
-.pf-avatar-cam:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .pf-avatar-cam:hover {
+    background: var(--bg-hover);
+  }
 }
 
 .pf-identity-copy {
@@ -220,7 +222,7 @@
   height: 44px;
   padding: 0;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-family: inherit;
@@ -231,9 +233,11 @@
   transition: background-color 0.15s ease;
 }
 
-.pf-eye-btn:hover {
-  background: var(--brand-primary-soft);
-  color: var(--brand-primary);
+@media (hover: hover) and (pointer: fine) {
+  .pf-eye-btn:hover {
+    background: var(--brand-primary-soft);
+    color: var(--brand-primary);
+  }
 }
 
 .pf-head-divider {
@@ -274,9 +278,11 @@
   flex-shrink: 0;
 }
 
-.pf-tabs .ui-tab:hover:not(.active) {
-  color: var(--text-primary);
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .pf-tabs .ui-tab:hover:not(.active) {
+    color: var(--text-primary);
+    background: var(--bg-subtle);
+  }
 }
 
 .pf-tabs .ui-tab.active {
@@ -405,7 +411,7 @@
 
 .pf-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 20px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -446,8 +452,10 @@
   white-space: nowrap;
 }
 
-.pf-card-link-btn:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .pf-card-link-btn:hover {
+    text-decoration: underline;
+  }
 }
 
 /* ==========================================================================
@@ -547,7 +555,7 @@
 
 .pf-rel-mini-box {
   height: 96px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   display: grid;
   place-items: center;
@@ -558,8 +566,10 @@
   background: var(--neutral-soft);
 }
 
-.pf-rel-mini-tile:hover .pf-rel-mini-box {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .pf-rel-mini-tile:hover .pf-rel-mini-box {
+    background: var(--bg-hover);
+  }
 }
 
 .pf-rel-mini-name {
@@ -621,7 +631,7 @@
   width: 100%;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--bg-subtle);
   font-family: inherit;
@@ -666,7 +676,7 @@
   height: 44px;
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   color: var(--text-secondary);
   font-family: inherit;
@@ -680,8 +690,10 @@
     color 0.15s ease;
 }
 
-.pf-view-btn:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .pf-view-btn:hover {
+    background: var(--bg-hover);
+  }
 }
 
 .pf-view-btn[aria-pressed='true'] {
@@ -691,7 +703,7 @@
 
 .pf-grid-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 16px;
 }
 
@@ -723,7 +735,7 @@
 .pf-grid-thumb {
   width: 100%;
   aspect-ratio: 1 / 1;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--bg-subtle);
 }
@@ -749,7 +761,7 @@
   width: 100%;
   aspect-ratio: 1 / 1;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   color: var(--text-primary);
   font-size: 0.8125rem;
@@ -766,7 +778,7 @@
    ========================================================================== */
 .pf-about-detail {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 28px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -841,7 +853,7 @@
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--brand-primary-soft);
   color: var(--brand-primary);
   font-size: 0.8125rem;
@@ -936,7 +948,7 @@
   min-height: 80px;
   padding: 16px;
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   font-family: inherit;
   text-align: left;
@@ -945,8 +957,10 @@
   transition: background-color 0.15s ease;
 }
 
-.pf-rel-card:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .pf-rel-card:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .pf-rel-avatar-wrap {
@@ -1000,7 +1014,7 @@
    ========================================================================== */
 .pf-photos-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 16px;
 }
 

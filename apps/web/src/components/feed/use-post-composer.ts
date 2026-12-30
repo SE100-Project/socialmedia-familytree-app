@@ -110,15 +110,14 @@ export function usePostComposer(
       )
       .then((uploaded) => {
         uploadControllersRef.current.delete(localId);
-        setMedia((prev) => {
-          const exists = prev.some((item) => item.localId === localId);
-          if (!exists) {
-            if (!isMockMode()) {
-              void mediaApi.deleteMedia(uploaded.id).catch(() => {});
-            }
-            return prev;
+        if (!mediaRef.current.some((item) => item.localId === localId)) {
+          if (!isMockMode()) {
+            void mediaApi.deleteMedia(uploaded.id).catch(() => {});
           }
-          return prev.map((item) =>
+          return;
+        }
+        setMedia((prev) =>
+          prev.map((item) =>
             item.localId === localId
               ? {
                   ...item,
@@ -129,8 +128,8 @@ export function usePostComposer(
                   durationSec: uploaded.durationSec,
                 }
               : item,
-          );
-        });
+          ),
+        );
       })
       .catch((uploadErr) => {
         uploadControllersRef.current.delete(localId);

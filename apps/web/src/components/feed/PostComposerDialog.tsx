@@ -204,6 +204,7 @@ export function PostComposerDialog({
           className="visually-hidden"
           tabIndex={-1}
           aria-hidden="true"
+          aria-label={t('Chọn ảnh hoặc video đính kèm')}
           onChange={composer.onSelectMedia}
         />
 
@@ -299,7 +300,7 @@ export function PostComposerDialog({
                       >
                         <div
                           className="fd-compose-progress-bar"
-                          style={{ transform: `scaleX(${Math.max(0, Math.min(1, item.progress / 100))})` }}
+                          style={{ transform: `scaleX(${item.progress / 100})` }}
                         />
                       </div>
                       <span className="fd-compose-progress-pct">{item.progress}%</span>

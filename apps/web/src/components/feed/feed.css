@@ -45,7 +45,7 @@
    ========================================================================== */
 .fd-composer-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 16px 20px;
   display: flex;
   align-items: center;
@@ -81,8 +81,10 @@
   transition: background-color 0.15s ease;
 }
 
-.fd-composer-trigger:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .fd-composer-trigger:hover {
+    background: var(--bg-hover);
+  }
 }
 
 .fd-composer-media-btn {
@@ -94,7 +96,7 @@
   min-width: 44px;
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -107,8 +109,10 @@
   transition: background-color 0.15s ease;
 }
 
-.fd-composer-media-btn:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .fd-composer-media-btn:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .fd-composer-media-icon {
@@ -191,7 +195,7 @@
   max-height: 320px;
   padding: 12px 14px;
   border: 1px solid var(--border-control);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-family: inherit;
@@ -224,7 +228,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 0.8125rem;
@@ -259,8 +263,10 @@
   inset: -8px;
 }
 
-.fd-compose-alert-close:hover {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .fd-compose-alert-close:hover {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
 }
 
 .fd-compose-pick-btn {
@@ -271,7 +277,7 @@
   height: 44px;
   padding: 0 16px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-page);
   color: var(--text-primary);
   font-family: inherit;
@@ -283,8 +289,10 @@
   transition: background-color 0.15s ease;
 }
 
-.fd-compose-pick-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .fd-compose-pick-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
 }
 
 .fd-compose-pick-btn:disabled {
@@ -316,7 +324,7 @@
   position: relative;
   width: 120px;
   height: 120px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--bg-chrome);
 }
@@ -364,8 +372,10 @@
   inset: -9px;
 }
 
-.fd-compose-media-remove:hover {
-  background: var(--bg-chrome-raised);
+@media (hover: hover) and (pointer: fine) {
+  .fd-compose-media-remove:hover {
+    background: var(--bg-chrome-raised);
+  }
 }
 
 .fd-compose-media-badge {
@@ -393,7 +403,6 @@
 }
 
 .fd-compose-order-btn {
-  position: relative;
   width: 28px;
   height: 28px;
   padding: 0;
@@ -406,14 +415,10 @@
   cursor: pointer;
 }
 
-.fd-compose-order-btn::after {
-  content: '';
-  position: absolute;
-  inset: -8px -4px;
-}
-
-.fd-compose-order-btn:hover:not(:disabled) {
-  background: var(--bg-chrome-raised);
+@media (hover: hover) and (pointer: fine) {
+  .fd-compose-order-btn:hover:not(:disabled) {
+    background: var(--bg-chrome-raised);
+  }
 }
 
 .fd-compose-order-btn:disabled {
@@ -440,7 +445,7 @@
   height: 100%;
   border-radius: 999px;
   background: var(--brand-fill);
-  transform-origin: left center;
+  transform-origin: left;
   transition: transform 0.15s var(--ease-out);
 }
 
@@ -462,7 +467,6 @@
 }
 
 .fd-compose-retry-btn {
-  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -480,14 +484,10 @@
   cursor: pointer;
 }
 
-.fd-compose-retry-btn::after {
-  content: '';
-  position: absolute;
-  inset: -6px 0;
-}
-
-.fd-compose-retry-btn:hover {
-  background: var(--danger-soft);
+@media (hover: hover) and (pointer: fine) {
+  .fd-compose-retry-btn:hover {
+    background: var(--danger-soft);
+  }
 }
 
 .fd-compose-caption {
@@ -509,7 +509,7 @@
   height: 120px;
   padding: 8px;
   border: 1.5px dashed var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--brand-primary);
   font-family: inherit;
@@ -527,9 +527,11 @@
     border-color 0.15s ease;
 }
 
-.fd-compose-add-tile:hover:not(:disabled) {
-  background: var(--brand-primary-soft);
-  border-color: var(--brand-primary);
+@media (hover: hover) and (pointer: fine) {
+  .fd-compose-add-tile:hover:not(:disabled) {
+    background: var(--brand-primary-soft);
+    border-color: var(--brand-primary);
+  }
 }
 
 .fd-compose-add-tile:disabled {
@@ -605,9 +607,11 @@
   height: auto;
 }
 
-.fd-filter .ui-tab:hover:not(.active) {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .fd-filter .ui-tab:hover:not(.active) {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 .fd-filter .ui-tab.active {
@@ -651,7 +655,7 @@
   max-width: 100%;
   padding: 0 32px 0 36px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--brand-primary);
   font-family: inherit;
@@ -661,8 +665,10 @@
   cursor: pointer;
 }
 
-.fd-cat-select:hover {
-  background: var(--brand-primary-soft);
+@media (hover: hover) and (pointer: fine) {
+  .fd-cat-select:hover {
+    background: var(--brand-primary-soft);
+  }
 }
 
 @media (max-width: 639px) {
@@ -688,7 +694,7 @@
 
 .fd-post {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 20px 24px 12px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -751,8 +757,10 @@
   overflow-wrap: anywhere;
 }
 
-.fd-post-author-link:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .fd-post-author-link:hover {
+    text-decoration: underline;
+  }
 }
 
 .fd-official-badge {
@@ -864,9 +872,11 @@
   border-radius: 8px;
 }
 
-.fd-cmt-count-btn:hover {
-  color: var(--text-primary);
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .fd-cmt-count-btn:hover {
+    color: var(--text-primary);
+    text-decoration: underline;
+  }
 }
 
 /* Hàng nút tương tác */
@@ -894,7 +904,7 @@
   height: 44px;
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -908,8 +918,10 @@
     color 0.15s ease;
 }
 
-.fd-action-btn:hover:not(:disabled) {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .fd-action-btn:hover:not(:disabled) {
+    background: var(--bg-subtle);
+  }
 }
 
 .fd-action-btn.is-active {
@@ -966,11 +978,13 @@
   align-items: center;
   gap: 4px;
   padding: 6px;
-  border-radius: 18px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-floating);
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
   max-width: calc(100vw - 32px);
+  transform-origin: bottom left;
+  animation: popoverIn 150ms var(--ease-out);
 }
 
 .fd-rx-option {
@@ -994,8 +1008,10 @@
   transition: background-color 0.15s ease;
 }
 
-.fd-rx-option:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .fd-rx-option:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .fd-rx-option[aria-pressed='true'] {
@@ -1075,7 +1091,7 @@
 .fd-media {
   display: grid;
   gap: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   width: 100%;
 }
@@ -1182,7 +1198,7 @@
   display: block;
   width: 100%;
   max-height: 520px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-chrome);
 }
 
@@ -1201,7 +1217,7 @@
   display: grid;
   gap: 6px;
   padding: 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--brand-accent-soft);
   min-width: 0;
 }
@@ -1233,7 +1249,7 @@
 .fd-embed-date-tile {
   width: 56px;
   height: 56px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
@@ -1332,7 +1348,7 @@
 
 .fd-cmt-bubble {
   padding: 10px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-page);
   display: grid;
   gap: 2px;
@@ -1392,7 +1408,6 @@
 }
 
 .fd-cmt-action {
-  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1410,14 +1425,10 @@
   transition: color 0.15s ease;
 }
 
-.fd-cmt-action::after {
-  content: '';
-  position: absolute;
-  inset: -6px -4px;
-}
-
-.fd-cmt-action:hover:not(:disabled) {
-  color: var(--brand-primary);
+@media (hover: hover) and (pointer: fine) {
+  .fd-cmt-action:hover:not(:disabled) {
+    color: var(--brand-primary);
+  }
 }
 
 .fd-cmt-action.is-active {
@@ -1460,7 +1471,7 @@
 .fd-cmt-locked {
   width: 100%;
   padding: 10px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   color: var(--text-secondary);
   font-size: 0.8125rem;
@@ -1493,14 +1504,15 @@
   line-height: 1.5rem;
   transition:
     border-color 0.15s ease,
-    background-color 0.15s ease;
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .fd-cmt-input:focus {
   border-color: var(--brand-primary);
   background: var(--bg-surface);
-  outline: none;
   box-shadow: 0 0 0 4px var(--brand-primary-ring);
+  outline: none;
 }
 
 .fd-cmt-reply-form {
@@ -1573,7 +1585,7 @@
   height: 36px;
   padding: 0 14px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--brand-primary);
   font-family: inherit;
@@ -1590,8 +1602,10 @@
   inset: -4px 0;
 }
 
-.fd-viewer-close:hover {
-  background: var(--brand-primary-soft);
+@media (hover: hover) and (pointer: fine) {
+  .fd-viewer-close:hover {
+    background: var(--brand-primary-soft);
+  }
 }
 
 .fd-viewer-canvas {
@@ -1607,7 +1621,7 @@
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
 }
 
 .fd-viewer-nav {
@@ -1626,8 +1640,10 @@
   cursor: pointer;
 }
 
-.fd-viewer-nav:hover {
-  background: color-mix(in srgb, var(--bg-chrome-raised) 82%, white);
+@media (hover: hover) and (pointer: fine) {
+  .fd-viewer-nav:hover {
+    background: color-mix(in srgb, var(--bg-chrome-raised) 82%, var(--text-on-fill));
+  }
 }
 
 .fd-viewer-nav--prev {
@@ -1653,7 +1669,7 @@
   height: 72px;
   padding: 0;
   border: 3px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--bg-chrome-raised);
   cursor: pointer;
@@ -1770,7 +1786,7 @@
 
 .fd-skeleton-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 20px;
   display: grid;
   gap: 16px;
@@ -1838,7 +1854,7 @@
 
 .fd-state-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 64px 24px;
   text-align: center;
   display: flex;
@@ -1902,7 +1918,7 @@
    ========================================================================== */
 .fd-overview {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 20px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1987,6 +2003,27 @@
   color: var(--text-secondary);
 }
 
+@media (pointer: coarse) {
+  .fd-compose-media-order {
+    right: 4px;
+    bottom: 4px;
+    gap: 8px;
+  }
+
+  .fd-compose-order-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .fd-compose-retry-btn,
+  .fd-cmt-count-btn,
+  .fd-cmt-action {
+    min-height: 44px;
+  }
+}
+
 /* ==========================================================================
    Giảm chuyển động
    ========================================================================== */
@@ -2005,7 +2042,8 @@
   }
 
   .fd-skeleton-circle,
-  .fd-skeleton-bar {
+  .fd-skeleton-bar,
+  .fd-rx-popover {
     animation: none;
   }
 }
