@@ -9,12 +9,14 @@ import { ConfigService } from '@nestjs/config';
 import {
   AccountStatus,
   Branch,
+  CalendarType,
   Clan,
   Gender,
   MemberProfile,
   MemberStatus,
   Prisma,
   Relationship,
+  RelationshipEndReason,
   RelationType,
   RoleAssignment,
   RoleType,
@@ -417,18 +419,29 @@ function makeGenealogyMockDb() {
           }) ?? null
         );
       }),
-      findMany: jest.fn(async ({ where }: any) => {
-        return store.relationships.filter((rel) => {
-          const from = store.profiles.find((p) => p.id === rel.fromId);
-          const to = store.profiles.find((p) => p.id === rel.toId);
-          if (where?.active !== undefined && rel.active !== where.active) return false;
-          if (where?.from?.clanId && from?.clanId !== where.from.clanId) return false;
-          if (where?.to?.clanId && to?.clanId !== where.to.clanId) return false;
-          if (where?.OR) {
-            return where.OR.some((c: any) => matchesEdgeCondition(rel, from, to, c));
-          }
-          return true;
-        });
+      findMany: jest.fn(async ({ where, include }: any) => {
+        return store.relationships
+          .filter((rel) => {
+            const from = store.profiles.find((p) => p.id === rel.fromId);
+            const to = store.profiles.find((p) => p.id === rel.toId);
+            if (where?.active !== undefined && rel.active !== where.active) return false;
+            if (where?.from?.clanId && from?.clanId !== where.from.clanId) return false;
+            if (where?.to?.clanId && to?.clanId !== where.to.clanId) return false;
+            if (where?.OR) {
+              return where.OR.some((c: any) => matchesEdgeCondition(rel, from, to, c));
+            }
+            return true;
+          })
+          .map((rel) => {
+            const row: any = { ...rel };
+            if (include?.from) {
+              row.from = store.profiles.find((p) => p.id === rel.fromId) ?? null;
+            }
+            if (include?.to) {
+              row.to = store.profiles.find((p) => p.id === rel.toId) ?? null;
+            }
+            return row;
+          });
       }),
       create: jest.fn(async ({ data }: any) => {
         const row: Relationship = {
@@ -437,6 +450,8 @@ function makeGenealogyMockDb() {
           fromId: data.fromId,
           toId: data.toId,
           startDate: data.startDate ?? null,
+          endReason: data.endReason ?? null,
+          endDate: data.endDate ?? null,
           active: data.active ?? true,
         };
         store.relationships.push(row);
@@ -454,7 +469,8 @@ function makeGenealogyMockDb() {
           const rel = store.relationships[i];
           if (
             (!where.id || rel.id === where.id) &&
-            (where.active === undefined || rel.active === where.active)
+            (where.active === undefined || rel.active === where.active) &&
+            (where.endReason === undefined || rel.endReason === where.endReason)
           ) {
             store.relationships[i] = { ...rel, ...data };
             count++;
@@ -1619,6 +1635,8 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         fromId: parent.id,
         toId: childExplicit.id,
         startDate: null,
+        endReason: null,
+        endDate: null,
         active: false,
       });
       const activeList = await service.listRelationships(clanHead, {});
@@ -2017,6 +2035,178 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
       } else {
         expect(db.getStore().relationships.find((r) => r.id === concRel.id)?.active).toBe(false);
       }
+    });
+
+    it('ADR-0014: listRelationships trả endReason/endDate (che khi REMOVED, không có trường lạ), chặn tạo lại cạnh SPOUSE đã ly hôn và đặt lại endReason/endDate về null khi bật lại cạnh đã gỡ', async () => {
+      const init = await service.createClan(unlinkedUser('acc-divorce-list'), {
+        name: 'Dòng họ Trịnh',
+        ancestor: { fullName: 'Trịnh Tổ', gender: Gender.MALE },
+        creator: { fullName: 'Trịnh Trưởng Họ', gender: Gender.MALE },
+      });
+      const clanId = init.clan.id;
+      const clanHead = memberUser('acc-divorce-list', clanId, init.creatorProfile.id, [
+        { type: RoleType.CLAN_HEAD, clanId, branchId: null },
+      ]);
+      const chi = await service.createBranch(clanHead, { name: 'Chi Một' });
+
+      const husband = await profileService.createProfile(clanHead, {
+        branchId: chi.id,
+        fullName: 'Trịnh Văn A',
+        gender: Gender.MALE,
+        generation: 2,
+      });
+      const wife = await profileService.createProfile(clanHead, {
+        branchId: chi.id,
+        fullName: 'Nguyễn Thị B',
+        gender: Gender.FEMALE,
+        generation: 2,
+      });
+      const spouseRel = await service.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: husband.id,
+        toId: wife.id,
+        startDate: '2015-05-01',
+      });
+
+      const divorced = await db.prisma.$transaction((tx: any) =>
+        relationshipService.applyRecordDivorceInTx(tx, {
+          clanId,
+          relationshipId: spouseRel.id,
+          actorId: clanHead.id,
+          endDate: new Date('2022-08-15T00:00:00.000Z'),
+        }),
+      );
+      expect(divorced.active).toBe(true);
+      expect(divorced.endReason).toBe(RelationshipEndReason.DIVORCED);
+      expect(divorced.endDate?.toISOString().slice(0, 10)).toBe('2022-08-15');
+
+      // listRelationships trả đúng endReason/endDate và không kèm trường lạ from/to
+      const listed = await service.listRelationships(clanHead, {});
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toEqual({
+        id: spouseRel.id,
+        type: RelationType.SPOUSE,
+        fromId: husband.id,
+        toId: wife.id,
+        startDate: spouseRel.startDate,
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate: new Date('2022-08-15T00:00:00.000Z'),
+        active: true,
+      });
+      expect('from' in listed[0]).toBe(false);
+      expect('to' in listed[0]).toBe(false);
+
+      // Tạo lại quan hệ SPOUSE cho cặp đã ly hôn -> 409 đúng câu hướng dẫn khôi phục hôn nhân (cả 2 chiều)
+      await expect(
+        service.createRelationship(clanHead, {
+          type: RelationType.SPOUSE,
+          fromId: husband.id,
+          toId: wife.id,
+        }),
+      ).rejects.toThrow(
+        new ConflictException(
+          'Hai người đã ly hôn. Nếu tái hôn, hãy gửi đề nghị khôi phục hôn nhân.',
+        ),
+      );
+      await expect(
+        service.createRelationship(clanHead, {
+          type: RelationType.SPOUSE,
+          fromId: wife.id,
+          toId: husband.id,
+        }),
+      ).rejects.toThrow(
+        new ConflictException(
+          'Hai người đã ly hôn. Nếu tái hôn, hãy gửi đề nghị khôi phục hôn nhân.',
+        ),
+      );
+
+      // Quan hệ cha/mẹ - con giữa hai người từng là vợ chồng vẫn bị chặn
+      await expect(
+        service.createRelationship(clanHead, {
+          type: RelationType.PARENT_CHILD,
+          fromId: husband.id,
+          toId: wife.id,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Gỡ cạnh đã ly hôn (active = false) rồi bật lại -> endReason và endDate về null
+      await service.deactivateRelationship(clanHead, spouseRel.id);
+      const reactivated = await service.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: husband.id,
+        toId: wife.id,
+      });
+      expect(reactivated.id).toBe(spouseRel.id);
+      expect(reactivated.active).toBe(true);
+      expect(reactivated.endReason).toBeNull();
+      expect(reactivated.endDate).toBeNull();
+
+      // Ghi nhận ly hôn lại rồi xóa mềm một đầu -> listRelationships che endReason/endDate về null (BR-13)
+      await db.prisma.$transaction((tx: any) =>
+        relationshipService.applyRecordDivorceInTx(tx, {
+          clanId,
+          relationshipId: spouseRel.id,
+          actorId: clanHead.id,
+          endDate: new Date('2023-03-01T00:00:00.000Z'),
+        }),
+      );
+      await profileService.softDeleteProfile(clanHead, wife.id);
+      const listedAfterRemoved = await service.listRelationships(clanHead, {});
+      expect(listedAfterRemoved).toHaveLength(1);
+      expect(listedAfterRemoved[0].endReason).toBeNull();
+      expect(listedAfterRemoved[0].endDate).toBeNull();
+      expect('from' in listedAfterRemoved[0]).toBe(false);
+      expect('to' in listedAfterRemoved[0]).toBe(false);
+    });
+
+    it('ADR-0014: assertCanRecordDivorce kiểm tra chéo endDate với birthDate/deathDate (cho phép DECEASED nếu endDate <= deathDate hoặc null)', () => {
+      const baseRel = {
+        type: RelationType.SPOUSE,
+        active: true,
+        startDate: new Date('2000-01-01T00:00:00.000Z'),
+        endReason: null,
+      };
+      const husband = {
+        birthDate: new Date('1975-06-15T00:00:00.000Z'),
+        deathDate: new Date('2020-05-10T00:00:00.000Z'),
+        deathCalendar: CalendarType.SOLAR,
+        status: MemberStatus.DECEASED,
+      };
+      const wife = {
+        birthDate: new Date('1980-03-20T00:00:00.000Z'),
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+      };
+
+      expect(() =>
+        relationshipService.assertCanRecordDivorce(
+          { ...baseRel, startDate: null },
+          new Date('1979-12-31T00:00:00.000Z'),
+          [husband, wife],
+        ),
+      ).toThrow(new BadRequestException('Ngày ly hôn không được trước ngày sinh của vợ hoặc chồng'));
+
+      expect(() =>
+        relationshipService.assertCanRecordDivorce(
+          baseRel,
+          new Date('2020-05-11T00:00:00.000Z'),
+          [husband, wife],
+        ),
+      ).toThrow(new BadRequestException('Ngày ly hôn không được sau ngày mất của vợ hoặc chồng'));
+
+      // Cho phép hồ sơ DECEASED khi endDate <= deathDate hoặc endDate === null
+      expect(() =>
+        relationshipService.assertCanRecordDivorce(
+          baseRel,
+          new Date('2020-05-10T00:00:00.000Z'),
+          [husband, wife],
+        ),
+      ).not.toThrow();
+
+      expect(() =>
+        relationshipService.assertCanRecordDivorce(baseRel, null, [husband, wife]),
+      ).not.toThrow();
     });
   });
 

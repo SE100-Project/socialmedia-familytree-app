@@ -77,6 +77,9 @@ export class TreeMemberDto {
   @ApiProperty({ description: 'true nếu là vợ/chồng (dâu/rể) xếp cùng hàng với chủ hộ' })
   isSpouse!: boolean;
 
+  @ApiProperty({ description: 'true khi là vợ/chồng của chủ hộ và hai người đã ly hôn' })
+  isDivorced!: boolean;
+
   @ApiPropertyOptional({ enum: Gender, nullable: true })
   gender!: Gender | null;
 
@@ -190,6 +193,12 @@ export class TreeGraphEdgeDto {
     description: 'PARENT_CHILD (cha/mẹ–con) hoặc SPOUSE (vợ–chồng cùng hàng)',
   })
   type!: RelationType;
+
+  @ApiProperty({
+    description:
+      'true khi là cạnh SPOUSE đã ly hôn và cả hai hồ sơ không REMOVED; cạnh PARENT_CHILD luôn false',
+  })
+  isDivorced!: boolean;
 }
 
 export class TreeRootResponseDto {
