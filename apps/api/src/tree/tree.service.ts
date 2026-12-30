@@ -72,6 +72,13 @@ interface ProfileRow {
     thumbnailKey: string | null;
     status: MediaStatus;
   } | null;
+  account?: {
+    avatarMedia?: {
+      storageKey: string;
+      thumbnailKey: string | null;
+      status: MediaStatus;
+    } | null;
+  } | null;
   privacy?: {
     avatarScope: VisibilityScope;
   } | null;
@@ -102,6 +109,17 @@ const PROFILE_SELECT = {
       storageKey: true,
       thumbnailKey: true,
       status: true,
+    },
+  },
+  account: {
+    select: {
+      avatarMedia: {
+        select: {
+          storageKey: true,
+          thumbnailKey: true,
+          status: true,
+        },
+      },
     },
   },
   privacy: {
@@ -351,10 +369,16 @@ export class TreeService {
         if (member.isAnonymous || urlByProfileId.has(member.id)) continue;
         urlByProfileId.set(member.id, null);
         const row = profileById.get(member.id);
-        if (
-          row?.status === MemberStatus.REMOVED ||
-          row?.portraitMedia?.status !== MediaStatus.READY
-        ) {
+        if (!row || row.status === MemberStatus.REMOVED) {
+          continue;
+        }
+        const media =
+          row.portraitMedia?.status === MediaStatus.READY
+            ? row.portraitMedia
+            : row.account?.avatarMedia?.status === MediaStatus.READY
+              ? row.account.avatarMedia
+              : null;
+        if (!media) {
           continue;
         }
         const hasPrivacyOwner = row.accountId !== null || row.privacy != null;
@@ -368,7 +392,6 @@ export class TreeService {
             }
           }
         }
-        const media = row.portraitMedia;
         const key = media.thumbnailKey ?? media.storageKey;
         let pending = pendingByKey.get(key);
         if (!pending) {
