@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import { RouteErrorBoundary } from './components/layout/RouteErrorBoundary';
 import { Spinner, ToastProvider } from './components/ui';
+import { usePageHeading } from './hooks/usePageHeading';
 import { initFontSize } from './lib/font-size';
 import { initLanguage } from './lib/i18n';
 import { lazyRoute } from './lib/lazy-route';
@@ -42,10 +43,30 @@ const RelationshipsPage = lazyRoute(() =>
 const UpdateRequestsPage = lazyRoute(() =>
   import('./pages/genealogy/UpdateRequestsPage').then((m) => ({ default: m.UpdateRequestsPage })),
 );
+const NewUpdateRequestPage = lazyRoute(() =>
+  import('./pages/genealogy/NewUpdateRequestPage').then((m) => ({
+    default: m.NewUpdateRequestPage,
+  })),
+);
 const FundsPage = lazyRoute(() =>
   import('./pages/FundsPage').then((m) => ({ default: m.FundsPage })),
 );
+const CampaignFormPage = lazyRoute(() =>
+  import('./pages/CampaignFormPage').then((m) => ({ default: m.CampaignFormPage })),
+);
+const CalendarPage = lazyRoute(() =>
+  import('./pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
+);
+const EventDetailPage = lazyRoute(() =>
+  import('./pages/EventDetailPage').then((m) => ({ default: m.EventDetailPage })),
+);
+const EventFormPage = lazyRoute(() =>
+  import('./pages/EventFormPage').then((m) => ({ default: m.EventFormPage })),
+);
 const HomePage = lazyRoute(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const InvitationsPage = lazyRoute(() =>
+  import('./pages/InvitationsPage').then((m) => ({ default: m.InvitationsPage })),
+);
 const JoinRequestsPage = lazyRoute(() =>
   import('./pages/JoinRequestsPage').then((m) => ({ default: m.JoinRequestsPage })),
 );
@@ -72,12 +93,16 @@ const RegisterPage = lazyRoute(() =>
 const ReportsPage = lazyRoute(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
 );
+const SavedPostsPage = lazyRoute(() =>
+  import('./pages/SavedPostsPage').then((m) => ({ default: m.SavedPostsPage })),
+);
 const SuccessionPage = lazyRoute(() =>
   import('./pages/SuccessionPage').then((m) => ({ default: m.SuccessionPage })),
 );
 const SupportTicketsPage = lazyRoute(() =>
   import('./pages/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage })),
 );
+const WorkPage = lazyRoute(() => import('./pages/WorkPage').then((m) => ({ default: m.WorkPage })));
 const TechDashboardPage = lazyRoute(() =>
   import('./pages/TechDashboardPage').then((m) => ({ default: m.TechDashboardPage })),
 );
@@ -151,6 +176,8 @@ export function App() {
     initLanguage();
   }, []);
 
+  usePageHeading();
+
   return (
     <ToastProvider>
       <MeProvider>
@@ -193,6 +220,7 @@ export function App() {
             )}
             <Route element={<OnboardingGuard />}>
               <Route path="/onboarding" element={<OnboardingPage />} />
+              <Route path="/onboarding/invitations" element={<InvitationsPage />} />
             </Route>
             <Route element={<TechGuard />}>
               <Route path="/tech" element={<TechDashboardPage />} />
@@ -220,6 +248,14 @@ export function App() {
                 }
               />
               <Route
+                path="/saved"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị bài đã lưu">
+                    <SavedPostsPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
                 path="/tree"
                 element={
                   <RouteErrorBoundary title="Không thể hiển thị cây gia phả">
@@ -233,10 +269,58 @@ export function App() {
               <Route path="/profile/:profileId" element={<ProfilePage />} />
               <Route path="/relationships" element={<RelationshipsPage />} />
               <Route
+                path="/calendar"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị lịch họ">
+                    <CalendarPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/calendar/new"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị biểu mẫu sự kiện">
+                    <EventFormPage key="new" />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/calendar/events/:id"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị sự kiện">
+                    <EventDetailPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/calendar/events/:id/edit"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị biểu mẫu sự kiện">
+                    <EventFormPage key="edit" />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
                 path="/funds"
                 element={
                   <RouteErrorBoundary title="Không thể hiển thị quỹ dòng họ">
                     <FundsPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/funds/campaigns/new"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị biểu mẫu đợt vận động">
+                    <CampaignFormPage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/funds/campaigns/:id/edit"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị biểu mẫu đợt vận động">
+                    <CampaignFormPage />
                   </RouteErrorBoundary>
                 }
               />
@@ -249,6 +333,8 @@ export function App() {
                 }
               />
               <Route path="/update-requests" element={<UpdateRequestsPage />} />
+              <Route path="/update-requests/new" element={<NewUpdateRequestPage />} />
+              <Route path="/work" element={<WorkPage />} />
               <Route path="/join-requests" element={<JoinRequestsPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />

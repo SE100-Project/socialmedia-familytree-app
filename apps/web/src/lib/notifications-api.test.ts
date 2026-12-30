@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Me } from './me';
 import {
+  getNotificationInvalidationKeys,
   dedupeNotificationsById,
   formatNotificationRelativeTime,
   getNotificationCategory,
@@ -118,7 +119,16 @@ describe('notifications-api helpers', () => {
 
     expect(
       resolveNotificationTarget({ type: 'EVENT_REMINDER', refType: 'EVENT' }, baseMember),
-    ).toEqual({ to: '/', label: 'Xem bảng tin' });
+    ).toEqual({ to: '/calendar', label: 'Xem lịch họ' });
+    for (const type of ['EVENT_REMINDER', 'EVENT_CANCELLED', 'EVENT_RESCHEDULED'] as const) {
+      expect(
+        resolveNotificationTarget({ type, refType: 'EVENT', refId: 'ev-1' }, baseMember),
+      ).toEqual({ to: '/calendar/events/ev-1', label: 'Xem sự kiện' });
+      expect(
+        resolveNotificationTarget({ type, refType: 'EVENT', refId: 'ev-1' }, onboardingUser),
+      ).toBeNull();
+    }
+    expect(getNotificationInvalidationKeys('/calendar/events/ev-1')).toEqual([['events']]);
 
     expect(
       resolveNotificationTarget({ type: 'POST_COMMENTED', refType: 'POST' }, baseMember),

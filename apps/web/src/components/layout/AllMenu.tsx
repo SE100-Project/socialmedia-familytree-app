@@ -29,7 +29,7 @@ export function AllMenu({ nav }: { nav: Navigation }) {
 
   const sections = useMemo<AllMenuSection[]>(() => {
     const familyItems: NavItem[] = [
-      ...nav.tabs.filter((item) => item.to === '/tree'),
+      ...nav.tabs.filter((item) => item.to === '/tree' || item.to === '/calendar'),
       ...nav.personal.filter((item) => !item.to.startsWith('/funds')),
     ];
     const contribItems: NavItem[] = [

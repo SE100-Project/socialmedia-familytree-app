@@ -9,6 +9,7 @@ export type InviteTarget = {
 export type Invitation = {
   id: string;
   senderId: string;
+  senderName?: string;
   targetId: string;
   targetProfileId: string | null;
   status: RequestStatus;

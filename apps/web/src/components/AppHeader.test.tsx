@@ -85,13 +85,13 @@ function openAccountMenu() {
 }
 
 describe('Khung điều hướng Men lam', () => {
-  it('thành viên thường: 3 tab chính, không có mục quản lý, Đăng xuất chỉ nằm trong menu tài khoản và trang Thêm', async () => {
+  it('thành viên thường: 4 tab chính, không có mục quản lý, Đăng xuất chỉ nằm trong menu tài khoản và trang Thêm', async () => {
     renderAt('/', member);
     const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
     const labels = within(nav)
       .getAllByRole('link')
       .map((a) => a.textContent?.trim());
-    expect(labels).toEqual(['Bảng tin', 'Cây gia phả', 'Quỹ họ']);
+    expect(labels).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Quỹ họ']);
 
     const sideNav = screen.getByRole('navigation', { name: 'Menu cá nhân và quản lý' });
     expect(within(sideNav).getByRole('link', { name: 'Thành viên' })).toBeTruthy();
@@ -114,10 +114,10 @@ describe('Khung điều hướng Men lam', () => {
     expect(await screen.findByRole('button', { name: 'Đăng xuất' })).toBeTruthy();
   });
 
-  it('Trưởng họ thấy Duyệt, Mời gia nhập, Chi và Trưởng chi và Nhật ký', () => {
+  it('Trưởng họ thấy Bàn việc, Mời gia nhập, Chi và Trưởng chi và Nhật ký', () => {
     renderAt('/', clanHead);
     const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
-    expect(within(nav).getByRole('link', { name: 'Duyệt' })).toBeTruthy();
+    expect(within(nav).getByRole('link', { name: 'Bàn việc' })).toBeTruthy();
 
     const sideNav = screen.getByRole('navigation', { name: 'Menu cá nhân và quản lý' });
     expect(within(sideNav).getByRole('link', { name: 'Chi và Trưởng chi' })).toBeTruthy();
@@ -125,10 +125,10 @@ describe('Khung điều hướng Men lam', () => {
     expect(within(sideNav).getByRole('link', { name: 'Nhật ký' })).toBeTruthy();
   });
 
-  it('Trưởng chi thấy Duyệt, Mời gia nhập, Nhật ký nhưng không thấy Chi và Trưởng chi', () => {
+  it('Trưởng chi thấy Bàn việc, Mời gia nhập, Nhật ký nhưng không thấy Chi và Trưởng chi', () => {
     renderAt('/', branchHead);
     const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
-    expect(within(nav).getByRole('link', { name: 'Duyệt' })).toBeTruthy();
+    expect(within(nav).getByRole('link', { name: 'Bàn việc' })).toBeTruthy();
 
     const sideNav = screen.getByRole('navigation', { name: 'Menu cá nhân và quản lý' });
     expect(within(sideNav).getByRole('link', { name: 'Mời gia nhập' })).toBeTruthy();
@@ -158,7 +158,7 @@ describe('Khung điều hướng Men lam', () => {
     const labels = within(nav)
       .getAllByRole('link')
       .map((a) => a.textContent?.trim());
-    expect(labels).toEqual(['Feed', 'Family tree', 'Fund']);
+    expect(labels).toEqual(['Feed', 'Family tree', 'Family calendar', 'Fund']);
   });
 
   it('menu Tạo hiển thị đúng mục theo vai trò', () => {
@@ -182,6 +182,7 @@ describe('Khung điều hướng Men lam', () => {
     ).toEqual([
       'Viết bài',
       'Đề nghị thêm người',
+      'Tạo sự kiện',
       'Lập phiếu chi',
       'Mở đợt vận động',
       'Tạo chi mới',

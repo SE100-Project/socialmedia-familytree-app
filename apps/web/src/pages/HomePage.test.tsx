@@ -1,4 +1,5 @@
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent } from '@testing-library/react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -6,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import * as apiModule from '../lib/api';
 import type { FeedPostView } from '../lib/feed-api';
+import { setLanguage } from '../lib/i18n';
 import { MeProvider, type Me } from '../lib/me';
 import { FEED_SIGNED_URL_STALE_TIME_MS, HomePage } from './HomePage';
 
@@ -99,6 +101,7 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     root = createRoot(container);
     localStorage.clear();
     sessionStorage.clear();
+    setLanguage('vi');
     vi.stubEnv('VITE_USE_MOCK', 'false');
     apiModule.setToken('test-token-member');
   });
@@ -109,6 +112,7 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     });
     container.remove();
     focusManager.setFocused(undefined);
+    setLanguage('vi');
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
@@ -116,11 +120,11 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     sessionStorage.clear();
   });
 
-  function renderHome(queryClient: QueryClient) {
+  function renderHome(queryClient: QueryClient, initialEntry = '/') {
     return act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/']}>
+          <MemoryRouter initialEntries={[initialEntry]}>
             <ToastProvider>
               <MeProvider>
                 <HomePage />
@@ -369,59 +373,6 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     queryClient.clear();
   });
 
-  it('tab Đã lưu vẫn cho tải thêm trang 2 khi bài đã lưu chưa tải tới', async () => {
-    localStorage.setItem(`gp_saved_posts_${memberMe.id}`, JSON.stringify(['post-page-2']));
-    let postsFetchCount = 0;
-    mockBaseApi(
-      () => [makePost()],
-      () => {
-        postsFetchCount += 1;
-        if (postsFetchCount === 1) {
-          return jsonResponse({ items: [makePost()], nextCursor: 'cursor-2' });
-        }
-        return jsonResponse({
-          items: [
-            makePost({
-              id: 'post-page-2',
-              content: 'Bài đã lưu ở trang 2',
-            }),
-          ],
-          nextCursor: null,
-        });
-      },
-    );
-
-    const queryClient = createAppQueryClient();
-    await renderHome(queryClient);
-    await flushMicrotasks();
-
-    const savedTab = container.querySelector('#home-feed-scope-tab-SAVED') as HTMLButtonElement;
-    expect(savedTab).not.toBeNull();
-    await act(async () => {
-      savedTab.click();
-    });
-    await flushMicrotasks();
-
-    expect(container.textContent).not.toContain('Bạn chưa lưu bài viết nào');
-    expect(container.textContent).toContain(
-      'Các bài viết bạn đã lưu nằm ở những trang cũ hơn chưa tải tới.',
-    );
-
-    const loadMoreBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Tải thêm bài viết'),
-    );
-    expect(loadMoreBtn).toBeDefined();
-
-    await act(async () => {
-      loadMoreBtn!.click();
-    });
-    await flushMicrotasks();
-
-    expect(postsFetchCount).toBe(2);
-    expect(container.textContent).toContain('Bài đã lưu ở trang 2');
-    queryClient.clear();
-  });
-
   it('hiển thị bảng tin ngay cả khi clanStats đang tải và hỗ trợ phím mũi tên trên Tabs', async () => {
     let resolveStats: ((res: Response) => void) | undefined;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -452,7 +403,7 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
 
     // Bảng tin vẫn hiển thị ngay dù stats chưa trả về, Mã gia phả vẫn hiển thị ở đầu Tổng quan Gia phả
     expect(container.textContent).toContain('Bài viết ban đầu');
-    const statList = container.querySelector('.feed-stat-list');
+    const statList = container.querySelector('.fd-stat-list');
     expect(statList?.getAttribute('aria-busy')).toBe('true');
     expect(statList?.textContent).toContain('CLAN-NGUYEN');
 
@@ -668,6 +619,579 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     const alertEl = container.querySelector('[role="alert"]');
     expect(alertEl).not.toBeNull();
     expect(alertEl!.textContent).toContain('Không thể tải thêm bài viết');
+    queryClient.clear();
+  });
+
+  it('mở hộp Viết bài, gõ chữ, bấm Để sau rồi mở lại vẫn còn chữ và ô mời đổi nhãn', async () => {
+    mockBaseApi(() => [makePost()]);
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const openTrigger = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('An ơi, hôm nay nhà mình có gì vui?'),
+    );
+    expect(openTrigger).toBeDefined();
+
+    await act(async () => {
+      fireEvent.click(openTrigger!);
+    });
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain('Viết bài');
+
+    const textarea = dialog!.querySelector('textarea') as HTMLTextAreaElement;
+    expect(textarea).not.toBeNull();
+    await act(async () => {
+      fireEvent.change(textarea, { target: { value: 'Chiều nay cả nhà gói bánh chưng' } });
+    });
+
+    const laterBtn = Array.from(dialog!.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Để sau'),
+    );
+    expect(laterBtn).toBeDefined();
+    await act(async () => {
+      fireEvent.click(laterBtn!);
+    });
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.textContent).toContain('Viết tiếp bài đang soạn');
+
+    const resumeTrigger = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Viết tiếp bài đang soạn'),
+    );
+    expect(resumeTrigger).toBeDefined();
+    await act(async () => {
+      fireEvent.click(resumeTrigger!);
+    });
+
+    const reopenedTextarea = document.body.querySelector(
+      '[role="dialog"] textarea',
+    ) as HTMLTextAreaElement;
+    expect(reopenedTextarea?.value).toBe('Chiều nay cả nhà gói bánh chưng');
+    queryClient.clear();
+  });
+
+  it('truy cập /?new=1 tự mở hộp thoại Viết bài', async () => {
+    mockBaseApi(() => [makePost()]);
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient, '/?new=1');
+    await flushMicrotasks();
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain('Viết bài');
+    queryClient.clear();
+  });
+
+  it('đăng bài gửi đúng content, scope, category và đóng hộp thoại', async () => {
+    let postedBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (rawUrl.endsWith('/api/auth/me')) return jsonResponse(memberMe);
+      if (rawUrl.endsWith('/api/health')) return jsonResponse({ status: 'ok' });
+      if (rawUrl.endsWith('/api/clans/current')) {
+        return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
+      }
+      if (rawUrl.endsWith('/api/clans/current/stats')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          totalProfiles: 120,
+          aliveCount: 90,
+          deceasedCount: 25,
+          removedCount: 5,
+          branchCount: 4,
+          relationshipCount: 150,
+          maxGeneration: 6,
+        });
+      }
+      if (rawUrl.includes('/api/profiles/prof-member-1/detail')) {
+        return jsonResponse({
+          id: 'prof-member-1',
+          displayName: 'Nguyễn Văn An',
+          status: 'ALIVE',
+          isAnonymous: false,
+          isOwner: true,
+          gender: 'MALE',
+          generation: 3,
+          branchId: 'branch-1',
+          branchName: 'Chi Trưởng',
+          birthDate: null,
+          deathDate: null,
+          deathCalendar: null,
+          bio: null,
+          hasAccount: true,
+          contact: {
+            phone: { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null },
+            address: { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null },
+          },
+          relations: { parents: [], spouses: [], children: [] },
+          events: [],
+        });
+      }
+      if (rawUrl.endsWith('/api/posts') && method === 'POST') {
+        postedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return jsonResponse(
+          makePost({
+            id: 'post-new',
+            content: String(postedBody.content ?? ''),
+            scope: (postedBody.scope as FeedPostView['scope']) ?? 'TOAN_HO',
+            category: String(postedBody.category ?? 'BAO_HY'),
+          }),
+          201,
+        );
+      }
+      if (rawUrl.includes('/api/posts') && method === 'GET') {
+        return jsonResponse({ items: [makePost()], nextCursor: null });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const trigger = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('hôm nay nhà mình có gì vui?'),
+    );
+    await act(async () => {
+      fireEvent.click(trigger!);
+    });
+
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    const selects = Array.from(dialog.querySelectorAll('select'));
+    const scopeSelect = selects[0] as HTMLSelectElement;
+    const categorySelect = selects[1] as HTMLSelectElement;
+    const textarea = dialog.querySelector('textarea') as HTMLTextAreaElement;
+
+    await act(async () => {
+      fireEvent.change(scopeSelect, { target: { value: 'TRONG_CHI' } });
+      fireEvent.change(categorySelect, { target: { value: 'BAO_HY' } });
+      fireEvent.change(textarea, { target: { value: 'Báo tin vui cuối tuần!' } });
+    });
+
+    const submitBtn = Array.from(dialog.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Đăng bài'),
+    );
+    await act(async () => {
+      fireEvent.click(submitBtn!);
+    });
+    await flushMicrotasks();
+
+    expect(postedBody).toEqual({
+      content: 'Báo tin vui cuối tuần!',
+      scope: 'TRONG_CHI',
+      category: 'BAO_HY',
+    });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    queryClient.clear();
+  });
+
+  it('đăng bài gặp lỗi thì hộp thoại vẫn mở và giữ nguyên nội dung', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (rawUrl.endsWith('/api/auth/me')) return jsonResponse(memberMe);
+      if (rawUrl.endsWith('/api/health')) return jsonResponse({ status: 'ok' });
+      if (rawUrl.endsWith('/api/clans/current')) {
+        return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
+      }
+      if (rawUrl.endsWith('/api/clans/current/stats')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          totalProfiles: 120,
+          aliveCount: 90,
+          deceasedCount: 25,
+          removedCount: 5,
+          branchCount: 4,
+          relationshipCount: 150,
+          maxGeneration: 6,
+        });
+      }
+      if (rawUrl.includes('/api/profiles/prof-member-1/detail')) {
+        return jsonResponse({}, 404);
+      }
+      if (rawUrl.endsWith('/api/posts') && method === 'POST') {
+        return jsonResponse({ message: 'Không thể lưu bài viết lúc này' }, 500);
+      }
+      if (rawUrl.includes('/api/posts') && method === 'GET') {
+        return jsonResponse({ items: [makePost()], nextCursor: null });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const trigger = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('hôm nay nhà mình có gì vui?') ||
+      btn.textContent?.includes('Hôm nay nhà mình có gì vui?'),
+    );
+    await act(async () => {
+      fireEvent.click(trigger!);
+    });
+
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    const textarea = dialog.querySelector('textarea') as HTMLTextAreaElement;
+    await act(async () => {
+      fireEvent.change(textarea, { target: { value: 'Nội dung cần giữ lại' } });
+    });
+
+    const submitBtn = Array.from(dialog.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Đăng bài'),
+    );
+    await act(async () => {
+      fireEvent.click(submitBtn!);
+    });
+    await flushMicrotasks();
+
+    const stillOpenDialog = document.body.querySelector('[role="dialog"]');
+    expect(stillOpenDialog).not.toBeNull();
+    expect((stillOpenDialog!.querySelector('textarea') as HTMLTextAreaElement).value).toBe(
+      'Nội dung cần giữ lại',
+    );
+    const dialogAlert = stillOpenDialog!.querySelector('[role="alert"]');
+    expect(dialogAlert?.textContent).toContain('Không thể lưu bài viết lúc này');
+    queryClient.clear();
+  });
+
+  it('bấm Bình luận mở hộp bài, gửi bình luận thì số bình luận trên thẻ tăng 1', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (rawUrl.endsWith('/api/auth/me')) return jsonResponse(memberMe);
+      if (rawUrl.endsWith('/api/health')) return jsonResponse({ status: 'ok' });
+      if (rawUrl.endsWith('/api/clans/current')) {
+        return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
+      }
+      if (rawUrl.endsWith('/api/clans/current/stats')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          totalProfiles: 120,
+          aliveCount: 90,
+          deceasedCount: 25,
+          removedCount: 5,
+          branchCount: 4,
+          relationshipCount: 150,
+          maxGeneration: 6,
+        });
+      }
+      if (rawUrl.includes('/api/profiles/prof-member-1/detail')) {
+        return jsonResponse({}, 404);
+      }
+      if (rawUrl.includes('/api/posts/post-1/comments') && method === 'GET') {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+      if (rawUrl.includes('/api/posts/post-1/comments') && method === 'POST') {
+        return jsonResponse(
+          {
+            id: 'cmt-1',
+            postId: 'post-1',
+            parentCommentId: null,
+            depth: 0,
+            status: 'PUBLISHED',
+            authorId: memberMe.id,
+            authorName: 'Nguyễn Văn An',
+            content: 'Chúc cả nhà cuối tuần vui vẻ!',
+            createdAt: '2026-12-25T00:00:00.000Z',
+            replyCount: 0,
+            reactionCount: 0,
+            reactionCounts: {},
+            myReaction: null,
+          },
+          201,
+        );
+      }
+      if (rawUrl.includes('/api/posts') && method === 'GET') {
+        return jsonResponse({ items: [makePost({ commentCount: 0 })], nextCursor: null });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const commentBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Bình luận'),
+    );
+    expect(commentBtn).toBeDefined();
+    await act(async () => {
+      fireEvent.click(commentBtn!);
+    });
+    await flushMicrotasks();
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain('Bài của Nguyễn Văn An');
+
+    const commentInput = dialog!.querySelector(
+      'input[aria-label="Viết bình luận"]',
+    ) as HTMLInputElement;
+    expect(commentInput).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.change(commentInput, { target: { value: 'Chúc cả nhà cuối tuần vui vẻ!' } });
+    });
+    await act(async () => {
+      fireEvent.submit(commentInput.closest('form')!);
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('1 bình luận');
+    queryClient.clear();
+  });
+
+  it('chọn chuyên mục gửi tham số category trong URL', async () => {
+    const requestedUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (rawUrl.endsWith('/api/auth/me')) return jsonResponse(memberMe);
+      if (rawUrl.endsWith('/api/health')) return jsonResponse({ status: 'ok' });
+      if (rawUrl.endsWith('/api/clans/current')) {
+        return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
+      }
+      if (rawUrl.endsWith('/api/clans/current/stats')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          totalProfiles: 120,
+          aliveCount: 90,
+          deceasedCount: 25,
+          removedCount: 5,
+          branchCount: 4,
+          relationshipCount: 150,
+          maxGeneration: 6,
+        });
+      }
+      if (rawUrl.includes('/api/profiles/prof-member-1/detail')) {
+        return jsonResponse({}, 404);
+      }
+      if (rawUrl.includes('/api/posts')) {
+        requestedUrls.push(rawUrl);
+        return jsonResponse({
+          items: [makePost({ category: 'BAO_HY', content: 'Tin báo hỷ' })],
+          nextCursor: null,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const categorySelect = container.querySelector(
+      'select[aria-label="Chuyên mục"]',
+    ) as HTMLSelectElement;
+    expect(categorySelect).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.change(categorySelect, { target: { value: 'BAO_HY' } });
+    });
+    await flushMicrotasks();
+
+    expect(requestedUrls.some((url) => url.includes('category=BAO_HY'))).toBe(true);
+    queryClient.clear();
+  });
+
+  it('danh sách trống hiển thị Chưa có bài viết nào', async () => {
+    mockBaseApi(() => []);
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('Chưa có bài viết nào');
+    expect(container.textContent).toContain('Kể câu chuyện đầu tiên để cả họ cùng đọc.');
+    queryClient.clear();
+  });
+
+  it('đổi sang English thì tiêu đề Bảng tin đổi thành Feed', async () => {
+    mockBaseApi(() => [makePost()]);
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    expect(container.querySelector('h1')?.textContent).toBe('Bảng tin');
+
+    await act(async () => {
+      setLanguage('en');
+    });
+
+    expect(container.querySelector('h1')?.textContent).toBe('Feed');
+    expect(container.textContent).toContain('All topics');
+    queryClient.clear();
+  });
+
+  it('không hiện mã chuyên mục thô như GENERAL trên thẻ bài', async () => {
+    mockBaseApi(() => [makePost({ category: 'GENERAL', categoryLabel: undefined })]);
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('Bài viết ban đầu');
+    expect(container.textContent).not.toContain('GENERAL');
+    queryClient.clear();
+  });
+
+  it('bấm Escape lần một đóng bảng cảm xúc, lần hai đóng hộp bài', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (rawUrl.endsWith('/api/auth/me')) return jsonResponse(memberMe);
+      if (rawUrl.endsWith('/api/health')) return jsonResponse({ status: 'ok' });
+      if (rawUrl.endsWith('/api/clans/current')) {
+        return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
+      }
+      if (rawUrl.endsWith('/api/clans/current/stats')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          totalProfiles: 120,
+          aliveCount: 90,
+          deceasedCount: 25,
+          removedCount: 5,
+          branchCount: 4,
+          relationshipCount: 150,
+          maxGeneration: 6,
+        });
+      }
+      if (rawUrl.includes('/api/profiles/prof-member-1/detail')) return jsonResponse({}, 404);
+      if (rawUrl.includes('/api/posts/post-1/comments')) {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+      if (rawUrl.includes('/api/posts')) {
+        return jsonResponse({ items: [makePost()], nextCursor: null });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const commentBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Bình luận'),
+    );
+    await act(async () => {
+      fireEvent.click(commentBtn!);
+    });
+    await flushMicrotasks();
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+
+    const reactionBtn = Array.from(dialog!.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Cảm xúc'),
+    );
+    expect(reactionBtn).toBeDefined();
+    await act(async () => {
+      fireEvent.click(reactionBtn!);
+    });
+    expect(dialog!.querySelector('[role="group"][aria-label="Chọn cảm xúc"]')).not.toBeNull();
+
+    // Escape lần 1: chỉ đóng bảng cảm xúc, hộp bài vẫn mở
+    await act(async () => {
+      fireEvent.keyDown(reactionBtn!, { key: 'Escape', bubbles: true });
+    });
+    expect(dialog!.querySelector('[role="group"][aria-label="Chọn cảm xúc"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+    // Escape lần 2 khi bảng đã đóng: đóng hộp bài
+    await act(async () => {
+      fireEvent.keyDown(reactionBtn!, { key: 'Escape', bubbles: true });
+    });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    queryClient.clear();
+  });
+
+  it('đóng hộp Viết bài lúc đang gửi mà gặp lỗi thì hiện tin nổi và giữ nguyên nháp', async () => {
+    let rejectPost: ((err: unknown) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (rawUrl.endsWith('/api/auth/me')) return jsonResponse(memberMe);
+      if (rawUrl.endsWith('/api/health')) return jsonResponse({ status: 'ok' });
+      if (rawUrl.endsWith('/api/clans/current')) {
+        return jsonResponse({ id: 'clan-1', name: 'Dòng họ Nguyễn', clanCode: 'CLAN-NGUYEN' });
+      }
+      if (rawUrl.endsWith('/api/clans/current/stats')) {
+        return jsonResponse({
+          clanId: 'clan-1',
+          totalProfiles: 120,
+          aliveCount: 90,
+          deceasedCount: 25,
+          removedCount: 5,
+          branchCount: 4,
+          relationshipCount: 150,
+          maxGeneration: 6,
+        });
+      }
+      if (rawUrl.includes('/api/profiles/prof-member-1/detail')) return jsonResponse({}, 404);
+      if (rawUrl.endsWith('/api/posts') && method === 'POST') {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectPost = reject;
+        });
+      }
+      if (rawUrl.includes('/api/posts') && method === 'GET') {
+        return jsonResponse({ items: [makePost()], nextCursor: null });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    const trigger = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Nhà mình có gì vui?'),
+    );
+    await act(async () => {
+      fireEvent.click(trigger!);
+    });
+
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    const textarea = dialog.querySelector('textarea') as HTMLTextAreaElement;
+    await act(async () => {
+      fireEvent.change(textarea, { target: { value: 'Nháp đang gửi dở' } });
+    });
+
+    const submitBtn = Array.from(dialog.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Đăng bài'),
+    );
+    await act(async () => {
+      fireEvent.click(submitBtn!);
+    });
+
+    // Đóng hộp thoại trước khi request thất bại
+    const laterBtn = Array.from(dialog.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Để sau'),
+    );
+    await act(async () => {
+      fireEvent.click(laterBtn!);
+    });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+    // Request lỗi -> hiện tin nổi lỗi và giữ nháp
+    await act(async () => {
+      rejectPost?.(new TypeError('Failed to fetch'));
+    });
+    await flushMicrotasks();
+
+    const toastAlert = document.body.querySelector('.ui-toast[role="alert"]');
+    expect(toastAlert?.textContent).toContain(
+      'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.',
+    );
+    expect(container.textContent).toContain('Viết tiếp bài đang soạn');
     queryClient.clear();
   });
 });

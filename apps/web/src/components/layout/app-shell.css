@@ -2,37 +2,23 @@
    Khung điều hướng Men lam (Giai đoạn 1)
    ========================================================================== */
 
-/* Avatar tông Hoè (người đang dùng) */
-.ui-avatar.ui-avatar--hoe {
-  background: var(--gold);
-  color: var(--text-on-gold);
-  border-color: transparent;
+/* Liên kết tới nội dung chính, chỉ hiện khi nhận tiêu điểm bàn phím */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 60;
+  padding: 10px 18px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-link);
+  font-weight: 600;
+  box-shadow: var(--shadow-lg);
 }
 
-/* BrandMark SVG */
-.brand-mark {
-  display: block;
-  flex-shrink: 0;
-}
-
-.brand-mark--on-chrome .brand-mark-outer {
-  stroke: var(--text-on-fill);
-}
-
-.brand-mark--on-chrome .brand-mark-inner {
-  stroke: var(--text-on-chrome);
-}
-
-.brand-mark--on-page .brand-mark-outer {
-  stroke: var(--brand-primary);
-}
-
-.brand-mark--on-page .brand-mark-inner {
-  stroke: var(--brand-mid);
-}
-
-.brand-mark-center {
-  fill: var(--gold);
+.skip-link:not(:focus) {
+  transform: translateY(calc(-100% - 16px));
+  box-shadow: none;
 }
 
 /* Shell layout & lớp phủ khi menu trên thanh trên mở */
@@ -48,7 +34,7 @@
   position: fixed;
   inset: 0;
   z-index: 39;
-  background: rgba(19, 32, 75, 0.55);
+  background: var(--bg-backdrop);
 }
 
 .shell-body {
@@ -111,8 +97,10 @@
   text-decoration: none;
 }
 
-.topbar-brand:hover {
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .topbar-brand:hover {
+    text-decoration: none;
+  }
 }
 
 .topbar-brand-mark-mobile,
@@ -171,9 +159,17 @@
   transition: background-color 0.15s ease;
 }
 
-.topbar-search-btn:hover {
-  background: color-mix(in srgb, var(--bg-chrome-raised) 85%, white);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .topbar-search-btn:hover {
+    background: color-mix(in srgb, var(--bg-chrome-raised) 85%, white);
+    text-decoration: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .topbar-search-btn:active {
+    scale: 0.98;
+  }
 }
 
 /* Tabs giữa thanh trên */
@@ -202,9 +198,11 @@
     color 0.15s ease;
 }
 
-.topbar-tab:hover {
-  background: var(--bg-chrome-raised);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .topbar-tab:hover {
+    background: var(--bg-chrome-raised);
+    text-decoration: none;
+  }
 }
 
 .topbar-tab-label {
@@ -212,6 +210,30 @@
   line-height: 1.25rem;
   font-weight: 500;
   white-space: nowrap;
+}
+
+.nav-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-invite-badge {
+  position: absolute;
+  top: -6px;
+  right: -10px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--gold);
+  color: var(--text-on-gold);
+  font-size: 0.8125rem;
+  line-height: 20px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .topbar-tab.is-active {
@@ -266,9 +288,14 @@
   transition: background-color 0.15s ease;
 }
 
-.topbar-create-btn:hover,
 .topbar-create-btn[aria-expanded='true'] {
   background: color-mix(in srgb, var(--bg-chrome-raised) 85%, white);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .topbar-create-btn:hover {
+    background: color-mix(in srgb, var(--bg-chrome-raised) 85%, white);
+  }
 }
 
 .topbar-icon-btn {
@@ -288,9 +315,14 @@
   transition: background-color 0.15s ease;
 }
 
-.topbar-icon-btn:hover,
 .topbar-icon-btn[aria-expanded='true'] {
   background: color-mix(in srgb, var(--bg-chrome-raised) 85%, white);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .topbar-icon-btn:hover {
+    background: color-mix(in srgb, var(--bg-chrome-raised) 85%, white);
+  }
 }
 
 .topbar-account-btn {
@@ -308,10 +340,16 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.topbar-account-btn:hover,
 .topbar-account-btn[aria-expanded='true'] {
   background: color-mix(in srgb, var(--bg-chrome-raised) 85%, white);
   color: var(--text-on-fill);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .topbar-account-btn:hover {
+    background: color-mix(in srgb, var(--bg-chrome-raised) 85%, white);
+    color: var(--text-on-fill);
+  }
 }
 
 .topbar-account-chevron {
@@ -344,15 +382,22 @@
   gap: 12px;
   min-height: 56px;
   padding: 6px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   text-decoration: none;
   transition: background-color 0.15s ease;
 }
 
-.side-menu-profile:hover {
+@media (hover: hover) and (pointer: fine) {
+  .side-menu-profile:hover {
+    background: var(--bg-hover);
+    text-decoration: none;
+  }
+}
+
+.side-menu-profile:active {
+  scale: none;
   background: var(--bg-hover);
-  text-decoration: none;
 }
 
 .side-menu-profile-copy {
@@ -387,15 +432,17 @@
   gap: 12px;
   min-height: 48px;
   padding: 6px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   text-decoration: none;
   transition: background-color 0.15s ease;
 }
 
-.side-menu-item:hover {
-  background: var(--bg-hover);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .side-menu-item:hover {
+    background: var(--bg-hover);
+    text-decoration: none;
+  }
 }
 
 .side-menu-item-icon {
@@ -419,9 +466,20 @@
   min-width: 0;
 }
 
-.side-menu-item.is-active,
-.side-menu-item.is-active:hover {
+.side-menu-item.is-active {
   background: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .side-menu-item.is-active:hover {
+    background: transparent;
+  }
+}
+
+.side-menu-item:active,
+.side-menu-item.is-active:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .side-menu-item.is-active .side-menu-item-icon {
@@ -463,14 +521,14 @@
   width: 300px;
   min-width: 300px;
   max-width: calc(100vw - 24px);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 10px;
   top: calc(100% + 18px);
 }
 
 .create-menu-panel .ui-menu-item {
   min-height: 48px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 0 12px;
   gap: 12px;
   font-size: 0.9375rem;
@@ -505,10 +563,12 @@
   max-height: calc(100dvh - 88px);
   overflow-y: auto;
   background: var(--bg-page);
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  border: 1px solid var(--border-floating);
+  border-radius: var(--radius-lg);
   padding: 20px;
   box-shadow: var(--shadow-lg);
+  transform-origin: top right;
+  animation: popoverIn 150ms var(--ease-out);
 }
 
 .all-menu-title {
@@ -529,7 +589,7 @@
 
 .all-menu-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-sm);
   padding: 16px;
 }
 
@@ -604,21 +664,28 @@
   gap: 12px;
   min-height: 52px;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   text-decoration: none;
   transition: background-color 0.15s ease;
 }
 
-.all-menu-item:hover {
-  background: var(--bg-subtle);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .all-menu-item:hover {
+    background: var(--bg-subtle);
+    text-decoration: none;
+  }
+}
+
+.all-menu-item:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .all-menu-item-icon {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
@@ -661,15 +728,22 @@
   gap: 10px;
   min-height: 48px;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   text-decoration: none;
   transition: background-color 0.15s ease;
 }
 
-.all-menu-create-item:hover {
-  background: var(--bg-subtle);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .all-menu-create-item:hover {
+    background: var(--bg-subtle);
+    text-decoration: none;
+  }
+}
+
+.all-menu-create-item:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .all-menu-create-icon {
@@ -691,7 +765,7 @@
 }
 
 /* ==========================================================================
-   Menu tài khoản (AccountMenu) & Bộ chọn hiển thị (DisplayControls)
+   Menu tài khoản (AccountMenu)
    ========================================================================== */
 .ui-menu-panel.acct-menu-panel {
   position: fixed;
@@ -702,7 +776,7 @@
   max-width: calc(100vw - 24px);
   max-height: calc(100dvh - 88px);
   overflow-y: auto;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 16px;
 }
 
@@ -714,7 +788,7 @@
 
 .acct-menu-card {
   background: var(--bg-page);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -756,7 +830,7 @@
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   display: inline-grid;
@@ -766,9 +840,11 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.acct-menu-copy-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .acct-menu-copy-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
 }
 
 .acct-menu-profile-btn {
@@ -779,7 +855,7 @@
   width: 100%;
   min-height: 48px;
   padding: 0 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--brand-primary);
@@ -790,14 +866,22 @@
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.acct-menu-profile-btn:hover {
-  background: var(--brand-primary-soft);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .acct-menu-profile-btn:hover {
+    background: var(--brand-primary-soft);
+    text-decoration: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .acct-menu-profile-btn:active {
+    scale: 0.98;
+  }
 }
 
 .acct-menu-panel .ui-menu-item {
   min-height: 52px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 0 10px;
   gap: 10px;
   font-size: 0.9375rem;
@@ -866,92 +950,6 @@
   padding-right: 10px;
 }
 
-/* DisplayControls */
-.dc-track {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-subtle);
-}
-
-.dc-track--full {
-  display: flex;
-  width: 100%;
-}
-
-.dc-seg-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    color 0.15s ease;
-}
-
-.dc-track--full .dc-seg-btn {
-  flex: 1;
-  padding: 0 8px;
-}
-
-.dc-seg-btn:hover:not(.is-active) {
-  color: var(--text-primary);
-}
-
-.dc-seg-btn.is-active {
-  background: var(--brand-fill);
-  color: var(--text-on-fill);
-}
-
-.dc-size-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.dc-size-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    color 0.15s ease,
-    border-color 0.15s ease;
-}
-
-.dc-size-pill.is-active {
-  background: var(--bg-chrome);
-  border-color: var(--bg-chrome);
-  color: var(--text-on-fill);
-}
-
 /* ==========================================================================
    Bảng thông báo Men lam (NotificationBell)
    ========================================================================== */
@@ -977,7 +975,7 @@
   width: 440px;
   max-width: calc(100vw - 24px);
   max-height: min(760px, calc(100dvh - 88px));
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 16px;
   gap: 8px;
 }
@@ -1077,8 +1075,10 @@
   white-space: nowrap;
 }
 
-.notif-mark-all-btn:hover:not(:disabled) {
-  background: var(--brand-primary-soft);
+@media (hover: hover) and (pointer: fine) {
+  .notif-mark-all-btn:hover:not(:disabled) {
+    background: var(--brand-primary-soft);
+  }
 }
 
 .notif-mark-all-btn:disabled {
@@ -1102,7 +1102,7 @@
   gap: 12px;
   padding: 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
@@ -1111,16 +1111,26 @@
   transition: background-color 0.15s ease;
 }
 
-.notif-panel-item:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .notif-panel-item:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .notif-panel-item.notif-item--unread {
   background: var(--brand-primary-soft);
 }
 
-.notif-panel-item.notif-item--unread:hover {
-  background: color-mix(in srgb, var(--brand-primary-soft) 88%, var(--brand-primary));
+@media (hover: hover) and (pointer: fine) {
+  .notif-panel-item.notif-item--unread:hover {
+    background: color-mix(in srgb, var(--brand-primary-soft) 88%, var(--brand-primary));
+  }
+}
+
+.notif-panel-item:active,
+.notif-panel-item.notif-item--unread:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .notif-item-icon.notif-panel-icon {
@@ -1170,7 +1180,7 @@
   align-items: center;
   justify-content: center;
   min-height: 48px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   font-size: 0.9375rem;
   line-height: 1.5rem;
   font-weight: 600;
@@ -1178,9 +1188,16 @@
   text-decoration: none;
 }
 
-.notif-panel-all-link:hover {
-  background: var(--bg-subtle);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .notif-panel-all-link:hover {
+    background: var(--bg-subtle);
+    text-decoration: none;
+  }
+}
+
+.notif-panel-all-link:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 /* ==========================================================================
@@ -1208,9 +1225,16 @@
   text-decoration: none;
 }
 
-.menu-profile-card--link:hover {
-  background: var(--bg-subtle);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .menu-profile-card--link:hover {
+    background: var(--bg-subtle);
+    text-decoration: none;
+  }
+}
+
+.menu-profile-card--link:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .menu-profile-copy {
@@ -1264,7 +1288,7 @@
   min-height: 52px;
   padding: 0 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
@@ -1274,9 +1298,16 @@
   transition: background-color 0.15s ease;
 }
 
-.menu-row:hover:not(:disabled) {
-  background: var(--bg-subtle);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .menu-row:hover:not(:disabled) {
+    background: var(--bg-subtle);
+    text-decoration: none;
+  }
+}
+
+.menu-row:active:not(:disabled) {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .menu-row:disabled {
@@ -1322,9 +1353,17 @@
   flex-shrink: 0;
 }
 
-.appearance-back-btn:hover {
-  background: var(--bg-hover);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .appearance-back-btn:hover {
+    background: var(--bg-hover);
+    text-decoration: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .appearance-back-btn:active {
+    scale: 0.98;
+  }
 }
 
 .appearance-title {
@@ -1432,11 +1471,17 @@
     color: var(--text-secondary);
   }
 
-  .topbar-search-btn:hover,
-  .topbar .topbar-icon-btn:hover,
   .topbar .topbar-icon-btn[aria-expanded='true'] {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .topbar-search-btn:hover,
+    .topbar .topbar-icon-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
   }
 
   .topbar .notif-badge {
@@ -1458,6 +1503,11 @@
     padding: 16px 16px calc(84px + env(safe-area-inset-bottom, 0px));
   }
 
+  /* Ô được chọn bằng bàn phím không nằm khuất dưới thanh này. */
+  html:has(.mobile-bar) {
+    scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
   .mobile-bar {
     position: fixed;
     left: 0;
@@ -1471,7 +1521,8 @@
     background: var(--bg-surface);
     border-top: 1px solid var(--border);
     box-shadow: none;
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 6px calc(8px + var(--scrollbar-comp, 0px)) calc(6px + env(safe-area-inset-bottom, 0px))
+      8px;
   }
 
   .mobile-bar-item {
@@ -1485,11 +1536,14 @@
     text-decoration: none;
   }
 
-  .mobile-bar-item:hover {
-    text-decoration: none;
+  @media (hover: hover) and (pointer: fine) {
+    .mobile-bar-item:hover {
+      text-decoration: none;
+    }
   }
 
   .mobile-bar-pill {
+    position: relative;
     width: 56px;
     height: 28px;
     border-radius: var(--radius-pill);
@@ -1499,6 +1553,11 @@
     transition:
       background-color 0.15s ease,
       color 0.15s ease;
+  }
+
+  .mobile-bar-pill .nav-invite-badge {
+    top: -5px;
+    right: 6px;
   }
 
   .mobile-bar-label {
@@ -1520,21 +1579,14 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .topbar-tab,
-  .topbar-create-btn,
-  .topbar-icon-btn,
-  .topbar-account-btn,
-  .side-menu-profile,
-  .side-menu-item,
-  .side-menu-item-icon,
-  .all-menu-item,
-  .all-menu-create-item,
-  .dc-seg-btn,
-  .dc-size-pill,
+@media (pointer: coarse) {
   .notif-filter-pill,
-  .notif-panel-item,
-  .mobile-bar-pill {
-    transition: none;
+  .notif-mark-all-btn {
+    min-height: 44px;
+  }
+
+  .notif-mark-all-btn {
+    display: inline-flex;
+    align-items: center;
   }
 }

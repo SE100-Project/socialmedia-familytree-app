@@ -1,26 +1,103 @@
-import { FormEvent, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, FormField, Input, Modal, Table, useToast } from '../../components/ui';
+import {
+  ArrowLeftRight,
+  CloudOff,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RefreshCw,
+  UserCheck,
+  UserMinus,
+  Users,
+  UserX,
+} from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { FeedEmptyState } from '../../components/feed/FeedStates';
+import { BranchHeadDialog } from '../../components/genealogy/BranchHeadDialog';
+import { BranchNameDialog } from '../../components/genealogy/BranchNameDialog';
+import { PersonCell } from '../../components/genealogy/PersonCell';
+import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
+import {
+  extractRequestError,
+  formatRequestErrorDisplay,
+  type RequestErrorState,
+} from '../../components/genealogy/requests/request-model';
+import '../../components/genealogy/branches.css';
+import {
+  Button,
+  Dialog,
+  DropdownMenu,
+  DropdownMenuItem,
+  useDropdownMenu,
+  useToast,
+} from '../../components/ui';
 import { fetchAllBranches, genealogyApi, type BranchView } from '../../lib/genealogy-api';
+import { useT } from '../../lib/i18n';
 import { isClanHead, useMe } from '../../lib/me';
 import { useCreateIntent } from '../../lib/use-create-intent';
+
+function BranchMenuItem({
+  icon,
+  tone,
+  onSelect,
+  children,
+}: {
+  icon?: ReactNode;
+  tone?: 'default' | 'danger';
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  const menu = useDropdownMenu();
+  return (
+    <DropdownMenuItem
+      icon={icon}
+      tone={tone}
+      onSelect={() => {
+        menu?.close();
+        onSelect();
+      }}
+    >
+      {children}
+    </DropdownMenuItem>
+  );
+}
 
 export function BranchesPage() {
   const { user } = useMe();
   const canEdit = isClanHead(user);
+  const t = useT();
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [editing, setEditing] = useState<BranchView | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editHeadProfileId, setEditHeadProfileId] = useState<string>('');
-  const [nameFieldError, setNameFieldError] = useState<string | undefined>();
-  const [formError, setFormError] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focusProfileId = searchParams.get('focus');
 
-  const createNameRef = useRef<HTMLInputElement>(null);
-  const editNameRef = useRef<HTMLInputElement>(null);
+  const [nameDialogState, setNameDialogState] = useState<{
+    open: boolean;
+    branch: BranchView | null;
+  }>({ open: false, branch: null });
+  const [headDialogBranch, setHeadDialogBranch] = useState<BranchView | null>(null);
+  const [removeHeadBranch, setRemoveHeadBranch] = useState<BranchView | null>(null);
+  const [removeHeadError, setRemoveHeadError] = useState<RequestErrorState | null>(null);
+
+  function openFocusDrawer(id: string) {
+    const next = new URLSearchParams(searchParams);
+    next.set('focus', id);
+    setSearchParams(next, { replace: true });
+  }
+
+  function closeFocusDrawer() {
+    const next = new URLSearchParams(searchParams);
+    next.delete('focus');
+    setSearchParams(next, { replace: true });
+  }
+
+  useCreateIntent({
+    ready: true,
+    allowed: canEdit,
+    onOpen: () => setNameDialogState({ open: true, branch: null }),
+  });
 
   const clanQuery = useQuery({
     queryKey: ['clan'],
@@ -32,46 +109,15 @@ export function BranchesPage() {
     queryFn: () => fetchAllBranches(),
   });
 
-  const profilesQuery = useQuery({
-    queryKey: ['profiles', 'all'],
-    queryFn: () => genealogyApi.listProfiles({ limit: 100 }),
-  });
+  const branches = useMemo(() => branchesQuery.data ?? [], [branchesQuery.data]);
+  const totalMembers = useMemo(
+    () => branches.reduce((sum, b) => sum + b.memberCount, 0),
+    [branches],
+  );
 
-  const eligibleCandidates = useMemo(() => {
-    const items = profilesQuery.data?.items ?? [];
-    if (!editing) return [];
-    return items.filter(
-      (p) =>
-        p.status === 'ALIVE' &&
-        (p.hasAccount ?? Boolean(p.accountId)) &&
-        (p.branchId === null || p.branchId === editing.id),
-    );
-  }, [profilesQuery.data, editing]);
-
-  const createMutation = useMutation({
-    mutationFn: (name: string) => genealogyApi.createBranch(name),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['branches'] }),
-        queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
-        queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
-      ]);
-      toast.show('success', 'Đã tạo chi mới thành công.');
-      setNewName('');
-      setFormError('');
-      setCreateOpen(false);
-    },
-    onError: (err: Error) => setFormError(err.message),
-  });
-
-  const updateMutation = useMutation({
-    mutationFn: ({
-      id,
-      payload,
-    }: {
-      id: string;
-      payload: { name?: string; branchHeadProfileId?: string | null };
-    }) => genealogyApi.updateBranch(id, payload),
+  const removeHeadMutation = useMutation({
+    mutationFn: (branchId: string) =>
+      genealogyApi.updateBranch(branchId, { branchHeadProfileId: null }),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['branches'] }),
@@ -79,299 +125,267 @@ export function BranchesPage() {
         queryClient.invalidateQueries({ queryKey: ['family-tree'] }),
         queryClient.invalidateQueries({ queryKey: ['clan', 'stats'] }),
       ]);
-      toast.show('success', 'Đã cập nhật thông tin chi.');
-      setEditing(null);
-      setFormError('');
+      toast.show('info', t('Đã thôi giao Trưởng chi.'));
+      setRemoveHeadBranch(null);
+      setRemoveHeadError(null);
     },
-    onError: (err: Error) => setFormError(err.message),
+    onError: (err) => setRemoveHeadError(extractRequestError(err)),
   });
 
-  function openCreate() {
-    setFormError('');
-    setNameFieldError(undefined);
-    setNewName('');
-    setCreateOpen(true);
-  }
-
-  useCreateIntent({
-    ready: true,
-    allowed: canEdit,
-    onOpen: openCreate,
-  });
-
-  function openEdit(branch: BranchView) {
-    setFormError('');
-    setNameFieldError(undefined);
-    setEditing(branch);
-    setEditName(branch.name);
-    setEditHeadProfileId(branch.branchHead?.profileId ?? '');
-  }
-
-  function handleCreate(e: FormEvent) {
-    e.preventDefault();
-    setFormError('');
-    const trimmed = newName.trim();
-    if (!trimmed) {
-      setNameFieldError('Vui lòng nhập tên chi.');
-      createNameRef.current?.focus();
-      return;
-    }
-    if (trimmed.length > 100) {
-      setNameFieldError('Tên chi không được vượt quá 100 ký tự.');
-      createNameRef.current?.focus();
-      return;
-    }
-    setNameFieldError(undefined);
-    createMutation.mutate(trimmed);
-  }
-
-  function handleUpdate(e: FormEvent) {
-    e.preventDefault();
-    if (!editing) return;
-    setFormError('');
-    const trimmed = editName.trim();
-    if (!trimmed) {
-      setNameFieldError('Tên chi không được để trống.');
-      editNameRef.current?.focus();
-      return;
-    }
-    if (trimmed.length > 100) {
-      setNameFieldError('Tên chi không được vượt quá 100 ký tự.');
-      editNameRef.current?.focus();
-      return;
-    }
-    setNameFieldError(undefined);
-    updateMutation.mutate({
-      id: editing.id,
-      payload: {
-        name: trimmed,
-        branchHeadProfileId: editHeadProfileId ? editHeadProfileId : null,
-      },
-    });
-  }
+  const clan = clanQuery.data;
+  const subtitle = clan
+    ? t('{name}, mã {code}. {branches} chi, {members} người.', {
+        name: clan.name,
+        code: clan.clanCode,
+        branches: branches.length,
+        members: totalMembers,
+      })
+    : branchesQuery.isSuccess
+      ? t('{branches} chi, {members} người.', {
+          branches: branches.length,
+          members: totalMembers,
+        })
+      : null;
 
   return (
-    <div className="stack-md">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Quản lý Chi phái</h1>
-          <p className="page-subtitle">
-            Danh sách các chi trong dòng họ, số lượng thành viên hoạt động và Trưởng chi đương
-            nhiệm.
+    <div className="br-page">
+      <header className="br-page-head">
+        <div className="br-head-copy">
+          <h1 className="br-title">{canEdit ? t('Chi và Trưởng chi') : t('Chi phái')}</h1>
+          {subtitle && <p className="br-subtitle">{subtitle}</p>}
+        </div>
+
+        {canEdit && (
+          <Button
+            type="button"
+            variant="primary"
+            size="lg"
+            className="br-create-btn"
+            onClick={() => setNameDialogState({ open: true, branch: null })}
+          >
+            <Plus size={18} aria-hidden="true" />
+            <span>{t('Tạo chi mới')}</span>
+          </Button>
+        )}
+      </header>
+
+      {branchesQuery.isLoading ? (
+        <div className="br-grid" aria-busy="true">
+          <span className="visually-hidden">{t('Đang tải danh sách chi')}</span>
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="br-skeleton-card" aria-hidden="true">
+              <div className="br-skeleton-head">
+                <span className="br-skeleton-circle" />
+                <div>
+                  <span className="br-skeleton-bar br-skeleton-bar--title" />
+                  <span className="br-skeleton-bar br-skeleton-bar--sub" />
+                </div>
+              </div>
+              <span className="br-skeleton-bar br-skeleton-bar--body" />
+            </div>
+          ))}
+        </div>
+      ) : branchesQuery.isError ? (
+        <div role="alert" className="br-error-card">
+          <span className="br-error-icon" aria-hidden="true">
+            <CloudOff size={36} />
+          </span>
+          <h2 className="br-error-title">{t('Chưa tải được danh sách chi')}</h2>
+          <p className="br-error-desc">
+            {formatRequestErrorDisplay(extractRequestError(branchesQuery.error), t)}
           </p>
-        </div>
-
-        {canEdit && <Button onClick={openCreate}>+ Tạo chi mới</Button>}
-      </div>
-
-      {clanQuery.data && (
-        <div className="card row-wrap" style={{ justifyContent: 'space-between' }}>
-          <div>
-            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-              Dòng họ hiện tại
-            </div>
-            <div style={{ fontSize: '1.1rem', fontWeight: 700 }}>{clanQuery.data.name}</div>
-          </div>
-          <span className="badge badge-brand">Mã gia phả: {clanQuery.data.clanCode}</span>
-        </div>
-      )}
-
-      {clanQuery.isError && (
-        <div
-          role="alert"
-          className="alert alert-error row-wrap"
-          style={{ justifyContent: 'space-between' }}
-        >
-          <span>Không tải được thông tin dòng họ: {(clanQuery.error as Error).message}</span>
-          <Button size="sm" variant="secondary" onClick={() => void clanQuery.refetch()}>
-            Thử lại
+          <Button type="button" variant="primary" onClick={() => void branchesQuery.refetch()}>
+            <RefreshCw size={18} aria-hidden="true" />
+            <span>{t('Thử lại')}</span>
           </Button>
         </div>
-      )}
+      ) : branches.length === 0 ? (
+        <FeedEmptyState title={t('Chưa có chi nào trong dòng họ')} />
+      ) : (
+        <div className="br-grid">
+          {branches.map((branch, index) => {
+            const head = branch.branchHead;
+            const headName = head?.fullName ?? t('Trưởng chi');
+            const memberLabel =
+              branch.memberCount === 1
+                ? t('1 người')
+                : t('{count} người', { count: branch.memberCount });
 
-      {branchesQuery.isError && (
-        <div
-          role="alert"
-          className="alert alert-error row-wrap"
-          style={{ justifyContent: 'space-between' }}
-        >
-          <span>Không tải được danh sách chi: {(branchesQuery.error as Error).message}</span>
-          <Button size="sm" variant="secondary" onClick={() => void branchesQuery.refetch()}>
-            Thử lại
-          </Button>
-        </div>
-      )}
-
-      {!canEdit && (
-        <div className="alert alert-info">
-          Bạn đang xem ở chế độ chỉ đọc. Chỉ <strong>Trưởng họ</strong> mới được tạo chi, đổi tên
-          hoặc chỉ định Trưởng chi.
-        </div>
-      )}
-
-      <div className="card">
-        <Table
-          isLoading={branchesQuery.isLoading}
-          data={branchesQuery.data ?? []}
-          rowKey={(b) => b.id}
-          emptyText="Chưa có chi nào trong dòng họ."
-          columns={[
-            {
-              key: 'name',
-              header: 'Tên chi',
-              render: (b) => <strong>{b.name}</strong>,
-            },
-            {
-              key: 'head',
-              header: 'Trưởng chi đương nhiệm',
-              render: (b) =>
-                b.branchHead ? (
-                  <span className="badge badge-info">
-                    {b.branchHead.fullName ?? b.branchHead.accountId}
+            return (
+              <article key={branch.id} className="br-card">
+                <div className="br-card-top">
+                  <span className={`br-icon br-icon--${index % 3}`} aria-hidden="true">
+                    <Users size={22} />
                   </span>
-                ) : (
-                  <span className="badge badge-muted">Chưa chỉ định</span>
-                ),
-            },
-            {
-              key: 'memberCount',
-              header: 'Thành viên hoạt động',
-              render: (b) => <span>{b.memberCount} hồ sơ</span>,
-            },
-            ...(canEdit
-              ? [
-                  {
-                    key: 'actions',
-                    header: 'Thao tác',
-                    render: (b: BranchView) => (
-                      <Button size="sm" variant="ghost" onClick={() => openEdit(b)}>
-                        Sửa / Bổ nhiệm
-                      </Button>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </div>
+                  <div className="br-card-heading">
+                    <h2 className="br-card-name">{branch.name}</h2>
+                    <span className="br-card-count">{memberLabel}</span>
+                  </div>
 
-      <Modal
-        isOpen={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Tạo chi phái mới"
+                  {canEdit && (
+                    <DropdownMenu
+                      align="end"
+                      label={t('Thao tác cho {name}', { name: branch.name })}
+                      panelClassName="br-menu-panel"
+                      trigger={(props) => (
+                        <button
+                          {...props}
+                          type="button"
+                          className="br-more-btn"
+                          aria-label={t('Thao tác cho {name}', { name: branch.name })}
+                        >
+                          <MoreHorizontal size={20} aria-hidden="true" />
+                        </button>
+                      )}
+                    >
+                      <BranchMenuItem
+                        icon={<Pencil size={16} />}
+                        onSelect={() => setNameDialogState({ open: true, branch })}
+                      >
+                        {t('Đổi tên chi')}
+                      </BranchMenuItem>
+                      {head && (
+                        <BranchMenuItem
+                          icon={<UserMinus size={16} />}
+                          tone="danger"
+                          onSelect={() => {
+                            setRemoveHeadError(null);
+                            setRemoveHeadBranch(branch);
+                          }}
+                        >
+                          {t('Thôi giao Trưởng chi')}
+                        </BranchMenuItem>
+                      )}
+                    </DropdownMenu>
+                  )}
+                </div>
+
+                <hr className="br-divider" />
+
+                <div className="br-head-slot">
+                  {head ? (
+                    head.profileId ? (
+                      <button
+                        type="button"
+                        className="br-head-btn"
+                        onClick={() => openFocusDrawer(head.profileId!)}
+                      >
+                        <PersonCell
+                          name={headName}
+                          subtitle={t('Trưởng chi')}
+                          isSelf={Boolean(user?.profileId && head.profileId === user.profileId)}
+                        />
+                      </button>
+                    ) : (
+                      <PersonCell name={headName} subtitle={t('Trưởng chi')} />
+                    )
+                  ) : (
+                    <div className="br-vacant">
+                      <UserX size={18} aria-hidden="true" />
+                      <span>{t('Chưa có Trưởng chi')}</span>
+                    </div>
+                  )}
+                </div>
+
+                {canEdit && (
+                  <Button
+                    type="button"
+                    variant={head ? 'secondary' : 'primary'}
+                    size="lg"
+                    fullWidth
+                    className="br-card-action"
+                    onClick={() => setHeadDialogBranch(branch)}
+                  >
+                    {head ? (
+                      <>
+                        <ArrowLeftRight size={18} aria-hidden="true" />
+                        <span>{t('Đổi Trưởng chi')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserCheck size={18} aria-hidden="true" />
+                        <span>{t('Chỉ định Trưởng chi')}</span>
+                      </>
+                    )}
+                  </Button>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <BranchNameDialog
+        isOpen={nameDialogState.open}
+        branch={nameDialogState.branch}
+        onClose={() => setNameDialogState({ open: false, branch: null })}
+      />
+
+      <BranchHeadDialog
+        branch={headDialogBranch}
+        onClose={() => setHeadDialogBranch(null)}
+      />
+
+      <Dialog
+        isOpen={Boolean(removeHeadBranch)}
+        onClose={() => {
+          if (!removeHeadMutation.isPending) {
+            setRemoveHeadBranch(null);
+            setRemoveHeadError(null);
+          }
+        }}
+        title={t('Thôi giao Trưởng chi?')}
+        mobile="card"
         footer={
-          <div className="form-actions">
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
-              Hủy
-            </Button>
-            <Button type="submit" form="create-branch-form" isLoading={createMutation.isPending}>
-              Tạo chi
-            </Button>
-          </div>
-        }
-      >
-        <form id="create-branch-form" onSubmit={handleCreate} noValidate className="stack-md">
-          <FormField
-            label="Tên chi"
-            htmlFor="create-branch-name"
-            errorId="create-branch-name-error"
-            required
-            hint="Tên chi không được trùng trong cùng dòng họ"
-            error={nameFieldError}
-          >
-            <Input
-              ref={createNameRef}
-              id="create-branch-name"
-              placeholder="Ví dụ: Chi Ba"
-              maxLength={100}
-              value={newName}
-              hasError={Boolean(nameFieldError)}
-              aria-invalid={Boolean(nameFieldError)}
-              aria-describedby={nameFieldError ? 'create-branch-name-error' : undefined}
-              onChange={(e) => {
-                setNewName(e.target.value);
-                if (nameFieldError) setNameFieldError(undefined);
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={removeHeadMutation.isPending}
+              onClick={() => {
+                setRemoveHeadBranch(null);
+                setRemoveHeadError(null);
               }}
-            />
-          </FormField>
-          {formError && (
-            <div role="alert" className="alert alert-error">
-              {formError}
-            </div>
-          )}
-        </form>
-      </Modal>
-
-      <Modal
-        isOpen={Boolean(editing)}
-        onClose={() => setEditing(null)}
-        title={`Cập nhật ${editing?.name ?? 'chi'}`}
-        footer={
-          <div className="form-actions">
-            <Button variant="secondary" onClick={() => setEditing(null)}>
-              Hủy
-            </Button>
-            <Button type="submit" form="edit-branch-form" isLoading={updateMutation.isPending}>
-              Lưu thay đổi
-            </Button>
-          </div>
-        }
-      >
-        <form id="edit-branch-form" onSubmit={handleUpdate} noValidate className="stack-md">
-          <FormField
-            label="Tên chi"
-            htmlFor="edit-branch-name"
-            errorId="edit-branch-name-error"
-            required
-            error={nameFieldError}
-          >
-            <Input
-              ref={editNameRef}
-              id="edit-branch-name"
-              maxLength={100}
-              value={editName}
-              hasError={Boolean(nameFieldError)}
-              aria-invalid={Boolean(nameFieldError)}
-              aria-describedby={nameFieldError ? 'edit-branch-name-error' : undefined}
-              onChange={(e) => {
-                setEditName(e.target.value);
-                if (nameFieldError) setNameFieldError(undefined);
-              }}
-            />
-          </FormField>
-
-          <FormField
-            label="Trưởng chi"
-            htmlFor="edit-branch-head"
-            hint="Chỉ chọn thành viên còn sống đã có tài khoản thuộc chi này hoặc chưa thuộc chi nào."
-          >
-            <select
-              id="edit-branch-head"
-              className="select-input"
-              disabled={profilesQuery.isLoading}
-              value={editHeadProfileId}
-              onChange={(e) => setEditHeadProfileId(e.target.value)}
             >
-              <option value="">
-                {profilesQuery.isLoading
-                  ? 'Đang tải danh sách thành viên...'
-                  : '— Để trống (chưa có Trưởng chi) —'}
-              </option>
-              {eligibleCandidates.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.fullName} (Đời {p.generation ?? '?'})
-                </option>
-              ))}
-            </select>
-          </FormField>
-
-          {formError && (
+              {t('Hủy')}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              isLoading={removeHeadMutation.isPending}
+              onClick={() => {
+                if (!removeHeadBranch) return;
+                setRemoveHeadError(null);
+                removeHeadMutation.mutate(removeHeadBranch.id);
+              }}
+            >
+              {t('Thôi giao Trưởng chi')}
+            </Button>
+          </>
+        }
+      >
+        <div className="stack-sm">
+          {removeHeadBranch && (
+            <p className="br-subtitle">
+              {t('{person} sẽ thôi làm Trưởng {branch}.', {
+                person: removeHeadBranch.branchHead?.fullName ?? t('Trưởng chi'),
+                branch: removeHeadBranch.name,
+              })}
+            </p>
+          )}
+          {removeHeadError && (
             <div role="alert" className="alert alert-error">
-              {formError}
+              {formatRequestErrorDisplay(removeHeadError, t)}
             </div>
           )}
-        </form>
-      </Modal>
+        </div>
+      </Dialog>
+
+      <ProfileDetailDrawer
+        profileId={focusProfileId}
+        onClose={closeFocusDrawer}
+        onNavigateProfile={openFocusDrawer}
+      />
     </div>
   );
 }

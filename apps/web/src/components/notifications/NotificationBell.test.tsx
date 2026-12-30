@@ -104,7 +104,7 @@ describe('NotificationBell', () => {
       {
         id: 'n-1',
         type: 'JOIN_REQUEST_CREATED',
-        content: 'Có yêu cầu gia nhập mới (#A1B2C3D4) đang chờ duyệt.',
+        content: 'Có yêu cầu gia nhập mới đang chờ duyệt.',
         refType: 'JOIN_REQUEST',
         refId: 'a1b2c3d4',
         read: false,
@@ -163,8 +163,10 @@ describe('NotificationBell', () => {
     expect(screen.getByRole('status').textContent).toBe('Bạn có 2 thông báo chưa đọc');
     fireEvent.click(trigger);
 
-    expect(await screen.findByRole('dialog', { name: 'Thông báo gần đây' })).toBeTruthy();
-    expect(await screen.findByText(/A1B2C3D4/)).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: 'Thông báo gần đây' });
+    expect(dialog.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(dialog);
+    expect(await screen.findByText(/Có yêu cầu gia nhập mới đang chờ duyệt/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Tất cả' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
@@ -179,7 +181,7 @@ describe('NotificationBell', () => {
 
     // Mở lại và bấm mục chưa đọc để đánh dấu + điều hướng
     fireEvent.click(trigger);
-    const joinItem = await screen.findByText(/A1B2C3D4/);
+    const joinItem = await screen.findByText(/Có yêu cầu gia nhập mới đang chờ duyệt/);
     fireEvent.click(joinItem);
 
     await waitFor(() => {

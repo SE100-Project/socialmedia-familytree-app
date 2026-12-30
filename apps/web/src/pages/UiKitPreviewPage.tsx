@@ -4,9 +4,9 @@ import {
   Avatar,
   Button,
   Combobox,
+  Dialog,
   FormField,
   Input,
-  Modal,
   Spinner,
   StatusBadge,
   Table,
@@ -370,7 +370,7 @@ function PreviewContent() {
             Thông báo cảnh báo
           </Button>
         </div>
-        <Modal
+        <Dialog
           isOpen={open}
           onClose={() => setOpen(false)}
           title="Xác nhận cập nhật"
@@ -384,7 +384,7 @@ function PreviewContent() {
           }
         >
           <p>Bạn có chắc chắn muốn lưu các thay đổi cho hồ sơ thành viên này không?</p>
-        </Modal>
+        </Dialog>
       </section>
 
       <section className="card stack-md">

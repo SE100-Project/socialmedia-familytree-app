@@ -1,8 +1,25 @@
-import { FileText, Image as ImageIcon, RefreshCw, Trash2, Upload } from 'lucide-react';
-import { ChangeEvent, useEffect, useId, useRef, useState } from 'react';
+import {
+  FileText,
+  FileUp,
+  Image as ImageIcon,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
 import { formatFileSize, type FundTransactionVoucher } from '../../lib/funds-api';
+import { useT } from '../../lib/i18n';
+import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { mediaApi, validateVoucherFile } from '../../lib/media-api';
 import { Button } from '../ui';
+import { formatFundError } from './fund-format';
+import './funds.css';
 
 export interface UploadedVoucherItem {
   localId: string;
@@ -17,11 +34,12 @@ export interface UploadedVoucherItem {
   file?: File;
 }
 
-interface VoucherUploaderProps {
+export interface VoucherUploaderProps {
   value: UploadedVoucherItem[];
   onChange: (next: UploadedVoucherItem[]) => void;
   maxFiles: number;
   label: string;
+  dropzoneTitle?: string;
   hint?: string;
   error?: string;
   required?: boolean;
@@ -34,11 +52,22 @@ function makeLocalId() {
   return `v-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function truncateMiddle(name: string, maxLen = 32): string {
+  if (name.length <= maxLen) return name;
+  const dotIdx = name.lastIndexOf('.');
+  const hasExt = dotIdx > 0 && name.length - dotIdx <= 6;
+  const ext = hasExt ? name.slice(dotIdx) : '';
+  const tailLen = Math.max(6, ext.length + 4);
+  const headLen = Math.max(8, maxLen - tailLen - 1);
+  return `${name.slice(0, headLen)}…${name.slice(name.length - tailLen)}`;
+}
+
 export function VoucherUploader({
   value,
   onChange,
   maxFiles,
   label,
+  dropzoneTitle,
   hint,
   error,
   required,
@@ -46,6 +75,7 @@ export function VoucherUploader({
   inputId,
   reusableVouchers,
 }: VoucherUploaderProps) {
+  const t = useT();
   const autoId = useId();
   const id = inputId ?? `voucher-input-${autoId}`;
   const errorId = `${id}-error`;
@@ -56,6 +86,7 @@ export function VoucherUploader({
   const uploadingCount = value.filter((item) => item.status === 'uploading').length;
   const readyCount = value.filter((item) => item.status === 'ready').length;
   const [limitNotice, setLimitNotice] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
 
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   useEffect(() => {
@@ -97,28 +128,30 @@ export function VoucherUploader({
       });
     } catch (err) {
       if (controller.signal.aborted) return;
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Không thể tải chứng từ lên. Vui lòng thử lại.';
-      updateItem(item.localId, { status: 'error', progress: 0, error: msg });
+      updateItem(item.localId, {
+        status: 'error',
+        progress: 0,
+        error: formatFundError(err),
+      });
     } finally {
       abortControllersRef.current.delete(item.localId);
     }
   }
 
-  function handleFileSelect(event: ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.target.files ?? []);
-    event.target.value = '';
+  function processFiles(selected: File[]) {
     if (selected.length === 0 || disabled) return;
 
     const remaining = Math.max(0, maxFiles - valueRef.current.length);
     const skipped = Math.max(0, selected.length - remaining);
     setLimitNotice(
       skipped > 0
-        ? `Chỉ nhận tối đa ${maxFiles} tệp; đã bỏ qua ${skipped} tệp vượt giới hạn.`
+        ? t('Chỉ nhận tối đa {max} tệp, đã bỏ qua {skipped} tệp vượt giới hạn.', {
+            max: maxFiles,
+            skipped,
+          })
         : '',
     );
+
     const additions: UploadedVoucherItem[] = [];
     const queue: Array<{ item: UploadedVoucherItem; file: File }> = [];
 
@@ -162,6 +195,31 @@ export function VoucherUploader({
     for (const entry of queue) {
       void startUpload(entry.item, entry.file);
     }
+  }
+
+  function handleFileSelect(event: ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    processFiles(selected);
+  }
+
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (!disabled && !atLimit) setIsDragging(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsDragging(false);
+    }
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsDragging(false);
+    if (disabled || atLimit) return;
+    const dropped = Array.from(event.dataTransfer.files ?? []);
+    processFiles(dropped);
   }
 
   function handleRemove(localId: string) {
@@ -214,6 +272,8 @@ export function VoucherUploader({
 
   const reusableList = (reusableVouchers ?? []).filter((v) => Boolean(v.mediaId));
   const atLimit = value.length >= maxFiles;
+  const resolvedTitle = dropzoneTitle ?? t('Chụp hoặc chọn biên lai');
+  const resolvedHint = hint ?? t('Ảnh tối đa 5 MB, PDF tối đa 10 MB');
 
   return (
     <div className="ui-field">
@@ -228,16 +288,16 @@ export function VoucherUploader({
       </label>
 
       {reusableList.length > 0 && (
-        <div className="voucher-reuse-box">
-          <p className="voucher-reuse-title">Giữ lại chứng từ từ khoản chi gốc (cùng quỹ):</p>
-          <div className="voucher-reuse-list">
+        <div className="fd-reuse-box">
+          <span className="fd-reuse-title">{t('Giữ lại chứng từ từ khoản chi gốc')}</span>
+          <div className="fd-reuse-list">
             {reusableList.map((voucher) => {
               const selected = value.some((item) => item.mediaId === voucher.mediaId);
               const disableAdd = !selected && atLimit;
               return (
                 <label
                   key={voucher.mediaId}
-                  className={`voucher-reuse-chip${selected ? ' is-selected' : ''}`}
+                  className={`fd-reuse-chip${selected ? ' is-selected' : ''}`}
                 >
                   <input
                     type="checkbox"
@@ -250,9 +310,7 @@ export function VoucherUploader({
                   ) : (
                     <ImageIcon size={14} aria-hidden="true" />
                   )}
-                  <span className="voucher-file-name" title={voucher.fileName}>
-                    {voucher.fileName}
-                  </span>
+                  <span title={voucher.fileName}>{truncateMiddle(voucher.fileName, 26)}</span>
                 </label>
               );
             })}
@@ -260,14 +318,20 @@ export function VoucherUploader({
         </div>
       )}
 
-      <div className="voucher-dropzone">
+      <div
+        className={`fd-dropzone${isDragging ? ' is-dragging' : ''}${error ? ' has-error' : ''}${disabled || atLimit ? ' is-disabled' : ''}`}
+        onDragOver={handleDragOver}
+        onDragEnter={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
         <input
           ref={inputRef}
           id={id}
           type="file"
           multiple
           accept="image/jpeg,image/png,image/webp,application/pdf"
-          className="voucher-file-input"
+          className="fd-dropzone-input"
           disabled={disabled || atLimit}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}
@@ -275,90 +339,101 @@ export function VoucherUploader({
         />
         <button
           type="button"
-          className={`voucher-upload-trigger${error ? ' has-error' : ''}`}
+          className="fd-dropzone-trigger"
           disabled={disabled || atLimit}
           onClick={() => inputRef.current?.click()}
         >
-          <Upload size={16} aria-hidden="true" />
-          <span>
-            {atLimit
-              ? `Đã đạt giới hạn ${maxFiles} tệp`
-              : `Chọn ảnh hoặc tệp PDF (${value.length}/${maxFiles})`}
+          <FileUp size={24} className="fd-dropzone-icon" aria-hidden="true" />
+          <span className="fd-dropzone-title">
+            {atLimit ? t('Đã đạt giới hạn {max} tệp', { max: maxFiles }) : resolvedTitle}
           </span>
+          <span className="fd-dropzone-sub">{resolvedHint}</span>
         </button>
-        {hint && <p className="ui-field-hint">{hint}</p>}
-        {limitNotice && (
-          <p className="ui-field-hint" role="status">
-            {limitNotice}
-          </p>
-        )}
+
         {value.length > 0 && (
-          <p className="sr-only" aria-live="polite" aria-atomic="true">
+          <p className="visually-hidden" aria-live="polite" aria-atomic="true">
             {uploadingCount > 0
-              ? `Đang tải ${uploadingCount} chứng từ.`
-              : `Đã tải xong ${readyCount} chứng từ.`}
+              ? t('Đang tải {count} chứng từ.', { count: uploadingCount })
+              : t('Đã tải xong {count} chứng từ.', { count: readyCount })}
           </p>
         )}
       </div>
 
+      {limitNotice && (
+        <p className="ui-field-hint" role="status">
+          {limitNotice}
+        </p>
+      )}
+
       {value.length > 0 && (
-        <ul className="voucher-list" aria-label="Danh sách chứng từ đã chọn">
+        <ul className="fd-voucher-list" aria-label={t('Danh sách chứng từ đã chọn')}>
           {value.map((item) => {
             const isPdf = item.mimeType === 'application/pdf';
             const sizeLabel = formatFileSize(item.sizeBytes);
+            const metaParts = [
+              sizeLabel,
+              item.reused ? t('Giữ lại từ bản gốc') : '',
+            ].filter(Boolean);
+
             return (
-              <li key={item.localId} className={`voucher-item voucher-item--${item.status}`}>
-                <div className="voucher-item-main">
-                  <span className="voucher-item-icon" aria-hidden="true">
-                    {isPdf ? <FileText size={16} /> : <ImageIcon size={16} />}
+              <li
+                key={item.localId}
+                className={`fd-voucher-row${item.status === 'error' ? ' fd-voucher-row--error' : ''}`}
+              >
+                <div className="fd-voucher-main">
+                  <span className="fd-voucher-icon" aria-hidden="true">
+                    {isPdf ? <FileText size={18} /> : <ImageIcon size={18} />}
                   </span>
-                  <div className="voucher-item-info">
-                    <span className="voucher-file-name" title={item.fileName}>
-                      {item.fileName}
+                  <div className="fd-voucher-info">
+                    <span className="fd-voucher-name" title={item.fileName}>
+                      {truncateMiddle(item.fileName)}
                     </span>
-                    <span className="voucher-item-meta">
-                      {isPdf ? 'PDF' : 'Ảnh'}
-                      {sizeLabel ? ` · ${sizeLabel}` : ''}
-                      {item.reused ? ' · Giữ lại từ bản gốc' : ''}
-                      {item.status === 'uploading' ? ` · Đang tải ${item.progress}%` : ''}
-                      {item.status === 'ready' ? ' · Đã tải xong' : ''}
-                    </span>
+                    {metaParts.length > 0 && (
+                      <span className="fd-voucher-meta">{metaParts.join(', ')}</span>
+                    )}
                     {item.status === 'uploading' && (
-                      <div className="voucher-progress-track" aria-hidden="true">
-                        <div
-                          className="voucher-progress-fill"
-                          style={{ width: `${Math.max(5, item.progress)}%` }}
-                        />
+                      <div className="fd-voucher-progress-row">
+                        <div className="fd-voucher-track" aria-hidden="true">
+                          <div
+                            className="fd-voucher-fill"
+                            style={{
+                              transform: `scaleX(${Math.max(5, Math.min(100, item.progress)) / 100})`,
+                            }}
+                          />
+                        </div>
+                        <span className="fd-voucher-pct">{item.progress}%</span>
                       </div>
                     )}
                     {item.status === 'error' && item.error && (
-                      <span className="voucher-item-error" role="alert">
-                        {item.error}
+                      <span className="fd-voucher-err" role="alert">
+                        {translateServerMessage(t, item.error)}
                       </span>
                     )}
                   </div>
                 </div>
-                <div className="voucher-item-actions">
+
+                <div className="fd-voucher-actions">
                   {item.status === 'error' && item.file && (
                     <Button
-                      variant="ghost"
+                      type="button"
+                      variant="secondary"
                       size="sm"
                       disabled={disabled}
                       onClick={() => handleRetry(item)}
-                      aria-label={`Thử tải lại ${item.fileName}`}
                     >
                       <RefreshCw size={14} aria-hidden="true" />
+                      <span>{t('Tải lại')}</span>
                     </Button>
                   )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
+                  <button
+                    type="button"
+                    className="fd-more-btn"
                     disabled={disabled}
+                    aria-label={t('Gỡ {name}', { name: item.fileName })}
                     onClick={() => handleRemove(item.localId)}
-                    aria-label={`Xóa ${item.fileName}`}
                   >
-                    <Trash2 size={14} aria-hidden="true" />
-                  </Button>
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
                 </div>
               </li>
             );

@@ -19,6 +19,7 @@ import {
   type UpdateProfilePayload,
 } from '../lib/genealogy-api';
 import { clearMockMediaRegistry, getMockMediaMeta, getMockMediaUrl } from '../lib/media-api';
+import { ANONYMOUS_MEMBER_NAME } from '../lib/member-name';
 import {
   getTodayVietnamDateKey,
   MAX_MONEY_AMOUNT,
@@ -56,6 +57,9 @@ import {
   type UnplacedProfileItem,
 } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
+import { handleMockEvents } from './events';
+import { applyMarriageRequest, prepareMarriageRequest } from './marriage';
+import { buildMockFundLedger, buildMockFundSummary } from './fund-ledger';
 
 function paginate<R extends { id: string }>(rows: R[], url: URL) {
   const cursor = url.searchParams.get('cursor');
@@ -66,6 +70,18 @@ function paginate<R extends { id: string }>(rows: R[], url: URL) {
   const items = rows.slice(start, start + limit);
   return { items, nextCursor: start + limit < rows.length ? items[items.length - 1].id : null };
 }
+
+function mockMemberName(
+  db: Pick<ReturnType<typeof createInitialMockState>, 'accounts' | 'profiles'>,
+  accountId: string,
+): string {
+  const account = db.accounts.find((a) => a.id === accountId);
+  const profile =
+    db.profiles.find((p) => p.accountId === accountId) ??
+    (account?.profileId ? db.profiles.find((p) => p.id === account.profileId) : undefined);
+  return profile && profile.status !== 'REMOVED' ? profile.fullName : ANONYMOUS_MEMBER_NAME;
+}
+
 let db = createInitialMockState();
 let idCounter = 100;
 const invites: Invitation[] = [];
@@ -1223,6 +1239,10 @@ async function executeMockApi<T>(
     }
   }
 
+  if (pathname === '/events' || pathname.startsWith('/events/')) {
+    return handleMockEvents(db, user, { method, url, body: parseBody(init), nextId: nextUuid }) as T;
+  }
+
   // Funds, Campaigns, Contributions & Fund Transactions (F1-14, F1-15)
   const isFundRoute =
     pathname === '/funds' ||
@@ -1365,6 +1385,22 @@ async function executeMockApi<T>(
       };
       db.funds.unshift(created);
       return toFundView(created) as T;
+    }
+
+    const fundLedgerSubMatch = pathname.match(/^\/funds\/([^/]+)\/(summary|ledger)$/);
+    if (fundLedgerSubMatch && method === 'GET') {
+      const id = decodeURIComponent(fundLedgerSubMatch[1]);
+      const found = db.funds.find(
+        (f) => f.id === id && f.clanId === user.clanId && canViewBranch(f.branchId),
+      );
+      if (!found) throw new ApiError('Không tìm thấy quỹ', 404);
+      const fundTxs = db.fundTransactions.filter(
+        (t) => t.fundId === found.id && t.clanId === user.clanId,
+      );
+      if (fundLedgerSubMatch[2] === 'summary') {
+        return buildMockFundSummary(toFundView(found), fundTxs, url.searchParams) as T;
+      }
+      return buildMockFundLedger(toFundView(found), fundTxs, db.contributions, url.searchParams) as T;
     }
 
     const fundByIdMatch = pathname.match(/^\/funds\/([^/]+)$/);
@@ -2592,7 +2628,10 @@ async function executeMockApi<T>(
         items: invites
           .filter((i) => i.targetId === user.id && (!status || i.status === status))
           .slice(0, 50)
-          .map(({ target, ...item }) => item),
+          .map(({ target, ...item }) => ({
+            ...item,
+            senderName: mockMemberName(db, item.senderId),
+          })),
         nextCursor: null,
       } as T;
     }
@@ -2615,7 +2654,14 @@ async function executeMockApi<T>(
             ) &&
             (!status || status === i.status),
         );
-        return paginate(rows, url) as T;
+        const page = paginate(rows, url);
+        return {
+          items: page.items.map((item) => ({
+            ...item,
+            senderName: mockMemberName(db, item.senderId),
+          })),
+          nextCursor: page.nextCursor,
+        } as T;
       }
       if (method === 'POST') {
         const body = parseBody<InviteTarget>(init);
@@ -4770,7 +4816,8 @@ async function executeMockApi<T>(
         }
         return true;
       })
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((r) => ({ ...r, requesterName: mockMemberName(db, r.requesterId) }));
     return { items, nextCursor: null } as T;
   }
 
@@ -4789,6 +4836,7 @@ async function executeMockApi<T>(
       ? db.profiles.find((p) => p.id === body.subjectId && p.clanId === user.clanId)
       : null;
     if (body.subjectId && !target) throw new ApiError('Không tìm thấy hồ sơ đích', 404);
+    const marriage = prepareMarriageRequest(db, user.clanId, body);
     const created: MockUpdateRequest = {
       id: nextUuid(),
       clanId: user.clanId,
@@ -4810,6 +4858,7 @@ async function executeMockApi<T>(
       createdAt: new Date().toISOString(),
       decision: null,
       messages: [],
+      ...marriage,
     };
     updateRequests.unshift(created);
     return { data: created, message: 'Đã gửi đề nghị cập nhật phả hệ' } as T;
@@ -4871,7 +4920,7 @@ async function executeMockApi<T>(
     const id = decodeURIComponent(updateReqDetailMatch[1]);
     const found = updateRequests.find((r) => r.id === id && r.clanId === user.clanId);
     if (!found) throw new ApiError('Không tìm thấy yêu cầu cập nhật', 404);
-    return found as T;
+    return { ...found, requesterName: mockMemberName(db, found.requesterId) } as T;
   }
 
   const updateReqActionMatch = pathname.match(
@@ -4950,7 +4999,9 @@ async function executeMockApi<T>(
 
     // approve
     const body = parseBody<{ reason?: string }>(init);
-    if (found.type === 'ADD_RELATIVE' && found.proposed.operation === 'CREATE_PROFILE') {
+    if (applyMarriageRequest(db, user.clanId, found)) {
+      // Quan hệ hôn nhân đã được cập nhật.
+    } else if (found.type === 'ADD_RELATIVE' && found.proposed.operation === 'CREATE_PROFILE') {
       const prof = (found.proposed.profile ?? {}) as Record<string, unknown>;
       const now = new Date().toISOString();
       db.profiles.push({

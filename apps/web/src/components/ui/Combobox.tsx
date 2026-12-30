@@ -1,5 +1,6 @@
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useT } from '../../lib/i18n';
 import { normalizeSearchText } from '../../lib/text';
 
 export type ComboboxProps<T> = {
@@ -31,16 +32,20 @@ export function Combobox<T>({
   getLabel,
   getDescription,
   getSearchText,
-  placeholder = 'Gõ để tìm...',
-  emptyText = 'Không có kết quả phù hợp',
+  placeholder,
+  emptyText,
   hasError,
   disabled,
   maxResults = 50,
   ...aria
 }: ComboboxProps<T>) {
+  const t = useT();
+  const resolvedPlaceholder = placeholder ?? t('Gõ để tìm...');
+  const resolvedEmptyText = emptyText ?? t('Không có kết quả phù hợp');
   const listId = `${useId()}-list`;
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -76,6 +81,16 @@ export function Combobox<T>({
     setActiveIndex(0);
   }, [query, open]);
 
+  // Ô nằm sát mép dưới thì danh sách mở ra ngoài màn hình.
+  useEffect(() => {
+    if (open) listRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [open]);
+
+  function moveTo(index: number) {
+    setActiveIndex(index);
+    listRef.current?.children[index]?.scrollIntoView?.({ block: 'nearest' });
+  }
+
   function choose(item: T) {
     onChange(getKey(item));
     setQuery('');
@@ -107,7 +122,7 @@ export function Combobox<T>({
         aria-invalid={aria['aria-invalid'] ?? hasError}
         disabled={disabled}
         className={`ui-input ui-combobox-input${hasError ? ' ui-input--error' : ''}`}
-        placeholder={selected && open ? getLabel(selected) : placeholder}
+        placeholder={selected && open ? getLabel(selected) : resolvedPlaceholder}
         value={inputValue}
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
@@ -119,10 +134,10 @@ export function Combobox<T>({
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             if (!open) setOpen(true);
-            else setActiveIndex((i) => Math.min(i + 1, filtered.length - 1));
+            else moveTo(Math.max(0, Math.min(activeIndex + 1, filtered.length - 1)));
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setActiveIndex((i) => Math.max(i - 1, 0));
+            moveTo(Math.max(activeIndex - 1, 0));
           } else if (e.key === 'Enter') {
             if (open && filtered[activeIndex]) {
               e.preventDefault();
@@ -145,7 +160,7 @@ export function Combobox<T>({
           <button
             type="button"
             className="ui-combobox-clear"
-            aria-label="Bỏ chọn"
+            aria-label={t('Bỏ chọn')}
             onMouseDown={(e) => e.preventDefault()}
             onClick={clear}
           >
@@ -156,10 +171,10 @@ export function Combobox<T>({
         )}
       </span>
       {open && (
-        <ul id={listId} role="listbox" className="ui-combobox-list">
+        <ul ref={listRef} id={listId} role="listbox" className="ui-combobox-list">
           {filtered.length === 0 ? (
             <li className="ui-combobox-empty" role="presentation">
-              {emptyText}
+              {resolvedEmptyText}
             </li>
           ) : (
             filtered.map((item, index) => {

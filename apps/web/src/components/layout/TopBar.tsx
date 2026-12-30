@@ -9,12 +9,14 @@ import { AllMenu } from './AllMenu';
 import { BrandMark } from './BrandMark';
 import { CreateMenu } from './CreateMenu';
 import { isNavItemActive, type Navigation } from './navigation';
+import { useNavBadge } from './use-nav-badges';
 
 export function TopBar({ nav }: { nav: Navigation }) {
   const { user } = useMe();
   const navigate = useNavigate();
   const location = useLocation();
   const t = useT();
+  const badgeOf = useNavBadge();
   const [searchQuery, setSearchQuery] = useState('');
 
   const hasProfile = Boolean(user?.profileId);
@@ -66,15 +68,20 @@ export function TopBar({ nav }: { nav: Navigation }) {
           const Icon = item.icon;
           const active = isNavItemActive({ ...item, to: item.to.split('?')[0] }, location);
           const label = t(item.label);
+          const badge = badgeOf(item);
           return (
             <Link
               key={item.to}
               to={item.to}
               title={label}
+              aria-label={badge?.ariaLabel}
               aria-current={active ? 'page' : undefined}
               className={`topbar-tab${active ? ' is-active' : ''}`}
             >
-              <Icon size={24} aria-hidden="true" />
+              <span className="nav-icon-wrap" aria-hidden="true">
+                <Icon size={24} />
+                {badge && <span className="nav-invite-badge">{badge.text}</span>}
+              </span>
               <span className="topbar-tab-label">{label}</span>
             </Link>
           );

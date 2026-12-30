@@ -2,7 +2,10 @@ import {
   Activity,
   ArrowLeftRight,
   BarChart3,
+  Bookmark,
   Building2,
+  CalendarDays,
+  CalendarPlus,
   ClipboardCheck,
   ContactRound,
   FilePenLine,
@@ -13,12 +16,14 @@ import {
   Home,
   Inbox,
   Link2,
+  Mail,
   Megaphone,
   Network,
   PenLine,
   PiggyBank,
   Receipt,
   Shield,
+  UserCheck,
   UserPlus,
   Users,
   Wallet,
@@ -51,6 +56,8 @@ export type NavGroup = {
 export type Navigation = {
   tabs: NavItem[];
   mobile: NavItem[];
+  /** Tab không đủ chỗ ở thanh dưới điện thoại, hiện trong trang "Thêm". */
+  mobileOverflow: NavItem[];
   personal: NavItem[];
   groups: NavGroup[];
   create: NavItem[];
@@ -61,6 +68,7 @@ export function buildNavigation(user: Me | null): Navigation {
     return {
       tabs: [],
       mobile: [],
+      mobileOverflow: [],
       personal: [],
       groups: [],
       create: [],
@@ -93,6 +101,7 @@ export function buildNavigation(user: Me | null): Navigation {
     return {
       tabs,
       mobile: [...tabs],
+      mobileOverflow: [],
       personal: [],
       groups: [],
       create: [],
@@ -101,12 +110,16 @@ export function buildNavigation(user: Me | null): Navigation {
 
   if (!hasProfile) {
     const tabs: NavItem[] = [
-      { to: '/onboarding', label: 'Tham gia', icon: UserPlus },
+      { to: '/onboarding', label: 'Tham gia', icon: UserPlus, end: true },
+      ...(invitationsEnabled
+        ? [{ to: '/onboarding/invitations', label: 'Lời mời', icon: Mail }]
+        : []),
       { to: '/account', label: 'Tài khoản', icon: Shield },
     ];
     return {
       tabs,
       mobile: [...tabs],
+      mobileOverflow: [],
       personal: [],
       groups: [],
       create: [],
@@ -116,8 +129,9 @@ export function buildNavigation(user: Me | null): Navigation {
   const tabs: NavItem[] = [
     { to: '/', label: 'Bảng tin', icon: Home, end: true },
     { to: '/tree', label: 'Cây gia phả', shortLabel: 'Cây', icon: Network },
+    { to: '/calendar', label: 'Lịch họ', shortLabel: 'Lịch', icon: CalendarDays },
     { to: '/funds', label: 'Quỹ họ', shortLabel: 'Quỹ', icon: PiggyBank },
-    ...(isReviewer ? [{ to: '/join-requests', label: 'Duyệt', icon: Inbox }] : []),
+    ...(isReviewer ? [{ to: '/work', label: 'Bàn việc', shortLabel: 'Việc', icon: Inbox }] : []),
   ];
 
   const personal: NavItem[] = [
@@ -130,6 +144,7 @@ export function buildNavigation(user: Me | null): Navigation {
       label: 'Đóng góp của tôi',
       icon: HandCoins,
     },
+    { to: '/saved', label: 'Bài đã lưu', icon: Bookmark },
   ];
 
   const groups: NavGroup[] = [];
@@ -139,12 +154,13 @@ export function buildNavigation(user: Me | null): Navigation {
       ...(clanHead
         ? [{ to: '/branches', label: 'Chi và Trưởng chi', icon: Building2 }]
         : []),
+      { to: '/join-requests?tab=requests', label: 'Đơn gia nhập', icon: UserCheck },
       ...(invitationsEnabled
         ? [{ to: '/join-requests?tab=invite', label: 'Mời gia nhập', icon: UserPlus }]
         : []),
       { to: '/update-requests?tab=inbox', label: 'Duyệt phả hệ', icon: ClipboardCheck },
       { to: '/relationships', label: 'Hồ sơ và quan hệ', icon: ContactRound },
-      { to: '/funds?tab=campaigns', label: 'Quỹ và đợt góp', icon: Wallet },
+      { to: '/funds?tab=contributions&scope=managed', label: 'Quỹ và đợt góp', icon: Wallet },
       { to: '/reports', label: 'Báo cáo', icon: BarChart3 },
       { to: '/audit-logs', label: 'Nhật ký', icon: History },
     ];
@@ -169,15 +185,16 @@ export function buildNavigation(user: Me | null): Navigation {
   const create: NavItem[] = isReviewer
     ? [
         { to: '/?new=1', label: 'Viết bài', icon: PenLine },
-        { to: '/profiles?new=1', label: 'Đề nghị thêm người', icon: UserPlus },
+        { to: '/update-requests/new?type=relative', label: 'Đề nghị thêm người', icon: UserPlus },
+        { to: '/calendar/new', label: 'Tạo sự kiện', icon: CalendarPlus },
         { to: '/funds?tab=expenses&new=1', label: 'Lập phiếu chi', icon: Receipt },
-        { to: '/funds?tab=campaigns&new=1', label: 'Mở đợt vận động', icon: Megaphone },
+        { to: '/funds/campaigns/new', label: 'Mở đợt vận động', icon: Megaphone },
         ...(clanHead ? [{ to: '/branches?new=1', label: 'Tạo chi mới', icon: Building2 }] : []),
       ]
     : [
         { to: '/?new=1', label: 'Viết bài', icon: PenLine },
-        { to: '/profiles?new=1', label: 'Đề nghị thêm người', icon: UserPlus },
-        { to: '/update-requests?tab=mine', label: 'Đề nghị sửa cây', icon: FilePenLine },
+        { to: '/update-requests/new?type=relative', label: 'Đề nghị thêm người', icon: UserPlus },
+        { to: '/update-requests?tab=mine&new=1', label: 'Đề nghị sửa cây', icon: FilePenLine },
         {
           to: '/funds?tab=contributions&scope=mine&new=1',
           label: 'Khai báo đóng góp',
@@ -185,9 +202,13 @@ export function buildNavigation(user: Me | null): Navigation {
         },
       ];
 
+  // Thanh dưới có tối đa 5 ô gồm cả "Thêm".
+  const isOverflow = (item: NavItem) => isReviewer && item.to === '/funds';
+
   return {
     tabs,
-    mobile: [...tabs],
+    mobile: tabs.filter((item) => !isOverflow(item)),
+    mobileOverflow: tabs.filter(isOverflow),
     personal,
     groups,
     create,
@@ -207,8 +228,19 @@ export function isNavItemActive(
   if (!pathMatched) return false;
   if (!itemQuery) return true;
 
-  const expected = new URLSearchParams(itemQuery);
   const actual = new URLSearchParams(location.search);
+  if (item.to === '/funds?tab=contributions&scope=managed') {
+    if (location.pathname.startsWith('/funds/campaigns')) return true;
+    const actualTab = actual.get('tab');
+    const actualScope = actual.get('scope');
+    return (
+      (actualTab === 'contributions' && actualScope === 'managed') ||
+      actualTab === 'expenses' ||
+      actualTab === 'campaigns'
+    );
+  }
+
+  const expected = new URLSearchParams(itemQuery);
   for (const [key, value] of expected.entries()) {
     if (actual.get(key) !== value) return false;
   }
@@ -242,7 +274,7 @@ export function getUserAvatarText(
   const knownName = user?.displayName?.trim() || profileDisplayName?.trim() || null;
   if (knownName) return getInitials(knownName);
   if (isPureTechSupport(user)) return 'KT';
-  return getInitials(user?.email ?? user?.phone, 'TV');
+  return getInitials(user?.email ?? user?.phone, 'TV', { person: false });
 }
 
 export function formatProfileSubtitle(

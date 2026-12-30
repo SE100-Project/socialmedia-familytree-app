@@ -95,6 +95,8 @@ export const CLAN_ACTION_OPTIONS: AuditFilterOption[] = [
   { value: 'CREATE_RELATIONSHIP', label: 'Tạo quan hệ gia phả' },
   { value: 'UPDATE_RELATIONSHIP', label: 'Cập nhật quan hệ' },
   { value: 'DEACTIVATE_RELATIONSHIP', label: 'Gỡ quan hệ gia phả' },
+  { value: 'RECORD_DIVORCE', label: 'Ghi nhận ly hôn' },
+  { value: 'RESTORE_MARRIAGE', label: 'Khôi phục hôn nhân' },
   { value: 'CREATE_BRANCH', label: 'Tạo chi phái mới' },
   { value: 'UPDATE_BRANCH', label: 'Cập nhật chi phái' },
   { value: 'APPROVE_PROFILE_UPDATE_REQUEST', label: 'Duyệt đề nghị cập nhật' },
@@ -165,6 +167,8 @@ const ACTION_LABELS: Record<string, string> = {
   CREATE_RELATIONSHIP: 'Tạo quan hệ gia phả',
   UPDATE_RELATIONSHIP: 'Cập nhật quan hệ gia phả',
   DEACTIVATE_RELATIONSHIP: 'Gỡ quan hệ gia phả',
+  RECORD_DIVORCE: 'Ghi nhận ly hôn',
+  RESTORE_MARRIAGE: 'Khôi phục hôn nhân',
   CREATE_INVITATION: 'Gửi lời mời gia nhập',
   ACCEPT_INVITATION: 'Chấp nhận lời mời gia nhập',
   DECLINE_INVITATION: 'Từ chối lời mời gia nhập',
@@ -211,6 +215,7 @@ const FIELD_LABELS: Record<string, string> = {
   reason: 'Lý do',
   active: 'Đang hiệu lực',
   startDate: 'Ngày bắt đầu',
+  endReason: 'Lý do kết thúc',
   endDate: 'Ngày kết thúc',
   accountCode: 'Mã tài khoản',
   proposedRole: 'Vai trò đề xuất',
@@ -258,6 +263,7 @@ const VALUE_LABELS: Record<string, string> = {
   SOLAR: 'Dương lịch',
   PARENT_CHILD: 'Cha/Mẹ – Con',
   SPOUSE: 'Vợ – Chồng',
+  DIVORCED: 'Ly hôn',
   BY_CLAN_CODE: 'Theo mã gia phả',
   BY_ACCOUNT_CODE: 'Theo mã người thân',
   CLAN_HEAD: 'Trưởng họ',
@@ -297,6 +303,9 @@ export function formatAuditValue(value: unknown): string {
   if (typeof value === 'string') {
     const mapped = VALUE_LABELS[value] ?? VALUE_LABELS[value.toUpperCase()];
     if (mapped) return mapped;
+    // Cột chỉ có ngày (ngày sinh, ngày kết thúc) được máy chủ trả về là 0 giờ UTC.
+    const dayOnly = /^(\d{4})-(\d{2})-(\d{2})T00:00:00(?:\.0+)?Z$/.exec(value);
+    if (dayOnly) return `${dayOnly[3]}/${dayOnly[2]}/${dayOnly[1]}`;
     if (ISO_DATE_RE.test(value)) return formatAuditDateTime(value);
     return value;
   }

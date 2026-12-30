@@ -30,6 +30,11 @@ export function translate(
 ): string {
   let result = lang === 'en' ? (en[text] ?? text) : (VI_OVERRIDES[text] ?? text);
   if (params) {
+    // Số ít, số nhiều trong câu tiếng Anh: "{count} {count:post|posts}".
+    result = result.replace(
+      /\{(\w+):([^{}|]*)\|([^{}|]*)\}/g,
+      (_match, key: string, one: string, many: string) => (Number(params[key]) === 1 ? one : many),
+    );
     result = result.replace(/\{(\w+)\}/g, (match, key: string) =>
       Object.prototype.hasOwnProperty.call(params, key) ? String(params[key]) : match,
     );

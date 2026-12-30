@@ -8,6 +8,7 @@ import {
   subscribeThemeChange,
   type ThemePreference,
 } from '../../lib/theme';
+import './display-controls.css';
 
 export interface DisplayControlProps {
   inMenu?: boolean;

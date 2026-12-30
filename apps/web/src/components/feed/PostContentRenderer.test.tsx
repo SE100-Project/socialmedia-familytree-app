@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { FeedPostView } from '../../lib/feed-api';
 import { PostContentRenderer } from './PostContentRenderer';
@@ -84,11 +85,16 @@ describe('PostContentRenderer (F2-14 & hợp đồng mở rộng F1-20)', () => 
 
     const { rerender } = render(
       <PostContentRenderer post={eventPost} onOpenLightbox={() => {}} />,
+      { wrapper: MemoryRouter },
     );
 
     expect(screen.getByText('Sự kiện gia tộc')).toBeTruthy();
-    expect(screen.getByText('Giỗ tổ mùa xuân 2026')).toBeTruthy();
-    expect(screen.getByText(/15\/01.*2026-03-03.*Nhà thờ họ Chi 1/)).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Giỗ tổ mùa xuân 2026' }).getAttribute('href'),
+    ).toBe('/calendar/events/ev-1');
+    expect(screen.getByText('3')).toBeTruthy();
+    expect(screen.getByText('Th 3')).toBeTruthy();
+    expect(screen.getByText(/15\/01.*Nhà thờ họ Chi 1/)).toBeTruthy();
 
     rerender(
       <PostContentRenderer
@@ -151,5 +157,35 @@ describe('PostContentRenderer (F2-14 & hợp đồng mở rộng F1-20)', () => 
     );
 
     expect(screen.getByTestId('custom-f1-20-card').textContent).toContain('Custom F1-20: post-1');
+  });
+
+  it('ảnh có chú thích rỗng vẫn có alt mặc định để nút ảnh có tên trợ năng', () => {
+    const post = makeBasePost({
+      content: '',
+      media: [
+        {
+          id: 'm-empty-cap',
+          postId: 'post-1',
+          mediaAssetId: 'a-1',
+          kind: 'IMAGE',
+          fileName: 'img-1.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+          width: 800,
+          height: 600,
+          durationSec: null,
+          sortOrder: 0,
+          caption: '   ',
+          url: 'https://cdn.example.test/img-1.jpg',
+          thumbnailUrl: 'https://cdn.example.test/thumb-1.jpg',
+          expiresInSeconds: 1800,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      mediaCount: 1,
+    });
+
+    render(<PostContentRenderer post={post} onOpenLightbox={() => {}} />);
+    expect(screen.getByAltText('Ảnh 1 trong bài viết của Nguyễn Văn An')).toBeTruthy();
   });
 });

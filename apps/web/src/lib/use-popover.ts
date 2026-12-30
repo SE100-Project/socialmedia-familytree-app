@@ -40,11 +40,21 @@ export function usePopover() {
       }
     }
 
+    function handleFocusIn(event: FocusEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (wrapRef.current && !wrapRef.current.contains(target)) {
+        setOpen(false);
+      }
+    }
+
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('focusin', handleFocusIn);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('focusin', handleFocusIn);
     };
   }, [open]);
 

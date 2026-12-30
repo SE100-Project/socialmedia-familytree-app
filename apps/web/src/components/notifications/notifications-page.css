@@ -1,0 +1,393 @@
+/* ==========================================================================
+   Trang Thông báo Men lam (Giai đoạn 3 — Phần B8, M14)
+   Tiền tố `np-`, không chạm các lớp cũ.
+   ========================================================================== */
+
+.np-page {
+  max-width: 720px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.np-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.np-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.875rem;
+  line-height: 2.375rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.np-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.np-icon-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .np-icon-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+.np-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Tab bộ lọc dạng viên thuốc (giống A7) */
+.np-tabs .ui-tabs {
+  border-bottom: 0;
+  padding: 4px 0;
+  gap: 8px;
+}
+
+.np-tabs .ui-tab {
+  position: relative;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.np-tabs .ui-tab::before {
+  display: none;
+}
+
+.np-tabs .ui-tab::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+  border: 0;
+  background: transparent;
+  height: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .np-tabs .ui-tab:hover:not(.active) {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
+}
+
+.np-tabs .ui-tab.active {
+  background: var(--bg-chrome);
+  border-color: var(--bg-chrome);
+  color: var(--text-on-fill);
+}
+
+:root[data-theme='dark'] .np-tabs .ui-tab.active {
+  background: var(--brand-fill);
+  border-color: var(--brand-fill);
+  color: var(--text-on-fill);
+}
+
+/* Nhóm theo thời gian */
+.np-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.np-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.np-group-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.np-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.np-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  min-width: 0;
+  transition: background-color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .np-item:hover {
+    background: var(--bg-subtle);
+  }
+}
+
+.np-item--unread {
+  background: var(--brand-primary-soft);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .np-item--unread:hover {
+    background: color-mix(in srgb, var(--brand-primary-soft) 82%, var(--brand-mid));
+  }
+}
+
+.np-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font-family: inherit;
+}
+
+.np-item-main:active {
+  scale: none;
+  background: var(--bg-hover);
+}
+
+.np-item-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--neutral-soft);
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.np-item--unread .np-item-icon {
+  background: var(--brand-fill);
+  color: var(--text-on-fill);
+}
+
+.np-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.np-item-content {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 400;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.np-item--unread .np-item-content {
+  font-weight: 600;
+}
+
+.np-item-time {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.np-item-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--gold);
+  flex-shrink: 0;
+  margin-top: 8px;
+}
+
+.np-item-mark {
+  width: 44px;
+  height: 44px;
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--brand-primary);
+  font-family: inherit;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .np-item-mark:hover {
+    background: color-mix(in srgb, var(--brand-primary) 12%, transparent);
+  }
+}
+
+/* Khung chờ dạng hàng */
+@keyframes np-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.np-skeleton-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.np-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.np-skeleton-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  flex-shrink: 0;
+  animation: np-pulse 1.5s ease-in-out infinite;
+}
+
+.np-skeleton-lines {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.np-skeleton-bar {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  animation: np-pulse 1.5s ease-in-out infinite;
+}
+
+.np-skeleton-bar--long {
+  width: 78%;
+}
+
+.np-skeleton-bar--short {
+  width: 34%;
+  height: 10px;
+}
+
+/* Trạng thái lỗi & tải thêm */
+.np-error-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+  padding: 40px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.np-error-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.np-load-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.np-load-more-err {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--danger);
+}
+
+@media (max-width: 479px) {
+  .np-item-main {
+    position: relative;
+    padding: 12px 4px 12px 12px;
+    gap: 10px;
+  }
+
+  .np-item-dot {
+    position: absolute;
+    left: 40px;
+    top: 10px;
+    margin: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-icon-btn,
+  .np-item,
+  .np-item-mark {
+    transition: none;
+  }
+
+  .np-skeleton-circle,
+  .np-skeleton-bar {
+    animation: none;
+  }
+}

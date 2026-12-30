@@ -1,0 +1,981 @@
+/* ==========================================================================
+   Các màn hình Tham gia dòng họ Men lam (tiền tố ob-)
+   ========================================================================== */
+.ob-page {
+  width: 100%;
+  max-width: 1128px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.ob-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ob-header--row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+
+.ob-header--row .ob-title {
+  min-width: 0;
+}
+
+.ob-header--row .ui-btn {
+  flex-shrink: 0;
+}
+
+.ob-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.875rem;
+  line-height: 2.375rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.ob-greeting {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ob-card {
+  background: var(--bg-surface);
+  border: 0;
+  border-radius: var(--radius-lg);
+  padding: 28px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.ob-card code {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.ob-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ob-card-head--center {
+  align-items: center;
+}
+
+.ob-card-head--center .ob-edit-link {
+  margin-block: -10px;
+}
+
+.ob-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ob-card-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ob-card-sub {
+  margin: 4px 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+}
+
+.ob-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 24px;
+  align-items: start;
+}
+
+.ob-wizard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 24px;
+  align-items: start;
+}
+
+.ob-sync-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* 8.1 JoinOptions */
+.ob-options-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.ob-options-grid--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ob-option-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  min-height: 260px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ob-option-card--featured {
+  background: var(--brand-fill);
+  color: var(--text-on-fill);
+}
+
+.ob-option-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ob-option-card--featured .ob-option-icon {
+  background: var(--gold);
+  color: var(--text-on-gold);
+}
+
+.ob-option-title {
+  margin: 4px 0 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ob-option-card--featured .ob-option-title {
+  color: var(--text-on-fill);
+}
+
+.ob-option-desc {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+}
+
+.ob-option-card--featured .ob-option-desc {
+  color: var(--text-on-fill);
+}
+
+.ob-option-action {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.ob-btn-gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--control-h-md);
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--gold);
+  color: var(--text-on-gold);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+a.ob-btn-gold:active {
+  scale: 0.98;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ob-btn-gold:hover {
+    background: var(--gold-hover);
+    text-decoration: none;
+  }
+}
+
+/* Dải mã tài khoản (8.1 & 8.6) */
+.ob-code-strip {
+  background: var(--brand-accent-soft);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ob-code-strip-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ob-code-strip-label {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--brand-accent);
+}
+
+.ob-code-strip-value {
+  font-family: var(--font-heading);
+  font-size: 1.875rem;
+  line-height: 2.375rem;
+  font-weight: 700;
+  color: var(--brand-accent);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ob-code-strip-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ob-code-strip-hint {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-primary);
+}
+
+/* Dải link bảo mật / lời mời */
+.ob-banner-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  text-decoration: none;
+  min-height: 52px;
+}
+
+.ob-banner-link:active {
+  scale: none;
+  background: var(--bg-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ob-banner-link:hover {
+    text-decoration: none;
+    background: color-mix(in srgb, var(--brand-primary-soft) 88%, var(--brand-primary));
+  }
+}
+
+.ob-banner-link-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ob-banner-link-icon {
+  flex-shrink: 0;
+}
+
+/* 8.2 JoinForm */
+.ob-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.ob-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.ob-radio-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ob-radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface);
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.ob-radio-card:active {
+  scale: 0.98;
+}
+
+.ob-radio-card input[type='radio'] {
+  margin: 3px 0 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand-primary);
+  flex-shrink: 0;
+}
+
+.ob-radio-card.is-selected {
+  border: 2px solid var(--brand-primary);
+  padding: 15px;
+  background: var(--brand-primary-soft);
+}
+
+.ob-radio-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ob-radio-title {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ob-radio-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.ob-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ob-edit-link {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--brand-primary);
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ob-summary-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ob-summary-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+.ob-summary-row dt {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.ob-summary-row dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ob-missing-danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.ob-missing-muted {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.ob-missing-note {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.ob-missing-note a {
+  color: var(--danger);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+/* 8.3 JoinPending */
+.ob-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ob-timeline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.ob-timeline-dot {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ob-timeline-dot--done {
+  background: var(--success-fill);
+  color: var(--text-on-fill);
+}
+
+.ob-timeline-dot--current {
+  background: var(--gold);
+  color: var(--text-on-gold);
+}
+
+.ob-timeline-dot--pending {
+  background: var(--neutral-soft);
+  color: var(--text-muted);
+}
+
+.ob-timeline-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  min-width: 0;
+}
+
+.ob-timeline-title {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ob-timeline-title--muted {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.ob-timeline-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ob-card-divider {
+  border: 0;
+  height: 1px;
+  background: var(--border);
+  margin: 0;
+}
+
+.ob-pending-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* 8.4 JoinRejected */
+.ob-feedback-box {
+  background: var(--bg-page);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ob-feedback-label {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ob-feedback-text {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ob-sent-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ob-sent-heading {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ob-sent-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ob-sent-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+.ob-sent-row:last-child {
+  border-bottom: 0;
+}
+
+.ob-sent-row dt {
+  color: var(--text-secondary);
+}
+
+.ob-sent-row dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ob-rejected-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* 8.5 JoinHistory */
+.ob-history-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ob-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ob-history-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ob-history-item:first-child {
+  padding-top: 0;
+}
+
+.ob-history-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.ob-history-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ob-history-code {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ob-history-meta {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* 8.6 Invitations */
+.ob-invite-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ob-invite-profile {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-accent-soft);
+  min-width: 0;
+}
+
+.ob-invite-profile-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ob-invite-profile-name {
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ob-invite-profile-branch {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+}
+
+.ob-invite-note {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+}
+
+.ob-invite-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ob-invite-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ob-invite-empty-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* 8.7 CreateClanWizard & TreePreview */
+.ob-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ob-intermediate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ob-intermediate-card .ob-intermediate-head {
+  flex-wrap: nowrap;
+}
+
+.ob-intermediate-title {
+  min-width: 0;
+}
+
+.ob-intermediate-head .ui-btn {
+  flex-shrink: 0;
+}
+
+.ob-intermediate-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ob-expected-gen {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+}
+
+.ob-official-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--official-soft);
+  color: var(--official);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+}
+
+.ob-official-strip svg {
+  flex-shrink: 0;
+}
+
+.ob-tree-preview {
+  background: var(--bg-chrome);
+  border-radius: var(--radius-lg);
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.ob-tree-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-on-fill);
+  text-align: center;
+}
+
+.ob-tree-stage {
+  position: relative;
+  width: 320px;
+  height: 320px;
+  display: grid;
+  place-items: center;
+}
+
+.ob-tree-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ob-tree-center {
+  position: relative;
+  z-index: 1;
+  width: 104px;
+  padding: 0 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.ob-tree-center-name {
+  font-size: 0.875rem;
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--text-on-chrome);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.ob-tree-center--active .ob-tree-center-name {
+  color: var(--text-on-gold);
+}
+
+.ob-tree-center-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-on-chrome);
+}
+
+.ob-tree-you-pill {
+  position: absolute;
+  top: 26px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 3px 12px 3px 4px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.ob-tree-you-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--text-on-gold);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ob-tree-you-label {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+@media (max-width: 959px) {
+  .ob-card {
+    padding: 20px;
+  }
+
+  .ob-grid,
+  .ob-wizard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ob-options-grid,
+  .ob-options-grid--two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ob-option-card {
+    min-height: auto;
+  }
+
+  .ob-tree-preview {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .ob-invite-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ob-invite-actions .ui-btn {
+    width: 100%;
+  }
+}
+
+@media (max-width: 559px) {
+  .ob-radio-grid,
+  .ob-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ob-summary-row,
+  .ob-sent-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-btn-gold,
+  .ob-radio-card {
+    transition: none;
+  }
+}

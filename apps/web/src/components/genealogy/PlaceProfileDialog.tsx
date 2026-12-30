@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, FormField, Modal, useToast } from '../ui';
+import { Button, Dialog, FormField, useToast } from '../ui';
 import { ProfilePicker } from './ProfilePicker';
 import {
   computeExpectedGeneration,
@@ -9,6 +9,8 @@ import {
   type PlaceProfileResult,
   type PlacementRelation,
 } from '../../lib/genealogy-api';
+import { useT } from '../../lib/i18n';
+import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { getManagedBranchIds, isClanHead, useMe } from '../../lib/me';
 import { treeApi } from '../../lib/tree-api';
 
@@ -32,28 +34,24 @@ const RELATION_OPTIONS: Array<{ value: PlacementRelation; label: string }> = [
   { value: 'SPOUSE_OF', label: PLACEMENT_RELATION_LABELS.SPOUSE_OF },
 ];
 
-export function PlaceProfileDialog({
-  isOpen,
-  target,
-  onClose,
-  onPlaced,
-}: PlaceProfileDialogProps) {
+export function PlaceProfileDialog({ isOpen, target, onClose, onPlaced }: PlaceProfileDialogProps) {
   const { user } = useMe();
   const toast = useToast();
+  const t = useT();
   const clanHead = isClanHead(user);
   const managedBranchIds = useMemo(() => getManagedBranchIds(user), [user]);
 
   const [relation, setRelation] = useState<PlacementRelation>('CHILD_OF');
   const [relativeProfileId, setRelativeProfileId] = useState('');
   const [reason, setReason] = useState('');
-  const [formError, setFormError] = useState('');
+  const [errors, setErrors] = useState<{ relative?: string; reason?: string; form?: string }>({});
 
   useEffect(() => {
     if (isOpen) {
       setRelation('CHILD_OF');
       setRelativeProfileId('');
       setReason('');
-      setFormError('');
+      setErrors({});
     }
   }, [isOpen, target?.id]);
 
@@ -117,6 +115,8 @@ export function PlaceProfileDialog({
     [relation, selectedRelative],
   );
 
+  const targetName = target?.fullName ?? t('hồ sơ này');
+
   const placeMutation = useMutation({
     mutationFn: () => {
       if (!target) throw new Error('Chưa chọn hồ sơ cần nối vào cây.');
@@ -129,74 +129,64 @@ export function PlaceProfileDialog({
     },
     onSuccess: async (result) => {
       if (result.mode === 'DIRECT') {
-        toast.show('success', `Đã nối trực tiếp ${target?.fullName ?? 'hồ sơ'} vào cây gia phả.`);
+        toast.show('success', t('Đã nối trực tiếp {name} vào cây gia phả.', { name: targetName }));
       } else {
-        toast.show(
-          'info',
-          `Đã gửi đề nghị nối ${target?.fullName ?? 'hồ sơ'} vào cây gia phả để chờ phê duyệt.`,
-        );
+        toast.show('info', t('Đã gửi đề nghị nối {name} vào cây gia phả.', { name: targetName }));
       }
       await onPlaced?.(result);
       onClose();
     },
     onError: (err: Error) => {
-      setFormError(err.message);
+      setErrors({ form: translateServerMessage(t, err.message) });
     },
   });
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setFormError('');
-    if (!target) {
-      setFormError('Không xác định được hồ sơ cần nối.');
-      return;
-    }
-    if (!relativeProfileId) {
-      setFormError('Vui lòng chọn hồ sơ người thân để nối quan hệ.');
-      document.getElementById('place-profile-relative')?.focus();
-      return;
-    }
-    if (!reason.trim()) {
-      setFormError('Vui lòng nhập lý do nối hồ sơ vào cây gia phả.');
-      document.getElementById('place-profile-reason')?.focus();
+    if (!target) return;
+    const nextErrors = {
+      relative: relativeProfileId ? undefined : t('Chọn một người thân trên cây.'),
+      reason: reason.trim() ? undefined : t('Nhập lý do nối hồ sơ.'),
+    };
+    setErrors(nextErrors);
+    if (nextErrors.relative || nextErrors.reason) {
+      const fieldId = nextErrors.relative ? 'place-profile-relative' : 'place-profile-reason';
+      document.getElementById(fieldId)?.focus();
       return;
     }
     placeMutation.mutate();
   }
 
   return (
-    <Modal
+    <Dialog
       isOpen={isOpen && Boolean(target)}
-      onClose={onClose}
-      title={target ? `Nối vào cây: ${target.fullName}` : 'Nối hồ sơ vào cây'}
+      onClose={() => {
+        if (!placeMutation.isPending) onClose();
+      }}
+      title={t('Nối {name} vào cây', { name: targetName })}
       footer={
-        <div className="form-actions form-actions--plain">
+        <>
           <Button
             type="button"
             variant="secondary"
             onClick={onClose}
             disabled={placeMutation.isPending}
           >
-            Hủy
+            {t('Hủy')}
           </Button>
           <Button
             type="submit"
             form="place-profile-dialog-form"
             isLoading={placeMutation.isPending}
           >
-            Xác nhận nối
+            {t('Nối vào cây')}
           </Button>
-        </div>
+        </>
       }
     >
-      <form
-        id="place-profile-dialog-form"
-        onSubmit={handleSubmit}
-        noValidate
-        className="stack-md"
-      >
+      <form id="place-profile-dialog-form" onSubmit={handleSubmit} noValidate className="stack-md">
         <FormField
-          label={`Quan hệ của ${target?.fullName ?? 'hồ sơ này'} với người thân`}
+          label={t('{name} là gì của người thân?', { name: targetName })}
           htmlFor="place-profile-relation"
           required
         >
@@ -208,7 +198,7 @@ export function PlaceProfileDialog({
           >
             {RELATION_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
-                {opt.label}
+                {t(opt.label)}
               </option>
             ))}
           </select>
@@ -216,7 +206,7 @@ export function PlaceProfileDialog({
 
         <ProfilePicker
           id="place-profile-relative"
-          label="Người thân trên cây"
+          label={t('Người thân trên cây')}
           required
           profiles={candidateRelatives}
           branchNameById={branchNameById}
@@ -224,40 +214,45 @@ export function PlaceProfileDialog({
           excludeId={target?.id}
           hint={
             !clanHead
-              ? 'Chỉ hiển thị hồ sơ trong chi bạn quản lý. Nếu người thân ở chi khác, hãy liên hệ Trưởng họ.'
+              ? t('Chỉ gồm người trong chi bạn quản lý. Người ở chi khác thì nhờ Trưởng họ nối.')
               : undefined
           }
+          error={errors.relative}
           onChange={(val) => {
             setRelativeProfileId(val);
-            if (formError) setFormError('');
+            setErrors((current) => ({ ...current, relative: undefined }));
           }}
         />
 
         {(profilesQuery.isLoading || unplacedQuery.isLoading) && (
           <small className="muted-text" role="status">
-            Đang tải danh sách hồ sơ trong dòng họ…
+            {t('Đang tải danh sách hồ sơ')}
           </small>
         )}
         {profilesQuery.isError && (
           <small role="alert" className="ui-field-error">
-            Không tải được danh sách hồ sơ: {(profilesQuery.error as Error).message}
+            {t('Không tải được danh sách hồ sơ.')}{' '}
+            {translateServerMessage(t, (profilesQuery.error as Error).message)}
           </small>
         )}
 
         {selectedRelative && (
           <p className="muted-text" role="status">
-            Đời dự kiến:{' '}
+            {t('Đời dự kiến:')}{' '}
             <strong>
-              {expectedGeneration !== null ? `Đời ${expectedGeneration}` : 'chưa xác định'}
+              {expectedGeneration !== null
+                ? t('Đời {generation}', { generation: expectedGeneration })
+                : t('chưa xác định')}
             </strong>
           </p>
         )}
 
         <FormField
-          label="Lý do nối hồ sơ"
+          label={t('Lý do')}
           htmlFor="place-profile-reason"
+          errorId="place-profile-reason-error"
           required
-          hint="Bắt buộc để lưu nhật ký phả hệ hoặc gửi kèm đề nghị phê duyệt."
+          error={errors.reason}
         >
           <textarea
             id="place-profile-reason"
@@ -265,22 +260,23 @@ export function PlaceProfileDialog({
             rows={3}
             maxLength={1000}
             required
-            placeholder="Ví dụ: Xác minh là con trưởng của ông Nguyễn Văn A"
+            placeholder={t('Ví dụ: Con trưởng của ông Nguyễn Văn A')}
             value={reason}
-            aria-invalid={Boolean(formError && !reason.trim())}
+            aria-invalid={Boolean(errors.reason)}
+            aria-describedby={errors.reason ? 'place-profile-reason-error' : undefined}
             onChange={(e) => {
               setReason(e.target.value);
-              if (formError) setFormError('');
+              setErrors((current) => ({ ...current, reason: undefined }));
             }}
           />
         </FormField>
 
-        {formError && (
+        {errors.form && (
           <div role="alert" className="alert alert-error">
-            {formError}
+            {errors.form}
           </div>
         )}
       </form>
-    </Modal>
+    </Dialog>
   );
 }

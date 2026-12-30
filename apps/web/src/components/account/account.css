@@ -1,0 +1,353 @@
+/* Giai đoạn 7: tài khoản và bảo mật (`ac-`). Thẻ, khung hai cột dùng lại của `rq-`. */
+
+.rq-two-col.ac-columns {
+  grid-template-columns: minmax(0, 1fr) 360px;
+}
+
+.ac-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.ac-card-head .rq-card-title {
+  margin: 0;
+}
+
+.ac-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ac-methods,
+.ac-roles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ac-method {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ac-method:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.ac-method-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+
+.ac-method-copy {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ac-method-name {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ac-method-value {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ac-method .ui-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+.ac-roles li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ac-card-head + .ac-roles li:first-child {
+  padding-top: 0;
+}
+
+.ac-roles li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.ac-role-scope {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.ac-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ac-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ac-alert {
+  margin: 14px 0 0;
+}
+
+.ac-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+}
+
+.ac-facts dt {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.ac-facts dd {
+  margin: 2px 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ac-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.ac-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.ac-fields > .is-wide {
+  grid-column: 1 / -1;
+}
+
+.ac-form-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.ac-text {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-primary);
+}
+
+.ac-text--sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.ac-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+
+.ac-warning > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.ac-scan {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.ac-scan:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+/* Nền trắng cả ở giao diện tối để máy ảnh đọc được mã. */
+.ac-qr {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--qr-surface);
+  line-height: 0;
+}
+
+.ac-scan-copy {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ac-secret {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: none;
+}
+
+.ac-secret.is-shown {
+  user-select: all;
+}
+
+.ac-secret-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ac-privacy {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ac-privacy li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ac-privacy li:first-child {
+  padding-top: 0;
+}
+
+.ac-privacy li:last-child {
+  border-bottom: 0;
+}
+
+.ac-privacy label {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ac-section + .ac-section {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+
+.ac-section-title {
+  margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ac-section-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.ac-load-error {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+@media (max-width: 1099px) {
+  .rq-two-col.ac-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .ac-method {
+    flex-wrap: wrap;
+  }
+
+  .ac-method-copy {
+    flex-basis: calc(100% - 54px);
+  }
+
+  .ac-method .ui-btn {
+    margin-left: 54px;
+  }
+
+  .ac-fields,
+  .ac-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ac-scan {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 16px;
+  }
+
+  .ac-scan-copy {
+    width: 100%;
+  }
+
+  .ac-privacy li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .ac-form-end .ui-btn {
+    flex: 1 1 0;
+  }
+}
