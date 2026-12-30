@@ -1610,6 +1610,7 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
       .sort();
 
     const preMigrations = migrationFolders.filter((m) => m < targetMigration);
+    const postMigrations = migrationFolders.filter((m) => m > targetMigration);
     const targetSqlPath = path.join(migrationsDir, targetMigration, 'migration.sql');
     const targetSql = fs.readFileSync(targetSqlPath, 'utf8');
 
@@ -1719,6 +1720,12 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
       expect(clanB.rootProfileId).toBeNull();
       expect(clanC.rootProfileId).toBeNull();
 
+      // Code hiện tại đọc schema mới nhất nên phải nâng nốt các migration sau trước khi mở cây
+      for (const folder of postMigrations) {
+        const sql = fs.readFileSync(path.join(migrationsDir, folder, 'migration.sql'), 'utf8');
+        runMigrationSql(sql);
+      }
+
       // Dòng họ B (rootProfileId = NULL) vẫn mở được cây qua fallback heuristic
       moduleRef = await Test.createTestingModule({
         imports: [
@@ -1752,5 +1759,5 @@ describePg('Join & Tree Placement PostgreSQL Integration (P1–P13)', () => {
       await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
       await prisma.$disconnect();
     }
-  }, 60_000);
+  }, 120_000);
 });

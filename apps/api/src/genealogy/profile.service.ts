@@ -462,6 +462,7 @@ export class ProfileService {
         type: true,
         fromId: true,
         toId: true,
+        endReason: true,
         from: { select: RELATION_NODE_SELECT },
         to: { select: RELATION_NODE_SELECT },
       },

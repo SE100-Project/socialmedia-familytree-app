@@ -49,7 +49,7 @@ export class CreateProfileUpdateRequestDto {
       expectedUpdatedAt: '2026-10-25T08:00:00.000Z',
     },
     description:
-      'Dữ liệu đề nghị thay đổi tương ứng theo type (hồ sơ mới, trường cần sửa, quan hệ thêm/sửa/kết thúc hoặc khóa lạc quan)',
+      'Dữ liệu đề nghị thay đổi tương ứng theo type (hồ sơ mới, trường cần sửa, khóa lạc quan). Với ADD_RELATIVE hỗ trợ 6 thao tác qua trường operation: CREATE_PROFILE, CREATE_RELATIONSHIP, UPDATE_RELATIONSHIP, DEACTIVATE_RELATIONSHIP, RECORD_DIVORCE ({ operation: "RECORD_DIVORCE", relationshipId, endDate?: "YYYY-MM-DD" | null }) và RESTORE_MARRIAGE ({ operation: "RESTORE_MARRIAGE", relationshipId }).',
   })
   @IsObject({ message: 'proposed phải là một đối tượng JSON hợp lệ' })
   proposed: Record<string, unknown>;

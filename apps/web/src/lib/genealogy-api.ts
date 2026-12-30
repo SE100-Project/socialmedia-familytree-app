@@ -250,6 +250,8 @@ export interface Relationship {
   fromId: string;
   toId: string;
   startDate: string | null;
+  endReason?: 'DIVORCED' | null;
+  endDate?: string | null;
   active: boolean;
 }
 
