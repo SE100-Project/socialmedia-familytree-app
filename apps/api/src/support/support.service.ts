@@ -553,7 +553,7 @@ export class SupportService {
     return this.notifications.notifyInTx(tx, {
       type,
       recipientIds,
-      content: buildNotificationContent(type, ticketId),
+      content: buildNotificationContent(type),
       refType: NOTIFICATION_REF_TYPES.SUPPORT_TICKET,
       refId: ticketId,
       // Phiếu có thể qua lại một trạng thái nhiều lần, mỗi lần đều phải báo

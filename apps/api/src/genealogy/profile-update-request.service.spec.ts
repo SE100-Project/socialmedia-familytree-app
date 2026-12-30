@@ -181,6 +181,9 @@ function createInMemoryHarness() {
           .filter((p) => {
             if (where?.id?.in && !where.id.in.includes(p.id)) return false;
             if (where?.clanId && p.clanId !== where.clanId) return false;
+            if (where?.accountId?.in && (!p.accountId || !where.accountId.in.includes(p.accountId))) {
+              return false;
+            }
             if (where?.generation?.not === null && p.generation === null) return false;
             return true;
           })
@@ -250,6 +253,25 @@ function createInMemoryHarness() {
               (!where.profileId || l.profileId === where.profileId) &&
               (!where.clanId || l.clanId === where.clanId),
           ) ?? null,
+      ),
+      findMany: jest.fn(async ({ where }: any) =>
+        store.links
+          .filter((l) => {
+            if (where?.clanId && l.clanId !== where.clanId) return false;
+            if (where?.accountId?.in && !where.accountId.in.includes(l.accountId)) return false;
+            return true;
+          })
+          .flatMap((l) => {
+            const profile = store.profiles.find((p) => p.id === l.profileId);
+            if (!profile) return [];
+            return [
+              {
+                accountId: l.accountId,
+                clanId: l.clanId,
+                profile: { fullName: profile.fullName, status: profile.status },
+              },
+            ];
+          }),
       ),
     },
     roleAssignment: {
@@ -2138,6 +2160,125 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     const dbAfter = store.profiles.find((p) => p.id === targetBranchA.id)!;
     expect(dbAfter.birthDate).toEqual(new Date('1985-08-20T00:00:00.000Z'));
     expect(dbAfter.bio).toBe('Tiểu sử nội bộ Chi A');
+  });
+
+  it('trả đúng requesterName ở listRequests và getRequestById, ưu tiên liên kết, ẩn danh khi REMOVED/mất liên kết và chỉ nạp tên một lần', async () => {
+    const { service, store, prisma, profileService } = harness;
+
+    // 1. memberA có cả MemberProfile.accountId ("Thành Viên Chi A") lẫn AccountProfileLink -> ưu tiên tên liên kết
+    const linkedProfileA = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA,
+      fullName: 'Tên Liên Kết Ưu Tiên A',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    store.links.push({
+      id: randomUUID(),
+      accountId: memberA.id,
+      clanId,
+      profileId: linkedProfileA.id,
+      linkedAt: new Date(),
+    });
+
+    // 2. Người gửi có hồ sơ sẽ chuyển sang REMOVED -> phải là "Khuyết danh"
+    const removedAccId = randomUUID();
+    const removedProfile = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA,
+      accountId: removedAccId,
+      fullName: 'Người Gửi Đã Xóa Mềm',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    store.links.push({
+      id: randomUUID(),
+      accountId: removedAccId,
+      clanId,
+      profileId: removedProfile.id,
+      linkedAt: new Date(),
+    });
+    const removedUser: AuthUser = {
+      id: removedAccId,
+      profileId: removedProfile.id,
+      clanId,
+      profileLinks: [{ clanId, profileId: removedProfile.id }],
+      roles: [],
+    };
+
+    // 3. Người gửi không còn liên kết hồ sơ trong DB -> phải là "Khuyết danh"
+    const unlinkedAccId = randomUUID();
+    const unlinkedUser: AuthUser = {
+      id: unlinkedAccId,
+      profileId: randomUUID(),
+      clanId,
+      profileLinks: [{ clanId, profileId: randomUUID() }],
+      roles: [],
+    };
+
+    const reqA = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Hồ Sơ Con 1', gender: Gender.MALE, branchId: branchA },
+      },
+      reason: 'Đề nghị của A',
+    });
+    expect(reqA.requesterName).toBeUndefined();
+
+    const reqB = await service.createRequest(memberB, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Hồ Sơ Con 2', gender: Gender.FEMALE, branchId: branchB },
+      },
+      reason: 'Đề nghị của B',
+    });
+    const reqRemoved = await service.createRequest(removedUser, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Hồ Sơ Con 3', gender: Gender.MALE, branchId: branchA },
+      },
+      reason: 'Đề nghị của người sắp xóa mềm',
+    });
+    const reqUnlinked = await service.createRequest(unlinkedUser, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Hồ Sơ Con 4', gender: Gender.FEMALE, branchId: branchA },
+      },
+      reason: 'Đề nghị của người mất liên kết',
+    });
+
+    // Đánh dấu hồ sơ của removedUser là REMOVED sau khi đã gửi đề nghị
+    const removedIdx = store.profiles.findIndex((p) => p.id === removedProfile.id);
+    store.profiles[removedIdx] = { ...store.profiles[removedIdx], status: MemberStatus.REMOVED };
+
+    // Danh sách nhiều đề nghị chỉ gọi accountProfileLink.findMany đúng 1 lần
+    prisma.accountProfileLink.findMany.mockClear();
+    const listed = await service.listRequests(clanHead, { scope: 'inbox' });
+    expect(prisma.accountProfileLink.findMany).toHaveBeenCalledTimes(1);
+
+    const byId = new Map(listed.items.map((item) => [item.id, item]));
+    expect(byId.get(reqA.id)?.requesterName).toBe('Tên Liên Kết Ưu Tiên A');
+    expect(byId.get(reqB.id)?.requesterName).toBe('Thành Viên Chi B');
+    expect(byId.get(reqRemoved.id)?.requesterName).toBe('Khuyết danh');
+    expect(byId.get(reqUnlinked.id)?.requesterName).toBe('Khuyết danh');
+
+    // Chi tiết đề nghị (getRequestById) trả đúng requesterName cho từng trường hợp
+    expect((await service.getRequestById(clanHead, reqA.id)).requesterName).toBe(
+      'Tên Liên Kết Ưu Tiên A',
+    );
+    expect((await service.getRequestById(clanHead, reqB.id)).requesterName).toBe(
+      'Thành Viên Chi B',
+    );
+    expect((await service.getRequestById(clanHead, reqRemoved.id)).requesterName).toBe(
+      'Khuyết danh',
+    );
+    expect((await service.getRequestById(clanHead, reqUnlinked.id)).requesterName).toBe(
+      'Khuyết danh',
+    );
   });
 
   it('UC-12/UC-13: listRequests & getRequestById lọc lại req.before theo PrivacySetting hiện hành của người xem và ẩn danh khi hồ sơ đã REMOVED', async () => {

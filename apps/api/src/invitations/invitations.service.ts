@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { AuditService } from '../audit/audit.service';
+import { ANONYMOUS_MEMBER_NAME, loadMemberNamesByClan } from '../common/member-names';
 import { NotificationService } from '../notifications/notification.service';
 import {
   buildNotificationContent,
@@ -30,6 +31,8 @@ const PROFILE_SUMMARY_SELECT = {
   clan: { select: { id: true, name: true, clanCode: true } },
   branch: { select: { id: true, name: true } },
 } as const;
+
+type ProfileSummary = Prisma.MemberProfileGetPayload<{ select: typeof PROFILE_SUMMARY_SELECT }>;
 
 /**
  * Thông tin định danh tối thiểu của tài khoản trong lời mời — không trả phone/email để tránh
@@ -222,7 +225,7 @@ export class InvitationsService {
         await this.notifications.notifyInTx(tx, {
           type: NOTIFICATION_TYPES.INVITATION_RECEIVED,
           recipientIds: [targetAccount.id],
-          content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_RECEIVED, created.id),
+          content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_RECEIVED),
           refType: NOTIFICATION_REF_TYPES.INVITATION,
           refId: created.id,
           dedupeScope: created.id,
@@ -297,12 +300,7 @@ export class InvitationsService {
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? pageRows[pageRows.length - 1].id : null;
 
-    const profileMap = await this.loadProfileSummaryMap(pageRows.map((i) => i.targetProfileId));
-
-    const items = pageRows.map((item) => ({
-      ...item,
-      targetProfile: item.targetProfileId ? (profileMap.get(item.targetProfileId) ?? null) : null,
-    }));
+    const items = await this.attachInvitationDetails(pageRows);
 
     return { items, nextCursor };
   }
@@ -423,12 +421,7 @@ export class InvitationsService {
       .map((id) => rowMap.get(id))
       .filter((r): r is (typeof rows)[number] => Boolean(r));
 
-    const profileMap = await this.loadProfileSummaryMap(orderedRows.map((i) => i.targetProfileId));
-
-    const items = orderedRows.map((item) => ({
-      ...item,
-      targetProfile: item.targetProfileId ? (profileMap.get(item.targetProfileId) ?? null) : null,
-    }));
+    const items = await this.attachInvitationDetails(orderedRows);
 
     return { items, nextCursor };
   }
@@ -586,7 +579,7 @@ export class InvitationsService {
         await this.notifications.notifyInTx(tx, {
           type: NOTIFICATION_TYPES.INVITATION_ACCEPTED,
           recipientIds: [existing.senderId],
-          content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_ACCEPTED, invitationId),
+          content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_ACCEPTED),
           refType: NOTIFICATION_REF_TYPES.INVITATION,
           refId: invitationId,
           dedupeScope: invitationId,
@@ -661,7 +654,7 @@ export class InvitationsService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.INVITATION_DECLINED,
         recipientIds: [existing.senderId],
-        content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_DECLINED, invitationId),
+        content: buildNotificationContent(NOTIFICATION_TYPES.INVITATION_DECLINED),
         refType: NOTIFICATION_REF_TYPES.INVITATION,
         refId: invitationId,
         dedupeScope: invitationId,
@@ -745,12 +738,32 @@ export class InvitationsService {
 
   // ───────── HELPER METHODS ─────────
 
-  private async loadProfileSummaryMap(profileIds: Array<string | null>) {
+  private async attachInvitationDetails<
+    T extends { senderId: string; targetProfileId: string | null },
+  >(rows: T[]): Promise<Array<T & { targetProfile: ProfileSummary | null; senderName: string }>> {
+    const profileMap = await this.loadProfileSummaryMap(rows.map((row) => row.targetProfileId));
+    const senderNames = await loadMemberNamesByClan(
+      this.prisma,
+      Array.from(profileMap.values(), (profile) => profile.clanId),
+      rows.map((row) => row.senderId),
+    );
+
+    return rows.map((row) => {
+      const targetProfile = (row.targetProfileId && profileMap.get(row.targetProfileId)) || null;
+      const senderName =
+        targetProfile && senderNames.get(`${targetProfile.clanId}:${row.senderId}`);
+      return { ...row, targetProfile, senderName: senderName ?? ANONYMOUS_MEMBER_NAME };
+    });
+  }
+
+  private async loadProfileSummaryMap(
+    profileIds: Array<string | null>,
+  ): Promise<Map<string, ProfileSummary>> {
     const uniqueIds = Array.from(
       new Set(profileIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
     );
     if (uniqueIds.length === 0) {
-      return new Map<string, unknown>();
+      return new Map<string, ProfileSummary>();
     }
 
     const profiles = await this.prisma.memberProfile.findMany({
@@ -758,6 +771,6 @@ export class InvitationsService {
       select: PROFILE_SUMMARY_SELECT,
     });
 
-    return new Map(profiles.map((p) => [p.id, p]));
+    return new Map<string, ProfileSummary>(profiles.map((p) => [p.id, p]));
   }
 }

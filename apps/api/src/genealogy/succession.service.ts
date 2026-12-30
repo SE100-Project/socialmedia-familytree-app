@@ -604,7 +604,7 @@ export class SuccessionService {
       const notified = await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.CLAN_HEAD_TRANSFERRED,
         recipientIds,
-        content: buildNotificationContent(NOTIFICATION_TYPES.CLAN_HEAD_TRANSFERRED, newRole.id),
+        content: buildNotificationContent(NOTIFICATION_TYPES.CLAN_HEAD_TRANSFERRED),
         refType: NOTIFICATION_REF_TYPES.ROLE_ASSIGNMENT,
         refId: newRole.id,
         dedupeScope: newRole.id,
