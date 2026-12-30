@@ -221,6 +221,7 @@ export function ProfilePostsTab({
                     key={post.id}
                     type="button"
                     className="pf-grid-item"
+                    aria-label={firstPhoto && !firstLine ? t('Xem bài viết có ảnh') : undefined}
                     onClick={() => onOpenComments(post)}
                   >
                     {firstPhoto ? (

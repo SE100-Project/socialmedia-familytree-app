@@ -76,6 +76,11 @@
   --shadow-sm: 0 1px 2px rgba(19, 32, 75, 0.06);
   --shadow-md: 0 2px 6px rgba(19, 32, 75, 0.08), 0 12px 32px -4px rgba(19, 32, 75, 0.16);
   --shadow-lg: 0 2px 6px rgba(19, 32, 75, 0.08), 0 12px 32px -4px rgba(19, 32, 75, 0.16);
+  --bg-backdrop: rgba(19, 32, 75, 0.55);
+  --bg-backdrop-strong: rgba(19, 32, 75, 0.62);
+  --qr-surface: #ffffff;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --radius-xs: 6px; /* bo/nho: nhãn trạng thái */
   --radius-sm: 10px; /* bo/vua: nút, ô nhập, mục menu */
   --radius-md: 18px; /* bo/lon: thẻ */
@@ -161,4 +166,6 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px -4px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px -4px rgba(0, 0, 0, 0.5);
+  --bg-backdrop: rgba(7, 11, 22, 0.72);
+  --bg-backdrop-strong: rgba(7, 11, 22, 0.8);
 }

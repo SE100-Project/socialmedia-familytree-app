@@ -393,6 +393,7 @@
 }
 
 .fd-compose-order-btn {
+  position: relative;
   width: 28px;
   height: 28px;
   padding: 0;
@@ -403,6 +404,12 @@
   display: inline-grid;
   place-items: center;
   cursor: pointer;
+}
+
+.fd-compose-order-btn::after {
+  content: '';
+  position: absolute;
+  inset: -8px -4px;
 }
 
 .fd-compose-order-btn:hover:not(:disabled) {
@@ -429,10 +436,12 @@
 }
 
 .fd-compose-progress-bar {
+  width: 100%;
   height: 100%;
   border-radius: 999px;
   background: var(--brand-fill);
-  transition: width 0.15s ease;
+  transform-origin: left center;
+  transition: transform 0.15s var(--ease-out);
 }
 
 .fd-compose-progress-pct {
@@ -453,6 +462,7 @@
 }
 
 .fd-compose-retry-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -468,6 +478,12 @@
   line-height: 1.25rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.fd-compose-retry-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
 }
 
 .fd-compose-retry-btn:hover {
@@ -1127,7 +1143,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgba(19, 32, 75, 0.62);
+  background: var(--bg-backdrop-strong);
   color: var(--text-on-fill);
   font-family: var(--font-heading);
   font-size: 1.875rem;
@@ -1204,7 +1220,7 @@
 
 .fd-embed--share {
   background: var(--bg-subtle);
-  border-left: 3px solid var(--brand-mid);
+  border: 1px solid var(--border);
 }
 
 .fd-embed-event-row {
@@ -1376,6 +1392,7 @@
 }
 
 .fd-cmt-action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1391,6 +1408,12 @@
   font-weight: 600;
   cursor: pointer;
   transition: color 0.15s ease;
+}
+
+.fd-cmt-action::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
 }
 
 .fd-cmt-action:hover:not(:disabled) {
@@ -1477,6 +1500,7 @@
   border-color: var(--brand-primary);
   background: var(--bg-surface);
   outline: none;
+  box-shadow: 0 0 0 4px var(--brand-primary-ring);
 }
 
 .fd-cmt-reply-form {

@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../lib/i18n';
 import { Button, useToast } from '../ui';
 
@@ -13,6 +13,15 @@ export function AccountCodeStrip({ accountCode, copied, onCopy }: AccountCodeStr
   const t = useT();
   const toast = useToast();
   const [localCopied, setLocalCopied] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
 
   const isCopied = copied ?? localCopied;
 
@@ -26,7 +35,13 @@ export function AccountCodeStrip({ accountCode, copied, onCopy }: AccountCodeStr
       await navigator.clipboard.writeText(accountCode);
       setLocalCopied(true);
       toast.show('success', t('Đã sao chép mã tài khoản để chia sẻ với người thân.'));
-      window.setTimeout(() => setLocalCopied(false), 2000);
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+      resetTimerRef.current = window.setTimeout(() => {
+        setLocalCopied(false);
+        resetTimerRef.current = null;
+      }, 2000);
     } catch {
       toast.show('info', t('Mã tài khoản của bạn: {code}', { code: accountCode }));
     }

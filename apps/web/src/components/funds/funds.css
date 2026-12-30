@@ -408,10 +408,12 @@
 }
 
 .fd-camp-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--gold);
-  transition: width 0.25s ease;
+  transform-origin: left center;
+  transition: transform 0.2s var(--ease-out);
 }
 
 .fd-camp-fill--complete {
@@ -519,6 +521,12 @@
   align-items: end;
   min-height: 152px;
   padding-top: 12px;
+}
+
+.fd-bars-group-wrap {
+  position: relative;
+  display: grid;
+  min-width: 0;
 }
 
 .fd-bars-group {
@@ -781,6 +789,12 @@
 }
 
 /* Bảng chuẩn giai đoạn 4–5 */
+.fd-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .fd-tbl {
   width: 100%;
   border-collapse: collapse;
@@ -1643,10 +1657,12 @@
 }
 
 .fd-voucher-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--brand-fill);
-  transition: width 0.15s ease;
+  transform-origin: left center;
+  transition: transform 0.15s var(--ease-out);
 }
 
 .fd-voucher-pct {
@@ -2393,6 +2409,7 @@
     padding: 0 10px;
   }
 
+  .fd-table-wrap,
   .fd-tbl {
     display: none;
   }
@@ -2441,5 +2458,19 @@
 
   .fd-skel-bar {
     animation: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .fd-hero .htip-btn,
+  .fd-voucher-remove {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .fd-tbl-link-btn,
+  .fd-preset-chip,
+  .fd-review-zoom-btn {
+    min-height: 44px;
   }
 }

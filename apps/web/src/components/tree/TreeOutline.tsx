@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Focus } from 'lucide-react';
-import { useCallback, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useT } from '../../lib/i18n';
 import type { TreeBranchSummary, TreeFamilyUnit, TreeMember } from '../../lib/tree-api';
 import { Avatar, Spinner } from '../ui';
@@ -21,7 +21,10 @@ export function scrollToOutlineMember(memberId: string) {
         ? CSS.escape(memberId)
         : memberId.replace(/["\\]/g, '\\$&');
     const target = document.querySelector(`[data-outline-member-id="${escaped}"]`);
-    target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target?.scrollIntoView?.({ block: 'center', behavior: prefersReduced ? 'auto' : 'smooth' });
   });
 }
 
@@ -60,6 +63,9 @@ export function TreeOutline({
 }: TreeOutlineProps) {
   const t = useT();
   const treeRef = useRef<HTMLUListElement | null>(null);
+  const [activeMemberId, setActiveMemberId] = useState<string | null>(null);
+  const defaultRootMemberId = rootUnit.members[0]?.id ?? null;
+  const focusableMemberId = activeMemberId ?? defaultRootMemberId;
 
   const getAllRows = useCallback((): HTMLElement[] => {
     if (!treeRef.current) return [];
@@ -192,8 +198,7 @@ export function TreeOutline({
         className="tr-outline-item"
       >
         <div
-          role="button"
-          tabIndex={isCurrentRoot ? 0 : -1}
+          tabIndex={focusableMemberId === primary.id ? 0 : -1}
           data-outline-row="true"
           data-outline-member-id={primary.id}
           data-depth={depth}
@@ -207,7 +212,11 @@ export function TreeOutline({
           ]
             .filter(Boolean)
             .join(' ')}
-          onClick={() => selectProfile(primary.id)}
+          onFocus={() => setActiveMemberId(primary.id)}
+          onClick={() => {
+            setActiveMemberId(primary.id);
+            selectProfile(primary.id);
+          }}
           onKeyDown={(e) =>
             handleRowKeyDown(e, {
               memberId: primary.id,
@@ -331,8 +340,7 @@ export function TreeOutline({
               return (
                 <li key={spouse.id} role="treeitem">
                   <div
-                    role="button"
-                    tabIndex={-1}
+                    tabIndex={focusableMemberId === spouse.id ? 0 : -1}
                     data-outline-row="true"
                     data-outline-member-id={spouse.id}
                     aria-label={spouseAriaLabel}
@@ -345,7 +353,11 @@ export function TreeOutline({
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                    onClick={() => selectProfile(spouse.id)}
+                    onFocus={() => setActiveMemberId(spouse.id)}
+                    onClick={() => {
+                      setActiveMemberId(spouse.id);
+                      selectProfile(spouse.id);
+                    }}
                     onKeyDown={(e) =>
                       handleRowKeyDown(e, {
                         memberId: spouse.id,

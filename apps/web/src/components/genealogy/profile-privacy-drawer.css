@@ -7,7 +7,7 @@
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(19, 32, 75, 0.55);
+  background: var(--bg-backdrop);
   display: flex;
   justify-content: flex-end;
 }
@@ -137,6 +137,7 @@
 }
 
 .pvd-seg-btn {
+  position: relative;
   height: 36px;
   padding: 0 11px;
   border: 0;
@@ -152,6 +153,12 @@
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
+}
+
+.pvd-seg-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
 }
 
 .pvd-seg-btn:hover:not(:disabled):not(.is-active) {

@@ -205,8 +205,11 @@ export function BranchHeadDialog({ branch, onClose }: BranchHeadDialogProps) {
               const hasNote = isCurrent || !hasAccount;
               const isDisabled = !hasAccount || isCurrent;
               const isSelected = selectedId === p.id;
-              const isFocusable =
-                !isDisabled && (selectedId ? isSelected : p.id === firstSelectableId);
+              const activeFocusableId =
+                selectedId && selectableIds.includes(selectedId)
+                  ? selectedId
+                  : firstSelectableId;
+              const isFocusable = !isDisabled && p.id === activeFocusableId;
 
               const birthYear = extractYear(p.birthDate);
               const subtitle =

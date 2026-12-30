@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
-import { useT } from '../../lib/i18n';
+import { getLanguage, useT } from '../../lib/i18n';
 import { Button } from '../ui';
 import './tech.css';
 
@@ -21,7 +21,7 @@ async function measureHealth(): Promise<Omit<HealthSample, 'id'>> {
   return {
     ok: response.status === 'ok',
     latencyMs: Math.max(1, Math.round(performance.now() - start)),
-    checkedAt: new Date().toLocaleTimeString('vi-VN', {
+    checkedAt: new Date().toLocaleTimeString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',

@@ -86,6 +86,8 @@ export function TreeSearch({
         <input
           ref={inputRef}
           type="search"
+          role="combobox"
+          aria-autocomplete="list"
           className="tr-search-input"
           placeholder={t('Tìm trên cây...')}
           aria-label={t('Tìm trên cây')}
@@ -171,22 +173,18 @@ export function TreeSearch({
                     id={`tr-search-opt-${index}`}
                     role="option"
                     aria-selected={activeIndex === index || selectedId === member.id}
+                    className={`tr-search-option${activeIndex === index ? ' is-active' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      onPickSuggestion(member.id);
+                    }}
                   >
-                    <button
-                      type="button"
-                      className={`tr-search-option${activeIndex === index ? ' is-active' : ''}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      onClick={() => {
-                        setDropdownOpen(false);
-                        onPickSuggestion(member.id);
-                      }}
-                    >
-                      <strong>{member.isAnonymous ? t('Khuyết danh') : member.displayName}</strong>
-                      {metaParts.length > 0 && (
-                        <span className="tr-search-option-meta">{metaParts.join(', ')}</span>
-                      )}
-                    </button>
+                    <strong>{member.isAnonymous ? t('Khuyết danh') : member.displayName}</strong>
+                    {metaParts.length > 0 && (
+                      <span className="tr-search-option-meta">{metaParts.join(', ')}</span>
+                    )}
                   </li>
                 );
               })}

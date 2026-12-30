@@ -1,5 +1,5 @@
 import { Heart } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FeedReactionKind } from '../../lib/feed-api';
 import { useT } from '../../lib/i18n';
 import { REACTION_META, REACTION_ORDER } from './feed-labels';
@@ -24,6 +24,7 @@ export function ReactionPicker({
 }: ReactionPickerProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const activeMeta = myReaction ? REACTION_META[myReaction] : null;
   const TriggerIcon = activeMeta ? activeMeta.icon : Heart;
@@ -42,10 +43,12 @@ export function ReactionPicker({
           e.stopPropagation();
           e.nativeEvent.stopPropagation();
           setOpen(false);
+          triggerRef.current?.focus();
         }
       }}
     >
       <button
+        ref={triggerRef}
         type="button"
         className={`${compact ? 'fd-cmt-action' : 'fd-action-btn'}${myReaction ? ' is-active' : ''}`}
         aria-expanded={open}
@@ -80,6 +83,7 @@ export function ReactionPicker({
                 aria-pressed={myReaction === kind}
                 onClick={() => {
                   setOpen(false);
+                  triggerRef.current?.focus();
                   onSelect(myReaction === kind ? null : kind);
                 }}
               >

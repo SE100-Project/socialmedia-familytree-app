@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: 24px 16px;
-  background: rgba(19, 32, 75, 0.55);
+  background: var(--bg-backdrop);
 }
 
 .dlg-panel {

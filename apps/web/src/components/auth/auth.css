@@ -176,6 +176,9 @@ html:has(.gx-page) {
 }
 
 .gx-privacy-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   font-size: 0.8125rem;
   line-height: 1.25rem;
   color: var(--text-secondary);
@@ -203,6 +206,9 @@ html:has(.gx-page) {
 }
 
 .gx-forgot-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   font-size: 0.9375rem;
   line-height: 1.5rem;
   font-weight: 600;
@@ -504,7 +510,8 @@ html:has(.gx-page) {
 }
 
 .gx-method-option.is-selected {
-  border: 2px solid var(--brand-primary);
+  border-color: var(--brand-primary);
+  box-shadow: inset 0 0 0 1px var(--brand-primary);
   background: var(--brand-primary-soft);
   color: var(--brand-primary);
   font-weight: 600;
@@ -565,9 +572,10 @@ html:has(.gx-page) {
 }
 
 .gx-demo-summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: space-between;
+  width: 100%;
   gap: 8px;
   cursor: pointer;
   list-style: none;
@@ -575,7 +583,7 @@ html:has(.gx-page) {
   line-height: 1.25rem;
   font-weight: 600;
   color: var(--text-primary);
-  min-height: 36px;
+  min-height: 44px;
 }
 
 .gx-demo-summary::-webkit-details-marker {

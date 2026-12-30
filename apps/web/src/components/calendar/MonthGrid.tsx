@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useT } from '../../lib/i18n';
 import { usePopover } from '../../lib/use-popover';
@@ -31,6 +31,7 @@ export function MonthGrid({
   const t = useT();
   const isWide = useMinWidth(640);
   const [pickedDate, setPickedDate] = useState<string | null>(null);
+  const gridRef = useRef<HTMLTableElement>(null);
 
   const itemsByDate = useMemo(() => {
     const map = new Map<string, CalendarItem[]>();
@@ -46,9 +47,28 @@ export function MonthGrid({
     cells.find((cell) => cell.inMonth)!;
   const selectedItems = itemsByDate.get(selected.date) ?? [];
 
+  const handleCompactKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const moves: Record<string, number> = {
+      ArrowLeft: index - 1,
+      ArrowRight: index + 1,
+      ArrowUp: index - 7,
+      ArrowDown: index + 7,
+      Home: Math.floor(index / 7) * 7,
+      End: Math.min(cells.length - 1, Math.floor(index / 7) * 7 + 6),
+    };
+    const nextIndex = moves[event.key];
+    if (nextIndex === undefined) return;
+    event.preventDefault();
+    const clamped = Math.max(0, Math.min(cells.length - 1, nextIndex));
+    const targetCell = cells[clamped];
+    if (!targetCell) return;
+    setPickedDate(targetCell.date);
+    gridRef.current?.querySelector<HTMLButtonElement>(`[data-cal-date="${targetCell.date}"]`)?.focus();
+  };
+
   return (
     <div className={`cal-month${isUpdating ? ' is-updating' : ''}`} aria-busy={isUpdating}>
-      <table className="cal-table">
+      <table className="cal-table" ref={gridRef}>
         <caption className="visually-hidden">{monthTitle(t, grid.month)}</caption>
         <thead>
           <tr>
@@ -93,6 +113,7 @@ export function MonthGrid({
                         items={dayItems}
                         isSelected={cell.date === selected.date}
                         onSelect={() => setPickedDate(cell.date)}
+                        onKeyDown={(event) => handleCompactKeyDown(event, row * 7 + column)}
                       />
                     )}
                   </td>
@@ -122,10 +143,18 @@ export function MonthGrid({
 }
 
 function DayNumbers({ cell }: { cell: DayCell }) {
+  const t = useT();
   return (
     <span className="cal-day-numbers">
-      <span className="cal-day-solar">{cell.day}</span>
-      <span className="cal-day-lunar">{cell.lunarLabel}</span>
+      <span className="visually-hidden">
+        {formatFullDate(t, cell.date)}, {lunarDayText(t, cell.lunar)}
+      </span>
+      <span className="cal-day-solar" aria-hidden="true">
+        {cell.day}
+      </span>
+      <span className="cal-day-lunar" aria-hidden="true">
+        {cell.lunarLabel}
+      </span>
     </span>
   );
 }
@@ -210,11 +239,13 @@ function CompactDay({
   items,
   isSelected,
   onSelect,
+  onKeyDown,
 }: {
   cell: DayCell;
   items: CalendarItem[];
   isSelected: boolean;
   onSelect: () => void;
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
 }) {
   const t = useT();
   const events = items.filter((item) => item.event);
@@ -230,10 +261,13 @@ function CompactDay({
   return (
     <button
       type="button"
+      data-cal-date={cell.date}
       className="cal-day-btn"
+      tabIndex={isSelected ? 0 : -1}
       aria-pressed={isSelected}
       aria-label={label}
       onClick={onSelect}
+      onKeyDown={onKeyDown}
     >
       <span className="cal-day-solar">{cell.day}</span>
       <span className="cal-day-lunar">{cell.lunarLabel}</span>

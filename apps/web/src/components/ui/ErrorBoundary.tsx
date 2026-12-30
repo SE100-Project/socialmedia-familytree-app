@@ -52,6 +52,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
 
     const variant = this.props.variant ?? 'section';
+    const Heading = variant === 'page' ? 'h1' : 'h2';
     const title =
       this.props.title ??
       (variant === 'page' ? 'Đã xảy ra sự cố hiển thị' : 'Không thể hiển thị mục này');
@@ -88,9 +89,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <AlertTriangle size={24} />
         </div>
         <div className="stack-xs">
-          <h1 className="card-title" style={{ marginBottom: 0 }}>
+          <Heading className="card-title" style={{ marginBottom: 0 }}>
             <Text>{title}</Text>
-          </h1>
+          </Heading>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.94rem', margin: 0 }}>
             <Text>{description}</Text>
           </p>

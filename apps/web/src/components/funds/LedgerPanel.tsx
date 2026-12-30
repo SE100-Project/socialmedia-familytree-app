@@ -447,6 +447,7 @@ export function LedgerPanel({
         </div>
       ) : (
         <>
+          <div className="fd-table-wrap">
           <table className="fd-tbl">
             <thead>
               <tr>
@@ -542,6 +543,7 @@ export function LedgerPanel({
               })}
             </tbody>
           </table>
+          </div>
 
           <div className="fd-mobile-list">
             {items.map((item) => {

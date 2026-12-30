@@ -105,7 +105,7 @@ html:has(.nf-page) {
 }
 
 .nf-btn-primary:hover {
-  opacity: 0.92;
+  background: color-mix(in srgb, var(--gold) 88%, var(--text-on-gold));
 }
 
 .nf-btn-back {
@@ -130,6 +130,11 @@ html:has(.nf-page) {
 .nf-foot .dc-track {
   background: var(--bg-surface);
   border-color: transparent;
+}
+
+.nf-foot .dc-track :focus-visible {
+  outline-color: var(--brand-primary);
+  box-shadow: 0 0 0 4px var(--brand-primary-ring);
 }
 
 .nf-foot .dc-track--full {

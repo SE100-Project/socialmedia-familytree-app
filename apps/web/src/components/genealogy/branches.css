@@ -122,6 +122,7 @@
   font-size: 0.8125rem;
   line-height: 1.25rem;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .br-more-btn {

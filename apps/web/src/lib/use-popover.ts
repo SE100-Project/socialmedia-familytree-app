@@ -40,11 +40,25 @@ export function usePopover() {
       }
     }
 
+    function handleFocusOut(event: FocusEvent) {
+      const next = event.relatedTarget;
+      if (
+        next instanceof Node &&
+        wrapRef.current &&
+        !wrapRef.current.contains(next)
+      ) {
+        setOpen(false);
+      }
+    }
+
+    const wrap = wrapRef.current;
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    wrap?.addEventListener('focusout', handleFocusOut);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      wrap?.removeEventListener('focusout', handleFocusOut);
     };
   }, [open]);
 

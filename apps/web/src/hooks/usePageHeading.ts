@@ -45,8 +45,24 @@ export function usePageHeading() {
     }
     sync();
 
-    const observer = new MutationObserver(sync);
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
+    let rafId: number | null = null;
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        sync();
+      });
+    };
+
+    const target =
+      document.querySelector('main') ??
+      document.getElementById('root') ??
+      document.body;
+    const observer = new MutationObserver(scheduleSync);
+    observer.observe(target, { childList: true, subtree: true, characterData: true });
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [pathname]);
 }

@@ -50,7 +50,7 @@
 }
 
 .skip-link:not(:focus) {
-  transform: translateY(-80px);
+  transform: translateY(calc(-100% - 16px));
 }
 
 /* Shell layout & lớp phủ khi menu trên thanh trên mở */
@@ -66,7 +66,7 @@
   position: fixed;
   inset: 0;
   z-index: 39;
-  background: rgba(19, 32, 75, 0.55);
+  background: var(--bg-backdrop);
 }
 
 .shell-body {
@@ -547,10 +547,15 @@
   max-height: calc(100dvh - 88px);
   overflow-y: auto;
   background: var(--bg-page);
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 18px;
   padding: 20px;
   box-shadow: var(--shadow-lg);
+  transform-origin: top right;
+}
+
+:root[data-theme='dark'] .all-menu-panel {
+  border: 1px solid var(--border);
 }
 
 .all-menu-title {
@@ -1022,6 +1027,7 @@
   border-radius: 18px;
   padding: 16px;
   gap: 8px;
+  transform-origin: top right;
 }
 
 .notif-panel-head {
@@ -1584,6 +1590,15 @@
   body .ui-toast-stack {
     left: auto;
     max-width: 380px;
+  }
+}
+
+@media (pointer: coarse) {
+  .dc-seg-btn,
+  .dc-size-pill,
+  .notif-filter-pill,
+  .notif-mark-all-btn {
+    min-height: 44px;
   }
 }
 

@@ -462,6 +462,7 @@
 }
 
 .rpt-active-chip-clear {
+  position: relative;
   width: 28px;
   height: 28px;
   border: 0;
@@ -472,6 +473,12 @@
   place-items: center;
   cursor: pointer;
   padding: 0;
+}
+
+.rpt-active-chip-clear::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
 }
 
 .rpt-active-chip-clear:hover {
@@ -771,4 +778,11 @@
   .rpt-filter-btn {
     transition: none;
   }
+}
+
+@media (pointer: coarse) {
+  .rpt-period-chip {
+    min-height: 44px;
+  }
+}
 }

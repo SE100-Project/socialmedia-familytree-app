@@ -471,6 +471,7 @@ export function MyContributions({
             </div>
           ) : (
             <>
+              <div className="fd-table-wrap">
               <table className="fd-tbl">
                 <thead>
                   <tr>
@@ -522,6 +523,7 @@ export function MyContributions({
                   })}
                 </tbody>
               </table>
+              </div>
 
               <div className="fd-mobile-list">
                 {filteredItems.map((item) => {

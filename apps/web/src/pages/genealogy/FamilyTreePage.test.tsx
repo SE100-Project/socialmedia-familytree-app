@@ -86,6 +86,7 @@ vi.mock('@xyflow/react', () => ({
     setCenter: setCenterMock,
     getZoom: getZoomMock,
   }),
+  useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
 }));
 
 declare global {
@@ -1239,7 +1240,7 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
 
     const dropdown = container.querySelector('#tr-search-suggestions');
     expect(dropdown).not.toBeNull();
-    const optionBtn = dropdown!.querySelector('button.tr-search-option') as HTMLButtonElement;
+    const optionBtn = dropdown!.querySelector('li.tr-search-option') as HTMLElement;
     expect(optionBtn.textContent).toContain('Nguyễn Chi Thứ');
 
     await act(async () => {
@@ -1282,8 +1283,8 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
     await flushUi(4);
 
     const options = Array.from(
-      container.querySelectorAll('#tr-search-suggestions button.tr-search-option'),
-    ) as HTMLButtonElement[];
+      container.querySelectorAll('#tr-search-suggestions li.tr-search-option'),
+    ) as HTMLElement[];
     expect(options.length).toBeGreaterThanOrEqual(2);
     const pickedBtn = options.find((btn) => btn.textContent?.includes('Nguyễn Chi Thứ'))!;
     expect(pickedBtn).toBeDefined();

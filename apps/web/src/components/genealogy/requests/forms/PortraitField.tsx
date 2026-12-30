@@ -125,7 +125,8 @@ export function PortraitField({
             type="file"
             accept="image/jpeg,image/png,image/webp"
             className="visually-hidden"
-            aria-label={t('Chọn ảnh chân dung hồ sơ')}
+            tabIndex={-1}
+            aria-hidden="true"
             disabled={isPrivate}
             onChange={(e) => void handleFileSelect(e)}
           />

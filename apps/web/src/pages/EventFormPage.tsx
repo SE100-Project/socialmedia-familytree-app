@@ -218,23 +218,24 @@ function EventForm({ event }: { event: EventDetail | null }) {
               />
             </FormField>
 
-            {canPickTarget ? (
+            {canPickTarget ? (() => {
+              const targetError =
+                errors.target ??
+                (branchesQuery.isError ? t('Không tải được danh sách chi') : undefined);
+              return (
               <FormField
                 label={t('Dành cho')}
                 htmlFor="event-target"
                 errorId="event-target-error"
                 required
-                error={
-                  errors.target ??
-                  (branchesQuery.isError ? t('Không tải được danh sách chi') : undefined)
-                }
+                error={targetError}
               >
                 <select
                   id="event-target"
-                  className={`select-input${errors.target ? ' has-error' : ''}`}
+                  className={`select-input${targetError ? ' has-error' : ''}`}
                   value={values.target}
-                  aria-invalid={Boolean(errors.target)}
-                  aria-describedby={errors.target ? 'event-target-error' : undefined}
+                  aria-invalid={Boolean(targetError)}
+                  aria-describedby={targetError ? 'event-target-error' : undefined}
                   onChange={(e) => change({ target: e.target.value })}
                 >
                   {clanHead ? (
@@ -252,7 +253,8 @@ function EventForm({ event }: { event: EventDetail | null }) {
                   )}
                 </select>
               </FormField>
-            ) : (
+              );
+            })() : (
               <StaticField label={t('Dành cho')}>{branchName}</StaticField>
             )}
 

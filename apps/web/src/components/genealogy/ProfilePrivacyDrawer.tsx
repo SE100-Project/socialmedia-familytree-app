@@ -283,7 +283,7 @@ export function ProfilePrivacyDrawer({
     <div
       className="pvd-backdrop"
       role="presentation"
-      onClick={(e) => {
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >

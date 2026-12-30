@@ -21,6 +21,8 @@ export function AuthenticatorDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const passwordRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
+  const scanRef = useRef<HTMLDivElement>(null);
+  const cancelCloseRef = useRef<HTMLButtonElement>(null);
   const [step, setStep] = useState<Step>('confirm');
   const [password, setPassword] = useState('');
   const [setup, setSetup] = useState<TotpSetupResponse | null>(null);
@@ -31,7 +33,9 @@ export function AuthenticatorDialog({ onClose }: { onClose: () => void }) {
   const [askingClose, setAskingClose] = useState(false);
 
   useEffect(() => {
-    if (step === 'code' && !askingClose) codeRef.current?.focus();
+    if (askingClose) return;
+    if (step === 'code') codeRef.current?.focus();
+    else if (step === 'scan') scanRef.current?.focus();
   }, [step, askingClose]);
 
   function requestClose() {
@@ -120,11 +124,17 @@ export function AuthenticatorDialog({ onClose }: { onClose: () => void }) {
         onClose={requestClose}
         title={t('Khóa mới chưa được xác nhận')}
         mobile="card"
+        initialFocusRef={cancelCloseRef}
         footer={
           <>
-            <Button type="button" variant="secondary" onClick={() => setAskingClose(false)}>
+            <button
+              ref={cancelCloseRef}
+              type="button"
+              className="ui-btn ui-btn--secondary ui-btn--md"
+              onClick={() => setAskingClose(false)}
+            >
               {t('Quay lại')}
-            </Button>
+            </button>
             <Button type="button" variant="danger" onClick={onClose}>
               {t('Đóng')}
             </Button>
@@ -203,7 +213,7 @@ export function AuthenticatorDialog({ onClose }: { onClose: () => void }) {
           </>
         )}
         {step === 'scan' && setup && (
-          <div className="ac-scan">
+          <div ref={scanRef} tabIndex={-1} className="ac-scan">
             <div className="ac-qr">
               <QRCodeSVG
                 value={setup.uri}

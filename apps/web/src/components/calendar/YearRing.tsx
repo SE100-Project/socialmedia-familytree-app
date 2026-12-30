@@ -75,9 +75,9 @@ export function YearRing({ items, today }: { items: readonly CalendarItem[]; tod
   const geometry = useMemo(() => yearRingGeometry(size), [size]);
   const dots = useMemo(() => placeDots(items, today, geometry), [items, today, geometry]);
   const eventDots = dots.filter((dot) => dot.item.event);
-  const nearest = eventDots[0]?.item ?? null;
+  const nearest = eventDots[0]?.item ?? dots[0]?.item ?? null;
   const center = items.find((item) => item.key === activeKey) ?? nearest;
-  const tabStop = eventDots.some((dot) => dot.item.key === tabKey) ? tabKey : nearest?.key;
+  const tabStop = dots.some((dot) => dot.item.key === tabKey) ? tabKey : nearest?.key;
   const fontSize = LABEL_PX * rootFontScale() * (size < 480 ? 0.93 : 1);
 
   const renderSegments = (
@@ -106,10 +106,10 @@ export function YearRing({ items, today }: { items: readonly CalendarItem[]; tod
 
   const handleKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-    if (!step || eventDots.length === 0) return;
+    if (!step || dots.length === 0) return;
     event.preventDefault();
-    const current = eventDots.findIndex((dot) => dot.item.key === tabStop);
-    const next = eventDots[(current + step + eventDots.length) % eventDots.length].item.key;
+    const current = dots.findIndex((dot) => dot.item.key === tabStop);
+    const next = dots[(current + step + dots.length) % dots.length].item.key;
     setTabKey(next);
     svgRef.current?.querySelector<SVGElement>(`[data-dot="${CSS.escape(next)}"]`)?.focus();
   };
@@ -151,8 +151,19 @@ export function YearRing({ items, today }: { items: readonly CalendarItem[]; tod
           const shape = (
             <>
               <title>{label}</title>
-              {item.event && <circle cx={x} cy={y} r={hit} className="cal-dot-hit" />}
-              <circle cx={x} cy={y} r={r} className="cal-dot-shape" />
+              <circle cx={x} cy={y} r={hit} className="cal-dot-hit" />
+              {item.tone === 'LICH_GIO' ? (
+                <rect
+                  x={x - r * 0.85}
+                  y={y - r * 0.85}
+                  width={r * 1.7}
+                  height={r * 1.7}
+                  transform={`rotate(45 ${x} ${y})`}
+                  className="cal-dot-shape"
+                />
+              ) : (
+                <circle cx={x} cy={y} r={r} className="cal-dot-shape" />
+              )}
             </>
           );
           const hover = {
@@ -177,7 +188,20 @@ export function YearRing({ items, today }: { items: readonly CalendarItem[]; tod
               {shape}
             </Link>
           ) : (
-            <g key={item.key} className={`cal-dot cal-tone-${item.tone}`} {...hover}>
+            <g
+              key={item.key}
+              data-dot={item.key}
+              role="button"
+              tabIndex={item.key === tabStop ? 0 : -1}
+              aria-label={`${label}, ${toneLabel(t, item.tone)}`}
+              className={`cal-dot cal-tone-${item.tone}`}
+              {...hover}
+              onFocus={() => {
+                setActiveKey(item.key);
+                setTabKey(item.key);
+              }}
+              onBlur={() => setActiveKey(null)}
+            >
               {shape}
             </g>
           );

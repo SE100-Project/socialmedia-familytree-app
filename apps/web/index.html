@@ -27,6 +27,11 @@
               : 'light'
             : pref;
         document.documentElement.setAttribute('data-theme', resolved);
+        try {
+          if (localStorage.getItem('gp_font_size') === 'large') {
+            document.documentElement.classList.add('font-size-large');
+          }
+        } catch (e) {}
       })();
     </script>
   </head>

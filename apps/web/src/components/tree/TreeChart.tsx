@@ -2,6 +2,7 @@ import {
   MiniMap,
   ReactFlow,
   useReactFlow,
+  useViewport,
   type Edge,
   type FitViewOptions,
   type Node,
@@ -10,6 +11,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { LocateFixed, Maximize, Minus, Plus } from 'lucide-react';
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -303,6 +305,53 @@ export interface TreeChartProps {
   locatingViewer?: boolean;
 }
 
+const GenerationRail = memo(function GenerationRail({
+  direction,
+  markers,
+  nodeWidth,
+  nodeHeight,
+}: {
+  direction: TreeLayoutDirection;
+  markers: readonly GenerationMarker[];
+  nodeWidth: number;
+  nodeHeight: number;
+}) {
+  const t = useT();
+  const viewport = useViewport();
+  const isLr = direction === 'LR';
+  const mainOffset = isLr ? viewport.x : viewport.y;
+  const crossOffset = isLr ? viewport.y : viewport.x;
+  const mainSize = isLr ? nodeWidth : nodeHeight;
+  const crossSize = (isLr ? nodeHeight : nodeWidth) * viewport.zoom;
+
+  return (
+    <div
+      className={`tr-gen-rail ${isLr ? 'tr-gen-rail--lr' : 'tr-gen-rail--tb'}`}
+      aria-hidden="true"
+    >
+      {markers.map((marker) => {
+        const startOnScreen = marker.start * viewport.zoom + mainOffset;
+        const covered = marker.crossStarts.some((cross) => {
+          const begin = cross * viewport.zoom + crossOffset;
+          return begin < RAIL_SIZE[direction] && begin + crossSize > 0;
+        });
+        const coord = covered ? startOnScreen - 14 : startOnScreen + (mainSize * viewport.zoom) / 2;
+        return (
+          <span
+            key={`${marker.generation}-${marker.start}`}
+            className={`tr-gen-label${covered ? ' is-collapsed' : ''}`}
+            style={isLr ? { left: coord } : { top: coord }}
+          >
+            {covered
+              ? marker.generation
+              : t('Đời {generation}', { generation: marker.generation })}
+          </span>
+        );
+      })}
+    </div>
+  );
+});
+
 export function TreeChart({
   nodes,
   edges,
@@ -323,7 +372,6 @@ export function TreeChart({
   const [containerWidth, setContainerWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280,
   );
-  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
 
   useEffect(() => {
     const el = containerRef.current;
@@ -378,13 +426,8 @@ export function TreeChart({
     [branches, viewerProfileId],
   );
 
-  const handleMove = useCallback((_event: unknown, nextViewport: Viewport) => {
-    setViewport(nextViewport);
-  }, []);
-
   const handleMoveEnd = useCallback(
     (event: unknown, nextViewport: Viewport) => {
-      setViewport(nextViewport);
       onMoveEnd(event, nextViewport);
     },
     [onMoveEnd],
@@ -406,7 +449,6 @@ export function TreeChart({
         elementsSelectable={false}
         onlyRenderVisibleElements
         onNodeClick={onNodeClick}
-        onMove={handleMove}
         onMoveEnd={handleMoveEnd}
         fitView
         fitViewOptions={TREE_FIT_VIEW_OPTIONS}
@@ -423,38 +465,13 @@ export function TreeChart({
             nodeColor={getMiniMapNodeColor}
           />
         )}
+        <GenerationRail
+          direction={direction}
+          markers={generationMarkers}
+          nodeWidth={layout.nodeWidth}
+          nodeHeight={layout.nodeHeight}
+        />
       </ReactFlow>
-
-      <div
-        className={`tr-gen-rail ${direction === 'LR' ? 'tr-gen-rail--lr' : 'tr-gen-rail--tb'}`}
-        aria-hidden="true"
-      >
-        {generationMarkers.map((marker) => {
-          const isLr = direction === 'LR';
-          const mainOffset = isLr ? viewport.x : viewport.y;
-          const crossOffset = isLr ? viewport.y : viewport.x;
-          const mainSize = isLr ? layout.nodeWidth : layout.nodeHeight;
-          const crossSize = (isLr ? layout.nodeHeight : layout.nodeWidth) * viewport.zoom;
-          const startOnScreen = marker.start * viewport.zoom + mainOffset;
-          // Có thẻ chạy vào vùng nhãn thì nhãn thu còn số và lùi vào khe giữa hai đời, không che tên.
-          const covered = marker.crossStarts.some((cross) => {
-            const begin = cross * viewport.zoom + crossOffset;
-            return begin < RAIL_SIZE[direction] && begin + crossSize > 0;
-          });
-          const coord = covered ? startOnScreen - 14 : startOnScreen + (mainSize * viewport.zoom) / 2;
-          return (
-            <span
-              key={`${marker.generation}-${marker.start}`}
-              className={`tr-gen-label${covered ? ' is-collapsed' : ''}`}
-              style={isLr ? { left: coord } : { top: coord }}
-            >
-              {covered
-                ? marker.generation
-                : t('Đời {generation}', { generation: marker.generation })}
-            </span>
-          );
-        })}
-      </div>
 
       <TreeLegend compact={compactLegend} onOpenGuide={onOpenGuide} />
 

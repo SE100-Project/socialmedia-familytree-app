@@ -6,7 +6,7 @@
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(19, 32, 75, 0.55);
+  background: var(--bg-backdrop);
   display: flex;
   justify-content: flex-end;
 }

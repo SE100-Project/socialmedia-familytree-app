@@ -77,6 +77,7 @@ export function EventDateField({
             id={id}
             className={`select-input${error ? ' has-error' : ''}`}
             aria-label={t('Ngày âm')}
+            aria-invalid={Boolean(error)}
             aria-describedby={described}
             value={value.day}
             disabled={disabled}
@@ -92,6 +93,8 @@ export function EventDateField({
           <select
             className={`select-input${error ? ' has-error' : ''}`}
             aria-label={t('Tháng âm')}
+            aria-invalid={Boolean(error)}
+            aria-describedby={described}
             value={value.month}
             disabled={disabled}
             onChange={(event) => changeLunar({ month: event.target.value })}
@@ -110,6 +113,8 @@ export function EventDateField({
             placeholder={t('Năm')}
             value={value.year}
             hasError={Boolean(error)}
+            aria-invalid={Boolean(error)}
+            aria-describedby={described}
             disabled={disabled}
             onChange={(event) => changeLunar({ year: event.target.value.replace(/\D/g, '') })}
           />

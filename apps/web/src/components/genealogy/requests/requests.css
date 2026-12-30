@@ -988,6 +988,10 @@
   font-family: inherit;
   font-size: 0.9375rem;
   line-height: 1.5rem;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .rq-thread-input:focus {
@@ -1288,6 +1292,13 @@
     width: 100%;
   }
 
+  .rq-diff-table tbody td[data-label]::before {
+    content: attr(data-label) ': ';
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
   /* Chân biểu mẫu dính đáy phía trên .mobile-bar (cao 63px, z-index 35) */
   .rq-form-footer {
     position: sticky;
@@ -1308,7 +1319,8 @@
   .rq-back-link,
   .rq-row,
   .rq-type-option,
-  .rq-mode-btn {
+  .rq-mode-btn,
+  .rq-thread-input {
     transition: none;
   }
 

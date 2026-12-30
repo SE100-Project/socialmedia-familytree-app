@@ -443,7 +443,7 @@ export function RequestDetail({
                   {diffRows.map((row) => (
                     <tr key={row.field}>
                       <th scope="row">{row.label}</th>
-                      <td>
+                      <td data-label={t('Trên cây hiện tại')}>
                         {row.field === 'portraitMediaId' ? (
                           <PortraitDiffPreview mediaId={row.beforeMediaId} />
                         ) : row.changed && row.beforeVal !== '—' ? (
@@ -452,7 +452,7 @@ export function RequestDetail({
                           <span className="rq-diff-old--plain">{row.beforeVal}</span>
                         )}
                       </td>
-                      <td>
+                      <td data-label={t('Đề nghị sửa thành')}>
                         {row.field === 'portraitMediaId' ? (
                           row.beforeMediaId && !row.afterMediaId ? (
                             <span className="rq-diff-new">{t('Gỡ ảnh')}</span>

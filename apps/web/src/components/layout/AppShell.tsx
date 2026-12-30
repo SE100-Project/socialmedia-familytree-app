@@ -1,6 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef } from 'react';
 import { Outlet, useLocation, useNavigationType } from 'react-router-dom';
-import { useT } from '../../lib/i18n';
 import { useMe } from '../../lib/me';
 import { Spinner } from '../ui';
 import { MobileBar } from './MobileBar';
@@ -18,7 +17,6 @@ export function AppShell() {
   const navigationTypeRef = useRef(navigationType);
   navigationTypeRef.current = navigationType;
   const prevPathnameRef = useRef(location.pathname);
-  const t = useT();
 
   useEffect(() => {
     if (prevPathnameRef.current === location.pathname) return;
@@ -41,7 +39,7 @@ export function AppShell() {
       <div className="shell-body">
         {showSideMenu && <SideMenu nav={nav} />}
         <main id={MAIN_CONTENT_ID} className="app-main" tabIndex={-1}>
-          <RouteErrorBoundary title={t('Không thể hiển thị trang này')}>
+          <RouteErrorBoundary title="Không thể hiển thị trang này">
             <Suspense fallback={<Spinner fullPage />}>
               <Outlet />
             </Suspense>

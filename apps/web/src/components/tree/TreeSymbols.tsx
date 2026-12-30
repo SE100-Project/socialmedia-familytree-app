@@ -78,7 +78,7 @@ export function TreeSymbol({ kind, size = 24, title, className, x, y }: TreeSymb
       {kind === 'alive' && <circle cx="12" cy="12" r="5" fill="var(--success-fill)" />}
       {kind === 'deceased' && <path d={CANDLE_PATH} fill="var(--text-on-fill)" />}
       {kind === 'single' && (
-        <circle cx="12" cy="12" r="4" stroke="var(--tree-deceased)" strokeWidth="2" />
+        <circle cx="12" cy="12" r="4" stroke="var(--text-secondary)" strokeWidth="2" />
       )}
       {kind === 'married' && (
         <>
@@ -88,8 +88,8 @@ export function TreeSymbol({ kind, size = 24, title, className, x, y }: TreeSymb
       )}
       {kind === 'widowed' && (
         <>
-          <circle cx="9" cy="12" r="4" stroke="var(--tree-deceased)" strokeWidth="2" />
-          <circle cx="15" cy="12" r="4" stroke="var(--gold)" strokeWidth="2" />
+          <circle cx="9" cy="12" r="4" stroke="var(--text-secondary)" strokeWidth="2" />
+          <circle cx="15" cy="12" r="4" stroke="var(--brand-accent)" strokeWidth="2" />
         </>
       )}
       {kind === 'divorced' && (

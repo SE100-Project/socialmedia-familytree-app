@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useLanguage, useT } from '../../lib/i18n';
 import { Button } from '../ui';
 import { formatMoney } from './fund-format';
@@ -38,8 +38,9 @@ export function MonthlyBars({
   const t = useT();
   const language = useLanguage();
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const baseId = useId();
   const incomeLabel = t('Thu');
-  const expenseLabel = language === 'en' ? t('Khoản chi') : 'Chi';
+  const expenseLabel = t('Chi');
 
   const maxValue = months.reduce(
     (max, item) => Math.max(max, item.income, item.expense),
@@ -60,7 +61,6 @@ export function MonthlyBars({
           <span className="fd-bars-dot fd-bars-dot--expense" />
           <span>{expenseLabel}</span>
         </span>
-        <span className="fd-bars-unit">{t('Triệu đồng')}</span>
       </div>
 
       {isLoading ? (
@@ -106,20 +106,46 @@ export function MonthlyBars({
                     ? 'fd-bars-tip fd-bars-tip--end'
                     : 'fd-bars-tip';
               const monthHeading = item.fullLabel ?? item.label;
+              const tipId = `${baseId}-tip-${item.key}`;
 
               return (
-                <button
+                <div
                   key={item.key}
-                  type="button"
-                  className="fd-bars-group"
-                  aria-label={`${monthHeading}: ${incomeLabel} ${formatMoney(item.income, language)}, ${expenseLabel} ${formatMoney(item.expense, language)}`}
-                  onMouseEnter={() => setActiveKey(item.key)}
-                  onMouseLeave={() => setActiveKey((curr) => (curr === item.key ? null : curr))}
-                  onFocus={() => setActiveKey(item.key)}
-                  onBlur={() => setActiveKey((curr) => (curr === item.key ? null : curr))}
+                  className="fd-bars-group-wrap"
                 >
+                  <button
+                    type="button"
+                    className="fd-bars-group"
+                    aria-label={`${monthHeading}: ${incomeLabel} ${formatMoney(item.income, language)}, ${expenseLabel} ${formatMoney(item.expense, language)}`}
+                    aria-describedby={isActive ? tipId : undefined}
+                    onMouseEnter={() => setActiveKey(item.key)}
+                    onMouseLeave={() => setActiveKey((curr) => (curr === item.key ? null : curr))}
+                    onFocus={() => setActiveKey(item.key)}
+                    onBlur={() => setActiveKey((curr) => (curr === item.key ? null : curr))}
+                    onClick={() => setActiveKey((curr) => (curr === item.key ? null : item.key))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && isActive) {
+                        e.stopPropagation();
+                        setActiveKey(null);
+                      }
+                    }}
+                  >
+                    <span className="fd-bars-columns" aria-hidden="true">
+                      <span
+                        className="fd-bars-bar fd-bars-bar--income"
+                        style={{ height: `${incomePct}%` }}
+                      />
+                      <span
+                        className="fd-bars-bar fd-bars-bar--expense"
+                        style={{ height: `${expensePct}%` }}
+                      />
+                    </span>
+                    <span className="fd-bars-label" aria-hidden="true">
+                      {item.label}
+                    </span>
+                  </button>
                   {isActive && (
-                    <span className={tipPosClass} role="tooltip">
+                    <span id={tipId} className={tipPosClass} role="tooltip">
                       <span className="fd-bars-tip-title">{monthHeading}</span>
                       <span className="fd-bars-tip-row">
                         <span>{incomeLabel}</span>
@@ -131,20 +157,7 @@ export function MonthlyBars({
                       </span>
                     </span>
                   )}
-                  <span className="fd-bars-columns" aria-hidden="true">
-                    <span
-                      className="fd-bars-bar fd-bars-bar--income"
-                      style={{ height: `${incomePct}%` }}
-                    />
-                    <span
-                      className="fd-bars-bar fd-bars-bar--expense"
-                      style={{ height: `${expensePct}%` }}
-                    />
-                  </span>
-                  <span className="fd-bars-label" aria-hidden="true">
-                    {item.label}
-                  </span>
-                </button>
+                </div>
               );
             })}
           </div>

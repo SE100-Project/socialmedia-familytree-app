@@ -70,6 +70,8 @@ export interface ReportFiltersProps {
   onExport: () => void;
 }
 
+const REPORT_DATE_ERROR_ID = 'rpt-date-error';
+
 export function ReportFilters({
   funds,
   selectedFundId,
@@ -94,6 +96,7 @@ export function ReportFilters({
   const [periodOpen, setPeriodOpen] = useState(false);
   const periodWrapRef = useRef<HTMLDivElement>(null);
   const periodTriggerRef = useRef<HTMLButtonElement>(null);
+  const periodPanelRef = useRef<HTMLDivElement>(null);
   const periodPanelId = useId();
   const fromInputId = useId();
   const toInputId = useId();
@@ -101,6 +104,11 @@ export function ReportFilters({
   useEffect(() => {
     if (!periodOpen) return;
     let closed = false;
+
+    const firstFocusable = periodPanelRef.current?.querySelector<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    firstFocusable?.focus();
 
     function closeAndRestore() {
       if (closed) return;
@@ -119,6 +127,22 @@ export function ReportFilters({
       if (event.key === 'Escape') {
         event.preventDefault();
         closeAndRestore();
+      } else if (event.key === 'Tab' && periodPanelRef.current) {
+        const focusables = Array.from(
+          periodPanelRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     }
 
@@ -243,6 +267,7 @@ export function ReportFilters({
 
         {periodOpen && (
           <div
+            ref={periodPanelRef}
             id={periodPanelId}
             className="rpt-period-panel"
             role="dialog"
@@ -289,6 +314,8 @@ export function ReportFilters({
                   id={fromInputId}
                   type="date"
                   className={`ui-input${dateError ? ' has-error' : ''}`}
+                  aria-invalid={Boolean(dateError)}
+                  aria-describedby={dateError ? REPORT_DATE_ERROR_ID : undefined}
                   value={from}
                   onChange={(e) => onChangeFrom(e.target.value)}
                 />
@@ -302,6 +329,8 @@ export function ReportFilters({
                   id={toInputId}
                   type="date"
                   className={`ui-input${dateError ? ' has-error' : ''}`}
+                  aria-invalid={Boolean(dateError)}
+                  aria-describedby={dateError ? REPORT_DATE_ERROR_ID : undefined}
                   value={to}
                   onChange={(e) => onChangeTo(e.target.value)}
                 />
@@ -328,11 +357,17 @@ export function ReportFilters({
   );
 }
 
-export function ReportDateErrorBanner({ error }: { error: string | null }) {
+export function ReportDateErrorBanner({
+  error,
+  id = REPORT_DATE_ERROR_ID,
+}: {
+  error: string | null;
+  id?: string;
+}) {
   const t = useT();
   if (!error) return null;
   return (
-    <div className="rpt-date-alert" role="alert">
+    <div id={id} className="rpt-date-alert" role="alert">
       <AlertTriangle size={18} aria-hidden="true" />
       <span>{t(error)}</span>
     </div>

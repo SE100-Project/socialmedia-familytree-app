@@ -567,6 +567,7 @@
   border-radius: 6px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   font-size: 0.8125rem;
   line-height: 1.125rem;
@@ -753,6 +754,7 @@
   line-height: 18px;
   letter-spacing: -0.015em;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1297,6 +1299,7 @@
   line-height: 1.25rem;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .tr-outline-spouse-status {
@@ -1478,17 +1481,19 @@
 }
 
 .tr-guide-dot {
-  width: 8px;
+  width: 24px;
   height: 8px;
   border-radius: var(--radius-pill);
   background: var(--border-strong);
+  transform-origin: center;
+  transform: scaleX(0.333);
   transition:
-    width 0.15s ease,
+    transform 0.15s var(--ease-out),
     background-color 0.15s ease;
 }
 
 .tr-guide-dot.is-active {
-  width: 24px;
+  transform: scaleX(1);
   background: var(--brand-fill);
 }
 
@@ -2382,5 +2387,20 @@
   .tr-ring-group,
   .tr-ring-shape {
     transition: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .tr-view-btn,
+  .tr-branch-pill,
+  .tr-breadcrumb-btn,
+  .tr-legend-guide-btn,
+  .tr-ring-recenter {
+    min-height: 44px;
+  }
+
+  .tr-search-clear {
+    width: 44px;
+    height: 44px;
   }
 }

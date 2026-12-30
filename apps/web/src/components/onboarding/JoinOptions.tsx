@@ -61,7 +61,7 @@ export function JoinOptions({
             ) : (
               <button
                 type="button"
-                className="ui-btn ui-btn--secondary ui-btn--sm"
+                className="ui-btn ui-btn--secondary ui-btn--md"
                 onClick={onSelectJoin}
               >
                 {t('Nhập mã')}
@@ -91,7 +91,7 @@ export function JoinOptions({
               ) : (
                 <Link
                   to="/onboarding/invitations"
-                  className="ui-btn ui-btn--secondary ui-btn--sm"
+                  className="ui-btn ui-btn--secondary ui-btn--md"
                 >
                   {t('Xem lời mời')}
                 </Link>
@@ -109,7 +109,7 @@ export function JoinOptions({
           <div className="ob-option-action">
             <button
               type="button"
-              className="ui-btn ui-btn--secondary ui-btn--sm"
+              className="ui-btn ui-btn--secondary ui-btn--md"
               onClick={onSelectCreate}
             >
               {t('Tạo họ mới')}

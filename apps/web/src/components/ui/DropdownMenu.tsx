@@ -18,7 +18,7 @@ export type DropdownTriggerProps = {
   id: string;
   'aria-haspopup': 'menu';
   'aria-expanded': boolean;
-  'aria-controls': string;
+  'aria-controls': string | undefined;
   onClick: () => void;
   onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => void;
   ref: (el: HTMLButtonElement | null) => void;
@@ -74,11 +74,11 @@ export function DropdownMenu({
   // Click ra ngoài
   useEffect(() => {
     if (!open) return;
-    const onDown = (event: MouseEvent) => {
+    const onDown = (event: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
     };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
   }, [open]);
 
   // Focus mục đầu/cuối khi mở
@@ -117,7 +117,7 @@ export function DropdownMenu({
     id: triggerId,
     'aria-haspopup': 'menu',
     'aria-expanded': open,
-    'aria-controls': panelId,
+    'aria-controls': open ? panelId : undefined,
     onClick: () => setOpen((v) => !v),
     onKeyDown: (e) => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

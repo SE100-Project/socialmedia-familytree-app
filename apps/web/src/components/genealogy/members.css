@@ -184,6 +184,7 @@
   line-height: 1.25rem;
   color: var(--text-secondary);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .mb-table {
@@ -273,6 +274,7 @@
   font-size: 0.8125rem;
   line-height: 1.25rem;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Khung chờ 5 hàng */
@@ -527,6 +529,7 @@
     font-size: 0.8125rem;
     line-height: 1.25rem;
     color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
   }
 
   .mb-table tbody td.mb-cell-inline + td.mb-cell-inline {

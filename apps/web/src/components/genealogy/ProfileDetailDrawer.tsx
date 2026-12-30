@@ -315,7 +315,7 @@ export function ProfileDetailDrawer({
     <div
       className="pdr-backdrop"
       role="presentation"
-      onClick={(e) => {
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >

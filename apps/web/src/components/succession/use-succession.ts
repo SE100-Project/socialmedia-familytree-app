@@ -58,7 +58,9 @@ export function useSuccession(clanId: string) {
   const [errors, setErrors] = useState<TransferClanHeadFormErrors>({});
   const [failure, setFailure] = useState<{ message: string; stale: boolean } | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [result, setResult] = useState<TransferClanHeadResult | null>(null);
+  const [result, setResult] = useState<
+    (TransferClanHeadResult & { newHeadName: string | null }) | null
+  >(null);
 
   const contextQuery = useQuery({
     queryKey: SUCCESSION_QUERY_KEYS.context(clanId),
@@ -208,7 +210,7 @@ export function useSuccession(clanId: string) {
     },
     onSuccess: (transferred) => {
       setConfirmOpen(false);
-      setResult(transferred);
+      setResult({ ...transferred, newHeadName: successor?.fullName ?? null });
       setValues(EMPTY);
       setConfirmDeceased(false);
       setErrors({});

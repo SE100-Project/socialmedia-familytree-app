@@ -73,10 +73,17 @@
     color 0.15s ease;
 }
 
+.code-box.is-filled {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
 .code-box:focus {
   outline: none;
-  border: 2px solid var(--brand-primary);
-  box-shadow: 0 0 0 4px var(--brand-primary-ring);
+  border-color: var(--brand-primary);
+  box-shadow:
+    inset 0 0 0 1px var(--brand-primary),
+    0 0 0 4px var(--brand-primary-ring);
 }
 
 .code-box.is-error {
@@ -85,8 +92,10 @@
 }
 
 .code-box.is-error:focus {
-  border: 2px solid var(--danger);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 28%, transparent);
+  border-color: var(--danger);
+  box-shadow:
+    inset 0 0 0 1px var(--danger),
+    0 0 0 4px color-mix(in srgb, var(--danger) 28%, transparent);
 }
 
 .code-box:disabled {
