@@ -255,7 +255,11 @@ export function validateProfileCorrectionForm(
     effectiveDeath &&
     isValidCalendarDate(effectiveBirth) &&
     isValidCalendarDate(effectiveDeath) &&
-    isDeathBeforeBirth(effectiveBirth, effectiveDeath, values.deathCalendar || null)
+    isDeathBeforeBirth(
+      effectiveBirth,
+      effectiveDeath,
+      values.deathCalendar || original.deathCalendar || null,
+    )
   ) {
     errors.deathDate = 'Ngày mất không được trước ngày sinh.';
   }

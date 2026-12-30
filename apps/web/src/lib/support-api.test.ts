@@ -154,5 +154,24 @@ describe('support-api validators', () => {
     );
     expect(solarInvalid.valid).toBe(false);
     expect(solarInvalid.errors.deathDate).toBeTruthy();
+
+    const lunarFallbackProfile: CorrectableProfile = {
+      ...deceasedProfile,
+      birthDate: '2026-01-10',
+      deathDate: '2025-12-14',
+      deathCalendar: 'LUNAR',
+    };
+    const fallbackResult = validateProfileCorrectionForm(
+      {
+        fullName: lunarFallbackProfile.fullName,
+        birthDate: '2026-01-10',
+        deathDate: '2025-12-15',
+        deathCalendar: '',
+        note: 'Chỉ sửa ngày mất khi chưa truyền lại loại lịch',
+      },
+      lunarFallbackProfile,
+      todayKey,
+    );
+    expect(fallbackResult.errors.deathDate).toBeUndefined();
   });
 });
