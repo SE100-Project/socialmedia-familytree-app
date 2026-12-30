@@ -26,6 +26,7 @@ import {
 } from '@prisma/client';
 import { AuditModule } from '../audit/audit.module';
 import { AuthUser } from '../auth/auth.guard';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBranchDto, CreateClanDto, ListProfilesQueryDto, UpdateBranchDto } from './dto';
@@ -801,6 +802,14 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Yêu cầu c
       .useValue(db.prisma)
       .overrideProvider(TREE_ANCESTOR_CHECKER)
       .useValue(db.ancestorChecker)
+      .overrideProvider(ConversationSyncService)
+      .useValue({
+        registerGateway: jest.fn(),
+        ensureClanRoom: jest.fn().mockResolvedValue(undefined),
+        ensureBranchRoom: jest.fn().mockResolvedValue(undefined),
+        syncAccountAutoRooms: jest.fn().mockResolvedValue(undefined),
+        removeAccountFromAutoRooms: jest.fn().mockResolvedValue(undefined),
+      })
       .compile();
 
     clansController = moduleRef.get(ClansController);
