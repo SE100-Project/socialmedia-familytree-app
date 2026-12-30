@@ -268,8 +268,11 @@ export function EngagementReport({ clanHead, managedBranchIds }: EngagementRepor
           </section>
 
           <div className="rpt-card rpt-eng-note" role="note">
-            <p>{report.note}</p>
-            <p className="text-muted">{report.countingRule}</p>
+            <p>
+              {t(
+                'Số liệu phản ánh bài viết, bình luận và cảm xúc đang hiển thị trong kỳ; mang tính tham khảo, không chấm điểm gắn kết.',
+              )}
+            </p>
           </div>
         </>
       ) : null}

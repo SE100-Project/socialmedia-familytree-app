@@ -8,6 +8,7 @@ import {
 import { useT } from '../../lib/i18n';
 import { Button, Dialog, FormField } from '../ui';
 import { getCategoryOptionLabel, getScopeOptionLabel } from './feed-labels';
+import { renderTextWithMentions } from './PostContentRenderer';
 
 export interface EditPostDialogProps {
   post: FeedPostView | null;
@@ -281,7 +282,7 @@ export function SharePostDialog({
 
         <div className="fd-embed fd-embed--share">
           <p className="fd-embed-meta">{post.authorName}</p>
-          {post.content && <p className="fd-embed-desc">{post.content}</p>}
+          {post.content && <p className="fd-embed-desc">{renderTextWithMentions(post.content)}</p>}
         </div>
       </form>
     </Dialog>

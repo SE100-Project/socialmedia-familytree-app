@@ -7,6 +7,7 @@ import {
   formatFeedError,
   getCategoryOptionLabel,
   getScopeOptionLabel,
+  isSystemGeneratedPost,
   matchesPostCategory,
 } from '../components/feed/feed-labels';
 import { FeedEmptyState, FeedErrorState, FeedSkeleton } from '../components/feed/FeedStates';
@@ -257,6 +258,8 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
               {posts.map((post) => {
                 const own = isOwnPost(post);
                 const canMod = canModerateFeedPost(user, post);
+                const isSystemPost = isSystemGeneratedPost(post);
+                const canDeletePost = isSystemPost ? canMod : own || canMod;
                 return (
                   <PostCard
                     key={post.id}
@@ -290,7 +293,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                             )
                         : undefined
                     }
-                    onEdit={own ? () => setEditingPost(post) : undefined}
+                    onEdit={own && !isSystemPost ? () => setEditingPost(post) : undefined}
                     onHide={
                       canMod
                         ? () =>
@@ -298,12 +301,12 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                         : undefined
                     }
                     onDelete={
-                      own || canMod
+                      canDeletePost
                         ? () =>
                             setModeratingPost({
                               post,
                               action: 'delete',
-                              requireReason: !own && canMod,
+                              requireReason: isSystemPost || (!own && canMod),
                             })
                         : undefined
                     }
@@ -394,7 +397,11 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
                 )
             : undefined
         }
-        onEdit={dialogPost && isOwnPost(dialogPost) ? () => setEditingPost(dialogPost) : undefined}
+        onEdit={
+          dialogPost && isOwnPost(dialogPost) && !isSystemGeneratedPost(dialogPost)
+            ? () => setEditingPost(dialogPost)
+            : undefined
+        }
         onHide={
           dialogPost && canModerateFeedPost(user, dialogPost)
             ? () =>
@@ -402,12 +409,17 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
             : undefined
         }
         onDelete={
-          dialogPost && (isOwnPost(dialogPost) || canModerateFeedPost(user, dialogPost))
+          dialogPost &&
+          (isSystemGeneratedPost(dialogPost)
+            ? canModerateFeedPost(user, dialogPost)
+            : isOwnPost(dialogPost) || canModerateFeedPost(user, dialogPost))
             ? () =>
                 setModeratingPost({
                   post: dialogPost,
                   action: 'delete',
-                  requireReason: !isOwnPost(dialogPost) && canModerateFeedPost(user, dialogPost),
+                  requireReason:
+                    isSystemGeneratedPost(dialogPost) ||
+                    (!isOwnPost(dialogPost) && canModerateFeedPost(user, dialogPost)),
                 })
             : undefined
         }

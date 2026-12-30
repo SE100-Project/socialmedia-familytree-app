@@ -146,7 +146,7 @@ describe('ReportsPage (Giai đoạn 5C)', () => {
       'true',
     );
     expect(await screen.findByText('Báo hỷ')).toBeTruthy();
-    expect(screen.getByText(/BR-11/)).toBeTruthy();
+    expect(screen.getByText(/không chấm điểm gắn kết/)).toBeTruthy();
     expect(screen.getByTestId('location-probe').textContent).toBe('/reports?tab=engagement');
   });
 

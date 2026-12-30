@@ -140,3 +140,7 @@ export function canModerateFeedPost(
   if (post.scope !== 'TRONG_CHI' || !post.branchId) return false;
   return getManagedBranchIds(user).includes(post.branchId);
 }
+
+export function isSystemGeneratedPost(post: Pick<FeedPostView, 'embedPayload'>): boolean {
+  return Boolean(post.embedPayload && post.embedPayload.systemGenerated === true);
+}

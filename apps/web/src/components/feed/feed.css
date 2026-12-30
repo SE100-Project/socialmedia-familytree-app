@@ -884,6 +884,7 @@
   border-top: 1px solid var(--border);
   padding-top: 8px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
@@ -891,6 +892,7 @@
 
 .fd-post-actions-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -912,10 +914,23 @@
   line-height: 1.5rem;
   font-weight: 500;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
+}
+
+@media (max-width: 480px) {
+  .fd-action-btn {
+    padding: 0 8px;
+    gap: 6px;
+    font-size: 0.875rem;
+  }
+
+  .fd-save-label {
+    display: none;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -1194,4 +1194,144 @@ describe('HomePage — Làm mới bảng tin & gia hạn liên kết media', () 
     expect(container.textContent).toContain('Viết tiếp bài đang soạn');
     queryClient.clear();
   });
+
+  it('cho phép tác giả sửa/chia sẻ bài (render @mention thành link), Trưởng họ ghim và xóa thẻ tự động systemGenerated bắt buộc lý do', async () => {
+    const profileId = '16bace40-1111-4111-8111-111111111111';
+    const clanHeadMe: Me = {
+      ...memberMe,
+      roles: [{ type: 'CLAN_HEAD', clanId: 'clan-1', branchId: null }],
+    };
+    const normalPost = makePost({
+      id: 'post-own',
+      status: 'PUBLISHED',
+      content: `Chào @[Nguyễn Văn An](${profileId})`,
+      pinned: false,
+      official: false,
+    });
+    const systemPost = makePost({
+      id: 'post-sys',
+      authorId: memberMe.id,
+      embedType: 'EVENT',
+      embedPayload: {
+        systemGenerated: true,
+        eventId: 'evt-1',
+        title: 'Giỗ tổ mùa xuân',
+        solarDate: '2027-02-10',
+      },
+      content: 'Sự kiện sắp tới',
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const rawUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = new URL(rawUrl, 'http://localhost');
+      const method = init?.method ?? 'GET';
+      if (url.pathname === '/api/auth/me') return jsonResponse(clanHeadMe);
+      if (url.pathname === '/api/profiles/me') return jsonResponse({ displayName: 'Nguyễn Văn An' });
+      if (url.pathname === '/api/clans/current/stats') return jsonResponse({});
+      if (url.pathname === '/api/posts' && method === 'GET') {
+        return jsonResponse({ items: [normalPost, systemPost], nextCursor: null });
+      }
+      if (url.pathname === '/api/posts/post-own/pin' && method === 'PATCH') {
+        return jsonResponse({ ...normalPost, pinned: true });
+      }
+      if (url.pathname === '/api/posts/post-own' && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        return jsonResponse({ ...normalPost, ...body });
+      }
+      if (url.pathname === '/api/posts/post-own/share' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        return jsonResponse(
+          makePost({
+            id: 'post-shared',
+            embedType: 'SHARE',
+            content: body.message ?? '',
+            embedPayload: {
+              targetPostId: normalPost.id,
+              authorName: normalPost.authorName,
+              content: normalPost.content,
+              available: true,
+            },
+          }),
+        );
+      }
+      if (url.pathname === '/api/posts/post-sys' && method === 'DELETE') {
+        return jsonResponse({ id: 'post-sys', status: 'DELETED' });
+      }
+      return jsonResponse({});
+    });
+
+    const queryClient = createAppQueryClient();
+    await renderHome(queryClient);
+    await flushMicrotasks();
+
+    // 1. Thẻ tự động systemGenerated ẩn Chỉnh sửa và bắt nhập lý do khi Xóa
+    const menuBtns = Array.from(container.querySelectorAll('button[aria-label="Tùy chọn bài viết"]'));
+    expect(menuBtns).toHaveLength(2);
+    await act(async () => {
+      fireEvent.click(menuBtns[1]);
+    });
+    const sysMenu = document.body.querySelector('[role="menu"]')!;
+    expect(sysMenu.textContent).not.toContain('Chỉnh sửa bài viết');
+    const sysDeleteBtn = Array.from(sysMenu.querySelectorAll('[role="menuitem"]')).find((el) =>
+      el.textContent?.includes('Xóa bài viết này'),
+    )!;
+    await act(async () => {
+      fireEvent.click(sysDeleteBtn);
+    });
+    const delDialog = document.body.querySelector('[role="dialog"]')!;
+    const reasonBox = delDialog.querySelector('textarea') as HTMLTextAreaElement;
+    expect(reasonBox).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(reasonBox, { target: { value: 'Trùng lịch sự kiện' } });
+    });
+    const confirmDel = Array.from(delDialog.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Xác nhận xóa'),
+    )!;
+    await act(async () => {
+      fireEvent.click(confirmDel);
+    });
+    await flushMicrotasks();
+    expect(
+      fetchSpy.mock.calls.some(([u, i]) => {
+        const path = new URL(String(u), 'http://localhost').pathname;
+        return path === '/api/posts/post-sys' && i?.method === 'DELETE';
+      }),
+    ).toBe(true);
+
+    // 2. Ghim bài thường
+    const remainingMenuBtn = container.querySelector(
+      'button[aria-label="Tùy chọn bài viết"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      fireEvent.click(remainingMenuBtn);
+    });
+    const pinItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((el) =>
+      el.textContent?.includes('Ghim bài lên đầu'),
+    )!;
+    await act(async () => {
+      fireEvent.click(pinItem);
+    });
+    await flushMicrotasks();
+    expect(
+      fetchSpy.mock.calls.some(([u, i]) => {
+        const path = new URL(String(u), 'http://localhost').pathname;
+        return path === '/api/posts/post-own/pin' && i?.method === 'PATCH';
+      }),
+    ).toBe(true);
+
+    // 3. Mở hộp Chia sẻ -> phần xem trước hiển thị link @Nguyễn Văn An, không lộ mã @[...](uuid)
+    const shareBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Chia sẻ'),
+    )!;
+    await act(async () => {
+      fireEvent.click(shareBtn);
+    });
+    const shareDialog = document.body.querySelector('[role="dialog"]')!;
+    expect(shareDialog.textContent).not.toContain(profileId);
+    const previewLink = shareDialog.querySelector(`a[href="/profile/${profileId}"]`);
+    expect(previewLink?.textContent).toBe('@Nguyễn Văn An');
+
+    queryClient.clear();
+  });
 });

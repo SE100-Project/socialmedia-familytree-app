@@ -25,7 +25,7 @@ function detectActiveMentionQuery(
 ): { start: number; end: number; query: string } | null {
   const safeCursor = Math.max(0, Math.min(cursorPos, text.length));
   const before = text.slice(0, safeCursor);
-  const match = /(?:^|\s)@([^\s@\[\]]{0,40})$/.exec(before);
+  const match = /(?:^|\s)@((?:[^\s@\[\]\n][^@\[\]\n]{0,39})?)$/.exec(before);
   if (!match) return null;
   const query = match[1];
   const start = safeCursor - query.length - 1;
@@ -84,7 +84,10 @@ export function useMentionPicker({
   });
 
   const candidates = activeRange ? (candidatesQuery.data ?? []) : [];
-  const isOpen = Boolean(enabled && activeRange && (candidates.length > 0 || candidatesQuery.isLoading));
+  const isSynced = Boolean(
+    activeRange && debouncedQuery === activeRange.query && !candidatesQuery.isFetching,
+  );
+  const isOpen = Boolean(enabled && activeRange && (candidates.length > 0 || candidatesQuery.isFetching));
 
   useEffect(() => {
     setActiveIndex(0);
@@ -135,11 +138,12 @@ export function useMentionPicker({
         e.preventDefault();
         setActiveIndex((prev) => (prev - 1 + candidates.length) % candidates.length);
       } else if (e.key === 'Enter' || e.key === 'Tab') {
+        if (!isSynced) return;
         e.preventDefault();
         selectCandidate(candidates[activeIndex] ?? candidates[0]);
       }
     },
-    [isOpen, candidates, activeIndex, close, selectCandidate],
+    [isOpen, isSynced, candidates, activeIndex, close, selectCandidate],
   );
 
   return {
@@ -147,7 +151,7 @@ export function useMentionPicker({
     candidates,
     activeIndex,
     setActiveIndex,
-    isLoading: candidatesQuery.isLoading,
+    isLoading: !isSynced || candidatesQuery.isLoading,
     handleCursorChange,
     handleKeyDown,
     selectCandidate,

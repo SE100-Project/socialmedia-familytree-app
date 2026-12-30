@@ -243,7 +243,9 @@ function DefaultEmbedCard({
           <Icon size={15} aria-hidden="true" />
           <span>{t(meta.labelKey)}</span>
         </div>
-        {quoteOnUnavailable && <p className="fd-embed-quote">“{quoteOnUnavailable}”</p>}
+        {quoteOnUnavailable && (
+          <p className="fd-embed-quote">“{renderTextWithMentions(quoteOnUnavailable)}”</p>
+        )}
         <p className="fd-embed-muted">{unavailableMsg}</p>
       </div>
     );
@@ -376,10 +378,10 @@ function DefaultEmbedCard({
         <Icon size={15} aria-hidden="true" />
         <span>{t(meta.labelKey)}</span>
       </div>
-      {quote && <p className="fd-embed-quote">“{quote}”</p>}
+      {quote && <p className="fd-embed-quote">“{renderTextWithMentions(quote)}”</p>}
       {metaParts.length > 0 && <p className="fd-embed-meta">{metaParts.join(' · ')}</p>}
       {title && <div className="fd-embed-title">{title}</div>}
-      {content && <p className="fd-embed-desc">{content}</p>}
+      {content && <p className="fd-embed-desc">{renderTextWithMentions(content)}</p>}
     </div>
   );
 }

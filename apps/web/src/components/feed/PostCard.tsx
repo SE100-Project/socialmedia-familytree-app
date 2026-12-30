@@ -195,7 +195,7 @@ export function PostCard({
             >
               {canModerate && onPinToggle && (
                 <DropdownMenuItem icon={<Pin size={16} />} onSelect={onPinToggle}>
-                  {post.pinned ? t('Bỏ ghim bài viết') : t('Ghim bài viết')}
+                  {post.pinned ? t('Bỏ ghim bài') : t('Ghim bài lên đầu')}
                 </DropdownMenuItem>
               )}
               {canModerate && onOfficialToggle && (
@@ -212,12 +212,12 @@ export function PostCard({
               )}
               {canModerate && onHide && (
                 <DropdownMenuItem icon={<EyeOff size={16} />} onSelect={onHide}>
-                  {t('Ẩn bài viết')}
+                  {t('Ẩn bài viết này')}
                 </DropdownMenuItem>
               )}
               {(isOwn || canModerate) && onDelete && (
                 <DropdownMenuItem icon={<Trash2 size={16} />} tone="danger" onSelect={onDelete}>
-                  {t('Xóa bài viết')}
+                  {t('Xóa bài viết này')}
                 </DropdownMenuItem>
               )}
             </DropdownMenu>
@@ -273,7 +273,7 @@ export function PostCard({
             <MessageCircle size={20} aria-hidden="true" />
             <span>{t('Bình luận')}</span>
           </button>
-          {onShare && post.status === 'PUBLISHED' && (
+          {onShare && post.status !== 'HIDDEN' && post.status !== 'DELETED' && (
             <button type="button" className="fd-action-btn" onClick={onShare}>
               <Share2 size={20} aria-hidden="true" />
               <span>{t('Chia sẻ')}</span>
@@ -285,6 +285,7 @@ export function PostCard({
           type="button"
           className={`fd-action-btn fd-save-btn${isSaved ? ' is-active' : ''}`}
           aria-pressed={isSaved}
+          aria-label={isSaved ? t('Bỏ lưu bài viết') : t('Lưu bài viết')}
           onClick={onToggleSave}
         >
           <Bookmark size={20} aria-hidden="true" fill={isSaved ? 'currentColor' : 'none'} />
