@@ -9,6 +9,7 @@ import {
 import {
   AccountStatus,
   ContentStatus,
+  MemberStatus,
   PostEmbedType,
   Prisma,
   RoleType,
@@ -451,6 +452,12 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
         select: {
           id: true,
           status: true,
+          profile: { select: { id: true, clanId: true, status: true } },
+          accountProfileLinks: {
+            where: { clanId },
+            select: { profile: { select: { id: true, clanId: true, status: true } } },
+            take: 1,
+          },
           roles: {
             where: {
               clanId,
@@ -460,6 +467,14 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
           },
         },
       });
+      const directProfileInClan =
+        actor?.profile && actor.profile.clanId === clanId ? actor.profile : null;
+      const linkedProfile = directProfileInClan ?? actor?.accountProfileLinks?.[0]?.profile ?? null;
+      const hasValidClanProfile = Boolean(
+        linkedProfile &&
+        linkedProfile.clanId === clanId &&
+        linkedProfile.status !== MemberStatus.REMOVED,
+      );
       const isTechSupport = Boolean(actor?.roles.some((r) => r.type === RoleType.TECH_SUPPORT));
       const isScopeManager = Boolean(
         actor?.roles.some(
@@ -468,7 +483,12 @@ export class FeedFundCardService implements OnModuleInit, OnModuleDestroy {
             (branchId !== null && r.type === RoleType.BRANCH_HEAD && r.branchId === branchId),
         ),
       );
-      if (actor?.status === AccountStatus.ACTIVE && isScopeManager && !isTechSupport) {
+      if (
+        actor?.status === AccountStatus.ACTIVE &&
+        hasValidClanProfile &&
+        isScopeManager &&
+        !isTechSupport
+      ) {
         return actor.id;
       }
     }

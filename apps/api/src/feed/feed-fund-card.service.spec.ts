@@ -76,6 +76,11 @@ interface MockContributionRow {
 interface MockAccountRow {
   id: string;
   status: AccountStatus;
+  profile: { id: string; clanId: string; status: MemberStatus } | null;
+  accountProfileLinks: Array<{
+    clanId: string;
+    profile: { id: string; clanId: string; status: MemberStatus };
+  }>;
   roles: Array<{ type: RoleType; clanId: string; branchId: string | null; validTo: Date | null }>;
 }
 
@@ -232,31 +237,43 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
       {
         id: clanHeadAccountId,
         status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-clan-head', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
         roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null, validTo: null }],
       },
       {
         id: branchHeadAAccountId,
         status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-branch-head-a', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
         roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA, validTo: null }],
       },
       {
         id: donorAnonAccountId,
         status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-donor-anon', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
         roles: [],
       },
       {
         id: donorPublicAccountId,
         status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-donor-public', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
         roles: [],
       },
       {
         id: techSupportAccountId,
         status: AccountStatus.ACTIVE,
+        profile: { id: 'prof-tech', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
         roles: [{ type: RoleType.TECH_SUPPORT, clanId, branchId: null, validTo: null }],
       },
       {
         id: lockedAccountId,
         status: AccountStatus.LOCKED,
+        profile: { id: 'prof-locked', clanId, status: MemberStatus.ALIVE },
+        accountProfileLinks: [],
         roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null, validTo: null }],
       },
     ];
@@ -325,6 +342,33 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
         const values = Array.isArray(sql)
           ? rest
           : ((sql as { values?: readonly unknown[] })?.values ?? []);
+        if (text.includes('ranked_honors')) {
+          const ids = (values[0] as string[]) ?? [];
+          const cap = Number(values[2] ?? 20);
+          const byCampaign = new Map<string, Map<string, number>>();
+          for (const c of contributions) {
+            if (!ids.includes(c.campaignId)) continue;
+            if (c.status !== RequestStatus.APPROVED || !c.honorConsent || c.reversed) continue;
+            let donorMap = byCampaign.get(c.campaignId);
+            if (!donorMap) {
+              donorMap = new Map<string, number>();
+              byCampaign.set(c.campaignId, donorMap);
+            }
+            const ts = c.createdAt.getTime();
+            const prevTs = donorMap.get(c.requesterId) ?? -Infinity;
+            if (ts > prevTs) donorMap.set(c.requesterId, ts);
+          }
+          const out: Array<{ campaignId: string; requesterId: string }> = [];
+          for (const [campaignId, donorMap] of byCampaign.entries()) {
+            const ranked = Array.from(donorMap.entries())
+              .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+              .slice(0, cap);
+            for (const [requesterId] of ranked) {
+              out.push({ campaignId, requesterId });
+            }
+          }
+          return out;
+        }
         if (text.includes('ContributionRequest')) {
           const ids = (values[0] as string[]) ?? [];
           const buckets = new Map<string, { raised: number; count: number }>();
@@ -403,6 +447,8 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
           return {
             id: acc.id,
             status: acc.status,
+            profile: acc.profile,
+            accountProfileLinks: acc.accountProfileLinks.filter((l) => l.clanId === clanId),
             roles: acc.roles.filter((r) => r.clanId === clanId && !r.validTo),
           };
         }),
@@ -905,5 +951,91 @@ describe('FeedFundCardService — B3-17 Phần 2 (Thẻ đợt huy động quỹ
     expect(migrationSql).toContain(`("embedPayload"->>'systemGenerated') = 'true'`);
     expect(migrationSql).toContain(`("embedPayload"->>'campaignId') IS NOT NULL`);
     expect(schemaPrisma).toContain('Post_clanId_system_embed_campaignId_key');
+  });
+
+  it('[P2] giới hạn tối đa 20 tên vinh danh (DISTINCT theo SQL CTE) và từ chối quản lý có hồ sơ REMOVED trong resolveAuthorId', async () => {
+    const manyContributions: MockContributionRow[] = [];
+    const extraProfiles: Array<{
+      id: string;
+      clanId: string;
+      branchId: string;
+      accountId: string;
+      fullName: string;
+      status: 'ALIVE';
+    }> = [];
+
+    for (let i = 1; i <= 25; i++) {
+      const accountId = `acc-many-${i}`;
+      extraProfiles.push({
+        id: `prof-many-${i}`,
+        clanId,
+        branchId: branchA,
+        accountId,
+        fullName: `Người Góp ${String(i).padStart(2, '0')}`,
+        status: MemberStatus.ALIVE,
+      });
+      // Người góp i có 2 lượt trùng nhau -> phải gộp DISTINCT thành 1 tên
+      manyContributions.push({
+        id: `c-many-${i}-a`,
+        campaignId: clanCampaignId,
+        requesterId: accountId,
+        amount: 100_000,
+        status: RequestStatus.APPROVED,
+        honorConsent: true,
+        reversed: false,
+        createdAt: new Date(Date.UTC(2027, 0, i, 1, 0, 0)),
+      });
+      manyContributions.push({
+        id: `c-many-${i}-b`,
+        campaignId: clanCampaignId,
+        requesterId: accountId,
+        amount: 50_000,
+        status: RequestStatus.APPROVED,
+        honorConsent: true,
+        reversed: false,
+        createdAt: new Date(Date.UTC(2027, 0, i, 2, 0, 0)),
+      });
+    }
+
+    const { service, feedService, profiles, accounts, posts, prisma } = makeHarness({
+      initialContributions: manyContributions,
+    });
+    profiles.push(...extraProfiles);
+
+    // Quản lý có hồ sơ REMOVED -> resolveAuthorId phải từ chối và fallback sang CLAN_HEAD ACTIVE hợp lệ
+    const removedManagerId = 'acc-removed-manager';
+    accounts.push({
+      id: removedManagerId,
+      status: AccountStatus.ACTIVE,
+      profile: { id: 'prof-removed-mgr', clanId, status: MemberStatus.REMOVED },
+      accountProfileLinks: [],
+      roles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA, validTo: null }],
+    });
+
+    await service.handleFundEvent(buildCampaignEvent({ actorId: removedManagerId }));
+    expect(posts[0].authorId).toBe(clanHeadAccountId);
+
+    const feed = await feedService.listPosts(memberA, {});
+    const honors = (feed.items[0].embedPayload as { honoredContributors: string[] })
+      .honoredContributors;
+    expect(honors).toHaveLength(20);
+    // Mới nhất (25) đứng đầu, cũ nhất (01..05) bị cắt bớt
+    expect(honors[0]).toBe('Người Góp 25');
+    expect(honors[19]).toBe('Người Góp 06');
+
+    const honorSqlCall = (prisma.$queryRaw as jest.Mock).mock.calls.find(([sql]) => {
+      const text = Array.isArray(sql)
+        ? sql.join('?')
+        : ((sql as { strings?: readonly string[] })?.strings ?? []).join('?');
+      return text.includes('ranked_honors');
+    });
+    expect(honorSqlCall).toBeDefined();
+    const honorSqlText = ((honorSqlCall[0] as { strings?: readonly string[] }).strings ?? []).join(
+      '?',
+    );
+    expect(honorSqlText).toContain('ROW_NUMBER() OVER');
+    expect(honorSqlText).toContain('PARTITION BY "campaignId"');
+    expect(honorSqlText).toContain('f."clanId" =');
+    expect(honorSqlText).toContain('NOT EXISTS');
   });
 });

@@ -108,19 +108,42 @@ describePg('FeedFundCardService trên PostgreSQL (B3-17b / FR-36 / BR-13)', () =
       },
     });
 
-    // 1) Partial unique index chặn 2 bài systemGenerated=true cho cùng (clanId, campaignId)
-    await prisma.post.create({
-      data: {
-        clanId: clan.id,
-        branchId: null,
-        authorId: headAcc.id,
-        category: 'KHUYEN_HOC_THANH_TICH',
-        content: 'Thẻ 1',
-        embedType: PostEmbedType.FUNDRAISING,
-        embedPayload: { systemGenerated: true, campaignId: campaign.id },
-        status: ContentStatus.PUBLISHED,
-      },
-    });
+    const audit = { log: jest.fn(async () => undefined) } as unknown as AuditService;
+    const feedService = new FeedService(
+      prisma as unknown as PrismaService,
+      new PolicyService(),
+      audit,
+    );
+    const cardService = new FeedFundCardService(prisma as unknown as PrismaService, audit);
+    const viewer: AuthUser = {
+      id: headAcc.id,
+      profileId: headProfile.id,
+      clanId: clan.id,
+      profileLinks: [{ clanId: clan.id, profileId: headProfile.id }],
+      roles: [{ type: RoleType.CLAN_HEAD, clanId: clan.id, branchId: null }],
+    };
+
+    const baseCampaignEvent = {
+      eventType: CAMPAIGN_CREATED,
+      eventId: 'pg-evt-init',
+      entityId: campaign.id,
+      clanId: clan.id,
+      branchId: null,
+      fundId: fund.id,
+      fundName: fund.name,
+      name: campaign.name,
+      purpose: null,
+      targetAmount: 10_000_000,
+      startDate: null,
+      endDate: null,
+      closedAt: null,
+      actorId: headAcc.id,
+      occurredAt: '2027-01-01T00:00:00.000Z',
+    };
+
+    // 1) Tạo thẻ hệ thống đầu tiên qua service để payload/content khớp DB, rồi kiểm tra partial unique index chặn trùng
+    const created = await cardService.handleFundEvent(baseCampaignEvent);
+    expect(created.action).toBe('CREATED');
     await expect(
       prisma.post.create({
         data: {
@@ -185,39 +208,8 @@ describePg('FeedFundCardService trên PostgreSQL (B3-17b / FR-36 / BR-13)', () =
       },
     });
 
-    const audit = { log: jest.fn(async () => undefined) } as unknown as AuditService;
-    const feedService = new FeedService(
-      prisma as unknown as PrismaService,
-      new PolicyService(),
-      audit,
-    );
-    const cardService = new FeedFundCardService(prisma as unknown as PrismaService, audit);
-    const viewer: AuthUser = {
-      id: headAcc.id,
-      profileId: headProfile.id,
-      clanId: clan.id,
-      profileLinks: [{ clanId: clan.id, profileId: headProfile.id }],
-      roles: [{ type: RoleType.CLAN_HEAD, clanId: clan.id, branchId: null }],
-    };
-
-    // Event cho đợt đã có thẻ -> SKIPPED
-    const skipped = await cardService.handleFundEvent({
-      eventType: CAMPAIGN_CREATED,
-      eventId: 'pg-evt-dup',
-      entityId: campaign.id,
-      clanId: clan.id,
-      branchId: null,
-      fundId: fund.id,
-      fundName: fund.name,
-      name: campaign.name,
-      purpose: null,
-      targetAmount: 10_000_000,
-      startDate: null,
-      endDate: null,
-      closedAt: null,
-      actorId: headAcc.id,
-      occurredAt: '2027-01-01T00:00:00.000Z',
-    });
+    // Phát lại đúng eventId đã tạo thẻ -> SKIPPED
+    const skipped = await cardService.handleFundEvent(baseCampaignEvent);
     expect(skipped.action).toBe('SKIPPED');
 
     const beforeRemove = await feedService.listPosts(viewer, {});

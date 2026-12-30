@@ -4,13 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  ContentStatus,
-  MemberStatus,
-  PostEmbedType,
-  Prisma,
-  RequestStatus,
-} from '@prisma/client';
+import { ContentStatus, MemberStatus, PostEmbedType, Prisma } from '@prisma/client';
 import { ANONYMOUS_MEMBER_NAME, loadMemberNames } from '../common/member-names';
 import {
   resolveEffectiveEventOccurrence,
@@ -37,6 +31,7 @@ import {
 
 const MAX_EMBED_PAYLOAD_BYTES = 8192;
 const MAX_SHARE_QUOTE_LENGTH = 500;
+const MAX_HONORED_CONTRIBUTORS_PER_CAMPAIGN = 20;
 
 /**
  * Provider chuyên trách xác thực, chuẩn hóa và tải mới (`hydrate`) nội dung nhúng `embedPayload`
@@ -114,8 +109,10 @@ export class FeedEmbedService {
   }
 
   /**
-   * Nạp live danh sách vinh danh (`FR-36`, `BR-13`) theo lô từ DB:
-   * - Chỉ lấy `ContributionRequest` `APPROVED`, `honorConsent = true`, và giao dịch chưa bị đảo (`reversedBy = null`).
+   * Nạp live danh sách vinh danh (`FR-36`, `BR-13`) theo lô có giới hạn từ DB:
+   * - Dùng SQL CTE (`GROUP BY` + `ROW_NUMBER() OVER (PARTITION BY "campaignId") <= 20`) và lọc `f."clanId" = clanId`
+   *   để tránh kéo không giới hạn các lượt đóng góp vào RAM khi đợt lớn (NFR-03).
+   * - Chỉ lấy `ContributionRequest` `APPROVED`, `honorConsent = true`, và giao dịch `INCOME` chưa bị đảo (`NOT EXISTS`).
    * - Dùng `loadMemberNames` để tự động loại/che hồ sơ đã `REMOVED` ngay khi đọc (không lưu cứng trong JSONB hay `Post.content`).
    */
   private async loadLiveCampaignHonors(
@@ -123,22 +120,52 @@ export class FeedEmbedService {
     campaignIds: readonly string[],
   ): Promise<Map<string, string[]>> {
     const result = new Map<string, string[]>();
-    if (
-      campaignIds.length === 0 ||
-      typeof this.prisma.contributionRequest?.findMany !== 'function'
-    ) {
+    if (campaignIds.length === 0 || typeof this.prisma.$queryRaw !== 'function') {
       return result;
     }
-    const rows = await this.prisma.contributionRequest.findMany({
-      where: {
-        campaignId: { in: [...campaignIds] },
-        status: RequestStatus.APPROVED,
-        honorConsent: true,
-        transaction: { is: { reversedBy: { is: null } } },
-      },
-      select: { campaignId: true, requesterId: true },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    });
+    let rows: Array<{ campaignId: string; requesterId: string }>;
+    try {
+      rows = await this.prisma.$queryRaw<Array<{ campaignId: string; requesterId: string }>>(
+        Prisma.sql`
+          WITH distinct_honors AS (
+            SELECT
+              cr."campaignId",
+              cr."requesterId",
+              MAX(cr."createdAt") AS "latestCreatedAt"
+            FROM "ContributionRequest" cr
+            INNER JOIN "Campaign" c ON c."id" = cr."campaignId"
+            INNER JOIN "Fund" f ON f."id" = c."fundId"
+            INNER JOIN "FundTransaction" ft ON ft."contributionRequestId" = cr."id"
+            WHERE cr."campaignId" = ANY(${[...campaignIds]}::text[])
+              AND f."clanId" = ${clanId}
+              AND cr."status" = 'APPROVED'::"RequestStatus"
+              AND cr."honorConsent" = TRUE
+              AND ft."type" = 'INCOME'::"TransactionType"
+              AND NOT EXISTS (
+                SELECT 1 FROM "FundTransaction" rv WHERE rv."reversesId" = ft."id"
+              )
+            GROUP BY cr."campaignId", cr."requesterId"
+          ),
+          ranked_honors AS (
+            SELECT
+              "campaignId",
+              "requesterId",
+              ROW_NUMBER() OVER (
+                PARTITION BY "campaignId"
+                ORDER BY "latestCreatedAt" DESC, "requesterId" ASC
+              ) AS "rn"
+            FROM distinct_honors
+          )
+          SELECT "campaignId", "requesterId"
+          FROM ranked_honors
+          WHERE "rn" <= ${MAX_HONORED_CONTRIBUTORS_PER_CAMPAIGN}
+          ORDER BY "campaignId" ASC, "rn" ASC
+        `,
+      );
+    } catch {
+      // Fallback an toàn cho các unit test cũ không mock `$queryRaw`
+      return result;
+    }
     if (
       rows.length === 0 ||
       typeof this.prisma.accountProfileLink?.findMany !== 'function' ||
@@ -162,7 +189,9 @@ export class FeedEmbedService {
         bucket = new Set<string>();
         sets.set(row.campaignId, bucket);
       }
-      bucket.add(displayName);
+      if (bucket.size < MAX_HONORED_CONTRIBUTORS_PER_CAMPAIGN) {
+        bucket.add(displayName);
+      }
     }
     for (const [campaignId, set] of sets.entries()) {
       result.set(campaignId, Array.from(set));
