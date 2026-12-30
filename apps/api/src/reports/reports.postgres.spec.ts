@@ -809,7 +809,7 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
       const tzReport = await tzService.getEngagementReport(
         {
           id: ids.clanHead,
-          profileId: null,
+          profileId: 'unused',
           clanId,
           profileLinks: [{ clanId, profileId: 'unused' }],
           roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
