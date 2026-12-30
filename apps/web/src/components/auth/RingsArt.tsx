@@ -155,8 +155,8 @@ export function RingsArt({ level }: RingsArtProps) {
   return (
     <svg
       className="gx-rings"
-      viewBox="0 290 640 880"
-      preserveAspectRatio="xMidYMin meet"
+      viewBox="0 290 640 650"
+      preserveAspectRatio="xMidYMax meet"
       aria-hidden="true"
     >
       {RINGS.map((ring) => {

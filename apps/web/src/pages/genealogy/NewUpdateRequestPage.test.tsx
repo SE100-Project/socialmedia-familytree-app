@@ -136,7 +136,7 @@ describe('NewUpdateRequestPage', () => {
       type: 'EDIT_PROFILE',
       subjectId: PROFILE_A.id,
       before: { fullName: 'Nguyễn Văn An' },
-      proposed: { fullName: 'Nguyễn Văn An (Mới)' },
+      proposed: { fullName: 'Nguyễn Văn An Mới' },
       reason: 'Đối chiếu theo gia phả giấy Chi Trưởng',
       status: 'PENDING',
       createdAt: '2026-12-26T00:00:00.000Z',
@@ -146,7 +146,7 @@ describe('NewUpdateRequestPage', () => {
     const nameInput = await screen.findByLabelText(/Họ và tên/i);
     await waitFor(() => expect((nameInput as HTMLInputElement).value).toBe('Nguyễn Văn An'));
 
-    fireEvent.change(nameInput, { target: { value: 'Nguyễn Văn An (Mới)' } });
+    fireEvent.change(nameInput, { target: { value: 'Nguyễn Văn An Mới' } });
     fireEvent.change(document.getElementById('edit-reason')!, {
       target: { value: 'Đối chiếu theo gia phả giấy Chi Trưởng' },
     });
@@ -160,11 +160,32 @@ describe('NewUpdateRequestPage', () => {
         subjectId: PROFILE_A.id,
         reason: 'Đối chiếu theo gia phả giấy Chi Trưởng',
         proposed: expect.objectContaining({
-          fullName: 'Nguyễn Văn An (Mới)',
+          fullName: 'Nguyễn Văn An Mới',
           expectedUpdatedAt: PROFILE_A.updatedAt,
         }),
       }),
     );
+  });
+
+  it('chặn đặt tên bằng số hoặc ký tự đặc biệt khi đề nghị sửa hồ sơ', async () => {
+    session.user = makeUser();
+    setupLookups();
+    const createReqSpy = vi.spyOn(updateRequestsApi, 'createRequest');
+
+    renderAt(`/update-requests/new?type=edit&subject=${PROFILE_A.id}`);
+    const nameInput = await screen.findByLabelText(/Họ và tên/i);
+    await waitFor(() => expect((nameInput as HTMLInputElement).value).toBe('Nguyễn Văn An'));
+
+    fireEvent.change(nameInput, { target: { value: '1233' } });
+    fireEvent.change(document.getElementById('edit-reason')!, {
+      target: { value: 'Thử nhập số vào tên' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề nghị' }));
+
+    expect(
+      await screen.findByText('Họ và tên chỉ được chứa chữ cái và khoảng trắng.'),
+    ).toBeTruthy();
+    expect(createReqSpy).not.toHaveBeenCalled();
   });
 
   it('gửi đề nghị ghi nhận qua đời (MARK_DECEASED) đúng dữ liệu', async () => {

@@ -454,7 +454,8 @@
 
 @media (hover: hover) and (pointer: fine) {
   .pf-card-link-btn:hover {
-    text-decoration: underline;
+    color: var(--brand-primary);
+    text-decoration: none;
   }
 }
 

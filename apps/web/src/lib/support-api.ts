@@ -1,4 +1,5 @@
 import { api } from './api';
+import { isValidPersonName, PERSON_NAME_INVALID_ERROR } from './authValidation';
 import { getTodayVietnamDateKey } from './date';
 import { isDeathBeforeBirth } from './death-date';
 import { ISO_DATE_REGEX, UUID_REGEX } from './funds-api';
@@ -216,6 +217,8 @@ export function validateProfileCorrectionForm(
     errors.fullName = 'Họ tên thành viên không được để trống.';
   } else if (fullName.length > 120) {
     errors.fullName = 'Họ tên không được vượt quá 120 ký tự.';
+  } else if (!isValidPersonName(fullName)) {
+    errors.fullName = PERSON_NAME_INVALID_ERROR;
   } else if (fullName !== original.fullName) {
     changedFields.fullName = fullName;
   }

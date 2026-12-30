@@ -43,7 +43,11 @@ export function AccountAvatarCard() {
       const uploaded = await mediaApi.uploadImage(file, 'AVATAR');
       const res = await authApi.updateAvatar(uploaded.id);
       await refreshMe();
-      await queryClient?.invalidateQueries({ queryKey: ['feed'] });
+      await Promise.all([
+        queryClient?.invalidateQueries({ queryKey: ['feed'] }),
+        queryClient?.invalidateQueries({ queryKey: ['tree'] }),
+        queryClient?.invalidateQueries({ queryKey: ['profile-detail'] }),
+      ]);
       toast.show(
         'success',
         translateServerMessage(t, res.message || 'Đã cập nhật ảnh đại diện tài khoản.'),
@@ -61,7 +65,11 @@ export function AccountAvatarCard() {
     try {
       const res = await authApi.updateAvatar(null);
       await refreshMe();
-      await queryClient?.invalidateQueries({ queryKey: ['feed'] });
+      await Promise.all([
+        queryClient?.invalidateQueries({ queryKey: ['feed'] }),
+        queryClient?.invalidateQueries({ queryKey: ['tree'] }),
+        queryClient?.invalidateQueries({ queryKey: ['profile-detail'] }),
+      ]);
       toast.show('info', translateServerMessage(t, res.message || 'Đã gỡ ảnh đại diện tài khoản.'));
     } catch (err) {
       setError(describe(err, 'Không thể gỡ ảnh đại diện. Vui lòng thử lại.'));

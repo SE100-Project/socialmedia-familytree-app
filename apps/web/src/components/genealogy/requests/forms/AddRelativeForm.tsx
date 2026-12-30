@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { isValidPersonName, PERSON_NAME_INVALID_ERROR } from '../../../../lib/authValidation';
 import { isDeathBeforeBirth } from '../../../../lib/death-date';
 import { useT } from '../../../../lib/i18n';
 import { updateRequestsApi } from '../../../../lib/update-requests-api';
@@ -99,6 +100,9 @@ export function AddRelativeForm({
       focusTarget ??= () => fullNameRef.current?.focus();
     } else if (trimmedName.length > 120) {
       nextErrors.fullName = 'Họ và tên không được vượt quá 120 ký tự.';
+      focusTarget ??= () => fullNameRef.current?.focus();
+    } else if (!isValidPersonName(trimmedName)) {
+      nextErrors.fullName = PERSON_NAME_INVALID_ERROR;
       focusTarget ??= () => fullNameRef.current?.focus();
     }
 
