@@ -39,7 +39,7 @@ async function openPage(path: string, tech = false) {
   } else if (path.startsWith('/forgot-password')) {
     await screen.findByRole(
       'button',
-      { name: /Gửi liên kết đặt lại|Đặt lại mật khẩu/ },
+      { name: /Gửi liên kết đặt lại|Đổi mật khẩu/ },
       { timeout: 5000 },
     );
   }
@@ -108,17 +108,18 @@ it('xác thực lại sau khi hết hạn và hoàn tất đặt lại mật kh�
   async function submit() {
     fill('forgot-identifier', '0901000003');
     fill('forgot-totp-code', '123456');
-    click('Tiếp tục xác thực');
-    await screen.findByText('Đặt lại mật khẩu', { selector: 'button, button *' });
+    click('Tiếp tục');
+    await screen.findByRole('button', { name: 'Đổi mật khẩu' });
     fill('reset-new-password', 'Example@123');
     fill('reset-confirm-password', 'Example@123');
-    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đổi mật khẩu' }));
   }
   await submit();
   await screen.findByText('Mã đã hết hạn');
   click('Nhập lại mã xác thực');
   await submit();
-  await screen.findByText('Đăng nhập với mật khẩu mới');
+  await screen.findByRole('heading', { name: 'Đã đổi mật khẩu' });
+  expect(screen.getByRole('link', { name: 'Đăng nhập' }).getAttribute('href')).toBe('/login');
   expect(screen.queryByText('Quay lại đăng nhập')).toBeNull();
 });
 
@@ -142,8 +143,8 @@ it('khôi phục qua email: gửi yêu cầu rồi đặt mật khẩu bằng li
   await openPage('/forgot-password#token=abc123');
   fill('reset-new-password', 'Example@123');
   fill('reset-confirm-password', 'Example@123');
-  fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
-  await screen.findByText('Đăng nhập với mật khẩu mới');
+  fireEvent.click(screen.getByRole('button', { name: 'Đổi mật khẩu' }));
+  await screen.findByRole('heading', { name: 'Đã đổi mật khẩu' });
   expect(reset).toHaveBeenCalledWith({ resetToken: 'abc123', newPassword: 'Example@123' });
 });
 
@@ -180,11 +181,11 @@ it('mở liên kết #token=... khi đang ở sẵn /forgot-password vẫn chuy�
   await screen.findByText('Nếu tài khoản tồn tại, liên kết đã được gửi.');
 
   click('Mở liên kết email');
-  await screen.findByText('Vui lòng đặt mật khẩu mới. Liên kết chỉ dùng được một lần.');
+  await screen.findByText('Liên kết chỉ dùng được một lần. Các thiết bị khác sẽ bị đăng xuất.');
   fill('reset-new-password', 'Example@123');
   fill('reset-confirm-password', 'Example@123');
-  fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
-  await screen.findByText('Đăng nhập với mật khẩu mới');
+  fireEvent.click(screen.getByRole('button', { name: 'Đổi mật khẩu' }));
+  await screen.findByRole('heading', { name: 'Đã đổi mật khẩu' });
   expect(reset).toHaveBeenCalledWith({
     resetToken: 'same-tab-token',
     newPassword: 'Example@123',

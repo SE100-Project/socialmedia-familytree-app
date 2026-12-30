@@ -44,7 +44,7 @@ test.describe('Smoke E2E (mock mode)', () => {
 
     // 4. NotFoundPage & Đăng xuất
     await page.goto('/duong-dan-khong-ton-tai');
-    await expect(page.getByRole('heading', { name: 'Không tìm thấy trang' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Không tìm thấy trang này' })).toBeVisible();
     await page.getByRole('button', { name: 'Về trang chính' }).click();
     await expect(page).toHaveURL(/\/$/);
 

@@ -1,42 +1,32 @@
-import { Eye, EyeOff, Trees } from 'lucide-react';
-import { ClipboardEvent, forwardRef, KeyboardEvent, useImperativeHandle, useRef, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
+import {
+  ClipboardEvent,
+  forwardRef,
+  KeyboardEvent,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
+import { useT } from '../../lib/i18n';
 import { Input, type InputProps } from '../ui';
-
-export function AuthBrandHeader({ title, subtitle }: { title: string; subtitle: string }) {
-  return (
-    <div className="auth-brand-header">
-      <span className="app-brand-crest" aria-hidden="true">
-        <Trees size={20} strokeWidth={2.2} />
-      </span>
-      <div style={{ minWidth: 0 }}>
-        <h1 className="auth-title">{title}</h1>
-        <p className="page-subtitle">{subtitle}</p>
-      </div>
-    </div>
-  );
-}
+import './auth-form-bits.css';
 
 export const PasswordInput = forwardRef<HTMLInputElement, Omit<InputProps, 'type'>>(
   function PasswordInput(props, ref) {
+    const t = useT();
     const [visible, setVisible] = useState(false);
 
     return (
-      <div className="password-field">
-        <Input
-          ref={ref}
-          {...props}
-          type={visible ? 'text' : 'password'}
-          style={{ paddingRight: 68, ...props.style }}
-        />
+      <div className="pw-field">
+        <Input ref={ref} {...props} type={visible ? 'text' : 'password'} />
         <button
           type="button"
-          className="password-toggle"
+          className="pw-toggle"
           onClick={() => setVisible((prev) => !prev)}
-          aria-label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+          aria-label={t(visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu')}
           aria-pressed={visible}
         >
-          {visible ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-          <span>{visible ? 'Ẩn' : 'Hiện'}</span>
+          {visible ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
         </button>
       </div>
     );
@@ -58,6 +48,7 @@ export const OtpCodeInput = forwardRef<HTMLInputElement, OtpCodeInputProps>(
     { id, value, onChange, hasError = false, describedBy, disabled = false, length = 6 },
     ref,
   ) {
+    const t = useT();
     const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
     useImperativeHandle(ref, () => inputRefs.current[0] as HTMLInputElement);
@@ -123,7 +114,7 @@ export const OtpCodeInput = forwardRef<HTMLInputElement, OtpCodeInputProps>(
     }
 
     return (
-      <div className="otp-grid" role="group" aria-label="Mã xác minh 6 chữ số">
+      <div className="code-grid" role="group" aria-label={t('Mã xác minh 6 chữ số')}>
         {digits.map((digit, index) => (
           <input
             key={index}
@@ -137,10 +128,13 @@ export const OtpCodeInput = forwardRef<HTMLInputElement, OtpCodeInputProps>(
             maxLength={index === 0 ? length : 1}
             disabled={disabled}
             value={digit}
-            aria-label={`Chữ số thứ ${index + 1} trong ${length} số`}
+            aria-label={t('Chữ số thứ {index} trong {total} số', {
+              index: index + 1,
+              total: length,
+            })}
             aria-invalid={hasError || undefined}
             aria-describedby={describedBy}
-            className={`otp-box${hasError ? ' is-error' : ''}${digit ? ' is-filled' : ''}`}
+            className={`code-box${hasError ? ' is-error' : ''}${digit ? ' is-filled' : ''}`}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setDigitAt(index, e.target.value)}
             onKeyDown={(e) => onKeyDown(index, e)}

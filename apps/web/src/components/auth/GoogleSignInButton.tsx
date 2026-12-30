@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { isMockMode } from '../../lib/api';
+import { useLanguage, useT } from '../../lib/i18n';
+import {
+  getThemePreference,
+  resolveTheme,
+  subscribeThemeChange,
+  type ResolvedTheme,
+} from '../../lib/theme';
+import { Button } from '../ui';
+import './auth.css';
 
 declare global {
   interface Window {
@@ -41,10 +50,14 @@ function loadGoogleIdentityScript(): Promise<void> {
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${GIS_SCRIPT_URL}"]`);
     if (existing) {
       existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener('error', () => {
-        gisScriptPromise = null;
-        reject(new Error('Không tải được dịch vụ đăng nhập Google'));
-      }, { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          gisScriptPromise = null;
+          reject(new Error('Không tải được dịch vụ đăng nhập Google'));
+        },
+        { once: true },
+      );
       return;
     }
 
@@ -69,13 +82,22 @@ interface GoogleSignInButtonProps {
 }
 
 export function GoogleSignInButton({ onCredential, disabled = false }: GoogleSignInButtonProps) {
+  const t = useT();
+  const lang = useLanguage();
   const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() ?? '';
   const containerRef = useRef<HTMLDivElement>(null);
   const onCredentialRef = useRef(onCredential);
   onCredentialRef.current = onCredential;
   const [loadError, setLoadError] = useState(false);
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
+    resolveTheme(getThemePreference()),
+  );
 
   const mockMode = isMockMode();
+
+  useEffect(() => {
+    return subscribeThemeChange((_, resolved) => setResolvedTheme(resolved));
+  }, []);
 
   useEffect(() => {
     if (!clientId || mockMode) return;
@@ -97,12 +119,12 @@ export function GoogleSignInButton({ onCredential, disabled = false }: GoogleSig
         const targetWidth = Math.min(Math.max(containerRef.current.clientWidth || 320, 220), 400);
         window.google.accounts.id.renderButton(containerRef.current, {
           type: 'standard',
-          theme: 'outline',
+          theme: resolvedTheme === 'dark' ? 'filled_black' : 'outline',
           size: 'large',
           text: 'continue_with',
           shape: 'rectangular',
           width: targetWidth,
-          locale: 'vi',
+          locale: lang,
         });
       })
       .catch(() => {
@@ -112,53 +134,41 @@ export function GoogleSignInButton({ onCredential, disabled = false }: GoogleSig
     return () => {
       cancelled = true;
     };
-  }, [clientId, mockMode]);
+  }, [clientId, mockMode, lang, resolvedTheme]);
 
   if (!clientId && !mockMode) {
     return null;
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div
-        role="separator"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          color: 'var(--text-secondary)',
-          fontSize: '0.82rem',
-        }}
-      >
-        <span style={{ flex: 1, height: 1, background: 'var(--border)' }} aria-hidden="true" />
-        <span>hoặc</span>
-        <span style={{ flex: 1, height: 1, background: 'var(--border)' }} aria-hidden="true" />
+    <div className="gx-google-wrap">
+      <div role="separator" className="gx-divider">
+        <span className="gx-divider-line" aria-hidden="true" />
+        <span>{t('hoặc')}</span>
+        <span className="gx-divider-line" aria-hidden="true" />
       </div>
 
       {mockMode && !clientId ? (
-        <button
+        <Button
           type="button"
-          className="ui-btn ui-btn-secondary ui-btn-lg"
-          style={{ width: '100%', justifyContent: 'center' }}
+          variant="secondary"
+          size="lg"
+          fullWidth
           disabled={disabled}
           onClick={() => onCredential('mock_google_id_token_demo_googleuser@gmail.com')}
         >
-          Tiếp tục với Google (mô phỏng)
-        </button>
+          {t('Tiếp tục với Google (mô phỏng)')}
+        </Button>
       ) : loadError ? (
-        <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center', margin: 0 }}>
-          Không thể tải nút Đăng nhập bằng Google. Bạn vẫn có thể đăng nhập bằng số điện thoại hoặc email.
+        <p className="gx-google-fallback">
+          {t(
+            'Không thể tải nút Đăng nhập bằng Google. Bạn vẫn có thể đăng nhập bằng số điện thoại hoặc email.',
+          )}
         </p>
       ) : (
         <div
           ref={containerRef}
-          style={{
-            display: 'flex',
-            justifyContent: 'center',
-            minHeight: 44,
-            opacity: disabled ? 0.6 : 1,
-            pointerEvents: disabled ? 'none' : 'auto',
-          }}
+          className={`gx-google-slot${disabled ? ' is-disabled' : ''}`}
         />
       )}
     </div>

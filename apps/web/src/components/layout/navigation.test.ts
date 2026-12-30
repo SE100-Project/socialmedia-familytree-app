@@ -147,10 +147,15 @@ describe('buildNavigation', () => {
     assertUniqueTargets(nav.tabs);
   });
 
-  it('Tài khoản chưa vào dòng họ: 2 tab Tham gia và Tài khoản, còn lại rỗng', () => {
+  it('Tài khoản chưa vào dòng họ: 3 tab Tham gia, Lời mời và Tài khoản, còn lại rỗng', () => {
     const nav = buildNavigation(onboardingUser);
-    expect(nav.tabs.map((i) => i.label)).toEqual(['Tham gia', 'Tài khoản']);
-    expect(nav.mobile.map((i) => i.to)).toEqual(['/onboarding', '/account']);
+    expect(nav.tabs.map((i) => i.label)).toEqual(['Tham gia', 'Lời mời', 'Tài khoản']);
+    expect(nav.tabs[0]?.end).toBe(true);
+    expect(nav.mobile.map((i) => i.to)).toEqual([
+      '/onboarding',
+      '/onboarding/invitations',
+      '/account',
+    ]);
     expect(nav.personal).toEqual([]);
     expect(nav.groups).toEqual([]);
     expect(nav.create).toEqual([]);

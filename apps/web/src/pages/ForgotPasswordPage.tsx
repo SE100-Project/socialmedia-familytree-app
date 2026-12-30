@@ -1,11 +1,14 @@
-import { KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import { Check, CircleAlert } from 'lucide-react';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { AuthBrandHeader, PasswordInput } from '../components/auth/AuthFormBits';
+import { OtpCodeInput, PasswordInput } from '../components/auth/AuthFormBits';
+import { AuthLayout } from '../components/auth/AuthLayout';
 import { Button, FormField, Input } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { authApi } from '../lib/auth-api';
 import { normalizePhone, validateIdentifier, validatePassword } from '../lib/authValidation';
+import { useT } from '../lib/i18n';
+import { translateServerMessage } from '../lib/i18n/server-messages';
 
 function formatForgotError(err: unknown): string {
   if (err instanceof TypeError || (err instanceof Error && err.message === 'Failed to fetch')) {
@@ -40,8 +43,10 @@ function readTokenFromHash(hash: string): string {
 }
 
 export function ForgotPasswordPage() {
+  const t = useT();
   const location = useLocation();
   const navigate = useNavigate();
+
   // Liên kết trong email có dạng /forgot-password#token=...
   const [linkToken, setLinkToken] = useState(() => readTokenFromHash(location.hash));
   const [step, setStep] = useState<'verify' | 'sent' | 'reset' | 'done'>(
@@ -54,6 +59,7 @@ export function ForgotPasswordPage() {
   const [expiresInMinutes, setExpiresInMinutes] = useState(15);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [confirmTouched, setConfirmTouched] = useState(false);
 
   const [verifyErrors, setVerifyErrors] = useState<VerifyFieldErrors>({});
   const [resetErrors, setResetErrors] = useState<ResetFieldErrors>({});
@@ -132,6 +138,7 @@ export function ForgotPasswordPage() {
       setResetToken(res.resetToken);
       setExpiresInMinutes(res.expiresInMinutes);
       setCode('');
+      setConfirmTouched(false);
       setStep('reset');
     } catch (err) {
       setError(formatForgotError(err));
@@ -144,7 +151,7 @@ export function ForgotPasswordPage() {
     e.preventDefault();
     setError('');
     const pwErr = validatePassword(newPassword, 8) ?? undefined;
-    const confirmErr = confirmPassword !== newPassword ? 'Xác nhận mật khẩu chưa khớp.' : undefined;
+    const confirmErr = confirmPassword !== newPassword ? 'Hai mật khẩu chưa giống nhau.' : undefined;
 
     if (pwErr || confirmErr) {
       setResetErrors({ newPassword: pwErr, confirmPassword: confirmErr });
@@ -160,6 +167,7 @@ export function ForgotPasswordPage() {
       setResetToken('');
       setNewPassword('');
       setConfirmPassword('');
+      setConfirmTouched(false);
       setSuccessMsg(res.message);
       setStep('done');
     } catch (err) {
@@ -169,250 +177,264 @@ export function ForgotPasswordPage() {
     }
   }
 
-  return (
-    <div className="auth-wrapper">
-      <main className="auth-card">
-        <AuthBrandHeader
-          title="Khôi phục mật khẩu"
-          subtitle="Nhận liên kết qua email hoặc dùng mã từ ứng dụng xác thực"
-        />
-        <div className="auth-privacy-banner">
-          <ShieldCheck size={16} aria-hidden="true" />
-          <span>
-            Đặt lại mật khẩu sẽ đăng xuất tài khoản khỏi mọi thiết bị.
-          </span>
-        </div>
+  const heroTitle = t('Lấy lại quyền vào nhà');
+  const heroText = t('Nhận liên kết qua email hoặc dùng mã Google Authenticator.');
 
-        {step === 'verify' && (
-          <form
-            onSubmit={method === 'email' ? onRequestEmail : onVerifyTotp}
-            noValidate
-            className="stack-md"
-          >
-            <div className="segmented" role="radiogroup" aria-label="Cách khôi phục">
-              {METHOD_OPTIONS.map((opt) => (
-                <label key={opt.value} className="segmented-option">
+  const level: 3 | 4 | 5 = step === 'verify' ? 3 : step === 'sent' ? 4 : 5;
+  const title =
+    step === 'verify'
+      ? t('Quên mật khẩu')
+      : step === 'sent'
+        ? t('Kiểm tra email của bạn')
+        : step === 'reset'
+          ? t('Đặt mật khẩu mới')
+          : t('Đã đổi mật khẩu');
+
+  const lead =
+    step === 'reset'
+      ? linkToken && resetToken === linkToken
+        ? t('Liên kết chỉ dùng được một lần. Các thiết bị khác sẽ bị đăng xuất.')
+        : t('Hãy đổi trong {minutes} phút. Các thiết bị khác sẽ bị đăng xuất.', {
+            minutes: expiresInMinutes,
+          })
+      : undefined;
+
+  const newPwValid =
+    newPassword.trim().length > 0 && newPassword.length >= 8 && newPassword.length <= 128;
+  const liveConfirmMismatch =
+    confirmTouched && confirmPassword.length > 0 && confirmPassword !== newPassword
+      ? 'Hai mật khẩu chưa giống nhau.'
+      : undefined;
+  const displayedConfirmError = resetErrors.confirmPassword ?? liveConfirmMismatch;
+
+  return (
+    <AuthLayout heroTitle={heroTitle} heroText={heroText} level={level} title={title} lead={lead}>
+      {step === 'verify' && (
+        <form
+          onSubmit={method === 'email' ? onRequestEmail : onVerifyTotp}
+          noValidate
+          className="gx-stack"
+        >
+          <div className="gx-method-grid" role="radiogroup" aria-label={t('Cách khôi phục')}>
+            {METHOD_OPTIONS.map((opt) => {
+              const selected = method === opt.value;
+              return (
+                <label
+                  key={opt.value}
+                  className={`gx-method-option${selected ? ' is-selected' : ''}`}
+                >
                   <input
                     type="radio"
                     name="recovery-method"
                     value={opt.value}
-                    checked={method === opt.value}
+                    checked={selected}
                     onChange={() => {
                       setMethod(opt.value);
                       setError('');
                       setVerifyErrors({});
                     }}
                   />
-                  <span>{opt.label}</span>
+                  <span>{t(opt.label)}</span>
                 </label>
-              ))}
-            </div>
-
-            <FormField
-              label="Số điện thoại hoặc Email"
-              htmlFor="forgot-identifier"
-              errorId="forgot-identifier-error"
-              required
-              error={verifyErrors.identifier}
-            >
-              <Input
-                ref={identifierRef}
-                id="forgot-identifier"
-                placeholder="Ví dụ: 0901000001"
-                value={identifier}
-                hasError={Boolean(verifyErrors.identifier)}
-                aria-invalid={Boolean(verifyErrors.identifier)}
-                aria-describedby={verifyErrors.identifier ? 'forgot-identifier-error' : undefined}
-                onChange={(e) => {
-                  setIdentifier(e.target.value);
-                  if (verifyErrors.identifier) {
-                    setVerifyErrors((prev) => ({ ...prev, identifier: undefined }));
-                  }
-                }}
-                autoComplete="username"
-              />
-            </FormField>
-
-            {method === 'totp' && (
-              <FormField
-                label="Mã xác thực 6 chữ số"
-                htmlFor="forgot-totp-code"
-                errorId="forgot-totp-code-error"
-                required
-                error={verifyErrors.code}
-              >
-                <Input
-                  ref={codeRef}
-                  id="forgot-totp-code"
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="123456"
-                  value={code}
-                  hasError={Boolean(verifyErrors.code)}
-                  aria-invalid={Boolean(verifyErrors.code)}
-                  aria-describedby={verifyErrors.code ? 'forgot-totp-code-error' : undefined}
-                  onChange={(e) => {
-                    setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                    if (verifyErrors.code) {
-                      setVerifyErrors((prev) => ({ ...prev, code: undefined }));
-                    }
-                  }}
-                />
-              </FormField>
-            )}
-
-            {error && (
-              <div role="alert" className="alert alert-error">
-                {error}
-              </div>
-            )}
-
-            <Button type="submit" isLoading={submitting} fullWidth size="lg">
-              {method === 'email' ? (
-                <>
-                  <Mail size={18} aria-hidden="true" />
-                  Gửi liên kết đặt lại
-                </>
-              ) : (
-                'Tiếp tục xác thực'
-              )}
-            </Button>
-          </form>
-        )}
-
-        {step === 'sent' && (
-          <div className="stack-md">
-            <div role="status" className="alert alert-success">
-              {successMsg}
-            </div>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-              Không thấy email? Hãy kiểm tra thư rác. Tài khoản không khai báo email thì cần dùng
-              Google Authenticator.
-            </p>
-            <Button type="button" variant="secondary" fullWidth onClick={() => setStep('verify')}>
-              Thử lại hoặc chọn cách khác
-            </Button>
+              );
+            })}
           </div>
-        )}
 
-        {step === 'reset' && (
-          <form onSubmit={onResetPassword} noValidate className="stack-md">
-            <div className="alert alert-info">
-              {linkToken && resetToken === linkToken ? (
-                'Vui lòng đặt mật khẩu mới. Liên kết chỉ dùng được một lần.'
-              ) : (
-                <>
-                  Xác thực thành công. Vui lòng đặt mật khẩu mới trong vòng{' '}
-                  <strong>{expiresInMinutes} phút</strong>.
-                </>
-              )}
-            </div>
-
-            <FormField
-              label="Mật khẩu mới"
-              htmlFor="reset-new-password"
-              errorId="reset-new-password-error"
-              required
-              hint="Tối thiểu 8 ký tự"
-              error={resetErrors.newPassword}
-            >
-              <PasswordInput
-                ref={newPwRef}
-                id="reset-new-password"
-                placeholder="Nhập mật khẩu mới"
-                value={newPassword}
-                hasError={Boolean(resetErrors.newPassword)}
-                aria-invalid={Boolean(resetErrors.newPassword)}
-                aria-describedby={resetErrors.newPassword ? 'reset-new-password-error' : undefined}
-                onChange={(e) => {
-                  setNewPassword(e.target.value);
-                  if (resetErrors.newPassword) {
-                    setResetErrors((prev) => ({ ...prev, newPassword: undefined }));
-                  }
-                }}
-                autoComplete="new-password"
-              />
-            </FormField>
-
-            <FormField
-              label="Xác nhận mật khẩu mới"
-              htmlFor="reset-confirm-password"
-              errorId="reset-confirm-password-error"
-              required
-              error={resetErrors.confirmPassword}
-            >
-              <PasswordInput
-                ref={confirmPwRef}
-                id="reset-confirm-password"
-                placeholder="Nhập lại mật khẩu mới"
-                value={confirmPassword}
-                hasError={Boolean(resetErrors.confirmPassword)}
-                aria-invalid={Boolean(resetErrors.confirmPassword)}
-                aria-describedby={
-                  resetErrors.confirmPassword ? 'reset-confirm-password-error' : undefined
+          <FormField
+            label={t('Số điện thoại hoặc email')}
+            htmlFor="forgot-identifier"
+            errorId="forgot-identifier-error"
+            required
+            error={verifyErrors.identifier ? t(verifyErrors.identifier) : undefined}
+          >
+            <Input
+              ref={identifierRef}
+              id="forgot-identifier"
+              placeholder={t('Ví dụ: 0901000001')}
+              value={identifier}
+              hasError={Boolean(verifyErrors.identifier)}
+              aria-invalid={Boolean(verifyErrors.identifier)}
+              aria-describedby={verifyErrors.identifier ? 'forgot-identifier-error' : undefined}
+              onChange={(e) => {
+                setIdentifier(e.target.value);
+                if (verifyErrors.identifier) {
+                  setVerifyErrors((prev) => ({ ...prev, identifier: undefined }));
                 }
-                onChange={(e) => {
-                  setConfirmPassword(e.target.value);
-                  if (resetErrors.confirmPassword) {
-                    setResetErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+                if (error) setError('');
+              }}
+              autoComplete="username"
+            />
+          </FormField>
+
+          {method === 'totp' && (
+            <FormField
+              label={t('Mã xác thực 6 chữ số')}
+              htmlFor="forgot-totp-code"
+              errorId="forgot-totp-code-error"
+              required
+              error={verifyErrors.code ? t(verifyErrors.code) : undefined}
+            >
+              <OtpCodeInput
+                ref={codeRef}
+                id="forgot-totp-code"
+                value={code}
+                hasError={Boolean(verifyErrors.code)}
+                describedBy={verifyErrors.code ? 'forgot-totp-code-error' : undefined}
+                disabled={submitting}
+                onChange={(val) => {
+                  setCode(val);
+                  if (verifyErrors.code) {
+                    setVerifyErrors((prev) => ({ ...prev, code: undefined }));
                   }
+                  if (error) setError('');
                 }}
-                autoComplete="new-password"
               />
             </FormField>
+          )}
 
-            {error && (
-              <div role="alert" className="alert alert-error stack-sm">
-                <span>{error}</span>
-                <div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setResetToken('');
-                      setError('');
-                      setNewPassword('');
-                      setConfirmPassword('');
-                      setResetErrors({});
-                      setStep('verify');
-                    }}
-                  >
-                    {method === 'email' ? 'Nhận liên kết mới' : 'Nhập lại mã xác thực'}
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <Button type="submit" isLoading={submitting} fullWidth size="lg">
-              <KeyRound size={18} aria-hidden="true" />
-              Đặt lại mật khẩu
-            </Button>
-          </form>
-        )}
-
-        {step === 'done' && (
-          <div className="stack-md">
-            <div role="status" className="alert alert-success">
-              {successMsg}
+          {error && (
+            <div role="alert" className="gx-inline-error">
+              <CircleAlert size={16} aria-hidden="true" />
+              <span>{translateServerMessage(t, error)}</span>
             </div>
-            <Link
-              to="/login"
-              state={{ identifier: normalizedIdentifier }}
-              style={{ textAlign: 'center', fontWeight: 600 }}
-            >
-              Đăng nhập với mật khẩu mới
-            </Link>
-          </div>
-        )}
+          )}
 
-        {step !== 'done' && (
-          <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
-            <Link to="/login">Quay lại đăng nhập</Link>
+          <Button type="submit" isLoading={submitting} fullWidth size="lg">
+            {method === 'email' ? t('Gửi liên kết đặt lại') : t('Tiếp tục')}
+          </Button>
+        </form>
+      )}
+
+      {step === 'sent' && (
+        <div className="gx-stack">
+          <div role="status" className="alert alert-success">
+            {translateServerMessage(t, successMsg)}
+          </div>
+          <p className="gx-status-note">
+            {t(
+              'Không thấy email? Xem trong thư rác, hoặc dùng Google Authenticator nếu tài khoản không có email.',
+            )}
           </p>
-        )}
-      </main>
-    </div>
+          <Button
+            type="button"
+            variant="secondary"
+            fullWidth
+            size="lg"
+            onClick={() => setStep('verify')}
+          >
+            {t('Chọn cách khác')}
+          </Button>
+        </div>
+      )}
+
+      {step === 'reset' && (
+        <form onSubmit={onResetPassword} noValidate className="gx-stack">
+          <FormField
+            label={t('Mật khẩu mới')}
+            htmlFor="reset-new-password"
+            errorId="reset-new-password-error"
+            required
+            hint={t('Ít nhất 8 ký tự')}
+            success={newPwValid ? t('Đủ 8 ký tự') : undefined}
+            error={resetErrors.newPassword ? t(resetErrors.newPassword) : undefined}
+          >
+            <PasswordInput
+              ref={newPwRef}
+              id="reset-new-password"
+              placeholder={t('Nhập mật khẩu mới')}
+              value={newPassword}
+              hasError={Boolean(resetErrors.newPassword)}
+              aria-invalid={Boolean(resetErrors.newPassword)}
+              aria-describedby={resetErrors.newPassword ? 'reset-new-password-error' : undefined}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                if (resetErrors.newPassword) {
+                  setResetErrors((prev) => ({ ...prev, newPassword: undefined }));
+                }
+                if (error) setError('');
+              }}
+              autoComplete="new-password"
+            />
+          </FormField>
+
+          <FormField
+            label={t('Nhập lại mật khẩu mới')}
+            htmlFor="reset-confirm-password"
+            errorId="reset-confirm-password-error"
+            required
+            error={displayedConfirmError ? t(displayedConfirmError) : undefined}
+          >
+            <PasswordInput
+              ref={confirmPwRef}
+              id="reset-confirm-password"
+              placeholder={t('Nhập lại mật khẩu mới')}
+              value={confirmPassword}
+              hasError={Boolean(displayedConfirmError)}
+              aria-invalid={Boolean(displayedConfirmError)}
+              aria-describedby={displayedConfirmError ? 'reset-confirm-password-error' : undefined}
+              onBlur={() => setConfirmTouched(true)}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                if (resetErrors.confirmPassword) {
+                  setResetErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+                }
+                if (error) setError('');
+              }}
+              autoComplete="new-password"
+            />
+          </FormField>
+
+          {error && (
+            <div role="alert" className="alert alert-error gx-stack">
+              <span>{translateServerMessage(t, error)}</span>
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setResetToken('');
+                    setError('');
+                    setNewPassword('');
+                    setConfirmPassword('');
+                    setConfirmTouched(false);
+                    setResetErrors({});
+                    setStep('verify');
+                  }}
+                >
+                  {method === 'email' ? t('Nhận liên kết mới') : t('Nhập lại mã xác thực')}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <Button type="submit" isLoading={submitting} fullWidth size="lg">
+            {t('Đổi mật khẩu')}
+          </Button>
+        </form>
+      )}
+
+      {step === 'done' && (
+        <div role="status" className="gx-success-block">
+          <div className="gx-success-icon" aria-hidden="true">
+            <Check size={32} strokeWidth={2.5} />
+          </div>
+          {successMsg && <p className="gx-status-note">{translateServerMessage(t, successMsg)}</p>}
+          <Link
+            to="/login"
+            state={{ identifier: normalizedIdentifier }}
+            className="ui-btn ui-btn--primary ui-btn--lg ui-btn--full"
+          >
+            {t('Đăng nhập')}
+          </Link>
+        </div>
+      )}
+
+      {step !== 'done' && (
+        <p className="gx-back-link-wrap">
+          <Link to="/login">{t('Quay lại đăng nhập')}</Link>
+        </p>
+      )}
+    </AuthLayout>
   );
 }

@@ -46,6 +46,9 @@ const FundsPage = lazyRoute(() =>
   import('./pages/FundsPage').then((m) => ({ default: m.FundsPage })),
 );
 const HomePage = lazyRoute(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const InvitationsPage = lazyRoute(() =>
+  import('./pages/InvitationsPage').then((m) => ({ default: m.InvitationsPage })),
+);
 const JoinRequestsPage = lazyRoute(() =>
   import('./pages/JoinRequestsPage').then((m) => ({ default: m.JoinRequestsPage })),
 );
@@ -193,6 +196,7 @@ export function App() {
             )}
             <Route element={<OnboardingGuard />}>
               <Route path="/onboarding" element={<OnboardingPage />} />
+              <Route path="/onboarding/invitations" element={<InvitationsPage />} />
             </Route>
             <Route element={<TechGuard />}>
               <Route path="/tech" element={<TechDashboardPage />} />

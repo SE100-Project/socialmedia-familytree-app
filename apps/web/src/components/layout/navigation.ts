@@ -13,6 +13,7 @@ import {
   Home,
   Inbox,
   Link2,
+  Mail,
   Megaphone,
   Network,
   PenLine,
@@ -101,7 +102,10 @@ export function buildNavigation(user: Me | null): Navigation {
 
   if (!hasProfile) {
     const tabs: NavItem[] = [
-      { to: '/onboarding', label: 'Tham gia', icon: UserPlus },
+      { to: '/onboarding', label: 'Tham gia', icon: UserPlus, end: true },
+      ...(invitationsEnabled
+        ? [{ to: '/onboarding/invitations', label: 'Lời mời', icon: Mail }]
+        : []),
       { to: '/account', label: 'Tài khoản', icon: Shield },
     ];
     return {

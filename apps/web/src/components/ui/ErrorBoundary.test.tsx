@@ -72,7 +72,7 @@ describe('ErrorBoundary & NotFoundPage', () => {
     );
 
     expect(
-      await screen.findByText('Không tìm thấy trang', undefined, { timeout: 5000 }),
+      await screen.findByText('Không tìm thấy trang này', undefined, { timeout: 5000 }),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Về trang đăng nhập' })).toBeTruthy();
   });
