@@ -56,7 +56,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  width: 205px;
+  width: 220px;
 }
 
 .family-tree-search-icon {
@@ -70,6 +70,135 @@
   min-height: 36px;
   padding: 6px 10px 6px 32px;
   font-size: 0.85rem;
+}
+
+.family-tree-search-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.family-tree-search-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.family-tree-search-option:hover,
+.family-tree-search-option:focus-visible,
+.family-tree-search-option.is-active {
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+
+.family-tree-search-option span {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.family-tree-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  gap: 2px;
+}
+
+.family-tree-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.family-tree-view-btn:hover {
+  color: var(--text-primary);
+}
+
+.family-tree-view-btn.is-active {
+  background: var(--brand-primary);
+  color: #ffffff;
+}
+
+.family-tree-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  font-size: 0.83rem;
+  color: var(--text-secondary);
+}
+
+.family-tree-breadcrumb-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.family-tree-breadcrumb-sep {
+  color: var(--text-muted);
+}
+
+.family-tree-breadcrumb-btn {
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--brand-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.family-tree-breadcrumb-btn:hover {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.family-tree-breadcrumb-current {
+  color: var(--text-primary);
+  font-weight: 700;
 }
 
 .family-tree-branch-select {
@@ -190,6 +319,12 @@
 .family-tree-node.is-selected {
   outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
+}
+
+.family-tree-node:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 3px;
+  box-shadow: var(--shadow-md);
 }
 
 .family-tree-node.is-dimmed {
@@ -402,6 +537,222 @@
   fill: currentColor;
 }
 
+.family-tree-canvas.is-outline {
+  overflow: auto;
+  touch-action: pan-y;
+  padding: 14px;
+}
+
+.family-tree-focus-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.family-tree-focus-btn:hover {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+
+/* Compact Card & Semantic Zoom */
+.family-tree-node.is-compact-card {
+  padding: 6px 8px;
+  gap: 2px;
+}
+
+.family-tree-node.is-compact-card .family-tree-node-name {
+  font-size: 0.8rem;
+  -webkit-line-clamp: 1;
+}
+
+.family-tree-node.is-compact-card .family-tree-node-meta {
+  display: none;
+}
+
+.family-tree-node.is-compact-card .family-tree-toggle,
+.family-tree-node.is-compact-card .family-tree-detail-btn,
+.family-tree-node.is-compact-card .family-tree-focus-btn {
+  min-height: 22px;
+  padding: 1px 5px;
+  font-size: 0.66rem;
+}
+
+.family-tree-node.is-semantic-compact {
+  justify-content: center;
+  padding: 8px 10px;
+}
+
+.family-tree-node.is-semantic-compact .family-tree-node-meta,
+.family-tree-node.is-semantic-compact .family-tree-node-actions {
+  display: none;
+}
+
+.family-tree-node.is-semantic-compact .family-tree-node-name {
+  font-size: 1.05rem;
+  line-height: 1.2;
+  text-align: center;
+  -webkit-line-clamp: 2;
+}
+
+/* Outline / Indented List View */
+.family-tree-outline,
+.family-tree-outline-children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.family-tree-outline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.family-tree-outline-children {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  margin-left: 16px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+}
+
+.family-tree-outline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--brand-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.family-tree-outline-row:hover {
+  border-color: var(--border-strong);
+  border-left-color: var(--brand-primary);
+}
+
+.family-tree-outline-row.is-selected {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+  background: var(--brand-primary-soft);
+}
+
+.family-tree-outline-row.is-matched {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.family-tree-outline-row.is-dimmed {
+  opacity: 0.4;
+}
+
+.family-tree-outline-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.family-tree-outline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 30px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--brand-primary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.family-tree-outline-spacer {
+  display: inline-block;
+  width: 24px;
+  flex-shrink: 0;
+}
+
+.family-tree-outline-name {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.family-tree-outline-name:hover strong {
+  color: var(--brand-primary);
+}
+
+.family-tree-outline-meta {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.family-tree-outline-spouses {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.family-tree-outline-spouse-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--brand-accent);
+  border-radius: 999px;
+  background: var(--brand-accent-soft);
+  color: #854d0e;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.family-tree-outline-spouse-chip.is-selected {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 1px;
+}
+
+.family-tree-outline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .family-tree-minimap {
   background: var(--bg-subtle);
   border: 1px solid var(--border);
@@ -415,8 +766,27 @@
     display: none;
   }
 
+  .family-tree-view-switch {
+    width: 100%;
+  }
+
+  .family-tree-view-btn {
+    flex: 1;
+    justify-content: center;
+  }
+
   .family-tree-search {
     width: 100%;
+  }
+
+  .family-tree-outline-children {
+    margin-left: 10px;
+    padding-left: 8px;
+  }
+
+  .family-tree-outline-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 
   .family-tree-toolbar {
