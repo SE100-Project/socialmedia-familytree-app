@@ -22,6 +22,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CursorPaginationDto } from '../common/pagination.dto';
+import { PERSON_NAME_INVALID_MESSAGE, PERSON_NAME_REGEX } from '../common/person-name';
 import { PlacementRelation } from './genealogy.helpers';
 import { normalizeVisibilityScopeInput } from './profile-privacy.mapper';
 
@@ -54,6 +55,7 @@ export class AncestorProfileInputDto {
   @IsString()
   @IsNotEmpty({ message: 'Họ tên tổ tiên không được để trống' })
   @MaxLength(120)
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   fullName: string;
 
   @ApiProperty({ enum: Gender, example: Gender.MALE })
@@ -99,6 +101,7 @@ export class IntermediateProfileInputDto {
   @IsString()
   @IsNotEmpty({ message: 'Họ tên thành viên đời trung gian không được để trống' })
   @MaxLength(120)
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   fullName: string;
 
   @ApiProperty({ enum: Gender, example: Gender.MALE })
@@ -129,6 +132,7 @@ export class CreatorProfileInputDto {
   @IsString()
   @IsNotEmpty({ message: 'Họ tên người khởi tạo không được để trống' })
   @MaxLength(120)
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   fullName: string;
 
   @ApiProperty({ enum: Gender, example: Gender.MALE })
@@ -288,6 +292,7 @@ export class CreateProfileDto {
   @IsString()
   @IsNotEmpty({ message: 'Họ tên thành viên không được để trống' })
   @MaxLength(120)
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   fullName: string;
 
   @ApiProperty({ enum: Gender, example: Gender.MALE })
@@ -361,6 +366,7 @@ export class UpdateProfileDto {
   @IsString()
   @IsNotEmpty({ message: 'Họ tên thành viên không được để trống' })
   @MaxLength(120)
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   fullName?: string;
 
   @ApiPropertyOptional({ enum: Gender })

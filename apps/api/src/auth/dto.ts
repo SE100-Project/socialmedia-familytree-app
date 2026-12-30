@@ -15,6 +15,8 @@ import {
   ValidateIf,
 } from 'class-validator';
 
+import { PERSON_NAME_INVALID_MESSAGE, PERSON_NAME_REGEX } from '../common/person-name';
+
 const trimString = () =>
   Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
 
@@ -33,6 +35,7 @@ export class PersonalInfoDto {
   @IsNotEmpty({ message: 'Vui lòng nhập họ và tên' })
   @MinLength(2, { message: 'Họ và tên phải có ít nhất 2 ký tự' })
   @MaxLength(120, { message: 'Họ và tên không được vượt quá 120 ký tự' })
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   displayName: string;
 
   @ApiProperty({ enum: Gender, description: 'Giới tính', example: Gender.FEMALE })
@@ -55,6 +58,7 @@ export class RegisterDto {
   @IsOptional()
   @IsString({ message: 'Họ và tên phải là chuỗi văn bản' })
   @MaxLength(120, { message: 'Họ và tên không được vượt quá 120 ký tự' })
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   displayName?: string;
 
   @ApiPropertyOptional({

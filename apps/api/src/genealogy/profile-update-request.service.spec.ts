@@ -830,7 +830,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       type: ProfileRequestType.EDIT_PROFILE,
       subjectId: profileA.id,
       proposed: {
-        fullName: 'Thành Viên Chi A (Đã sửa)',
+        fullName: 'Thành Viên Chi A Mới',
         bio: 'Cập nhật tiểu sử',
         expectedUpdatedAt: profileA.updatedAt.toISOString(),
       },
@@ -880,9 +880,9 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     expect(approved.request.status).toBe(RequestStatus.APPROVED);
     expect(approved.decision.approved).toBe(true);
     expect(approved.decision.approverId).toBe(branchHeadA.id);
-    expect(approved.applied.profile?.fullName).toBe('Thành Viên Chi A (Đã sửa)');
+    expect(approved.applied.profile?.fullName).toBe('Thành Viên Chi A Mới');
     expect(store.profiles.find((p) => p.id === profileA.id)?.fullName).toBe(
-      'Thành Viên Chi A (Đã sửa)',
+      'Thành Viên Chi A Mới',
     );
     expect(store.auditLogs.some((a) => a.action === 'APPROVE_PROFILE_UPDATE_REQUEST')).toBe(true);
     expect(store.auditLogs.some((a) => a.action === 'UPDATE_PROFILE')).toBe(true);
@@ -2224,7 +2224,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       type: ProfileRequestType.ADD_RELATIVE,
       proposed: {
         operation: 'CREATE_PROFILE',
-        profile: { fullName: 'Hồ Sơ Con 1', gender: Gender.MALE, branchId: branchA },
+        profile: { fullName: 'Hồ Sơ Con Một', gender: Gender.MALE, branchId: branchA },
       },
       reason: 'Đề nghị của A',
     });
@@ -2234,7 +2234,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       type: ProfileRequestType.ADD_RELATIVE,
       proposed: {
         operation: 'CREATE_PROFILE',
-        profile: { fullName: 'Hồ Sơ Con 2', gender: Gender.FEMALE, branchId: branchB },
+        profile: { fullName: 'Hồ Sơ Con Hai', gender: Gender.FEMALE, branchId: branchB },
       },
       reason: 'Đề nghị của B',
     });
@@ -2242,7 +2242,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       type: ProfileRequestType.ADD_RELATIVE,
       proposed: {
         operation: 'CREATE_PROFILE',
-        profile: { fullName: 'Hồ Sơ Con 3', gender: Gender.MALE, branchId: branchA },
+        profile: { fullName: 'Hồ Sơ Con Ba', gender: Gender.MALE, branchId: branchA },
       },
       reason: 'Đề nghị của người sắp xóa mềm',
     });
@@ -2250,7 +2250,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       type: ProfileRequestType.ADD_RELATIVE,
       proposed: {
         operation: 'CREATE_PROFILE',
-        profile: { fullName: 'Hồ Sơ Con 4', gender: Gender.FEMALE, branchId: branchA },
+        profile: { fullName: 'Hồ Sơ Con Bốn', gender: Gender.FEMALE, branchId: branchA },
       },
       reason: 'Đề nghị của người mất liên kết',
     });
@@ -2370,7 +2370,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     const ownerReq = await service.createRequest(ownerUser, {
       type: ProfileRequestType.EDIT_PROFILE,
       subjectId: ownerProfile.id,
-      proposed: { fullName: 'Nguyễn Văn Riêng Tư (Đính chính)' },
+      proposed: { fullName: 'Nguyễn Văn Riêng Tư Đính Chính' },
       reason: 'Đính chính tên trên gia phả',
     });
     expect(ownerReq.branchId).toBe(branchA.id);
@@ -2560,7 +2560,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       reason: 'Sửa tên hiển thị',
       proposed: {
         expectedUpdatedAt: store.profiles[targetIdx].updatedAt.toISOString(),
-        fullName: 'Thành Viên Chi A (Đã sửa)',
+        fullName: 'Thành Viên Chi A Mới',
         portraitMediaId: null,
       },
     });
@@ -2574,7 +2574,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     // Trưởng họ duyệt -> ảnh chân dung cũ vẫn được bảo toàn nguyên vẹn
     await service.approveRequest(clanHead, req.id, { reason: 'Duyệt sửa tên' });
     const afterApprove = store.profiles.find((p) => p.id === profileA.id)!;
-    expect(afterApprove.fullName).toBe('Thành Viên Chi A (Đã sửa)');
+    expect(afterApprove.fullName).toBe('Thành Viên Chi A Mới');
     expect(afterApprove.portraitMediaId).toBe(existingPortraitId);
 
     // 3. Snapshot lồng nhau (before.subject trong ADD_CHILD) cũng phải che portraitMediaId khi avatarScope = PRIVATE
@@ -2760,6 +2760,27 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('chặn họ và tên chứa số hoặc ký tự đặc biệt khi tạo và sửa hồ sơ', async () => {
+    const { service } = harness;
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_CHILD,
+        subjectId: profileA.id,
+        proposed: { profile: { fullName: '1233', gender: Gender.MALE } },
+        reason: 'Thử đặt tên bằng số',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileA.id,
+        proposed: { fullName: 'Nguyễn @An!' },
+        reason: 'Thử đặt tên chứa ký tự đặc biệt',
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('UC-14: chặn đề nghị ghi nhận qua đời với ngày mất âm lịch quy đổi dương lịch ở tương lai', async () => {
