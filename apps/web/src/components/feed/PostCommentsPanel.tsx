@@ -4,16 +4,10 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query';
-import {
-  ChevronDown,
-  ChevronRight,
-  Heart,
-  MessageSquareReply,
-  Smile,
-  Sparkles,
-  ThumbsUp,
-} from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { ApiError } from '../../lib/api';
 import {
   feedApi,
   type FeedCommentReactionResult,
@@ -21,21 +15,24 @@ import {
   type FeedReactionKind,
 } from '../../lib/feed-api';
 import type { PaginatedResult } from '../../lib/genealogy-api';
-import { ApiError } from '../../lib/api';
-import { formatRelativeTime, REACTION_LABELS } from '../../lib/feed-format';
+import { useLanguage, useT } from '../../lib/i18n';
+import { formatFullDateTime, formatRelativeSentence } from '../../lib/i18n/relative-time';
+import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { Avatar, Button, useToast } from '../ui';
-
-const REACTION_ICONS: Record<FeedReactionKind, typeof Heart> = {
-  LOVE: Heart,
-  LIKE: ThumbsUp,
-  CARE: Sparkles,
-  JOY: Smile,
-};
+import { FEED_NETWORK_ERROR } from './feed-labels';
+import { ReactionPicker } from './ReactionPicker';
+import './feed.css';
 
 const MAX_REPLY_DEPTH = 2;
 
 function formatCommentError(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
+  if (
+    err instanceof TypeError ||
+    (err instanceof Error && err.message === 'Failed to fetch')
+  ) {
+    return FEED_NETWORK_ERROR;
+  }
+  if (err instanceof ApiError && err.message) return err.message;
   if (err instanceof Error && err.message) return err.message;
   return 'Không thể thực hiện thao tác bình luận. Vui lòng thử lại.';
 }
@@ -94,21 +91,27 @@ function CommentItemRow({
   listQueryKey,
   depth,
   canInteract,
+  meAccountId,
   onCommentAdded,
+  onScrollToComment,
 }: {
   postId: string;
   comment: FeedCommentView;
   listQueryKey: readonly unknown[];
   depth: number;
   canInteract: boolean;
+  meAccountId?: string | null;
   onCommentAdded: () => void;
+  onScrollToComment: (commentId: string) => void;
 }) {
+  const t = useT();
+  const lang = useLanguage();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [showReplies, setShowReplies] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyDraft, setReplyDraft] = useState('');
-  const [reactionOpen, setReactionOpen] = useState(false);
+  const replyInputRef = useRef<HTMLInputElement>(null);
 
   const effectiveDepth = comment.depth ?? depth;
   const isHidden = comment.status === 'HIDDEN';
@@ -142,27 +145,30 @@ function CommentItemRow({
       >(repliesQueryKey);
       const lastReplyPage = currentReplies?.pages[currentReplies.pages.length - 1];
 
-      if (currentReplies && currentReplies.pages.length > 0 && lastReplyPage?.nextCursor === null) {
-        queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>>(
-          repliesQueryKey,
-          (old) => {
-            if (!old) return old;
-            const lastIdx = old.pages.length - 1;
-            return {
-              ...old,
-              pages: old.pages.map((page, idx) =>
-                idx === lastIdx
-                  ? {
-                      ...page,
-                      items: page.items.some((item) => item.id === created.id)
-                        ? page.items
-                        : [...page.items, created],
-                    }
-                  : page,
-              ),
-            };
-          },
-        );
+      if (
+        currentReplies &&
+        currentReplies.pages.length > 0 &&
+        lastReplyPage?.nextCursor === null
+      ) {
+        queryClient.setQueryData<
+          InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
+        >(repliesQueryKey, (old) => {
+          if (!old) return old;
+          const lastIdx = old.pages.length - 1;
+          return {
+            ...old,
+            pages: old.pages.map((page, idx) =>
+              idx === lastIdx
+                ? {
+                    ...page,
+                    items: page.items.some((item) => item.id === created.id)
+                      ? page.items
+                      : [...page.items, created],
+                  }
+                : page,
+            ),
+          };
+        });
       } else {
         void queryClient.invalidateQueries({ queryKey: repliesQueryKey, exact: true });
       }
@@ -185,10 +191,11 @@ function CommentItemRow({
       );
       setReplyDraft('');
       setReplyOpen(false);
+      onScrollToComment(created.id);
       onCommentAdded();
     },
     onError: (err) => {
-      toast.show('error', formatCommentError(err));
+      toast.show('error', translateServerMessage(t, formatCommentError(err)));
     },
   });
 
@@ -248,7 +255,7 @@ function CommentItemRow({
       if (context?.previous !== undefined) {
         queryClient.setQueryData(listQueryKey, context.previous);
       }
-      toast.show('error', formatCommentError(err));
+      toast.show('error', translateServerMessage(t, formatCommentError(err)));
     },
   });
 
@@ -261,125 +268,87 @@ function CommentItemRow({
 
   const myReaction = comment.myReaction ?? null;
   const reactionCount = comment.reactionCount ?? 0;
-  const ActiveIcon = myReaction ? REACTION_ICONS[myReaction] : Heart;
+  const isOwnComment = Boolean(!isDeleted && meAccountId && comment.authorId === meAccountId);
 
   return (
     <div
-      className={`feed-comment-node${effectiveDepth > 0 ? ' feed-comment-node--nested' : ''}`}
+      className="fd-cmt-node"
       data-comment-depth={effectiveDepth}
+      data-comment-id={comment.id}
     >
-      <div className="feed-comment-item">
+      <div className="fd-cmt-row">
         <Avatar
           src={isDeleted ? null : (comment.authorAvatarUrl ?? null)}
           name={isDeleted ? '?' : comment.authorName}
-          size="sm"
+          size={36}
+          tone={isOwnComment ? 'hoe' : 'lam'}
           decorative
         />
-        <div className="feed-comment-body-wrap">
-          <div className={`feed-comment-bubble${isDeleted ? ' is-deleted' : ''}`}>
-            <div className="feed-comment-author">
-              {isDeleted ? 'Thành viên' : comment.authorName}{' '}
-              <span className="feed-comment-time">
-                · {formatRelativeTime(new Date(comment.createdAt).getTime())}
-              </span>
+        <div className="fd-cmt-main">
+          <div className={`fd-cmt-bubble${isDeleted ? ' is-deleted' : ''}`}>
+            <div className="fd-cmt-author">
+              {isDeleted ? t('Thành viên dòng họ') : comment.authorName}
             </div>
-            <div className={isDeleted || isHidden ? 'feed-comment-deleted-text' : undefined}>
+            <div className={isDeleted || isHidden ? 'fd-cmt-deleted' : 'fd-cmt-text'}>
               {isDeleted
-                ? 'Bình luận này đã bị xóa.'
+                ? t('Bình luận này đã bị xóa.')
                 : isHidden
-                  ? comment.content || 'Bình luận đã bị ẩn.'
+                  ? comment.content || t('Bình luận đã bị ẩn.')
                   : comment.content}
             </div>
           </div>
 
-          <div className="feed-comment-actions">
-            {!isDeleted && !isHidden && (
-              <div
-                className="comment-reaction-wrap"
-                onBlur={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget)) {
-                    setReactionOpen(false);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setReactionOpen(false);
-                }}
-              >
-                <button
-                  type="button"
-                  className={`feed-comment-action-btn${myReaction ? ' is-active' : ''}`}
-                  aria-expanded={reactionOpen}
-                  disabled={!canInteract || commentReactionMutation.isPending}
-                  onClick={() => setReactionOpen((prev) => !prev)}
-                >
-                  <ActiveIcon
-                    size={13}
-                    aria-hidden="true"
-                    fill={myReaction === 'LOVE' ? 'currentColor' : 'none'}
-                  />
-                  <span>{myReaction ? REACTION_LABELS[myReaction] : 'Cảm xúc'}</span>
-                  {reactionCount > 0 && (
-                    <span className="feed-comment-count">{reactionCount}</span>
-                  )}
-                </button>
+          <div className="fd-cmt-meta">
+            <time
+              className="fd-cmt-time"
+              dateTime={comment.createdAt}
+              title={formatFullDateTime(lang, comment.createdAt)}
+            >
+              {formatRelativeSentence(t, lang, comment.createdAt)}
+            </time>
 
-                {reactionOpen && (
-                  <div
-                    className="reaction-popover reaction-popover--compact"
-                    role="group"
-                    aria-label="Chọn cảm xúc cho bình luận"
-                  >
-                    {(Object.keys(REACTION_LABELS) as FeedReactionKind[]).map((key) => {
-                      const RIcon = REACTION_ICONS[key];
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          className="reaction-chip"
-                          aria-pressed={myReaction === key}
-                          onClick={() => {
-                            setReactionOpen(false);
-                            commentReactionMutation.mutate(myReaction === key ? null : key);
-                          }}
-                        >
-                          <RIcon size={13} aria-hidden="true" />
-                          <span>{REACTION_LABELS[key]}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+            {!isDeleted && !isHidden && (
+              <ReactionPicker
+                compact
+                myReaction={myReaction}
+                count={reactionCount}
+                disabled={!canInteract || commentReactionMutation.isPending}
+                ariaLabel={t('Chọn cảm xúc cho bình luận')}
+                onSelect={(kind) => commentReactionMutation.mutate(kind)}
+              />
             )}
 
             {canReply && (
               <button
                 type="button"
-                className="feed-comment-action-btn"
+                className="fd-cmt-action"
                 aria-expanded={replyOpen}
                 onClick={() => setReplyOpen((prev) => !prev)}
               >
-                <MessageSquareReply size={13} aria-hidden="true" />
-                <span>Trả lời</span>
+                {t('Trả lời')}
               </button>
             )}
 
             {replyCount > 0 && (
               <button
                 type="button"
-                className="feed-comment-action-btn feed-comment-branch-toggle"
+                className="fd-cmt-action"
                 aria-expanded={showReplies}
                 onClick={() => setShowReplies((prev) => !prev)}
               >
                 {showReplies ? (
                   <>
                     <ChevronDown size={14} aria-hidden="true" />
-                    <span>Thu gọn phản hồi</span>
+                    <span>{t('Thu gọn phản hồi')}</span>
                   </>
                 ) : (
                   <>
                     <ChevronRight size={14} aria-hidden="true" />
-                    <span>Xem {replyCount} phản hồi</span>
+                    <span>
+                      {replyCount === 1
+                        ? t('Xem 1 phản hồi')
+                        : t('Xem {count} phản hồi', { count: replyCount })}
+                    </span>
                   </>
                 )}
               </button>
@@ -387,96 +356,133 @@ function CommentItemRow({
           </div>
 
           {replyOpen && canReply && (
-            <form className="feed-comment-form feed-comment-reply-form" onSubmit={onSubmitReply}>
+            <form className="fd-cmt-form fd-cmt-reply-form" onSubmit={onSubmitReply}>
               <input
+                ref={replyInputRef}
                 type="text"
-                className="ui-input"
-                style={{ minHeight: 34, borderRadius: 999 }}
-                placeholder={`Trả lời ${comment.authorName}…`}
-                aria-label={`Trả lời bình luận của ${comment.authorName}`}
+                className="fd-cmt-input"
+                placeholder={t('Trả lời {name}…', { name: comment.authorName })}
+                aria-label={t('Trả lời bình luận của {name}', { name: comment.authorName })}
                 value={replyDraft}
                 onChange={(e) => setReplyDraft(e.target.value)}
-                disabled={replyMutation.isPending}
+                readOnly={replyMutation.isPending}
+                aria-busy={replyMutation.isPending || undefined}
               />
               <Button
                 type="submit"
-                size="sm"
+                size="md"
                 isLoading={replyMutation.isPending}
                 disabled={!replyDraft.trim() || replyMutation.isPending}
               >
-                Gửi
+                {t('Gửi')}
               </Button>
             </form>
           )}
+        </div>
+      </div>
 
-          {showReplies && (
-            <div className="feed-comment-replies">
-              {repliesQuery.isLoading ? (
-                <div className="feed-comment-state">Đang tải phản hồi…</div>
-              ) : repliesQuery.isError ? (
-                <div role="alert" className="alert alert-error">
-                  <span>{formatCommentError(repliesQuery.error)}</span>
+      {showReplies && (
+        <div className="fd-cmt-replies">
+          {repliesQuery.isLoading ? (
+            <div className="fd-cmt-state">{t('Đang tải phản hồi…')}</div>
+          ) : repliesQuery.isError ? (
+            <div role="alert" className="alert alert-error">
+              <span>{translateServerMessage(t, formatCommentError(repliesQuery.error))}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => void repliesQuery.refetch()}
+              >
+                {t('Thử lại')}
+              </Button>
+            </div>
+          ) : replies.length === 0 ? (
+            <div className="fd-cmt-state">{t('Chưa có phản hồi nào.')}</div>
+          ) : (
+            <>
+              {replies.map((reply) => (
+                <CommentItemRow
+                  key={reply.id}
+                  postId={postId}
+                  comment={reply}
+                  listQueryKey={repliesQueryKey}
+                  depth={effectiveDepth + 1}
+                  canInteract={canInteract}
+                  meAccountId={meAccountId}
+                  onCommentAdded={onCommentAdded}
+                  onScrollToComment={onScrollToComment}
+                />
+              ))}
+              {repliesQuery.hasNextPage && (
+                <div>
                   <Button
                     type="button"
                     size="sm"
-                    variant="secondary"
-                    onClick={() => void repliesQuery.refetch()}
+                    variant="ghost"
+                    isLoading={repliesQuery.isFetchingNextPage}
+                    onClick={() => void repliesQuery.fetchNextPage()}
                   >
-                    Thử lại
+                    {t('Xem thêm phản hồi')}
                   </Button>
                 </div>
-              ) : replies.length === 0 ? (
-                <div className="feed-comment-state">Chưa có phản hồi nào.</div>
-              ) : (
-                <>
-                  {replies.map((reply) => (
-                    <CommentItemRow
-                      key={reply.id}
-                      postId={postId}
-                      comment={reply}
-                      listQueryKey={repliesQueryKey}
-                      depth={effectiveDepth + 1}
-                      canInteract={canInteract}
-                      onCommentAdded={onCommentAdded}
-                    />
-                  ))}
-                  {repliesQuery.hasNextPage && (
-                    <div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        isLoading={repliesQuery.isFetchingNextPage}
-                        onClick={() => void repliesQuery.fetchNextPage()}
-                      >
-                        Xem thêm phản hồi
-                      </Button>
-                    </div>
-                  )}
-                </>
               )}
-            </div>
+            </>
           )}
         </div>
-      </div>
+      )}
     </div>
   );
+}
+
+export interface PostCommentsPanelProps {
+  postId: string;
+  postStatus?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+  onCommentAdded: () => void;
+  composerSlot?: HTMLElement | null;
+  composerInputRef?: RefObject<HTMLInputElement | null>;
+  meAccountId?: string | null;
+  meAvatarUrl?: string | null;
+  meName?: string | null;
 }
 
 export function PostCommentsPanel({
   postId,
   postStatus = 'PUBLISHED',
   onCommentAdded,
-}: {
-  postId: string;
-  postStatus?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
-  onCommentAdded: () => void;
-}) {
+  composerSlot,
+  composerInputRef,
+  meAccountId,
+  meAvatarUrl,
+  meName,
+}: PostCommentsPanelProps) {
+  const t = useT();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
+  const [scrollTargetId, setScrollTargetId] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const internalInputRef = useRef<HTMLInputElement>(null);
+  const activeInputRef = composerInputRef ?? internalInputRef;
   const canInteract = postStatus === 'PUBLISHED';
   const topLevelQueryKey = ['feed', 'comments', postId] as const;
+
+  useEffect(() => {
+    if (!scrollTargetId) return;
+    const root = sectionRef.current;
+    if (!root) return;
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(scrollTargetId)
+        : scrollTargetId.replace(/"/g, '\\"');
+    const target = root.querySelector<HTMLElement>(`[data-comment-id="${escapedId}"]`);
+    if (target) {
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'nearest' });
+      }
+      setScrollTargetId(null);
+    }
+  }, [scrollTargetId]);
 
   const commentsQuery = useInfiniteQuery({
     queryKey: topLevelQueryKey,
@@ -526,10 +532,12 @@ export function PostCommentsPanel({
         void queryClient.invalidateQueries({ queryKey: topLevelQueryKey });
       }
       setDraft('');
+      setScrollTargetId(created.id);
+      activeInputRef.current?.focus();
       onCommentAdded();
     },
     onError: (err) => {
-      toast.show('error', formatCommentError(err));
+      toast.show('error', translateServerMessage(t, formatCommentError(err)));
     },
   });
 
@@ -540,13 +548,48 @@ export function PostCommentsPanel({
     addCommentMutation.mutate(trimmed);
   }
 
+  const composerElement = canInteract ? (
+    <form className="fd-cmt-form" onSubmit={onSubmit}>
+      <Avatar
+        src={meAvatarUrl ?? null}
+        name={meName ?? undefined}
+        size={36}
+        tone="hoe"
+        decorative
+      />
+      <input
+        ref={activeInputRef}
+        type="text"
+        className="fd-cmt-input"
+        placeholder={t('Viết bình luận')}
+        aria-label={t('Viết bình luận')}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        readOnly={addCommentMutation.isPending}
+        aria-busy={addCommentMutation.isPending || undefined}
+      />
+      <Button
+        type="submit"
+        size="md"
+        isLoading={addCommentMutation.isPending}
+        disabled={!draft.trim() || addCommentMutation.isPending}
+      >
+        {t('Gửi')}
+      </Button>
+    </form>
+  ) : (
+    <div role="note" className="fd-cmt-locked">
+      {t('Bài viết đã bị ẩn hoặc đã xóa, không thể bình luận hoặc trả lời.')}
+    </div>
+  );
+
   return (
-    <div className="feed-comments">
+    <div ref={sectionRef} className="fd-cmt-section">
       {commentsQuery.isLoading ? (
-        <div className="feed-comment-state">Đang tải bình luận…</div>
+        <div className="fd-cmt-state">{t('Đang tải bình luận…')}</div>
       ) : commentsQuery.isError ? (
         <div role="alert" className="alert alert-error stack-xs">
-          <span>{formatCommentError(commentsQuery.error)}</span>
+          <span>{translateServerMessage(t, formatCommentError(commentsQuery.error))}</span>
           <div>
             <Button
               type="button"
@@ -554,14 +597,12 @@ export function PostCommentsPanel({
               variant="secondary"
               onClick={() => void commentsQuery.refetch()}
             >
-              Thử tải lại bình luận
+              {t('Thử tải lại bình luận')}
             </Button>
           </div>
         </div>
       ) : comments.length === 0 ? (
-        <div className="feed-comment-state">
-          Chưa có bình luận nào. Hãy là người đầu tiên chia sẻ ý kiến!
-        </div>
+        <div className="fd-cmt-state">{t('Chưa có bình luận nào')}</div>
       ) : (
         <>
           {comments.map((comment) => (
@@ -572,7 +613,9 @@ export function PostCommentsPanel({
               listQueryKey={topLevelQueryKey}
               depth={0}
               canInteract={canInteract}
+              meAccountId={meAccountId}
               onCommentAdded={onCommentAdded}
+              onScrollToComment={setScrollTargetId}
             />
           ))}
           {commentsQuery.hasNextPage && (
@@ -584,39 +627,14 @@ export function PostCommentsPanel({
                 isLoading={commentsQuery.isFetchingNextPage}
                 onClick={() => void commentsQuery.fetchNextPage()}
               >
-                Xem thêm bình luận
+                {t('Xem thêm bình luận')}
               </Button>
             </div>
           )}
         </>
       )}
 
-      {canInteract ? (
-        <form className="feed-comment-form" onSubmit={onSubmit}>
-          <input
-            type="text"
-            className="ui-input"
-            style={{ minHeight: 38, borderRadius: 999 }}
-            placeholder="Viết bình luận gia đình…"
-            aria-label="Viết bình luận"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            disabled={addCommentMutation.isPending}
-          />
-          <Button
-            type="submit"
-            size="sm"
-            isLoading={addCommentMutation.isPending}
-            disabled={!draft.trim() || addCommentMutation.isPending}
-          >
-            Gửi
-          </Button>
-        </form>
-      ) : (
-        <div role="note" className="feed-comment-locked">
-          Bài viết đã bị ẩn hoặc đã xóa, không thể bình luận hoặc trả lời.
-        </div>
-      )}
+      {composerSlot ? createPortal(composerElement, composerSlot) : composerElement}
     </div>
   );
 }

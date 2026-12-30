@@ -1,33 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { translate } from './index';
+import { translate, type Language } from './index';
 import { translateServerMessage } from './server-messages';
 
+function makeT(lang: Language) {
+  return (text: string, params?: Record<string, string | number>) => translate(lang, text, params);
+}
+
 describe('translateServerMessage', () => {
-  const tEn = (text: string, params?: Record<string, string | number>) =>
-    translate('en', text, params);
-  const tVi = (text: string, params?: Record<string, string | number>) =>
-    translate('vi', text, params);
+  it('dịch các thông điệp lỗi HTTP tiếng Anh mặc định sang tiếng Việt và tiếng Anh tự nhiên', () => {
+    const tVi = makeT('vi');
+    const tEn = makeT('en');
 
-  it('khớp mẫu câu chứa số và dịch đúng sang tiếng Anh', () => {
-    const msg = 'Bạn đã nhập sai mật khẩu quá số lần cho phép. Vui lòng thử lại sau 12 phút.';
-    expect(translateServerMessage(tEn, msg)).toBe(
-      'Too many incorrect password attempts. Please try again in 12 minutes.',
-    );
-    expect(translateServerMessage(tVi, msg)).toBe(msg);
-  });
+    for (const msg of [
+      'Internal server error',
+      'INTERNAL SERVER ERROR',
+      'Bad Gateway',
+      'Service Unavailable',
+      'Gateway Timeout',
+    ]) {
+      expect(translateServerMessage(tVi, msg)).toBe('Máy chủ đang gặp lỗi. Thử lại sau ít phút.');
+      expect(translateServerMessage(tEn, msg)).toBe(
+        'The server has a problem. Try again in a few minutes.',
+      );
+    }
 
-  it('dịch câu có sẵn trong từ điển en.ts', () => {
-    expect(translateServerMessage(tEn, 'Mã gia phả không tồn tại')).toBe(
-      'Family code does not exist.',
-    );
-    expect(translateServerMessage(tEn, 'Máy chủ chưa bật đăng nhập bằng Google')).toBe(
-      'Google sign-in is not enabled on this server.',
-    );
-  });
+    for (const msg of ['Too Many Requests', 'ThrottlerException: Too Many Requests']) {
+      expect(translateServerMessage(tVi, msg)).toBe('Bạn thao tác quá nhanh. Thử lại sau ít phút.');
+      expect(translateServerMessage(tEn, msg)).toBe(
+        "You're going too fast. Try again in a few minutes.",
+      );
+    }
 
-  it('giữ nguyên câu lạ không có trong danh sách mẫu hoặc từ điển', () => {
-    const unknown = 'Một thông báo lạ từ máy chủ chưa có bản dịch.';
-    expect(translateServerMessage(tEn, unknown)).toBe(unknown);
-    expect(translateServerMessage(tVi, unknown)).toBe(unknown);
+    for (const msg of ['Forbidden', 'Forbidden resource', 'forbidden']) {
+      expect(translateServerMessage(tVi, msg)).toBe('Bạn không có quyền làm việc này.');
+      expect(translateServerMessage(tEn, msg)).toBe("You don't have permission to do this.");
+    }
   });
 });

@@ -74,6 +74,7 @@ describe('buildNavigation', () => {
       'Quan hệ phả hệ',
       'Đề nghị của tôi',
       'Đóng góp của tôi',
+      'Bài đã lưu',
     ]);
     expect(nav.groups).toEqual([]);
     expect(nav.create.map((i) => i.label)).toEqual([
@@ -95,6 +96,7 @@ describe('buildNavigation', () => {
       'Chi phái',
       'Đề nghị của tôi',
       'Đóng góp của tôi',
+      'Bài đã lưu',
     ]);
     expect(nav.groups).toHaveLength(1);
     expect(nav.groups[0].title).toBe('Quản lý chi');
@@ -117,6 +119,7 @@ describe('buildNavigation', () => {
       'Thành viên',
       'Đề nghị của tôi',
       'Đóng góp của tôi',
+      'Bài đã lưu',
     ]);
     expect(nav.groups).toHaveLength(1);
     expect(nav.groups[0].title).toBe('Quản lý toàn họ');

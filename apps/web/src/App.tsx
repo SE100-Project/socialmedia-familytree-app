@@ -75,6 +75,9 @@ const RegisterPage = lazyRoute(() =>
 const ReportsPage = lazyRoute(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
 );
+const SavedPostsPage = lazyRoute(() =>
+  import('./pages/SavedPostsPage').then((m) => ({ default: m.SavedPostsPage })),
+);
 const SuccessionPage = lazyRoute(() =>
   import('./pages/SuccessionPage').then((m) => ({ default: m.SuccessionPage })),
 );
@@ -220,6 +223,14 @@ export function App() {
                 element={
                   <RouteErrorBoundary title="Không thể hiển thị bảng tin">
                     <HomePage />
+                  </RouteErrorBoundary>
+                }
+              />
+              <Route
+                path="/saved"
+                element={
+                  <RouteErrorBoundary title="Không thể hiển thị bài đã lưu">
+                    <SavedPostsPage />
                   </RouteErrorBoundary>
                 }
               />

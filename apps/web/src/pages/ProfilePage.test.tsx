@@ -4,8 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
-import { feedApi } from '../lib/feed-api';
+import { feedApi, type FeedPostView } from '../lib/feed-api';
 import { genealogyApi } from '../lib/genealogy-api';
+import { setLanguage } from '../lib/i18n';
 import * as meModule from '../lib/me';
 import { profileDetailApi, type ProfileDetailView } from '../lib/profile-detail-api';
 import { ProfilePage } from './ProfilePage';
@@ -83,6 +84,7 @@ describe('ProfilePage (C46 / C14 / C15 — Men Lam & F2-05)', () => {
 
   afterEach(() => {
     cleanup();
+    setLanguage('vi');
   });
 
   it('hiển thị C46 Giới thiệu, mở ngăn kéo C15 và lưu thay đổi liên hệ + quyền riêng tư', async () => {
@@ -241,5 +243,477 @@ describe('ProfilePage (C46 / C14 / C15 — Men Lam & F2-05)', () => {
         expect.objectContaining({ expectedVersion: 2, phone: '0988111222' }),
       ),
     );
+  });
+
+  it('tab Ảnh chỉ hiện ảnh của đúng người đang xem', async () => {
+    const ownPost: FeedPostView = {
+      id: 'p-own',
+      clanId: 'clan-1',
+      branchId: 'b-1',
+      branchName: 'Chi Trưởng',
+      scope: 'TOAN_HO',
+      category: 'KY_NIEM_GIA_DINH',
+      authorId: 'acc-1',
+      authorName: 'Nguyễn Minh Đức',
+      author: {
+        id: 'acc-1',
+        profileId: 'prof-1',
+        displayName: 'Nguyễn Minh Đức',
+        isAnonymous: false,
+        branchId: 'b-1',
+        generation: 4,
+        avatarUrl: null,
+      },
+      content: 'Ảnh đi Hạ Long của Đức',
+      pinned: false,
+      official: false,
+      createdAt: '2026-12-20T08:00:00.000Z',
+      reactionCount: 0,
+      reactionCounts: {},
+      myReaction: null,
+      commentCount: 0,
+      media: [
+        {
+          id: 'm-1',
+          postId: 'p-own',
+          mediaAssetId: 'a-1',
+          kind: 'IMAGE',
+          fileName: 'ha-long.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+          width: 800,
+          height: 600,
+          durationSec: null,
+          sortOrder: 0,
+          caption: 'Ảnh Hạ Long của Đức',
+          url: 'https://cdn.example.test/duc.jpg',
+          thumbnailUrl: 'https://cdn.example.test/duc-thumb.jpg',
+          expiresInSeconds: 1800,
+          createdAt: '2026-12-20T08:00:00.000Z',
+        },
+      ],
+      mediaCount: 1,
+    };
+    const otherPost: FeedPostView = {
+      ...ownPost,
+      id: 'p-other',
+      authorId: 'acc-2',
+      authorName: 'Trần Thu Hà',
+      author: {
+        id: 'acc-2',
+        profileId: 'prof-2',
+        displayName: 'Trần Thu Hà',
+        isAnonymous: false,
+        branchId: 'b-1',
+        generation: 3,
+        avatarUrl: null,
+      },
+      content: 'Ảnh của người khác',
+      media: [
+        {
+          ...ownPost.media![0],
+          id: 'm-2',
+          postId: 'p-other',
+          caption: 'Ảnh của Hà',
+          url: 'https://cdn.example.test/ha.jpg',
+          thumbnailUrl: 'https://cdn.example.test/ha-thumb.jpg',
+        },
+      ],
+    };
+
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(profileDetailApi, 'getMyPrivacySettings').mockResolvedValue({
+      profileId: 'prof-1',
+      phoneScope: 'BRANCH',
+      emailScope: 'PRIVATE',
+      addressScope: 'BRANCH',
+      hometownScope: 'CLAN',
+      birthDateScope: 'CLAN',
+      bioScope: 'CLAN',
+      avatarScope: 'CLAN',
+      updatedAt: null,
+    });
+    vi.spyOn(feedApi, 'listPosts').mockResolvedValue({
+      items: [ownPost, otherPost],
+      nextCursor: null,
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile']}>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Nguyễn Minh Đức' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('tab', { name: 'Ảnh' }));
+
+    await waitFor(() => {
+      const imgs = Array.from(document.querySelectorAll('.pf-photos-grid img'));
+      expect(imgs).toHaveLength(1);
+      expect(imgs[0]?.getAttribute('src')).toBe('https://cdn.example.test/duc-thumb.jpg');
+    });
+  });
+
+  it('chuyển sang kiểu xem Lưới hiển thị bài viết dạng ô lưới', async () => {
+    const samplePost: FeedPostView = {
+      id: 'p-grid-1',
+      clanId: 'clan-1',
+      branchId: 'b-1',
+      branchName: 'Chi Trưởng',
+      scope: 'TOAN_HO',
+      category: 'KY_NIEM_GIA_DINH',
+      authorId: 'acc-1',
+      authorName: 'Nguyễn Minh Đức',
+      author: {
+        id: 'acc-1',
+        profileId: 'prof-1',
+        displayName: 'Nguyễn Minh Đức',
+        isAnonymous: false,
+        branchId: 'b-1',
+        generation: 4,
+        avatarUrl: null,
+      },
+      content: 'Bài viết dạng lưới không ảnh',
+      pinned: false,
+      official: false,
+      createdAt: '2026-12-20T08:00:00.000Z',
+      reactionCount: 0,
+      reactionCounts: {},
+      myReaction: null,
+      commentCount: 0,
+      media: [],
+      mediaCount: 0,
+    };
+
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(profileDetailApi, 'getMyPrivacySettings').mockResolvedValue({
+      profileId: 'prof-1',
+      phoneScope: 'CLAN',
+      emailScope: 'CLAN',
+      addressScope: 'CLAN',
+      hometownScope: 'CLAN',
+      birthDateScope: 'CLAN',
+      bioScope: 'CLAN',
+      avatarScope: 'CLAN',
+      updatedAt: null,
+    });
+    vi.spyOn(feedApi, 'listPosts').mockResolvedValue({ items: [samplePost], nextCursor: null });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile']}>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText('Bài viết dạng lưới không ảnh')).toBeTruthy());
+    const gridBtn = screen.getByRole('button', { name: 'Lưới' });
+    fireEvent.click(gridBtn);
+
+    expect(gridBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('.pf-posts-grid')).not.toBeNull();
+    expect(screen.getByText('Bài viết dạng lưới không ảnh')).toBeTruthy();
+  });
+
+  it('bật xem như người trong họ hiện Đang ẩn: số điện thoại, ẩn nút Sửa trang, thoát thì có lại', async () => {
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(profileDetailApi, 'getMyPrivacySettings').mockResolvedValue({
+      profileId: 'prof-1',
+      phoneScope: 'BRANCH',
+      emailScope: 'PRIVATE',
+      addressScope: 'BRANCH',
+      hometownScope: 'CLAN',
+      birthDateScope: 'CLAN',
+      bioScope: 'CLAN',
+      avatarScope: 'CLAN',
+      updatedAt: null,
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile']}>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Sửa trang/i })).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xem trang như người trong họ' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toContain('Đang ẩn: số điện thoại'),
+    );
+    expect(screen.queryByRole('button', { name: /Sửa trang/i })).toBeNull();
+    expect(screen.queryByText('0912 345 678')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thoát chế độ xem' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Sửa trang/i })).toBeTruthy());
+    expect(screen.getByText('0912 345 678')).toBeTruthy();
+  });
+
+  it('trang người khác bỏ hẳn các hàng bị ẩn theo quyền riêng tư', async () => {
+    const otherDetail: ProfileDetailView = {
+      ...sampleDetail,
+      id: 'prof-other',
+      displayName: 'Nguyễn Quốc Hưng',
+      isOwner: false,
+      bio: 'Thầy giáo về hưu',
+      contact: {
+        phone: {
+          state: 'HIDDEN_BY_PRIVACY',
+          value: null,
+          scope: null,
+          hiddenMessage: 'Đã ẩn theo cài đặt riêng tư',
+        },
+        email: {
+          state: 'HIDDEN_BY_PRIVACY',
+          value: null,
+          scope: null,
+          hiddenMessage: 'Đã ẩn theo cài đặt riêng tư',
+        },
+        address: { state: 'NOT_PROVIDED', value: null, scope: null, hiddenMessage: null },
+      },
+    };
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(otherDetail);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile/prof-other']}>
+            <Routes>
+              <Route path="/profile/:profileId" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Nguyễn Quốc Hưng' })).toBeTruthy());
+    expect(screen.queryByText(/Đã ẩn theo cài đặt riêng tư/i)).toBeNull();
+    expect(screen.queryByText('Chưa cập nhật')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Giới thiệu' }));
+    expect(screen.queryByText('Liên hệ')).toBeNull();
+    expect(screen.queryByText(/Đã ẩn theo cài đặt riêng tư/i)).toBeNull();
+  });
+
+  it('hồ sơ không có tài khoản ẩn tab Bài viết và không gọi API /posts', async () => {
+    const noAccountDetail: ProfileDetailView = {
+      ...sampleDetail,
+      id: 'prof-ancestor',
+      displayName: 'Cụ Nguyễn Phúc Thịnh',
+      isOwner: false,
+      hasAccount: false,
+      status: 'DECEASED',
+    };
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(noAccountDetail);
+    const listPostsSpy = vi.spyOn(feedApi, 'listPosts');
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile/prof-ancestor']}>
+            <Routes>
+              <Route path="/profile/:profileId" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Cụ Nguyễn Phúc Thịnh' })).toBeTruthy(),
+    );
+    expect(screen.queryByRole('tab', { name: 'Bài viết' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Ảnh' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Giới thiệu' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(listPostsSpy).not.toHaveBeenCalled();
+  });
+
+  it('thả cảm xúc ở trang cá nhân cập nhật ngay trên thẻ bài', async () => {
+    const samplePost: FeedPostView = {
+      id: 'p-react-1',
+      clanId: 'clan-1',
+      branchId: 'b-1',
+      branchName: 'Chi Trưởng',
+      scope: 'TOAN_HO',
+      category: 'KY_NIEM_GIA_DINH',
+      authorId: 'acc-1',
+      authorName: 'Nguyễn Minh Đức',
+      author: {
+        id: 'acc-1',
+        profileId: 'prof-1',
+        displayName: 'Nguyễn Minh Đức',
+        isAnonymous: false,
+        branchId: 'b-1',
+        generation: 4,
+        avatarUrl: null,
+      },
+      content: 'Bài viết cần thả cảm xúc',
+      pinned: false,
+      official: false,
+      createdAt: '2026-12-20T08:00:00.000Z',
+      reactionCount: 0,
+      reactionCounts: {},
+      myReaction: null,
+      commentCount: 0,
+      media: [],
+      mediaCount: 0,
+    };
+
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(profileDetailApi, 'getMyPrivacySettings').mockResolvedValue({
+      profileId: 'prof-1',
+      phoneScope: 'CLAN',
+      emailScope: 'CLAN',
+      addressScope: 'CLAN',
+      hometownScope: 'CLAN',
+      birthDateScope: 'CLAN',
+      bioScope: 'CLAN',
+      avatarScope: 'CLAN',
+      updatedAt: null,
+    });
+    vi.spyOn(feedApi, 'listPosts').mockResolvedValue({ items: [samplePost], nextCursor: null });
+    vi.spyOn(feedApi, 'putReaction').mockResolvedValue({
+      postId: 'p-react-1',
+      myReaction: 'LOVE',
+      reactionCount: 1,
+      reactionCounts: { LOVE: 1, LIKE: 0, CARE: 0, JOY: 0 },
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile']}>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByText('Bài viết cần thả cảm xúc')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Cảm xúc' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yêu thích' }));
+
+    await waitFor(() => expect(screen.getByText('1 cảm xúc')).toBeTruthy());
+  });
+
+  it('người đã mất hiện Mất … ở đầu trang và hàng Ngày mất ở tab Giới thiệu; người còn sống không có', async () => {
+    const deceasedDetail: ProfileDetailView = {
+      ...sampleDetail,
+      id: 'prof-deceased',
+      displayName: 'Cụ Nguyễn Phúc Thịnh',
+      isOwner: false,
+      hasAccount: false,
+      status: 'DECEASED',
+      generation: 1,
+      branchName: 'Chi Trưởng',
+      deathDate: '1985-03-12T00:00:00.000Z',
+      deathCalendar: 'LUNAR',
+    };
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(deceasedDetail);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile/prof-deceased']}>
+            <Routes>
+              <Route path="/profile/:profileId" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Cụ Nguyễn Phúc Thịnh' })).toBeTruthy(),
+    );
+    expect(screen.getByText(/Đời 1, Chi Trưởng\. Mất 12\/03\/1985/)).toBeTruthy();
+    expect(screen.queryByText(/người trong họ/)).toBeNull();
+    expect(screen.getByText('Ngày mất')).toBeTruthy();
+    expect(screen.getByText('12/03/1985, âm lịch')).toBeTruthy();
+
+    unmount();
+
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(profileDetailApi, 'getMyPrivacySettings').mockResolvedValue({
+      profileId: 'prof-1',
+      phoneScope: 'CLAN',
+      emailScope: 'CLAN',
+      addressScope: 'CLAN',
+      hometownScope: 'CLAN',
+      birthDateScope: 'CLAN',
+      bioScope: 'CLAN',
+      avatarScope: 'CLAN',
+      updatedAt: null,
+    });
+
+    const livingClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={livingClient}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/profile']}>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Nguyễn Minh Đức' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('tab', { name: 'Giới thiệu' }));
+    expect(screen.queryByText('Ngày mất')).toBeNull();
   });
 });

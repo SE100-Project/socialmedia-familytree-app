@@ -1,5 +1,6 @@
 export * from './Avatar';
 export * from './Button';
+export * from './Dialog';
 export * from './FormField';
 export * from './HelpTip';
 export * from './Input';

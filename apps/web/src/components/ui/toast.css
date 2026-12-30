@@ -1,0 +1,39 @@
+.tst-close {
+  width: 44px;
+  height: 44px;
+  margin: -10px -10px -10px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-on-chrome);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.tst-close:hover {
+  background: var(--bg-chrome-raised);
+  color: var(--text-on-fill);
+}
+
+@media (min-width: 961px) {
+  .tst-stack {
+    top: calc(var(--topbar-height) + 24px);
+    right: 32px;
+    bottom: auto;
+    width: 420px;
+    max-width: calc(100vw - 64px);
+    gap: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tst-close {
+    transition: none;
+  }
+}

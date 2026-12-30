@@ -1,5 +1,5 @@
-import { Suspense, useMemo } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import { useT } from '../../lib/i18n';
 import { useMe } from '../../lib/me';
 import { Spinner } from '../ui';
@@ -13,7 +13,19 @@ import './app-shell.css';
 export function AppShell() {
   const { user } = useMe();
   const location = useLocation();
+  const navigationType = useNavigationType();
+  const navigationTypeRef = useRef(navigationType);
+  navigationTypeRef.current = navigationType;
+  const prevPathnameRef = useRef(location.pathname);
   const t = useT();
+
+  useEffect(() => {
+    if (prevPathnameRef.current === location.pathname) return;
+    prevPathnameRef.current = location.pathname;
+    if (navigationTypeRef.current !== 'POP' && typeof window !== 'undefined') {
+      window.scrollTo(0, 0);
+    }
+  }, [location.pathname]);
 
   const nav = useMemo(() => buildNavigation(user), [user]);
   const hasProfile = Boolean(user?.profileId);
