@@ -251,20 +251,22 @@ describe('isNavItemActive', () => {
     );
   });
 
-  it('đánh dấu Quỹ và đợt góp ở cả ba tab quản lý và giữ Quỹ họ sáng ở mọi trang /funds', () => {
+  it('đánh dấu Quỹ và đợt góp ở cả ba tab quản lý và chỉ giữ Quỹ họ sáng ở trang tổng quan /funds', () => {
     const topFunds = { to: '/funds' };
     const myContributions = { to: '/funds?tab=contributions&scope=mine' };
     const manageFunds = { to: '/funds?tab=contributions&scope=managed' };
 
+    for (const search of ['', '?fundId=f1']) {
+      expect(isNavItemActive(topFunds, { pathname: '/funds', search })).toBe(true);
+    }
+
     for (const search of [
-      '',
-      '?fundId=f1',
       '?tab=contributions&scope=mine',
       '?tab=contributions&scope=managed',
       '?tab=expenses',
       '?tab=campaigns',
     ]) {
-      expect(isNavItemActive(topFunds, { pathname: '/funds', search })).toBe(true);
+      expect(isNavItemActive(topFunds, { pathname: '/funds', search })).toBe(false);
     }
 
     expect(
@@ -279,7 +281,7 @@ describe('isNavItemActive', () => {
     expect(isNavItemActive(manageFunds, { pathname: '/funds', search: '?tab=campaigns' })).toBe(
       true,
     );
-    expect(isNavItemActive(topFunds, { pathname: '/funds/campaigns/new', search: '' })).toBe(true);
+    expect(isNavItemActive(topFunds, { pathname: '/funds/campaigns/new', search: '' })).toBe(false);
     expect(isNavItemActive(manageFunds, { pathname: '/funds/campaigns/new', search: '' })).toBe(
       true,
     );

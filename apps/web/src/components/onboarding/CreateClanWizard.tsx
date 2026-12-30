@@ -14,6 +14,7 @@ import { useT } from '../../lib/i18n';
 import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { useMe } from '../../lib/me';
 import { Button, FormField, Input, Stepper, useToast } from '../ui';
+import { isValidPersonName, PERSON_NAME_INVALID_ERROR } from '../../lib/authValidation';
 import { TreePreview } from './TreePreview';
 
 type IntermediateRow = {
@@ -146,13 +147,21 @@ export function CreateClanWizard({ onBackToOptions, onCreated }: CreateClanWizar
 
   function validateStep1(): CreateClanErrors {
     const errors: CreateClanErrors = {};
-    if (!ancestorName.trim()) errors.ancestorName = 'Vui lòng nhập họ tên cụ tổ.';
+    if (!ancestorName.trim()) {
+      errors.ancestorName = 'Vui lòng nhập họ tên cụ tổ.';
+    } else if (!isValidPersonName(ancestorName)) {
+      errors.ancestorName = PERSON_NAME_INVALID_ERROR;
+    }
     return errors;
   }
 
   function validateStep2(): { errors: CreateClanErrors; optionalGenNum?: number } {
     const errors: CreateClanErrors = {};
-    if (!creatorName.trim()) errors.creatorName = 'Vui lòng nhập họ tên của bạn.';
+    if (!creatorName.trim()) {
+      errors.creatorName = 'Vui lòng nhập họ tên của bạn.';
+    } else if (!isValidPersonName(creatorName)) {
+      errors.creatorName = PERSON_NAME_INVALID_ERROR;
+    }
 
     let optionalGenNum: number | undefined;
     if (relationToAncestor === 'UNKNOWN' && creatorGeneration.trim()) {
@@ -178,6 +187,8 @@ export function CreateClanWizard({ onBackToOptions, onCreated }: CreateClanWizar
             intermediateNameErrors[row.key] = 'Vui lòng nhập họ tên đời trung gian.';
           } else if (trimmed.length > 120) {
             intermediateNameErrors[row.key] = 'Họ tên không vượt quá 120 ký tự.';
+          } else if (!isValidPersonName(trimmed)) {
+            intermediateNameErrors[row.key] = PERSON_NAME_INVALID_ERROR;
           }
         }
         if (Object.keys(intermediateNameErrors).length > 0) {

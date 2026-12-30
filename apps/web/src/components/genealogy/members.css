@@ -81,7 +81,7 @@
 @media (hover: hover) and (pointer: fine) {
   .mb-person-name-btn:hover {
     color: var(--brand-primary);
-    text-decoration: underline;
+    text-decoration: none;
   }
 }
 

@@ -1,3 +1,4 @@
+import { isValidPersonName, PERSON_NAME_INVALID_ERROR } from '../../lib/authValidation';
 import {
   PLACEMENT_RELATION_LABELS,
   type ApproveJoinRequestPayload,
@@ -237,6 +238,9 @@ export function buildApproval(input: {
   }
   if (mode === 'new' && fullName.length > 120) {
     return { ok: false, error: 'Họ và tên không quá 120 ký tự.', field: 'name' };
+  }
+  if (mode === 'new' && !isValidPersonName(fullName)) {
+    return { ok: false, error: PERSON_NAME_INVALID_ERROR, field: 'name' };
   }
 
   let placement: JoinPlacementPayload | undefined;

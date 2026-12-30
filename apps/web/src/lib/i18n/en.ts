@@ -427,6 +427,10 @@ export const en: Record<string, string> = {
   'Vui lòng nhập họ và tên của bạn.': 'Please enter your full name.',
   'Họ và tên phải có ít nhất 2 ký tự.': 'Full name must be at least 2 characters.',
   'Họ và tên không được vượt quá 120 ký tự.': 'Full name must be at most 120 characters.',
+  'Họ và tên chỉ được chứa chữ cái và khoảng trắng.':
+    'Full name can only contain letters and spaces.',
+  'Họ và tên chỉ được chứa chữ cái và khoảng trắng':
+    'Full name can only contain letters and spaces.',
   'Vui lòng nhập mật khẩu.': 'Please enter your password.',
   'Mật khẩu không được chỉ chứa khoảng trắng.': 'Password cannot be only spaces.',
   'Mật khẩu phải có ít nhất 1 ký tự.': 'Password must be at least 1 character.',

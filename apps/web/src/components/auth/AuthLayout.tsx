@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useT } from '../../lib/i18n';
 import { BrandMark } from '../layout/BrandMark';
-import { LanguageControl, ThemeControl } from '../layout/DisplayControls';
 import { Stepper } from '../ui/Stepper';
 import { RingsArt } from './RingsArt';
 import './auth.css';
@@ -71,10 +70,6 @@ export function AuthLayout({
         </div>
 
         <div className="gx-foot">
-          <div className="gx-foot-controls">
-            <ThemeControl />
-            <LanguageControl />
-          </div>
           <Link to="/privacy" className="gx-privacy-link">
             {t('Chính sách quyền riêng tư')}
           </Link>

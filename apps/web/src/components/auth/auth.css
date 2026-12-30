@@ -29,7 +29,7 @@ html:has(.gx-page) {
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  margin: 44px 48px 0;
+  margin: clamp(24px, 4vh, 44px) 48px 0;
   flex-shrink: 0;
 }
 
@@ -42,18 +42,19 @@ html:has(.gx-page) {
 }
 
 .gx-hero-copy {
-  margin: 28px 48px 0;
+  margin: clamp(16px, 2.8vh, 28px) 48px 0;
   flex-shrink: 0;
 }
 
 .gx-hero-title {
   margin: 0;
   font-family: var(--font-heading);
-  font-size: clamp(2rem, 3.05vw, 2.75rem);
+  font-size: clamp(1.875rem, 3.05vw, 2.75rem);
   line-height: 1.14;
   font-weight: 700;
   color: var(--text-on-fill);
   letter-spacing: -0.02em;
+  max-width: 14ch;
 }
 
 .gx-hero-text {
@@ -65,17 +66,11 @@ html:has(.gx-page) {
 }
 
 .gx-rings {
-  flex: none;
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
-  height: auto;
-  aspect-ratio: 640 / 880;
+  height: 100%;
   display: block;
-}
-
-@media (min-aspect-ratio: 5/3) {
-  .gx-ring-label--low {
-    display: none;
-  }
 }
 
 .gx-main {
