@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { isDeathBeforeBirth } from '../../../../lib/death-date';
 import { useT } from '../../../../lib/i18n';
 import { useMe } from '../../../../lib/me';
 import { updateRequestsApi } from '../../../../lib/update-requests-api';
@@ -211,7 +212,7 @@ export function AddChildForm({
         person.status === 'DECEASED' &&
         person.birthDate &&
         person.deathDate &&
-        person.deathDate < person.birthDate
+        isDeathBeforeBirth(person.birthDate, person.deathDate, person.deathCalendar)
       ) {
         nextPersonErrors.deathDate = 'Ngày mất không được nhỏ hơn ngày sinh.';
         focusTarget ??= () => deathDateRef.current?.focus();

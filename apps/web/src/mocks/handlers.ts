@@ -1,5 +1,6 @@
 import type { Invitation, InviteTarget } from '../lib/invitations';
 import { ApiError } from '../lib/api';
+import { isDeathBeforeBirth } from '../lib/death-date';
 import {
   computeExpectedGeneration,
   type ApproveJoinRequestPayload,
@@ -3879,7 +3880,11 @@ async function executeMockApi<T>(
     if (
       found.birthDate &&
       found.deathDate &&
-      found.deathDate.slice(0, 10) < found.birthDate.slice(0, 10)
+      isDeathBeforeBirth(
+        found.birthDate,
+        found.deathDate,
+        body.deathCalendar ?? found.deathCalendar,
+      )
     ) {
       throw new ApiError('Ngày mất không được nhỏ hơn ngày sinh', 400);
     }

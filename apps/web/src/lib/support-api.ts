@@ -1,5 +1,6 @@
 import { api } from './api';
 import { getTodayVietnamDateKey } from './date';
+import { isDeathBeforeBirth } from './death-date';
 import { ISO_DATE_REGEX, UUID_REGEX } from './funds-api';
 import type { CalendarType, PaginatedResult } from './genealogy-api';
 
@@ -254,7 +255,7 @@ export function validateProfileCorrectionForm(
     effectiveDeath &&
     isValidCalendarDate(effectiveBirth) &&
     isValidCalendarDate(effectiveDeath) &&
-    effectiveDeath < effectiveBirth
+    isDeathBeforeBirth(effectiveBirth, effectiveDeath, values.deathCalendar || null)
   ) {
     errors.deathDate = 'Ngày mất không được trước ngày sinh.';
   }
