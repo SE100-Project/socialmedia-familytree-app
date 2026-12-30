@@ -259,6 +259,7 @@ export function MyContributions({
     return (
       <DropdownMenu
         align="end"
+        floating
         label={t('Thao tác cho khoản góp {name}', { name: item.campaignName })}
         panelClassName="fd-menu-panel"
         trigger={(props) => (
@@ -286,7 +287,7 @@ export function MyContributions({
             {t('Xem trong sổ quỹ')}
           </MenuAction>
         )}
-        {item.status !== 'REJECTED' && (
+        {item.status !== 'REJECTED' && getDisplayStatus(item) !== 'REVERSED' && (
           <MenuAction
             icon={item.honorConsent ? <EyeOff size={16} /> : <Eye size={16} />}
             disabled={honorConsentMutation.isPending}
@@ -472,57 +473,57 @@ export function MyContributions({
           ) : (
             <>
               <div className="fd-table-wrap">
-              <table className="fd-tbl">
-                <thead>
-                  <tr>
-                    <th scope="col">{t('Ngày')}</th>
-                    <th scope="col">{t('Góp cho')}</th>
-                    <th scope="col" className="fd-tbl-num">
-                      {t('Số tiền')}
-                    </th>
-                    <th scope="col">{t('Trạng thái')}</th>
-                    <th scope="col" className="fd-tbl-act" aria-label={t('Thao tác')} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredItems.map((item) => {
-                    const displayStatus = getDisplayStatus(item);
-                    const meta = CONTRIBUTION_STATUS_META[displayStatus];
-                    const StatusIcon = meta.icon;
+                <table className="fd-tbl">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('Ngày')}</th>
+                      <th scope="col">{t('Góp cho')}</th>
+                      <th scope="col" className="fd-tbl-num">
+                        {t('Số tiền')}
+                      </th>
+                      <th scope="col">{t('Trạng thái')}</th>
+                      <th scope="col" className="fd-tbl-act" aria-label={t('Thao tác')} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredItems.map((item) => {
+                      const displayStatus = getDisplayStatus(item);
+                      const meta = CONTRIBUTION_STATUS_META[displayStatus];
+                      const StatusIcon = meta.icon;
 
-                    return (
-                      <tr key={item.id}>
-                        <td className="fd-tbl-date">
-                          {formatIsoDateVi(item.transferredDate)}
-                        </td>
-                        <td>
-                          <div className="fd-tbl-main">
-                            <span className="fd-tbl-title">{item.campaignName}</span>
-                            <span className="fd-tbl-sub">{item.fundName}</span>
-                          </div>
-                        </td>
-                        <td className="fd-tbl-num">
-                          <strong className="fd-money">{formatMoney(item.amount, language)}</strong>
-                        </td>
-                        <td>
-                          <div className="fd-tbl-main">
-                            <span>
-                              <span className={`badge badge-${meta.tone} fd-badge`}>
-                                <StatusIcon size={14} aria-hidden="true" />
-                                <span>{t(meta.labelKey)}</span>
+                      return (
+                        <tr key={item.id}>
+                          <td className="fd-tbl-date">
+                            {formatIsoDateVi(item.transferredDate)}
+                          </td>
+                          <td>
+                            <div className="fd-tbl-main">
+                              <span className="fd-tbl-title">{item.campaignName}</span>
+                              <span className="fd-tbl-sub">{item.fundName}</span>
+                            </div>
+                          </td>
+                          <td className="fd-tbl-num">
+                            <strong className="fd-money">{formatMoney(item.amount, language)}</strong>
+                          </td>
+                          <td>
+                            <div className="fd-tbl-main">
+                              <span>
+                                <span className={`badge badge-${meta.tone} fd-badge`}>
+                                  <StatusIcon size={14} aria-hidden="true" />
+                                  <span>{t(meta.labelKey)}</span>
+                                </span>
                               </span>
-                            </span>
-                            {item.status === 'REJECTED' && item.decision?.reason && (
-                              <span className="fd-tbl-reason">{item.decision.reason}</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="fd-tbl-act">{renderRowActions(item)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                              {item.status === 'REJECTED' && item.decision?.reason && (
+                                <span className="fd-tbl-reason">{item.decision.reason}</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="fd-tbl-act">{renderRowActions(item)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
 
               <div className="fd-mobile-list">

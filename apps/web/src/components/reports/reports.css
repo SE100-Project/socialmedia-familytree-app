@@ -97,18 +97,22 @@
     border-color 0.15s ease;
 }
 
-.rpt-filter-btn:hover {
-  background: var(--bg-subtle);
-  border-color: var(--brand-primary);
+@media (hover: hover) and (pointer: fine) {
+  .rpt-filter-btn:hover {
+    background: var(--bg-subtle);
+    border-color: var(--brand-primary);
+  }
 }
 
 .rpt-filter-btn--static {
   cursor: default;
 }
 
-.rpt-filter-btn--static:hover {
-  background: var(--bg-surface);
-  border-color: var(--border-strong);
+@media (hover: hover) and (pointer: fine) {
+  .rpt-filter-btn--static:hover {
+    background: var(--bg-surface);
+    border-color: var(--border-strong);
+  }
 }
 
 .rpt-menu-panel {
@@ -133,11 +137,13 @@
   width: min(320px, calc(100vw - 24px));
   padding: 16px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-floating);
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
   display: grid;
   gap: 14px;
+  transform-origin: top right;
+  animation: popoverIn 150ms var(--ease-out);
 }
 
 .rpt-period-presets {
@@ -161,8 +167,10 @@
   cursor: pointer;
 }
 
-.rpt-period-chip:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .rpt-period-chip:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .rpt-period-chip.is-active {
@@ -349,8 +357,10 @@
   border-bottom: 0;
 }
 
-.rpt-tbl tbody tr:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .rpt-tbl tbody tr:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .rpt-tbl tbody tr.is-selected {
@@ -378,8 +388,10 @@
   cursor: pointer;
 }
 
-.rpt-fund-link:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .rpt-fund-link:hover {
+    text-decoration: underline;
+  }
 }
 
 .rpt-cell-stack {
@@ -441,9 +453,11 @@
   font-family: inherit;
 }
 
-.rpt-more-btn:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .rpt-more-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 /* Nhãn đang lọc theo người góp */
@@ -462,7 +476,6 @@
 }
 
 .rpt-active-chip-clear {
-  position: relative;
   width: 28px;
   height: 28px;
   border: 0;
@@ -475,14 +488,10 @@
   padding: 0;
 }
 
-.rpt-active-chip-clear::after {
-  content: '';
-  position: absolute;
-  inset: -8px;
-}
-
-.rpt-active-chip-clear:hover {
-  background: var(--bg-surface);
+@media (hover: hover) and (pointer: fine) {
+  .rpt-active-chip-clear:hover {
+    background: var(--bg-surface);
+  }
 }
 
 /* Chân bảng phân trang & dòng cập nhật */
@@ -762,6 +771,7 @@
     width: auto;
     max-height: calc(100dvh - 140px - env(safe-area-inset-bottom, 0px));
     overflow-y: auto;
+    transform-origin: bottom center;
   }
 
   .rpt-table-wrap {
@@ -774,15 +784,28 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .rpt-filter-btn {
-    transition: none;
-  }
-}
-
 @media (pointer: coarse) {
   .rpt-period-chip {
     min-height: 44px;
   }
+
+  .rpt-active-chip-clear {
+    position: relative;
+  }
+
+  .rpt-active-chip-clear::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .rpt-filter-btn {
+    transition: none;
+  }
+
+  .rpt-period-panel {
+    animation: none;
+  }
 }

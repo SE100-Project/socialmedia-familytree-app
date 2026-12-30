@@ -169,6 +169,7 @@ export function ContributionReport({
     return (
       <DropdownMenu
         align="end"
+        floating
         label={t('Thao tác cho khoản góp của {name}', { name: item.contributorName })}
         panelClassName="rpt-menu-panel"
         trigger={(props) => (

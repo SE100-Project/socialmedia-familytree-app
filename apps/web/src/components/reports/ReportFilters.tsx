@@ -6,6 +6,8 @@ import { getReportPeriodRange, type ReportPeriodPreset } from '../../lib/reports
 import { Button, DropdownMenu, DropdownMenuItem, useDropdownMenu } from '../ui';
 import './reports.css';
 
+export const REPORT_DATE_ERROR_ID = 'rpt-date-error';
+
 const PERIOD_PRESETS: Array<{ id: ReportPeriodPreset; labelKey: string }> = [
   { id: 'this_month', labelKey: 'Tháng này' },
   { id: 'this_quarter', labelKey: 'Quý này' },
@@ -70,8 +72,6 @@ export interface ReportFiltersProps {
   onExport: () => void;
 }
 
-const REPORT_DATE_ERROR_ID = 'rpt-date-error';
-
 export function ReportFilters({
   funds,
   selectedFundId,
@@ -95,20 +95,26 @@ export function ReportFilters({
   const t = useT();
   const [periodOpen, setPeriodOpen] = useState(false);
   const periodWrapRef = useRef<HTMLDivElement>(null);
-  const periodTriggerRef = useRef<HTMLButtonElement>(null);
   const periodPanelRef = useRef<HTMLDivElement>(null);
+  const periodTriggerRef = useRef<HTMLButtonElement>(null);
   const periodPanelId = useId();
   const fromInputId = useId();
   const toInputId = useId();
 
   useEffect(() => {
     if (!periodOpen) return;
-    let closed = false;
-
-    const firstFocusable = periodPanelRef.current?.querySelector<HTMLElement>(
-      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    const panel = periodPanelRef.current;
+    if (!panel) return;
+    const activeChip = panel.querySelector<HTMLButtonElement>(
+      '.rpt-period-chip[aria-pressed="true"]',
     );
-    firstFocusable?.focus();
+    const firstChip = panel.querySelector<HTMLButtonElement>('.rpt-period-chip');
+    (activeChip ?? firstChip)?.focus();
+  }, [periodOpen]);
+
+  useEffect(() => {
+    if (!periodOpen) return;
+    let closed = false;
 
     function closeAndRestore() {
       if (closed) return;
@@ -127,32 +133,28 @@ export function ReportFilters({
       if (event.key === 'Escape') {
         event.preventDefault();
         closeAndRestore();
-      } else if (event.key === 'Tab' && periodPanelRef.current) {
-        const focusables = Array.from(
-          periodPanelRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
+      }
+    }
+
+    function handleFocusIn(event: FocusEvent) {
+      if (closed) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (periodWrapRef.current && !periodWrapRef.current.contains(target)) {
+        closed = true;
+        setPeriodOpen(false);
       }
     }
 
     document.addEventListener('pointerdown', handleOutsidePointer);
     document.addEventListener('mousedown', handleOutsidePointer);
     document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('focusin', handleFocusIn);
     return () => {
       document.removeEventListener('pointerdown', handleOutsidePointer);
       document.removeEventListener('mousedown', handleOutsidePointer);
       document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('focusin', handleFocusIn);
     };
   }, [periodOpen]);
 
@@ -314,9 +316,9 @@ export function ReportFilters({
                   id={fromInputId}
                   type="date"
                   className={`ui-input${dateError ? ' has-error' : ''}`}
+                  value={from}
                   aria-invalid={Boolean(dateError)}
                   aria-describedby={dateError ? REPORT_DATE_ERROR_ID : undefined}
-                  value={from}
                   onChange={(e) => onChangeFrom(e.target.value)}
                 />
               </div>
@@ -329,9 +331,9 @@ export function ReportFilters({
                   id={toInputId}
                   type="date"
                   className={`ui-input${dateError ? ' has-error' : ''}`}
+                  value={to}
                   aria-invalid={Boolean(dateError)}
                   aria-describedby={dateError ? REPORT_DATE_ERROR_ID : undefined}
-                  value={to}
                   onChange={(e) => onChangeTo(e.target.value)}
                 />
               </div>
@@ -357,17 +359,11 @@ export function ReportFilters({
   );
 }
 
-export function ReportDateErrorBanner({
-  error,
-  id = REPORT_DATE_ERROR_ID,
-}: {
-  error: string | null;
-  id?: string;
-}) {
+export function ReportDateErrorBanner({ error }: { error: string | null }) {
   const t = useT();
   if (!error) return null;
   return (
-    <div id={id} className="rpt-date-alert" role="alert">
+    <div id={REPORT_DATE_ERROR_ID} className="rpt-date-alert" role="alert">
       <AlertTriangle size={18} aria-hidden="true" />
       <span>{t(error)}</span>
     </div>

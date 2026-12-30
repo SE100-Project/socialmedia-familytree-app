@@ -158,6 +158,8 @@ export function LedgerPanel({
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const lastOpenedUuidRef = useRef<string | null>(null);
+  const onOpenTransactionRef = useRef(onOpenTransaction);
+  onOpenTransactionRef.current = onOpenTransaction;
 
   useEffect(() => {
     const trimmed = searchInput.trim();
@@ -169,7 +171,7 @@ export function LedgerPanel({
     if (UUID_REGEX.test(trimmed)) {
       if (lastOpenedUuidRef.current !== trimmed) {
         lastOpenedUuidRef.current = trimmed;
-        onOpenTransaction(trimmed, 'view');
+        onOpenTransactionRef.current(trimmed, 'view');
       }
       return;
     }
@@ -177,7 +179,7 @@ export function LedgerPanel({
       setDebouncedSearch(trimmed);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchInput, onOpenTransaction]);
+  }, [searchInput]);
 
   const queryFilters = useMemo<Omit<FundLedgerQuery, 'cursor'>>(() => {
     const filters: Omit<FundLedgerQuery, 'cursor'> = { limit: PAGE_LIMIT };
@@ -269,6 +271,7 @@ export function LedgerPanel({
     return (
       <DropdownMenu
         align="end"
+        floating
         label={t('Thao tác cho khoản {description}', { description: item.description })}
         panelClassName="fd-menu-panel"
         trigger={(props) => (
@@ -448,101 +451,101 @@ export function LedgerPanel({
       ) : (
         <>
           <div className="fd-table-wrap">
-          <table className="fd-tbl">
-            <thead>
-              <tr>
-                <th scope="col">{t('Ngày')}</th>
-                <th scope="col">{t('Nội dung')}</th>
-                {isManageMode ? (
-                  <>
-                    <th scope="col">{t('Người lập')}</th>
-                    <th scope="col">{t('Trạng thái')}</th>
-                  </>
-                ) : (
-                  <th scope="col">{t('Chứng từ')}</th>
-                )}
-                <th scope="col" className="fd-tbl-num">
-                  {t('Số tiền')}
-                </th>
-                {isManageMode && <th scope="col" className="fd-tbl-act" aria-label={t('Thao tác')} />}
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const dateLabel = formatLedgerDate(item.occurredDate, todayKey);
-                const signedAmount = formatSignedMoney(item.type, item.amount, language);
-                const moneyClass =
-                  item.type === 'INCOME'
-                    ? 'fd-money fd-money--income'
-                    : 'fd-money fd-money--expense';
-                const statusMeta = getLedgerStatusMeta(item);
-                const StatusIcon = statusMeta?.icon;
-                const viewReversalLabel = item.isReversal
-                  ? t('Khoản đảo')
-                  : item.isReversed
-                    ? t('Đã đảo')
-                    : null;
+            <table className="fd-tbl">
+              <thead>
+                <tr>
+                  <th scope="col">{t('Ngày')}</th>
+                  <th scope="col">{t('Nội dung')}</th>
+                  {isManageMode ? (
+                    <>
+                      <th scope="col">{t('Người lập')}</th>
+                      <th scope="col">{t('Trạng thái')}</th>
+                    </>
+                  ) : (
+                    <th scope="col">{t('Chứng từ')}</th>
+                  )}
+                  <th scope="col" className="fd-tbl-num">
+                    {t('Số tiền')}
+                  </th>
+                  {isManageMode && <th scope="col" className="fd-tbl-act" aria-label={t('Thao tác')} />}
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => {
+                  const dateLabel = formatLedgerDate(item.occurredDate, todayKey);
+                  const signedAmount = formatSignedMoney(item.type, item.amount, language);
+                  const moneyClass =
+                    item.type === 'INCOME'
+                      ? 'fd-money fd-money--income'
+                      : 'fd-money fd-money--expense';
+                  const statusMeta = getLedgerStatusMeta(item);
+                  const StatusIcon = statusMeta?.icon;
+                  const viewReversalLabel = item.isReversal
+                    ? t('Khoản đảo')
+                    : item.isReversed
+                      ? t('Đã đảo')
+                      : null;
 
-                return (
-                  <tr key={item.id}>
-                    <td className="fd-tbl-date">{dateLabel}</td>
-                    <td>
-                      <div className="fd-tbl-main">
-                        <button
-                          type="button"
-                          className="fd-tbl-row-btn"
-                          onClick={() => onOpenTransaction(item.id, 'view')}
-                        >
-                          <span className="fd-tbl-title">{item.description}</span>
-                        </button>
-                        {isManageMode && item.beneficiaryName && (
-                          <span className="fd-tbl-sub">{item.beneficiaryName}</span>
-                        )}
-                        {!isManageMode && viewReversalLabel && (
-                          <span>
-                            <span className="badge badge-muted fd-badge">
-                              <ArrowLeftRight size={13} aria-hidden="true" />
-                              <span>{viewReversalLabel}</span>
-                            </span>
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    {isManageMode ? (
-                      <>
-                        <td>{item.createdByName}</td>
-                        <td>
-                          {statusMeta && StatusIcon ? (
-                            <span className={`badge badge-${statusMeta.tone} fd-badge`}>
-                              <StatusIcon size={14} aria-hidden="true" />
-                              <span>{t(statusMeta.labelKey)}</span>
-                            </span>
-                          ) : null}
-                        </td>
-                      </>
-                    ) : (
+                  return (
+                    <tr key={item.id}>
+                      <td className="fd-tbl-date">{dateLabel}</td>
                       <td>
-                        {item.vouchers.length > 0 ? (
+                        <div className="fd-tbl-main">
                           <button
                             type="button"
-                            className="fd-tbl-link-btn"
+                            className="fd-tbl-row-btn"
                             onClick={() => onOpenTransaction(item.id, 'view')}
                           >
-                            <FileText size={16} aria-hidden="true" />
-                            <span>{t('Xem')}</span>
+                            <span className="fd-tbl-title">{item.description}</span>
                           </button>
-                        ) : null}
+                          {isManageMode && item.beneficiaryName && (
+                            <span className="fd-tbl-sub">{item.beneficiaryName}</span>
+                          )}
+                          {!isManageMode && viewReversalLabel && (
+                            <span>
+                              <span className="badge badge-muted fd-badge">
+                                <ArrowLeftRight size={13} aria-hidden="true" />
+                                <span>{viewReversalLabel}</span>
+                              </span>
+                            </span>
+                          )}
+                        </div>
                       </td>
-                    )}
-                    <td className="fd-tbl-num">
-                      <strong className={moneyClass}>{signedAmount}</strong>
-                    </td>
-                    {isManageMode && <td className="fd-tbl-act">{renderRowActions(item)}</td>}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      {isManageMode ? (
+                        <>
+                          <td>{item.createdByName}</td>
+                          <td>
+                            {statusMeta && StatusIcon ? (
+                              <span className={`badge badge-${statusMeta.tone} fd-badge`}>
+                                <StatusIcon size={14} aria-hidden="true" />
+                                <span>{t(statusMeta.labelKey)}</span>
+                              </span>
+                            ) : null}
+                          </td>
+                        </>
+                      ) : (
+                        <td>
+                          {item.vouchers.length > 0 ? (
+                            <button
+                              type="button"
+                              className="fd-tbl-link-btn"
+                              onClick={() => onOpenTransaction(item.id, 'view')}
+                            >
+                              <FileText size={16} aria-hidden="true" />
+                              <span>{t('Xem')}</span>
+                            </button>
+                          ) : null}
+                        </td>
+                      )}
+                      <td className="fd-tbl-num">
+                        <strong className={moneyClass}>{signedAmount}</strong>
+                      </td>
+                      {isManageMode && <td className="fd-tbl-act">{renderRowActions(item)}</td>}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
 
           <div className="fd-mobile-list">

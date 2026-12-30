@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import {
   FUND_LEDGER_QUERY_KEYS,
   fundLedgerApi,
+  type FundPeriodQuery,
 } from '../../lib/fund-ledger-api';
 import { useLanguage, useT, type Language } from '../../lib/i18n';
 import { translateServerMessage } from '../../lib/i18n/server-messages';
@@ -17,15 +18,31 @@ import './reports.css';
 const BAR_STALE_TIME_MS = 5 * 60_000;
 const MAX_REPORT_MONTHS = 12;
 
-interface PeriodMonthSpec {
+export interface PeriodMonthSpec {
   key: string;
   monthNum: number;
   year: number;
+  /** Tháng trọn trong kỳ thì `{ month }`; tháng lẻ thì `{ from, to }` đã kẹp vào kỳ. */
+  query: FundPeriodQuery;
 }
 
-function buildMonthsInPeriod(from: string, to: string): PeriodMonthSpec[] {
-  const fromMatch = /^(\d{4})-(\d{2})-\d{2}$/.exec(from.trim());
-  const toMatch = /^(\d{4})-(\d{2})-\d{2}$/.exec(to.trim());
+const PERIOD_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Số tháng lịch mà kỳ chạm tới; kỳ sai định dạng hoặc ngược thì 0. */
+export function countPeriodMonths(from: string, to: string): number {
+  const fromMatch = PERIOD_DATE_RE.exec(from.trim());
+  const toMatch = PERIOD_DATE_RE.exec(to.trim());
+  if (!fromMatch || !toMatch) return 0;
+  const startTotal = Number(fromMatch[1]) * 12 + (Number(fromMatch[2]) - 1);
+  const endTotal = Number(toMatch[1]) * 12 + (Number(toMatch[2]) - 1);
+  return endTotal < startTotal ? 0 : endTotal - startTotal + 1;
+}
+
+export function buildMonthsInPeriod(from: string, to: string): PeriodMonthSpec[] {
+  const fromKey = from.trim();
+  const toKey = to.trim();
+  const fromMatch = PERIOD_DATE_RE.exec(fromKey);
+  const toMatch = PERIOD_DATE_RE.exec(toKey);
   if (!fromMatch || !toMatch) return [];
 
   const startTotal = Number(fromMatch[1]) * 12 + (Number(fromMatch[2]) - 1);
@@ -37,10 +54,21 @@ function buildMonthsInPeriod(from: string, to: string): PeriodMonthSpec[] {
   for (let total = effectiveStart; total <= endTotal; total += 1) {
     const year = Math.floor(total / 12);
     const monthNum = (total % 12) + 1;
+    const key = `${year}-${String(monthNum).padStart(2, '0')}`;
+    const monthStart = `${key}-01`;
+    const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+    const monthEnd = `${key}-${String(lastDay).padStart(2, '0')}`;
     result.push({
-      key: `${year}-${String(monthNum).padStart(2, '0')}`,
+      key,
       monthNum,
       year,
+      query:
+        fromKey <= monthStart && toKey >= monthEnd
+          ? { month: key }
+          : {
+              from: fromKey > monthStart ? fromKey : monthStart,
+              to: toKey < monthEnd ? toKey : monthEnd,
+            },
     });
   }
   return result;
@@ -89,11 +117,11 @@ export function FinancialReport({
 
   const monthlyQueries = useQueries({
     queries: periodMonths.map((m) => ({
-      queryKey: FUND_LEDGER_QUERY_KEYS.periodSummary(singleFund?.fundId ?? '', { month: m.key }),
+      queryKey: FUND_LEDGER_QUERY_KEYS.periodSummary(singleFund?.fundId ?? '', m.query),
       enabled: Boolean(singleFund),
       staleTime: BAR_STALE_TIME_MS,
       queryFn: ({ signal }: { signal?: AbortSignal }) =>
-        fundLedgerApi.getFundSummary(singleFund!.fundId, { month: m.key }, signal),
+        fundLedgerApi.getFundSummary(singleFund!.fundId, m.query, signal),
     })),
   });
 
@@ -232,7 +260,11 @@ export function FinancialReport({
 
           <section className="rpt-card">
             <MonthlyBars
-              title={t('Thu và chi theo tháng')}
+              title={
+                countPeriodMonths(report.from, report.to) > MAX_REPORT_MONTHS
+                  ? t('Thu và chi 12 tháng cuối kỳ')
+                  : t('Thu và chi theo tháng')
+              }
               months={monthlyItems}
               isLoading={monthlyLoading}
               isError={monthlyError}

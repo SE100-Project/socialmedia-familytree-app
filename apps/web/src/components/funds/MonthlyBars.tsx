@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLanguage, useT } from '../../lib/i18n';
 import { Button } from '../ui';
 import { formatMoney } from './fund-format';
@@ -37,10 +37,31 @@ export function MonthlyBars({
 }: MonthlyBarsProps) {
   const t = useT();
   const language = useLanguage();
+  const plotRef = useRef<HTMLDivElement>(null);
+  const lastPointerTypeRef = useRef<string | null>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const baseId = useId();
   const incomeLabel = t('Thu');
-  const expenseLabel = t('Chi');
+  const expenseLabel = language === 'en' ? t('Khoản chi') : 'Chi';
+
+  useEffect(() => {
+    if (activeKey === null) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setActiveKey(null);
+      }
+    }
+    function handleOutsidePointer(event: PointerEvent | MouseEvent) {
+      if (plotRef.current && !plotRef.current.contains(event.target as Node)) {
+        setActiveKey(null);
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handleOutsidePointer);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handleOutsidePointer);
+    };
+  }, [activeKey]);
 
   const maxValue = months.reduce(
     (max, item) => Math.max(max, item.income, item.expense),
@@ -94,7 +115,7 @@ export function MonthlyBars({
         <p className="fd-bars-empty">{t('Chưa có thu chi trong thời gian này')}</p>
       ) : (
         <>
-          <div className="fd-bars-plot">
+          <div className="fd-bars-plot" ref={plotRef}>
             {months.map((item, idx) => {
               const incomePct = barHeightPercent(item.income, maxValue);
               const expensePct = barHeightPercent(item.expense, maxValue);
@@ -106,29 +127,35 @@ export function MonthlyBars({
                     ? 'fd-bars-tip fd-bars-tip--end'
                     : 'fd-bars-tip';
               const monthHeading = item.fullLabel ?? item.label;
-              const tipId = `${baseId}-tip-${item.key}`;
 
               return (
                 <div
                   key={item.key}
-                  className="fd-bars-group-wrap"
+                  className="fd-bars-slot"
+                  onMouseEnter={() => {
+                    if (lastPointerTypeRef.current === 'touch') return;
+                    setActiveKey(item.key);
+                  }}
+                  onMouseLeave={() => {
+                    setActiveKey((curr) => (curr === item.key ? null : curr));
+                  }}
                 >
                   <button
                     type="button"
                     className="fd-bars-group"
                     aria-label={`${monthHeading}: ${incomeLabel} ${formatMoney(item.income, language)}, ${expenseLabel} ${formatMoney(item.expense, language)}`}
-                    aria-describedby={isActive ? tipId : undefined}
-                    onMouseEnter={() => setActiveKey(item.key)}
-                    onMouseLeave={() => setActiveKey((curr) => (curr === item.key ? null : curr))}
-                    onFocus={() => setActiveKey(item.key)}
-                    onBlur={() => setActiveKey((curr) => (curr === item.key ? null : curr))}
-                    onClick={() => setActiveKey((curr) => (curr === item.key ? null : item.key))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape' && isActive) {
-                        e.stopPropagation();
-                        setActiveKey(null);
-                      }
+                    onPointerDown={(event) => {
+                      lastPointerTypeRef.current = event.pointerType;
                     }}
+                    onClick={() => {
+                      lastPointerTypeRef.current = null;
+                      setActiveKey((curr) => (curr === item.key ? null : item.key));
+                    }}
+                    onFocus={() => {
+                      if (lastPointerTypeRef.current === 'touch') return;
+                      setActiveKey(item.key);
+                    }}
+                    onBlur={() => setActiveKey((curr) => (curr === item.key ? null : curr))}
                   >
                     <span className="fd-bars-columns" aria-hidden="true">
                       <span
@@ -144,8 +171,9 @@ export function MonthlyBars({
                       {item.label}
                     </span>
                   </button>
+
                   {isActive && (
-                    <span id={tipId} className={tipPosClass} role="tooltip">
+                    <div className={tipPosClass} aria-hidden="true">
                       <span className="fd-bars-tip-title">{monthHeading}</span>
                       <span className="fd-bars-tip-row">
                         <span>{incomeLabel}</span>
@@ -155,7 +183,7 @@ export function MonthlyBars({
                         <span>{expenseLabel}</span>
                         <strong className="fd-money">{formatMoney(item.expense, language)}</strong>
                       </span>
-                    </span>
+                    </div>
                   )}
                 </div>
               );

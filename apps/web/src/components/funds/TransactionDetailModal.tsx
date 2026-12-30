@@ -219,10 +219,11 @@ export function TransactionDetailModal({
     if (!tx || initialMode === 'view') return;
     const key = `${tx.id}:${initialMode}`;
     if (appliedInitialModeRef.current === key) return;
-    appliedInitialModeRef.current = key;
     if (initialMode === 'reverse' && canReverse) {
+      appliedInitialModeRef.current = key;
       openReverseMode();
     } else if (initialMode === 'adjust' && canAdjust) {
+      appliedInitialModeRef.current = key;
       openAdjustMode();
     }
   }, [tx, initialMode, canReverse, canAdjust]);

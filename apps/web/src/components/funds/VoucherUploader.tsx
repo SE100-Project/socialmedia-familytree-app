@@ -396,7 +396,9 @@ export function VoucherUploader({
                         <div className="fd-voucher-track" aria-hidden="true">
                           <div
                             className="fd-voucher-fill"
-                            style={{ transform: `scaleX(${Math.max(0.05, Math.min(1, item.progress / 100))})` }}
+                            style={{
+                              transform: `scaleX(${Math.max(5, Math.min(100, item.progress)) / 100})`,
+                            }}
                           />
                         </div>
                         <span className="fd-voucher-pct">{item.progress}%</span>

@@ -203,7 +203,7 @@ export function CampaignCard({
           >
             <div
               className={`fd-camp-fill${reachedGoal ? ' fd-camp-fill--complete' : ''}`}
-              style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }}
+              style={{ transform: `scaleX(${Math.max(0, Math.min(100, pct)) / 100})` }}
             />
           </div>
         )}

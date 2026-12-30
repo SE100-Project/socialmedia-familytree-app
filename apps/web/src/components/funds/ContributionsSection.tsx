@@ -186,92 +186,92 @@ export function ContributionsSection({
       ) : (
         <>
           <div className="fd-table-wrap">
-          <table className="fd-tbl">
-            <thead>
-              <tr>
-                <th scope="col">{t('Người góp')}</th>
-                <th scope="col">{t('Góp cho')}</th>
-                <th scope="col">{t('Ngày chuyển')}</th>
-                <th scope="col" className="fd-tbl-num">
-                  {t('Số tiền')}
-                </th>
-                <th scope="col">{t('Biên lai')}</th>
-                <th scope="col" className="fd-tbl-act" aria-label={t('Thao tác')} />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const proxy = isProxyContribution(item, isClanHead, allFunds, managedBranchIds);
-                const selfPending = item.status === 'PENDING' && !item.canReview;
-                const statusMeta = CONTRIBUTION_STATUS_META[item.status];
-                const StatusIcon = statusMeta.icon;
+            <table className="fd-tbl">
+              <thead>
+                <tr>
+                  <th scope="col">{t('Người góp')}</th>
+                  <th scope="col">{t('Góp cho')}</th>
+                  <th scope="col">{t('Ngày chuyển')}</th>
+                  <th scope="col" className="fd-tbl-num">
+                    {t('Số tiền')}
+                  </th>
+                  <th scope="col">{t('Biên lai')}</th>
+                  <th scope="col" className="fd-tbl-act" aria-label={t('Thao tác')} />
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => {
+                  const proxy = isProxyContribution(item, isClanHead, allFunds, managedBranchIds);
+                  const selfPending = item.status === 'PENDING' && !item.canReview;
+                  const statusMeta = CONTRIBUTION_STATUS_META[item.status];
+                  const StatusIcon = statusMeta.icon;
 
-                return (
-                  <tr key={item.id}>
-                    <td>
-                      <div className="fd-tbl-person">
-                        <Avatar name={item.contributorName} size="sm" decorative />
-                        <div className="fd-tbl-main">
-                          <span className="fd-tbl-person-name">{item.contributorName}</span>
-                          {proxy && (
-                            <span>
-                              <span className="badge badge-info fd-badge">
-                                {t('Thay Trưởng họ')}
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="fd-tbl-person">
+                          <Avatar name={item.contributorName} size="sm" decorative />
+                          <div className="fd-tbl-main">
+                            <span className="fd-tbl-person-name">{item.contributorName}</span>
+                            {proxy && (
+                              <span>
+                                <span className="badge badge-info fd-badge">
+                                  {t('Thay Trưởng họ')}
+                                </span>
                               </span>
-                            </span>
-                          )}
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td>
-                      <div className="fd-tbl-main">
-                        <span className="fd-tbl-title">{item.campaignName}</span>
-                        <span className="fd-tbl-sub">{item.fundName}</span>
-                      </div>
-                    </td>
-                    <td className="fd-tbl-date">{formatIsoDateVi(item.transferredDate)}</td>
-                    <td className="fd-tbl-num">
-                      <strong className="fd-money">{formatMoney(item.amount, language)}</strong>
-                    </td>
-                    <td>
-                      <span className="fd-tbl-sub">
-                        {t('{count} tệp', { count: item.receipts.length })}
-                      </span>
-                    </td>
-                    <td className="fd-tbl-act">
-                      {item.status === 'PENDING' && item.canReview ? (
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          onClick={() => onSelectContribution(item.id, item)}
-                        >
-                          {t('Đối chiếu')}
-                        </Button>
-                      ) : selfPending ? (
-                        <span className="fd-self-note">{t('Người khác sẽ đối chiếu')}</span>
-                      ) : (
-                        <div className="fd-row-actions">
-                          <span className={`badge badge-${statusMeta.tone} fd-badge`}>
-                            <StatusIcon size={13} aria-hidden="true" />
-                            <span>{t(statusMeta.labelKey)}</span>
-                          </span>
+                      </td>
+                      <td>
+                        <div className="fd-tbl-main">
+                          <span className="fd-tbl-title">{item.campaignName}</span>
+                          <span className="fd-tbl-sub">{item.fundName}</span>
+                        </div>
+                      </td>
+                      <td className="fd-tbl-date">{formatIsoDateVi(item.transferredDate)}</td>
+                      <td className="fd-tbl-num">
+                        <strong className="fd-money">{formatMoney(item.amount, language)}</strong>
+                      </td>
+                      <td>
+                        <span className="fd-tbl-sub">
+                          {t('{count} tệp', { count: item.receipts.length })}
+                        </span>
+                      </td>
+                      <td className="fd-tbl-act">
+                        {item.status === 'PENDING' && item.canReview ? (
                           <Button
                             type="button"
-                            variant="secondary"
+                            variant="primary"
                             size="sm"
                             onClick={() => onSelectContribution(item.id, item)}
                           >
-                            {t('Xem')}
+                            {t('Đối chiếu')}
                           </Button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                        ) : selfPending ? (
+                          <span className="fd-self-note">{t('Người khác sẽ đối chiếu')}</span>
+                        ) : (
+                          <div className="fd-row-actions">
+                            <span className={`badge badge-${statusMeta.tone} fd-badge`}>
+                              <StatusIcon size={13} aria-hidden="true" />
+                              <span>{t(statusMeta.labelKey)}</span>
+                            </span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => onSelectContribution(item.id, item)}
+                            >
+                              {t('Xem')}
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
 
           <div className="fd-mobile-list">
