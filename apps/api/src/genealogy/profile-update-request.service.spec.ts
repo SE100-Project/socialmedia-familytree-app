@@ -2718,6 +2718,78 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     );
   });
 
+  it('UC-14: đề nghị ghi nhận qua đời với ngày mất âm lịch 2025-12-15 cho người sinh 2026-01-10 thì tạo được, với lịch dương thì bị từ chối', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-06-01T00:00:00.000Z'));
+    try {
+      const { service, profileService } = harness;
+      const target = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Nguyễn Văn Sinh Đầu Năm 2026',
+        gender: Gender.MALE,
+        birthDate: '2026-01-10',
+        generation: 4,
+      });
+
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: target.id,
+          deathDate: '2025-12-15',
+          deathCalendar: CalendarType.SOLAR,
+          reason: 'Thử ghi nhận ngày mất dương lịch nhỏ hơn ngày sinh',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const lunarReq = await service.createDeathRecordRequest(memberA, {
+        profileId: target.id,
+        deathDate: '2025-12-15',
+        deathCalendar: CalendarType.LUNAR,
+        reason: 'Ghi nhận qua đời theo ngày âm lịch cuối năm',
+      });
+      expect(lunarReq.type).toBe(ProfileRequestType.MARK_DECEASED);
+      expect(lunarReq.status).toBe(RequestStatus.PENDING);
+      expect((lunarReq.proposed as Record<string, unknown>).deathDate).toBe('2025-12-15');
+      expect((lunarReq.proposed as Record<string, unknown>).deathCalendar).toBe(CalendarType.LUNAR);
+
+      const approved = await service.approveRequest(branchHeadA, lunarReq.id, {
+        reason: 'Xác nhận ngày mất âm lịch hợp lệ',
+      });
+      expect(approved.applied.profile?.status).toBe(MemberStatus.DECEASED);
+      expect(approved.applied.profile?.deathCalendar).toBe(CalendarType.LUNAR);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('UC-14: chặn đề nghị ghi nhận qua đời với ngày mất âm lịch quy đổi dương lịch ở tương lai', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-30T05:00:00.000Z'));
+    try {
+      const { service, profileService } = harness;
+      const target = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Nguyễn Văn Âm Tương Lai',
+        gender: Gender.MALE,
+        birthDate: '1980-01-01',
+        generation: 4,
+      });
+
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: target.id,
+          // 15/12/2026 âm lịch = 2027-01-22 dương lịch (> 2026-12-30)
+          deathDate: '2026-12-15',
+          deathCalendar: CalendarType.LUNAR,
+          reason: 'Thử gửi ngày mất âm lịch quy đổi sang tương lai',
+        }),
+      ).rejects.toThrow(new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại'));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   describe('UC-10 / UC-12 / UC-13 (ADR-0014): Ghi nhận ly hôn & khôi phục hôn nhân', () => {
     it('gửi và duyệt RECORD_DIVORCE (có ngày & không ngày), giữ active = true, khôi phục RESTORE_MARRIAGE và ghi đủ AuditLog before/after', async () => {
       const { service, profileService, relationshipService, store } = harness;

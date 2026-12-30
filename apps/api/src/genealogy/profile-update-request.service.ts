@@ -30,6 +30,7 @@ import { ClanHeadApprovalProxy } from '../auth/clan-head-proxy';
 import { PolicyService } from '../auth/policy.service';
 import { ANONYMOUS_MEMBER_NAME, loadMemberNames } from '../common/member-names';
 import { PaginatedResult } from '../common/pagination.dto';
+import { isDeathBeforeBirth, isDeathDateInFuture } from '../events/lunar-calendar';
 import { NotificationService } from '../notifications/notification.service';
 import {
   buildNotificationContent,
@@ -47,7 +48,6 @@ import {
 import {
   acquireProfileLifecycleLocks,
   acquireTxAdvisoryLock,
-  assertDateNotFutureVietnam,
   AUDIT_ENTITY_TYPES,
   isPrismaUniqueError,
   mapPlacementRelationToEdge,
@@ -1411,7 +1411,6 @@ export class ProfileUpdateRequestService {
       parsedDeath = null;
     } else {
       parsedDeath = parseStrictIsoDate(normalized.deathDate, 'Ngày mất');
-      assertDateNotFutureVietnam(parsedDeath, 'Ngày mất');
     }
     const effectiveBirth = parsedBirth !== undefined ? parsedBirth : subject.birthDate;
     const effectiveDeath =
@@ -1563,9 +1562,7 @@ export class ProfileUpdateRequestService {
       throw new BadRequestException('Vui lòng cung cấp ngày mất hợp lệ (ISO 8601)');
     }
     const deathDate = parseStrictIsoDate(raw.deathDate, 'Ngày mất');
-    assertDateNotFutureVietnam(deathDate, 'Ngày mất');
     const normalizedDeathDate = toUtcDateKey(deathDate);
-    this.validateProfileDatesAndStatus(MemberStatus.DECEASED, subject.birthDate, deathDate);
 
     let deathCalendar: CalendarType = CalendarType.SOLAR;
     if (raw.deathCalendar !== undefined && raw.deathCalendar !== null) {
@@ -1574,6 +1571,12 @@ export class ProfileUpdateRequestService {
       }
       deathCalendar = raw.deathCalendar as CalendarType;
     }
+    this.validateProfileDatesAndStatus(
+      MemberStatus.DECEASED,
+      subject.birthDate,
+      deathDate,
+      deathCalendar,
+    );
 
     let burialPlace: string | null | undefined;
     if (raw.burialPlace !== undefined) {
@@ -3626,7 +3629,10 @@ export class ProfileUpdateRequestService {
     if (status === MemberStatus.ALIVE && deathCalendar !== null) {
       throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có loại lịch ngày mất');
     }
-    if (birthDate && deathDate && toUtcDateKey(deathDate) < toUtcDateKey(birthDate)) {
+    if (deathDate && isDeathDateInFuture(deathDate, deathCalendar)) {
+      throw new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại');
+    }
+    if (birthDate && deathDate && isDeathBeforeBirth(birthDate, deathDate, deathCalendar)) {
       throw new BadRequestException('Ngày mất không được nhỏ hơn ngày sinh');
     }
   }
