@@ -107,6 +107,9 @@ describe('buildNavigation', () => {
     expect(nav.groups).toHaveLength(1);
     expect(nav.groups[0].title).toBe('Quản lý chi');
     expect(nav.groups[0].items.some((i) => i.label === 'Chi và Trưởng chi')).toBe(false);
+    expect(nav.groups[0].items.find((i) => i.label === 'Quỹ và đợt góp')?.to).toBe(
+      '/funds?tab=contributions&scope=managed',
+    );
     expect(nav.groups[0].items.some((i) => i.to === '/audit-logs')).toBe(true);
     expect(nav.create.map((i) => i.label)).toEqual([
       'Viết bài',
@@ -114,6 +117,7 @@ describe('buildNavigation', () => {
       'Lập phiếu chi',
       'Mở đợt vận động',
     ]);
+    expect(nav.create.find((i) => i.label === 'Mở đợt vận động')?.to).toBe('/funds/campaigns/new');
     assertUniqueTargets([...nav.personal, ...nav.groups.flatMap((g) => g.items)]);
     assertUniqueTargets(nav.create);
   });
@@ -137,6 +141,7 @@ describe('buildNavigation', () => {
       'Mở đợt vận động',
       'Tạo chi mới',
     ]);
+    expect(nav.create.find((i) => i.label === 'Mở đợt vận động')?.to).toBe('/funds/campaigns/new');
     assertUniqueTargets([...nav.personal, ...nav.groups.flatMap((g) => g.items)]);
     assertUniqueTargets(nav.create);
   });
@@ -225,5 +230,59 @@ describe('isNavItemActive', () => {
     expect(isNavItemActive({ to: '/profile' }, { pathname: '/profile/abc', search: '' })).toBe(
       true,
     );
+  });
+
+  it('đánh dấu Quỹ và đợt góp ở cả ba tab quản lý và giữ Quỹ họ sáng ở mọi trang /funds', () => {
+    const topFunds = { to: '/funds' };
+    const myContributions = { to: '/funds?tab=contributions&scope=mine' };
+    const manageFunds = { to: '/funds?tab=contributions&scope=managed' };
+
+    for (const search of [
+      '',
+      '?fundId=f1',
+      '?tab=contributions&scope=mine',
+      '?tab=contributions&scope=managed',
+      '?tab=expenses',
+      '?tab=campaigns',
+    ]) {
+      expect(isNavItemActive(topFunds, { pathname: '/funds', search })).toBe(true);
+    }
+
+    expect(
+      isNavItemActive(manageFunds, {
+        pathname: '/funds',
+        search: '?tab=contributions&scope=managed',
+      }),
+    ).toBe(true);
+    expect(isNavItemActive(manageFunds, { pathname: '/funds', search: '?tab=expenses' })).toBe(
+      true,
+    );
+    expect(isNavItemActive(manageFunds, { pathname: '/funds', search: '?tab=campaigns' })).toBe(
+      true,
+    );
+    expect(isNavItemActive(topFunds, { pathname: '/funds/campaigns/new', search: '' })).toBe(true);
+    expect(isNavItemActive(manageFunds, { pathname: '/funds/campaigns/new', search: '' })).toBe(
+      true,
+    );
+    expect(
+      isNavItemActive(manageFunds, { pathname: '/funds/campaigns/camp-1/edit', search: '' }),
+    ).toBe(true);
+    expect(
+      isNavItemActive(manageFunds, { pathname: '/funds', search: '?tab=contributions&scope=mine' }),
+    ).toBe(false);
+    expect(isNavItemActive(manageFunds, { pathname: '/funds', search: '' })).toBe(false);
+
+    expect(
+      isNavItemActive(myContributions, {
+        pathname: '/funds',
+        search: '?tab=contributions&scope=mine',
+      }),
+    ).toBe(true);
+    expect(
+      isNavItemActive(myContributions, {
+        pathname: '/funds',
+        search: '?tab=contributions&scope=managed',
+      }),
+    ).toBe(false);
   });
 });

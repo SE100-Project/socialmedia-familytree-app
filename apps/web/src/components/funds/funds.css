@@ -1,0 +1,2445 @@
+/* ==========================================================================
+   Giai đoạn 5 — Quỹ và đợt vận động (`fd-`)
+   Mọi màu chỉ lấy từ biến trong styles/tokens.css.
+   ========================================================================== */
+
+.fd-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+
+.fd-page-head {
+  margin-top: 20px;
+  margin-bottom: 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.fd-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fd-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.fd-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.fd-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+}
+
+.fd-head-bar--actions-only {
+  justify-content: flex-end;
+}
+
+.fd-mobile-mine-btn {
+  display: none;
+}
+
+/* Hàng nút viên thuốc chọn quỹ */
+.fd-pills-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fd-pills-wrap::-webkit-scrollbar {
+  display: none;
+}
+
+.fd-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.fd-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.fd-pill:hover {
+  background: var(--bg-subtle);
+  border-color: var(--brand-primary);
+}
+
+.fd-pill.is-active {
+  background: var(--bg-chrome);
+  border-color: var(--bg-chrome);
+  color: var(--text-on-fill);
+}
+
+/* Khung hai cột chính + phụ */
+.fd-2col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 372px;
+  gap: 24px;
+  align-items: start;
+  min-width: 0;
+}
+
+.fd-col-main,
+.fd-col-aside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+
+/* Thẻ bề mặt chung */
+.fd-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  padding: 24px;
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.fd-card--aside {
+  padding: 20px;
+}
+
+.fd-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+.fd-card-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-card-title--aside {
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+}
+
+/* Tiền tệ luôn tabular-nums, không xuống dòng giữa số và đơn vị */
+.fd-money {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fd-money--income {
+  color: var(--success);
+}
+
+.fd-money--expense {
+  color: var(--text-primary);
+}
+
+.fd-money--warning {
+  color: var(--warning);
+}
+
+/* Nhãn trạng thái có icon */
+.fd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* ==========================================================================
+   Thẻ số dư nổi bật (C23, M11)
+   ========================================================================== */
+.fd-hero {
+  background: var(--bg-chrome);
+  color: var(--text-on-fill);
+  border-radius: var(--radius-md);
+  padding: 28px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+}
+
+.fd-hero .htip-btn {
+  color: var(--text-on-chrome);
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.fd-hero .htip-btn:hover {
+  background: var(--bg-chrome-raised);
+  color: var(--text-on-fill);
+}
+
+.fd-hero .htip-panel {
+  color: var(--text-primary);
+}
+
+.fd-hero-primary {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fd-hero-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fd-hero-label {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--text-on-chrome);
+}
+
+.fd-hero-balance {
+  font-family: var(--font-heading);
+  font-size: 2.5rem;
+  line-height: 3rem;
+  font-weight: 700;
+  color: var(--text-on-fill);
+  letter-spacing: -0.02em;
+}
+
+.fd-hero-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-on-chrome);
+}
+
+.fd-hero-stats {
+  display: flex;
+  align-items: flex-start;
+  gap: 28px;
+  flex-shrink: 0;
+}
+
+.fd-hero-stat {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fd-hero-stat-value {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-on-fill);
+}
+
+.fd-hero-stat-value--expense {
+  color: var(--gold);
+}
+
+.fd-hero-mobile-stats {
+  display: none;
+}
+
+.fd-hero-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.fd-hero-error-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.fd-hero-error-title {
+  font-family: var(--font-heading);
+  font-size: 1.125rem;
+  line-height: 1.625rem;
+  font-weight: 600;
+  color: var(--text-on-fill);
+}
+
+/* ==========================================================================
+   Đợt vận động (CampaignCard & CampaignList)
+   ========================================================================== */
+.fd-camp-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fd-camp-cta {
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.fd-camp-card--full {
+  padding: 24px;
+}
+
+.fd-camp-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fd-camp-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fd-camp-name {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.1875rem;
+  line-height: 1.625rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-camp-purpose {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.fd-camp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-camp-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fd-camp-progress {
+  display: grid;
+  gap: 8px;
+}
+
+.fd-camp-track {
+  width: 100%;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.fd-camp-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--gold);
+  transition: width 0.25s ease;
+}
+
+.fd-camp-fill--complete {
+  background: var(--success-fill);
+}
+
+.fd-camp-amounts {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fd-camp-raised {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.fd-camp-target {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-camp-foot {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-camp-all-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--brand-primary);
+  text-decoration: none;
+}
+
+.fd-camp-all-link:hover {
+  text-decoration: underline;
+}
+
+.fd-camp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ==========================================================================
+   Biểu đồ cột thu chi theo tháng (MonthlyBars)
+   ========================================================================== */
+.fd-bars-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-bars-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.fd-bars-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.fd-bars-dot--income {
+  background: var(--brand-fill);
+}
+
+.fd-bars-dot--expense {
+  background: var(--gold);
+}
+
+.fd-bars-unit {
+  color: var(--text-muted);
+}
+
+.fd-bars-plot {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  align-items: end;
+  min-height: 152px;
+  padding-top: 12px;
+}
+
+.fd-bars-group {
+  position: relative;
+  display: grid;
+  grid-template-rows: 120px auto;
+  justify-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.fd-bars-columns {
+  width: 100%;
+  height: 120px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  padding: 0 2px;
+}
+
+.fd-bars-bar {
+  width: 10px;
+  max-width: 44%;
+  border-radius: 3px 3px 0 0;
+  transition: opacity 0.15s ease;
+}
+
+.fd-bars-bar--income {
+  background: var(--brand-fill);
+}
+
+.fd-bars-bar--expense {
+  background: var(--gold);
+}
+
+.fd-bars-group:hover .fd-bars-bar,
+.fd-bars-group:focus-visible .fd-bars-bar {
+  opacity: 0.85;
+}
+
+.fd-bars-label {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fd-bars-tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-chrome);
+  color: var(--text-on-fill);
+  box-shadow: var(--shadow-md);
+  text-align: left;
+  display: grid;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.fd-bars-tip--start {
+  left: 0;
+  transform: none;
+}
+
+.fd-bars-tip--end {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.fd-bars-tip-title {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-on-chrome);
+}
+
+.fd-bars-tip-row {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fd-bars-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   Bảng vinh danh (Honors card)
+   ========================================================================== */
+.fd-honors-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.fd-honors-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fd-honors-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fd-honors-name {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-honors-date {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-honors-more {
+  margin-top: 14px;
+}
+
+/* ==========================================================================
+   Sổ thu chi (LedgerPanel) & Bảng dữ liệu
+   ========================================================================== */
+.fd-ledger-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fd-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.fd-filter-trigger:hover {
+  background: var(--bg-subtle);
+}
+
+.fd-ledger-search-wrap {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.fd-ledger-search-icon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.fd-ledger-search {
+  padding-left: 42px;
+  padding-right: 44px;
+}
+
+.fd-ledger-search:focus {
+  padding-left: 41px;
+  padding-right: 43px;
+}
+
+.fd-ledger-search-clear {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.fd-ledger-search-clear:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.fd-menu-panel {
+  width: max-content;
+  min-width: 196px;
+  max-width: min(280px, calc(100vw - 24px));
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.fd-more-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  font-family: inherit;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.fd-more-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+/* Bảng chuẩn giai đoạn 4–5 */
+.fd-tbl {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.fd-tbl th {
+  text-align: left;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0 8px 10px;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.fd-tbl th.fd-tbl-num,
+.fd-tbl td.fd-tbl-num {
+  text-align: right;
+}
+
+.fd-tbl th.fd-tbl-act,
+.fd-tbl td.fd-tbl-act {
+  text-align: right;
+  width: 1%;
+  white-space: nowrap;
+}
+
+.fd-tbl td {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-primary);
+  vertical-align: middle;
+}
+
+.fd-tbl tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.fd-tbl tbody tr:hover {
+  background: var(--bg-subtle);
+}
+
+.fd-tbl-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.fd-tbl-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fd-tbl-title {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-tbl-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.fd-tbl-reason {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.fd-tbl-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fd-tbl-person-name {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-tbl-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--brand-primary);
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fd-tbl-link-btn:hover {
+  background: var(--brand-primary-soft);
+}
+
+.fd-tbl-row-btn {
+  display: grid;
+  gap: 2px;
+  align-content: center;
+  justify-items: start;
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fd-tbl-row-btn:hover .fd-tbl-title {
+  color: var(--brand-primary);
+}
+
+.fd-tbl-foot {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.fd-tbl-count {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Danh sách di động (< 640px) thay thế bảng */
+.fd-mobile-list {
+  display: none;
+}
+
+.fd-mobile-item {
+  display: grid;
+  gap: 6px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.fd-mobile-item:first-child {
+  padding-top: 0;
+}
+
+.fd-mobile-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.fd-mobile-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fd-mobile-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Ô số liệu KPI (C25, D11) & Lưới quỹ (E07)
+   ========================================================================== */
+.fd-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.fd-kpi-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  padding: 20px 24px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fd-kpi-left {
+  display: contents;
+}
+
+.fd-kpi-label {
+  order: 1;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.fd-kpi-value {
+  order: 2;
+  font-family: var(--font-heading);
+  font-size: 1.625rem;
+  line-height: 2.125rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.fd-kpi-sub {
+  order: 3;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+/* Lưới thẻ quỹ nhiều quỹ (E07) */
+.fd-funds-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.fd-fund-tile {
+  position: relative;
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  border: 2px solid transparent;
+  box-shadow: var(--shadow-sm);
+  padding: 18px 20px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fd-fund-tile:hover {
+  border-color: var(--border-strong);
+}
+
+.fd-fund-tile.is-selected {
+  border-color: var(--brand-primary);
+}
+
+.fd-fund-tile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fd-fund-tile-select {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: grid;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fd-fund-tile-name {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.fd-fund-tile-balance {
+  font-family: var(--font-heading);
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.fd-fund-tile-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.fd-fund-tile-menu {
+  margin: -8px -10px 0 0;
+}
+
+.fd-fund-add-tile {
+  min-height: 120px;
+  border-radius: var(--radius-md);
+  border: 2px dashed var(--border-strong);
+  background: transparent;
+  color: var(--brand-primary);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.fd-fund-add-tile:hover {
+  background: var(--brand-primary-soft);
+  border-color: var(--brand-primary);
+}
+
+/* ==========================================================================
+   Thanh Tab và Nút thao tác quản lý (D11, E07)
+   ========================================================================== */
+.fd-mgmt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.fd-tabs-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fd-tabs-wrap::-webkit-scrollbar {
+  display: none;
+}
+
+.fd-tabs-wrap .ui-tabs {
+  border-bottom: 1px solid var(--border);
+  gap: 4px;
+  flex-wrap: nowrap;
+  width: max-content;
+  min-width: 100%;
+}
+
+.fd-tabs-wrap .ui-tab {
+  min-height: 44px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-family: inherit;
+}
+
+.fd-mgmt-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* Hàng lọc select gọn một dòng */
+.fd-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+.fd-filter-select {
+  width: auto;
+  min-width: 168px;
+  max-width: 100%;
+  height: 44px;
+}
+
+.fd-self-note {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* ==========================================================================
+   Khung chờ, lỗi và trạng thái trống
+   ========================================================================== */
+.fd-skel-bar {
+  display: block;
+  height: 14px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  animation: fd-pulse 1.4s ease-in-out infinite;
+}
+
+.fd-skel-bar--on-chrome {
+  background: var(--bg-chrome-raised);
+}
+
+.fd-skel-bar--hero {
+  height: 40px;
+  width: min(260px, 85%);
+  border-radius: 10px;
+}
+
+.fd-skel-bar--kpi {
+  height: 30px;
+  width: min(170px, 80%);
+  border-radius: 8px;
+}
+
+.fd-skel-bar--sm {
+  height: 12px;
+  width: 110px;
+}
+
+.fd-skel-bar--md {
+  height: 14px;
+  width: min(220px, 70%);
+}
+
+.fd-skel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fd-skel-row:last-child {
+  border-bottom: 0;
+}
+
+.fd-err-box {
+  padding: 32px 16px;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.fd-err-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--danger-soft);
+  color: var(--danger);
+  display: inline-grid;
+  place-items: center;
+}
+
+.fd-err-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.125rem;
+  line-height: 1.625rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.fd-err-desc {
+  margin: 0;
+  max-width: 420px;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.fd-empty-inline {
+  padding: 32px 16px;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  color: var(--text-secondary);
+}
+
+.fd-empty-inline-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
+   Biểu mẫu trong hộp thoại (FundFormDialog, CloseCampaignDialog)
+   ========================================================================== */
+.fd-dlg-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.fd-dlg-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fd-dlg-note {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.fd-dlg-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.fd-dlg-warn svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.fd-dlg-conflict {
+  margin-top: 8px;
+}
+
+.fd-dlg-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.fd-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.fd-preset-chip {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fd-preset-chip:hover {
+  background: var(--bg-subtle);
+}
+
+.fd-preset-chip.is-active {
+  background: var(--brand-primary-soft);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+/* ==========================================================================
+   Giai đoạn 5 — Phần B: MoneyInput, VoucherUploader, Review, Expense,
+   TransactionDetail, Reverse, Adjust, CampaignFormPage
+   ========================================================================== */
+.fd-money-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.fd-money-input {
+  padding-right: 48px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-money-input--en {
+  padding-right: 60px;
+}
+
+.fd-money-input:focus,
+.fd-money-input.has-error,
+.fd-money-input.has-error:focus {
+  padding-right: 47px;
+}
+
+.fd-money-input--en:focus,
+.fd-money-input--en.has-error,
+.fd-money-input--en.has-error:focus {
+  padding-right: 59px;
+}
+
+.fd-money-unit {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  pointer-events: none;
+  user-select: none;
+}
+
+.fd-money-words {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-field-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fd-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.fd-check-row input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--brand-fill);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.fd-check-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fd-char-count {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* VoucherUploader */
+.fd-dropzone {
+  position: relative;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  padding: 22px 16px;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.fd-dropzone:hover:not(.is-disabled),
+.fd-dropzone.is-dragging {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.fd-dropzone.has-error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.fd-dropzone.is-disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.fd-dropzone-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.fd-dropzone-trigger {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.fd-dropzone-trigger:disabled {
+  cursor: not-allowed;
+}
+
+.fd-dropzone-icon {
+  color: var(--brand-primary);
+}
+
+.fd-dropzone-title {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.fd-dropzone-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-voucher-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.fd-voucher-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  min-width: 0;
+}
+
+.fd-voucher-row--error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.fd-voucher-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fd-voucher-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.fd-voucher-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fd-voucher-name {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-voucher-meta {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-voucher-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.fd-voucher-track {
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.fd-voucher-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--brand-fill);
+  transition: width 0.15s ease;
+}
+
+.fd-voucher-pct {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fd-voucher-err {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.fd-voucher-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fd-reuse-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.fd-reuse-title {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.fd-reuse-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fd-reuse-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.fd-reuse-chip.is-selected {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+/* VoucherListViewer preview */
+.fd-preview-frame {
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+
+.fd-preview-img {
+  max-width: 100%;
+  max-height: 65dvh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+/* ReviewContributionDialog (D12) */
+.fd-review-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  min-width: 0;
+}
+
+.fd-review-receipt {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fd-review-receipt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fd-review-receipt-title {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-review-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fd-review-pager-count {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}
+
+.fd-review-stage {
+  min-height: 220px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 12px;
+}
+
+.fd-review-img {
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.fd-review-pdf {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 16px;
+}
+
+.fd-review-info {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.fd-review-section-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.fd-info-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.fd-info-row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+}
+
+.fd-info-row:last-child {
+  border-bottom: 0;
+}
+
+.fd-info-row dt {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+}
+
+.fd-info-row dd {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-review-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--info-soft);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.fd-review-callout svg {
+  color: var(--brand-primary);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.fd-review-callout-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.fd-review-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fd-review-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+/* ExpenseModal vượt số dư */
+.fd-overbalance {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.fd-old-amount-note {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+/* TransactionDetailModal & Reversal (D14) */
+.fd-tx-summary {
+  display: grid;
+  gap: 10px;
+}
+
+.fd-tx-amount {
+  font-family: var(--font-heading);
+  font-size: 1.75rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+}
+
+.fd-tx-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.fd-tx-code-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fd-tx-code-label {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-tx-code-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fd-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 18px;
+  border-left: 2px solid var(--border);
+  display: grid;
+  gap: 14px;
+}
+
+.fd-timeline-step {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.fd-timeline-step.is-active {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.fd-timeline-step::before {
+  content: '';
+  position: absolute;
+  left: -25px;
+  top: 16px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--brand-fill);
+  border: 2px solid var(--bg-surface);
+}
+
+.fd-timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fd-timeline-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+/* So sánh 2 khung đảo khoản (D14) */
+.fd-rev-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.fd-rev-box {
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+}
+
+.fd-rev-box--reversal {
+  background: var(--success-soft);
+  border-color: transparent;
+}
+
+.fd-rev-box-label {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.fd-rev-box-amount {
+  font-family: var(--font-heading);
+  font-size: 1.125rem;
+  line-height: 1.625rem;
+  font-weight: 700;
+}
+
+.fd-rev-arrow {
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+/* Trang mở đợt vận động (D15) */
+.fd-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  width: fit-content;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 8px;
+  padding: 0 4px;
+  margin-left: -4px;
+}
+
+.fd-back-link:hover {
+  color: var(--brand-primary);
+  text-decoration: none;
+}
+
+.fd-preview-label {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 0 0 8px;
+}
+
+.fd-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+@keyframes fd-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ==========================================================================
+   Responsive
+   ========================================================================== */
+@media (max-width: 1100px) {
+  .fd-2col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .fd-hero {
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .fd-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fd-mgmt-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fd-mgmt-actions {
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 639px) {
+  .fd-title {
+    font-size: 1.5rem;
+    line-height: 1.875rem;
+  }
+
+  .fd-card {
+    padding: 18px 16px;
+  }
+
+  .fd-hero {
+    padding: 20px 18px;
+    gap: 14px;
+  }
+
+  .fd-hero-balance {
+    font-size: 2rem;
+    line-height: 2.5rem;
+  }
+
+  .fd-hero-sub,
+  .fd-hero-stats {
+    display: none;
+  }
+
+  .fd-hero-mobile-stats {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    width: 100%;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+  }
+
+  .fd-hero-mobile-income {
+    color: var(--text-on-fill);
+  }
+
+  .fd-hero-mobile-expense {
+    color: var(--gold);
+  }
+
+  .fd-mobile-mine-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-sm);
+    border: 0;
+    background: transparent;
+    color: var(--text-primary);
+    flex-shrink: 0;
+    text-decoration: none;
+  }
+
+  .fd-mobile-mine-btn:hover {
+    background: var(--bg-hover);
+    text-decoration: none;
+  }
+
+  .fd-head-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fd-head-actions {
+    margin-left: 0;
+  }
+
+  .fd-overview-desktop-mine {
+    display: none;
+  }
+
+  .fd-kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fd-kpi-grid--compact-mobile {
+    background: var(--bg-surface);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+    gap: 0;
+    padding: 4px 16px;
+  }
+
+  .fd-kpi-grid--compact-mobile .fd-kpi-card {
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .fd-kpi-grid--compact-mobile .fd-kpi-card:last-child {
+    border-bottom: 0;
+  }
+
+  .fd-kpi-grid--compact-mobile .fd-kpi-left {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .fd-kpi-grid--compact-mobile .fd-kpi-label,
+  .fd-kpi-grid--compact-mobile .fd-kpi-sub,
+  .fd-kpi-grid--compact-mobile .fd-kpi-value {
+    order: initial;
+  }
+
+  .fd-kpi-grid--compact-mobile .fd-kpi-value {
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+    flex-shrink: 0;
+    text-align: right;
+  }
+
+  .fd-ledger-controls {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .fd-ledger-controls > .ui-menu {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .fd-ledger-controls .fd-filter-trigger {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 8px;
+    font-size: 0.8125rem;
+  }
+
+  .fd-ledger-controls .fd-filter-trigger > svg {
+    flex-shrink: 0;
+  }
+
+  .fd-ledger-controls .fd-filter-trigger > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .fd-funds-grid {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 12px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    margin: 0 -16px;
+    padding: 2px 16px 4px;
+    scroll-padding-inline: 16px;
+  }
+
+  .fd-funds-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  .fd-fund-tile {
+    flex: 0 0 220px;
+    width: 220px;
+    scroll-snap-align: start;
+  }
+
+  .fd-fund-add-tile {
+    flex: 0 0 120px;
+    width: 120px;
+    min-height: auto;
+    scroll-snap-align: start;
+  }
+
+  .fd-tabs-wrap .ui-tabs {
+    gap: 0;
+  }
+
+  .fd-tabs-wrap .ui-tab {
+    padding: 0 10px;
+    font-size: 0.875rem;
+    gap: 6px;
+  }
+
+  .fd-review-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  .fd-review-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .fd-review-footer-right {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .fd-review-footer-right > .ui-btn {
+    flex: 1 1 0;
+  }
+
+  .fd-review-footer > .ui-btn {
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .fd-tx-view-footer {
+    width: 100%;
+    flex-wrap: nowrap;
+  }
+
+  .fd-tx-view-footer > .ui-btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .fd-preset-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .fd-preset-chip {
+    font-size: 0.8125rem;
+    padding: 0 6px;
+    white-space: nowrap;
+    text-align: center;
+  }
+
+  .fd-info-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .fd-mgmt-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .fd-mgmt-actions > .ui-btn {
+    width: 100%;
+    padding: 0 10px;
+  }
+
+  .fd-tbl {
+    display: none;
+  }
+
+  .fd-mobile-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fd-filter-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .fd-dlg-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fd-camp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 479px) {
+  .fd-rev-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fd-rev-arrow {
+    transform: rotate(90deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-pill,
+  .fd-camp-fill,
+  .fd-bars-bar,
+  .fd-filter-trigger,
+  .fd-more-btn,
+  .fd-fund-tile,
+  .fd-fund-add-tile,
+  .fd-dropzone,
+  .fd-voucher-fill {
+    transition: none;
+  }
+
+  .fd-skel-bar {
+    animation: none;
+  }
+}
