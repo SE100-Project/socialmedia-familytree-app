@@ -22,7 +22,7 @@ ADR này chỉ ghi nhận **đề xuất tài liệu hóa quy tắc nghiệp v�
 | # | Điểm (UC) | Quyết định đề xuất | Người cần xác nhận | Trạng thái | Ngày xác nhận |
 | :-: | :--- | :--- | :--- | :--- | :--- |
 | 1 | Kế nhiệm Trưởng họ (UC-09) | Các Trưởng chi thống nhất ngoài hệ thống; KTV thực hiện chuyển quyền và ghi căn cứ khi Trưởng họ cũ `DECEASED`, người kế nhiệm `ALIVE` có tài khoản `ACTIVE` liên kết hồ sơ cùng họ, có đồng ý của **quá nửa (> 50%)** số Trưởng chi đương nhiệm (tính theo chi đang có Trưởng chi). Không làm bỏ phiếu trực tuyến; giữ `ElectionSession`/`ElectionVote` trong schema nhưng chưa dùng. Dòng họ không còn Trưởng chi nào: KTV chuyển quyền theo biên bản họp họ qua nhánh ngoại lệ `fallbackNoBranchHeads`. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đã áp dụng, chờ xác nhận đủ | |
-| 2 | Quyền kiểm duyệt của KTV (UC-23) | KTV **không** được ẩn/xóa nội dung. Chỉ Trưởng họ (toàn họ) và Trưởng chi (chi mình) được kiểm duyệt, bắt buộc lý do và audit. Tác giả vẫn tự sửa/xóa bài của mình. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đã áp dụng, chờ xác nhận đủ | |
+| 2 | Quyền kiểm duyệt của KTV (UC-23) | KTV **không** được ẩn/xóa nội dung. Chỉ Trưởng họ (toàn họ) và Trưởng chi (chi mình) được kiểm duyệt, bắt buộc lý do và audit. Tác giả vẫn tự sửa/xóa bài của mình. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đã xác nhận & áp dụng | 2026-12-30 |
 | 3 | Chi vượt số dư (UC-32) | **Chặn**, trả `409`. Kiểm tra số dư trong cùng transaction có khóa dòng `Fund`. Sai phiếu dùng bút toán đảo (`reversesId`), không sửa/xóa; người quản lý quỹ đó được lập bút toán đảo, bắt buộc lý do và audit. Đảo khoản **thu** làm số dư âm cũng bị chặn (`409`). Không đảo bút toán đảo; khoản **chi** sai được điều chỉnh trong một bước. Khoản chi bắt buộc có chứng từ và người thụ hưởng. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đã áp dụng, chờ xác nhận đủ | |
 | 4 | Hộ gia đình (UC-35) | Bản đầu **chỉ báo cáo theo cá nhân**; ghi rõ báo cáo theo hộ là phần chưa làm của UC-35. Không suy hộ từ địa chỉ, chi hay quan hệ. Báo cáo theo hộ để sau khi khách hàng định nghĩa hộ. | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đã áp dụng, chờ xác nhận đủ | |
 | 5 | Xuất/xóa dữ liệu cá nhân (UC-41) | Chủ hồ sơ tự sửa trường được phép và được xuất dữ liệu **của chính mình**. Yêu cầu xóa: ẩn/ẩn danh dữ liệu cá nhân, **không xóa cứng** phả hệ, giao dịch, audit. Trưởng họ đang đương nhiệm không tự xóa được (`409`). | Nhóm 7 (BE-1, BE-2, BE-3, FE-1, FE-2) | Đề xuất, mới làm một phần | |
@@ -36,20 +36,20 @@ ADR này chỉ ghi nhận **đề xuất tài liệu hóa quy tắc nghiệp v�
 | BE-2 (SealKhoa), lần 3 | Dẫn hai câu trả lời của khách hàng và đề nghị chốt nhánh `fallbackNoBranchHeads` khi mẫu số = 0, kèm điều kiện kích hoạt (đã đưa vào mục UC-09; BE-1 bổ sung cách tính khi Trưởng họ cũ kiêm Trưởng chi và việc tạo lịch giỗ) | 2026-12-23 | Bình luận tại [PR #51](https://github.com/SE100-Project/socialmedia-familytree-app/pull/51) |
 | BE-2 (SealKhoa), lần 4 | Xác nhận chốt phía BE-2 cho toàn bộ ADR; đồng ý cách ghi nguồn khách hàng, loại vai trò Trưởng chi của Trưởng họ cũ khỏi mẫu số và việc tạo lịch giỗ; bổ sung điều kiện phát sự kiện qua đời và phạm vi người nhận thông báo ở nhánh ngoại lệ (đã đưa vào bản này) | 2026-12-24 | Bình luận tại [PR #51](https://github.com/SE100-Project/socialmedia-familytree-app/pull/51) |
 | BE-3 (nxrthstxr) | Đồng ý điều kiện phát `genealogy.member.deceased` và việc không đưa `evidenceNote` vào thông báo ở nhánh ngoại lệ UC-09; bổ sung điều kiện hồ sơ `ALIVE` khi lấy người nhận, điều kiện gửi email ở T09-20 và tiêu đề email cho `CLAN_HEAD_TRANSFERRED` (đã đưa vào bản này); chưa nêu ý kiến về UC-23, UC-32, UC-35, UC-41 | 2026-12-24 | Bình luận tại [PR #51](https://github.com/SE100-Project/socialmedia-familytree-app/pull/51) |
-| FE-1 (DavidHHH2404) | Chưa bình luận về ADR; đã làm hoặc duyệt phần áp dụng của UC-09, UC-23, UC-32, UC-35 | 2026-12-25 đến 2026-12-29 | PR [#63](https://github.com/SE100-Project/socialmedia-familytree-app/pull/63), [#70](https://github.com/SE100-Project/socialmedia-familytree-app/pull/70), [#73](https://github.com/SE100-Project/socialmedia-familytree-app/pull/73), [#74](https://github.com/SE100-Project/socialmedia-familytree-app/pull/74), [#111](https://github.com/SE100-Project/socialmedia-familytree-app/pull/111) |
-| FE-2 (Pkhang16) | Chưa bình luận về ADR; đã duyệt màn hình kế nhiệm Trưởng họ (UC-09) | 2026-12-27 | PR [#74](https://github.com/SE100-Project/socialmedia-familytree-app/pull/74) |
+| FE-1 (DavidHHH2404) | Đã approve và xác nhận đồng ý UC-41; đã làm hoặc duyệt phần áp dụng của UC-09, UC-23, UC-32, UC-35 | 2026-12-25 đến 2026-12-29 | PR [#63](https://github.com/SE100-Project/socialmedia-familytree-app/pull/63), [#70](https://github.com/SE100-Project/socialmedia-familytree-app/pull/70), [#73](https://github.com/SE100-Project/socialmedia-familytree-app/pull/73), [#74](https://github.com/SE100-Project/socialmedia-familytree-app/pull/74), [#111](https://github.com/SE100-Project/socialmedia-familytree-app/pull/111), [#118](https://github.com/SE100-Project/socialmedia-familytree-app/pull/118) |
+| FE-2 (Pkhang16) | Đã approve xác nhận đồng ý UC-23, UC-32, UC-35, UC-41; đã duyệt màn hình kế nhiệm Trưởng họ (UC-09) | 2026-12-27 đến 2026-12-30 | PR [#74](https://github.com/SE100-Project/socialmedia-familytree-app/pull/74), [#118](https://github.com/SE100-Project/socialmedia-familytree-app/pull/118) |
 
 ### Tình trạng áp dụng
 
-Tính đến 29/12/2026. Đồng ý với một điểm là bình luận tại PR #51, hoặc đã làm hay duyệt PR áp dụng điểm đó.
+Tính đến 30/12/2026. Đồng ý với một điểm là bình luận/approve tại PR #51 hoặc PR #118, hoặc đã làm hay duyệt PR áp dụng điểm đó.
 
 | Điểm (UC) | Đã merge | Đã đồng ý | Còn chờ | Ca kiểm thử tự động |
 | :--- | :--- | :--- | :--- | :--- |
 | 1. UC-09 | [#67](https://github.com/SE100-Project/socialmedia-familytree-app/pull/67) (API), [#74](https://github.com/SE100-Project/socialmedia-familytree-app/pull/74) (giao diện) | BE-1, BE-2, FE-1, FE-2 | BE-3 (mới nêu ý kiến về phần thông báo) | T09-1 đến T09-20: `apps/api/src/genealogy/succession.postgres.spec.ts` |
-| 2. UC-23 | [#63](https://github.com/SE100-Project/socialmedia-familytree-app/pull/63) (API) | BE-1, BE-2, BE-3, FE-1 | FE-2 | T23-1 đến T23-5: `apps/api/src/feed/feed-moderation.spec.ts` |
-| 3. UC-32 | [#60](https://github.com/SE100-Project/socialmedia-familytree-app/pull/60) (ràng buộc CSDL), [#67](https://github.com/SE100-Project/socialmedia-familytree-app/pull/67) (API), [#70](https://github.com/SE100-Project/socialmedia-familytree-app/pull/70) (giao diện) | BE-1, BE-2, FE-1 | BE-3, FE-2 | T32-1 đến T32-14: `apps/api/src/funds/expenses.postgres.spec.ts` |
-| 4. UC-35 | [#73](https://github.com/SE100-Project/socialmedia-familytree-app/pull/73) (API), [#111](https://github.com/SE100-Project/socialmedia-familytree-app/pull/111) (giao diện) | BE-1, BE-2, FE-1 | BE-3, FE-2 | T35-1 đến T35-5: `apps/api/src/reports/reports.postgres.spec.ts` |
-| 5. UC-41 | Mới có phần tự sửa thông tin cá nhân; chưa có xuất và xóa dữ liệu | BE-1, BE-2 | BE-3, FE-1, FE-2 | T41-4: `apps/api/src/genealogy/profile-detail.spec.ts`. T41-1, 2, 3, 5, 6 chưa có vì chưa có API |
+| 2. UC-23 | [#63](https://github.com/SE100-Project/socialmedia-familytree-app/pull/63) (API) | BE-1, BE-2, BE-3, FE-1, FE-2 | — | T23-1 đến T23-5: `apps/api/src/feed/feed-moderation.spec.ts` |
+| 3. UC-32 | [#60](https://github.com/SE100-Project/socialmedia-familytree-app/pull/60) (ràng buộc CSDL), [#67](https://github.com/SE100-Project/socialmedia-familytree-app/pull/67) (API), [#70](https://github.com/SE100-Project/socialmedia-familytree-app/pull/70) (giao diện) | BE-1, BE-2, FE-1, FE-2 | BE-3 | T32-1 đến T32-14: `apps/api/src/funds/expenses.postgres.spec.ts` |
+| 4. UC-35 | [#73](https://github.com/SE100-Project/socialmedia-familytree-app/pull/73) (API), [#111](https://github.com/SE100-Project/socialmedia-familytree-app/pull/111) (giao diện) | BE-1, BE-2, FE-1, FE-2 | BE-3 | T35-1 đến T35-5: `apps/api/src/reports/reports.postgres.spec.ts` |
+| 5. UC-41 | Mới có phần tự sửa thông tin cá nhân; chưa có xuất và xóa dữ liệu | BE-1, BE-2, FE-1, FE-2 | BE-3 | T41-4: `apps/api/src/genealogy/profile-detail.spec.ts`. T41-1, 2, 3, 5, 6 chưa có vì chưa có API |
 
 ---
 
@@ -153,9 +153,9 @@ Theo UC-14 (bước 5 và 5a), `BP-05` và `BP-06`, ghi nhận qua đời của 
 
 ### 2. Quyền kiểm duyệt của KTV (UC-23)
 
-- **Trạng thái**: Đã áp dụng, chờ nhóm xác nhận đủ
+- **Trạng thái**: Đã xác nhận & áp dụng
 - **Người cần xác nhận**: Nhóm 7 (trọng tâm BE-1, BE-3 phụ trách `B3-08`)
-- **Ngày xác nhận**:
+- **Ngày xác nhận**: 2026-12-30
 - **Căn cứ**: `BP-08`, [ADR-0002](./0002-account-profile-link-and-roles.md) mục 4
 
 #### Bối cảnh

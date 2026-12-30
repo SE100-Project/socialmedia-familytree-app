@@ -3,7 +3,7 @@
 **Dự án:** Mạng xã hội Cây gia phả — Nhóm 7  
 **Yêu cầu:** Git, Docker Desktop (đang chạy), pgAdmin 4 (tùy chọn)
 
-Các lệnh dưới đây chạy trong **Command Prompt**, tại thư mục gốc của dự án. Cấu hình chi tiết, đổi cổng và xem log: [docker.md](./docker.md).
+Các lệnh dưới đây chạy trong **Command Prompt**, tại thư mục gốc của dự án *(trên PowerShell, macOS hoặc Linux thì dùng `cp` thay cho `copy`)*. Cấu hình chi tiết, đổi cổng và xem log: [docker.md](./docker.md).
 
 ---
 
@@ -110,7 +110,11 @@ Có migration mới thì khởi động lại API để tự áp dụng:
 docker compose --env-file .env.docker restart api
 ```
 
-`pnpm-lock.yaml` thay đổi thì cập nhật thư viện trước khi khởi động lại, theo [docker.md](./docker.md#các-lệnh-thường-dùng).
+`pnpm-lock.yaml` thay đổi thì cập nhật thư viện trước khi khởi động lại, theo [docker.md](./docker.md#các-lệnh-thường-dùng). Nếu có thay đổi ở `schema.prisma` hoặc `Dockerfile`, chạy lại:
+
+```cmd
+docker compose --env-file .env.docker up -d --build
+```
 
 ---
 
