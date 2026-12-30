@@ -30,10 +30,15 @@ export function AppShell() {
   const hasProfile = Boolean(user?.profileId);
   const isProfilePage =
     location.pathname === '/profile' || location.pathname.startsWith('/profile/');
-  const showSideMenu = hasProfile && !isProfilePage;
+  const isMessagesPage =
+    location.pathname === '/messages' || location.pathname.startsWith('/messages/');
+  const isChatThread = location.pathname.startsWith('/messages/');
+  const showSideMenu = hasProfile && !isProfilePage && !isMessagesPage;
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell${isMessagesPage ? ' is-messages-page' : ''}${isChatThread ? ' is-chat-thread' : ''}`}
+    >
       <SkipLink />
       <TopBar nav={nav} />
       <div className="shell-body">
