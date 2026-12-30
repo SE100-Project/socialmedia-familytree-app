@@ -1,4 +1,4 @@
-import { forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import {
   AccountStatus,
   ConversationMemberRole,
@@ -8,10 +8,15 @@ import {
   RoleType,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { ChatGateway } from './chat.gateway';
 import { ChatMemberContext } from './chat-member.guard';
 
 type DbClient = Prisma.TransactionClient | PrismaService;
+
+export interface ChatSocketRoomSync {
+  joinUserSocketsToConversation(accountId: string, conversationId: string): void;
+  leaveUserSocketsFromConversation(accountId: string, conversationId: string): void;
+  disconnectAccountSockets(accountId: string, code?: string, message?: string): void;
+}
 
 function isUniqueViolation(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
@@ -19,12 +24,13 @@ function isUniqueViolation(err: unknown): boolean {
 
 @Injectable()
 export class ConversationSyncService {
-  constructor(
-    private readonly prisma: PrismaService,
-    @Optional()
-    @Inject(forwardRef(() => ChatGateway))
-    private readonly gateway?: ChatGateway,
-  ) {}
+  private gateway?: ChatSocketRoomSync;
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  registerGateway(gateway: ChatSocketRoomSync): void {
+    this.gateway = gateway;
+  }
 
   async ensureClanRoom(clanId: string, tx?: Prisma.TransactionClient) {
     const db: DbClient = tx ?? this.prisma;

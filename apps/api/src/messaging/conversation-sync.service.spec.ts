@@ -7,7 +7,6 @@ import {
   RoleType,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { ChatGateway } from './chat.gateway';
 import { ConversationSyncService } from './conversation-sync.service';
 
 describe('ConversationSyncService', () => {
@@ -34,10 +33,8 @@ describe('ConversationSyncService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.conversationMember.findMany.mockResolvedValue([]);
-    service = new ConversationSyncService(
-      prisma as unknown as PrismaService,
-      gateway as unknown as ChatGateway,
-    );
+    service = new ConversationSyncService(prisma as unknown as PrismaService);
+    service.registerGateway(gateway);
   });
 
   it('đồng bộ thành viên vào phòng CLAN và BRANCH, gán ADMIN cho BRANCH_HEAD và rời chi cũ', async () => {

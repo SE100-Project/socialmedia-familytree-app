@@ -18,6 +18,7 @@ import { CallRegistryService } from '../calling/call-registry.service';
 import type { CallEndNotification } from '../calling/call.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ChatMemberContext, resolveChatMember } from './chat-member.guard';
+import { ConversationSyncService } from './conversation-sync.service';
 import { ConversationService } from './conversation.service';
 import { MessageService, MessageView } from './message.service';
 import { MAX_MESSAGE_ATTACHMENTS, MAX_MESSAGE_CONTENT_LENGTH } from './messaging.constants';
@@ -99,7 +100,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, On
     private readonly messages: MessageService,
     @Optional() private readonly tokenRevocation?: TokenRevocationService,
     @Optional() private readonly calls?: CallRegistryService,
-  ) {}
+    @Optional() private readonly conversationSync?: ConversationSyncService,
+  ) {
+    this.conversationSync?.registerGateway(this);
+  }
 
   async handleConnection(client: Socket): Promise<void> {
     // Chỉ nhận token từ handshake.auth.token (không đọc query string để tránh lộ vào log proxy)
