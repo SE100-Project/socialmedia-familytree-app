@@ -175,15 +175,15 @@ export function buildNavigation(user: Me | null): Navigation {
   const create: NavItem[] = isReviewer
     ? [
         { to: '/?new=1', label: 'Viết bài', icon: PenLine },
-        { to: '/profiles?new=1', label: 'Đề nghị thêm người', icon: UserPlus },
+        { to: '/update-requests/new?type=relative', label: 'Đề nghị thêm người', icon: UserPlus },
         { to: '/funds?tab=expenses&new=1', label: 'Lập phiếu chi', icon: Receipt },
         { to: '/funds?tab=campaigns&new=1', label: 'Mở đợt vận động', icon: Megaphone },
         ...(clanHead ? [{ to: '/branches?new=1', label: 'Tạo chi mới', icon: Building2 }] : []),
       ]
     : [
         { to: '/?new=1', label: 'Viết bài', icon: PenLine },
-        { to: '/profiles?new=1', label: 'Đề nghị thêm người', icon: UserPlus },
-        { to: '/update-requests?tab=mine', label: 'Đề nghị sửa cây', icon: FilePenLine },
+        { to: '/update-requests/new?type=relative', label: 'Đề nghị thêm người', icon: UserPlus },
+        { to: '/update-requests?tab=mine&new=1', label: 'Đề nghị sửa cây', icon: FilePenLine },
         {
           to: '/funds?tab=contributions&scope=mine&new=1',
           label: 'Khai báo đóng góp',

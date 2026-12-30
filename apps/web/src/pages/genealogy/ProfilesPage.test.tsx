@@ -1,9 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../components/ui';
-import { getTodayVietnamDateKey } from '../../lib/date';
 import { genealogyApi, type MemberProfile } from '../../lib/genealogy-api';
 import * as meModule from '../../lib/me';
 import { ProfilesPage } from './ProfilesPage';
@@ -27,22 +26,25 @@ function makeProfile(overrides: Partial<MemberProfile> = {}): MemberProfile {
   };
 }
 
-function renderProfilesPage() {
+function renderProfilesPage(initialEntry = '/profiles') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/profiles']}>
-          <ProfilesPage />
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Routes>
+            <Route path="/profiles" element={<ProfilesPage />} />
+            <Route path="/update-requests/new" element={<div>Trang gửi đề nghị mới</div>} />
+          </Routes>
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
 }
 
-describe('ProfilesPage (PR 5B)', () => {
+describe('ProfilesPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(meModule, 'useMe').mockReturnValue({
@@ -65,6 +67,16 @@ describe('ProfilesPage (PR 5B)', () => {
       items: [{ id: 'br-1', clanId: 'clan-1', name: 'Chi Trưởng', memberCount: 2, branchHead: null }],
       nextCursor: null,
     });
+    vi.spyOn(genealogyApi, 'getClanStats').mockResolvedValue({
+      clanId: 'clan-1',
+      totalProfiles: 2,
+      aliveCount: 1,
+      deceasedCount: 0,
+      removedCount: 1,
+      branchCount: 1,
+      relationshipCount: 0,
+      maxGeneration: 5,
+    });
   });
 
   afterEach(() => {
@@ -72,11 +84,16 @@ describe('ProfilesPage (PR 5B)', () => {
     vi.useRealTimers();
   });
 
-  it('gắn nhãn htmlFor/id cho 3 ô lọc và ẩn tên cũ của hồ sơ REMOVED (BR-13)', async () => {
+  it('gắn nhãn htmlFor/id cho 4 ô lọc và ẩn tên cũ, năm sinh của hồ sơ REMOVED (BR-13)', async () => {
     vi.spyOn(genealogyApi, 'listProfiles').mockResolvedValue({
       items: [
         makeProfile({ id: 'p-1', fullName: 'Nguyễn Văn An', status: 'ALIVE' }),
-        makeProfile({ id: 'p-2', fullName: 'Tên Nhạy Cảm Cũ', status: 'REMOVED' }),
+        makeProfile({
+          id: 'p-2',
+          fullName: 'Tên Nhạy Cảm Cũ',
+          birthDate: '1975-06-15T00:00:00.000Z',
+          status: 'REMOVED',
+        }),
       ],
       nextCursor: null,
     });
@@ -84,16 +101,18 @@ describe('ProfilesPage (PR 5B)', () => {
     renderProfilesPage();
 
     expect(screen.getByLabelText('Tìm theo họ tên').id).toBe('profile-search-filter');
-    expect(screen.getByLabelText('Lọc theo chi').id).toBe('profile-branch-filter');
-    expect(screen.getByLabelText('Trạng thái').id).toBe('profile-status-filter');
+    expect(screen.getByLabelText('Chi').id).toBe('profile-branch-filter');
+    expect(screen.getByLabelText('Đời').id).toBe('profile-generation-filter');
+    expect(screen.getByLabelText('Tình trạng').id).toBe('profile-status-filter');
 
     await waitFor(() => expect(screen.getByText('Nguyễn Văn An')).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Khuyết danh' })).toBeTruthy();
     expect(screen.queryByText(/Tên cũ:/)).toBeNull();
     expect(screen.queryByText(/Tên Nhạy Cảm Cũ/)).toBeNull();
+    expect(screen.queryByText(/1975/)).toBeNull();
   });
 
-  it('phân trang cursor bằng nút Tải thêm hồ sơ và dùng max ngày giờ Việt Nam', async () => {
+  it('phân trang cursor bằng nút Xem thêm và giữ nguyên limit 50 + AbortSignal', async () => {
     const listSpy = vi
       .spyOn(genealogyApi, 'listProfiles')
       .mockResolvedValueOnce({
@@ -107,11 +126,11 @@ describe('ProfilesPage (PR 5B)', () => {
 
     renderProfilesPage();
 
-    await waitFor(() => expect(screen.getByText('Người Trang 1')).toBeTruthy());
-    const loadMoreBtn = screen.getByRole('button', { name: 'Tải thêm hồ sơ' });
+    await screen.findByText('Người Trang 1');
+    const loadMoreBtn = screen.getByRole('button', { name: 'Xem thêm' });
     fireEvent.click(loadMoreBtn);
 
-    await waitFor(() => expect(screen.getByText('Người Trang 2')).toBeTruthy());
+    await screen.findByText('Người Trang 2');
     expect(listSpy).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ limit: 50, cursor: undefined }),
@@ -122,11 +141,6 @@ describe('ProfilesPage (PR 5B)', () => {
       expect.objectContaining({ limit: 50, cursor: 'cursor-2' }),
       expect.any(AbortSignal),
     );
-
-    // Mở modal ghi nhận qua đời để kiểm tra thuộc tính max theo giờ VN
-    fireEvent.click(screen.getByRole('button', { name: 'Ghi nhận qua đời Người Trang 1' }));
-    const dateInput = screen.getByLabelText(/Ngày mất/i) as HTMLInputElement;
-    expect(dateInput.max).toBe(getTodayVietnamDateKey());
   });
 
   it('debounce ô tìm kiếm 250ms trước khi gọi API và truyền AbortSignal', async () => {
@@ -156,5 +170,11 @@ describe('ProfilesPage (PR 5B)', () => {
       expect.objectContaining({ limit: 50, search: 'Nguyễn' }),
       expect.any(AbortSignal),
     );
+  });
+
+  it('?new=1 chuyển sang trang gửi đề nghị bổ sung người thân', async () => {
+    vi.spyOn(genealogyApi, 'listProfiles').mockResolvedValue({ items: [], nextCursor: null });
+    renderProfilesPage('/profiles?new=1');
+    expect(await screen.findByText('Trang gửi đề nghị mới')).toBeTruthy();
   });
 });

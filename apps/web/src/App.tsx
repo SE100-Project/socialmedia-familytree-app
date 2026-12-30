@@ -42,6 +42,11 @@ const RelationshipsPage = lazyRoute(() =>
 const UpdateRequestsPage = lazyRoute(() =>
   import('./pages/genealogy/UpdateRequestsPage').then((m) => ({ default: m.UpdateRequestsPage })),
 );
+const NewUpdateRequestPage = lazyRoute(() =>
+  import('./pages/genealogy/NewUpdateRequestPage').then((m) => ({
+    default: m.NewUpdateRequestPage,
+  })),
+);
 const FundsPage = lazyRoute(() =>
   import('./pages/FundsPage').then((m) => ({ default: m.FundsPage })),
 );
@@ -264,6 +269,7 @@ export function App() {
                 }
               />
               <Route path="/update-requests" element={<UpdateRequestsPage />} />
+              <Route path="/update-requests/new" element={<NewUpdateRequestPage />} />
               <Route path="/join-requests" element={<JoinRequestsPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />

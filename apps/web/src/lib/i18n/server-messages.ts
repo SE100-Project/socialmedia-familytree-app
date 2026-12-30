@@ -61,6 +61,31 @@ const SERVER_MESSAGE_PATTERNS: readonly ServerMessagePattern[] = [
     template: 'Phạm vi hiển thị không hợp lệ.',
     extract: () => ({}),
   },
+  {
+    pattern: /^(?:Not Found|Cannot (?:GET|POST|PUT|PATCH|DELETE)\s+.+)\.?$/i,
+    template: 'Không tìm thấy dữ liệu.',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Trường đề nghị chỉnh sửa không hợp lệ:\s*(.+)$/,
+    template: 'Trường đề nghị chỉnh sửa không hợp lệ: {field}',
+    extract: (match) => ({ field: match[1] }),
+  },
+  {
+    pattern: /^Trường đề nghị ghi nhận qua đời không hợp lệ:\s*(.+)$/,
+    template: 'Trường đề nghị ghi nhận qua đời không hợp lệ: {field}',
+    extract: (match) => ({ field: match[1] }),
+  },
+  {
+    pattern: /^(\S+) phải là UUID hợp lệ$/,
+    template: 'Dữ liệu định danh không hợp lệ.',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Chi "(.+)" đã tồn tại trong dòng họ$/,
+    template: 'Chi "{name}" đã tồn tại trong dòng họ',
+    extract: (match) => ({ name: match[1] }),
+  },
 ];
 
 export function translateServerMessage(t: Translate, message: string): string {

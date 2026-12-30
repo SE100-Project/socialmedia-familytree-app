@@ -11,12 +11,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderRelationshipsPage() {
+function renderRelationshipsPage(initialEntry = '/relationships') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/relationships']}>
+        <MemoryRouter initialEntries={[initialEntry]}>
           <RelationshipsPage />
         </MemoryRouter>
       </ToastProvider>
@@ -24,7 +24,7 @@ function renderRelationshipsPage() {
   );
 }
 
-describe('RelationshipsPage pagination (GAP-1)', () => {
+describe('RelationshipsPage', () => {
   it('tải đủ nhiều trang chi qua fetchAllBranches() và hiển thị tên chi của trang 2', async () => {
     const branchCursors: Array<string | null> = [];
 
@@ -80,7 +80,7 @@ describe('RelationshipsPage pagination (GAP-1)', () => {
     expect(branchCursors).toEqual([null, 'br-page-2']);
   });
 
-  it('hiển thị nút Tải thêm hồ sơ khi có nextCursor và tải nối trang tiếp theo', async () => {
+  it('hiển thị nút Xem thêm khi có nextCursor và tải nối trang tiếp theo', async () => {
     const profileCursors: Array<string | null> = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -140,14 +140,134 @@ describe('RelationshipsPage pagination (GAP-1)', () => {
 
     renderRelationshipsPage();
     expect(await screen.findByText('Hồ sơ trang 1')).toBeTruthy();
-    const loadMoreBtn = await screen.findByRole('button', { name: 'Tải thêm hồ sơ' });
+    const loadMoreBtn = await screen.findByRole('button', { name: 'Xem thêm' });
 
     fireEvent.click(loadMoreBtn);
     expect(await screen.findByText('Hồ sơ trang 2')).toBeTruthy();
     expect(screen.getByText('Hồ sơ trang 1')).toBeTruthy();
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Tải thêm hồ sơ' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Xem thêm' })).toBeNull();
     });
     expect(profileCursors).toEqual([null, 'prof-page-2']);
+  });
+
+  it('tab Quan hệ hiện ngày cưới dd/mm/yyyy và thay UUID chưa tải bằng Chưa tải hồ sơ', async () => {
+    const unloadedUuid = '99999999-9999-9999-9999-999999999999';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://test.local');
+      if (url.pathname === '/api/branches') {
+        return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/profiles') {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'prof-1',
+                fullName: 'Nguyễn Minh Quân',
+                gender: 'MALE',
+                generation: 3,
+                status: 'ALIVE',
+                branchId: null,
+              },
+            ],
+            nextCursor: null,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === '/api/relationships') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'rel-1',
+              type: 'SPOUSE',
+              fromId: 'prof-1',
+              toId: unloadedUuid,
+              startDate: '2018-11-20T00:00:00.000Z',
+              active: true,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderRelationshipsPage('/relationships?view=relations');
+    expect(await screen.findByText('Nguyễn Minh Quân')).toBeTruthy();
+    expect(screen.getByText('Chưa tải hồ sơ')).toBeTruthy();
+    expect(screen.getByText('20/11/2018')).toBeTruthy();
+    expect(screen.queryByText(unloadedUuid)).toBeNull();
+  });
+
+  it('tab Quan hệ tự tải tiếp các trang hồ sơ còn lại để hiện đủ tên hai người', async () => {
+    const profileCursors: Array<string | null> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://test.local');
+      if (url.pathname === '/api/branches') {
+        return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/profiles') {
+        const cursor = url.searchParams.get('cursor');
+        profileCursors.push(cursor);
+        if (!cursor) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'prof-p1',
+                  fullName: 'Nguyễn Minh Quân',
+                  gender: 'MALE',
+                  generation: 3,
+                  status: 'ALIVE',
+                  branchId: null,
+                },
+              ],
+              nextCursor: 'page-2',
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'prof-p2',
+                fullName: 'Lê Thị Mai',
+                gender: 'FEMALE',
+                generation: 3,
+                status: 'ALIVE',
+                branchId: null,
+              },
+            ],
+            nextCursor: null,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === '/api/relationships') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'rel-multi-page',
+              type: 'SPOUSE',
+              fromId: 'prof-p1',
+              toId: 'prof-p2',
+              startDate: '2019-04-05T00:00:00.000Z',
+              active: true,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderRelationshipsPage('/relationships?view=relations');
+    expect(await screen.findByText('Nguyễn Minh Quân')).toBeTruthy();
+    expect(await screen.findByText('Lê Thị Mai')).toBeTruthy();
+    expect(screen.getByText('05/04/2019')).toBeTruthy();
+    expect(profileCursors).toEqual([null, 'page-2']);
   });
 });
