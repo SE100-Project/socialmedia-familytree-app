@@ -11,6 +11,7 @@ export interface ConversationListProps {
   conversations: ConversationSummary[];
   activeId: string | null;
   onlineIds: ReadonlySet<string>;
+  offlineIds?: ReadonlySet<string>;
   loading: boolean;
   onSelect: (id: string) => void;
   onOpenNew: () => void;
@@ -35,6 +36,7 @@ export function ConversationList({
   conversations,
   activeId,
   onlineIds,
+  offlineIds,
   loading,
   onSelect,
   onOpenNew,
@@ -119,7 +121,11 @@ export function ConversationList({
           const title = conv.name ?? conv.peer?.fullName ?? t('Thành viên');
           const isOnline =
             conv.type === 'DIRECT' && conv.peer
-              ? Boolean(conv.peer.isOnline || onlineIds.has(conv.peer.accountId))
+              ? onlineIds.has(conv.peer.accountId)
+                ? true
+                : offlineIds?.has(conv.peer.accountId)
+                  ? false
+                  : Boolean(conv.peer.isOnline)
               : false;
           const preview = conv.lastMessage
             ? conv.lastMessage.content || (conv.lastMessage.hasAttachments ? t('Đã gửi tệp đính kèm') : '')

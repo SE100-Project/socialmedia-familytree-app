@@ -69,4 +69,36 @@ describe('CallOverlay', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Kết thúc cuộc gọi' }));
     expect(endCall).toHaveBeenCalledTimes(1);
   });
+
+  it('gắn remoteStream vào thẻ <audio> cho cuộc gọi thoại (AUDIO)', () => {
+    const fakeRemoteStream = new MediaStream();
+    mockState.status = 'ACTIVE';
+    mockState.kind = 'AUDIO';
+    mockState.remoteStream = fakeRemoteStream;
+    mockState.localStream = null;
+    mockState.cameraOff = false;
+
+    const { container } = render(<CallOverlay />);
+    const audioEl = container.querySelector('audio') as HTMLAudioElement | null;
+    expect(audioEl).toBeTruthy();
+    expect(audioEl?.srcObject).toBe(fakeRemoteStream);
+  });
+
+  it('gắn lại localStream vào video PiP khi bật lại camera', () => {
+    const fakeLocalStream = new MediaStream();
+    mockState.status = 'ACTIVE';
+    mockState.kind = 'VIDEO';
+    mockState.remoteStream = null;
+    mockState.localStream = fakeLocalStream;
+    mockState.cameraOff = true;
+
+    const { container, rerender } = render(<CallOverlay />);
+    expect(container.querySelector('.call-local-pip')).toBeNull();
+
+    mockState.cameraOff = false;
+    rerender(<CallOverlay />);
+    const pip = container.querySelector('.call-local-pip') as HTMLVideoElement | null;
+    expect(pip).toBeTruthy();
+    expect(pip?.srcObject).toBe(fakeLocalStream);
+  });
 });

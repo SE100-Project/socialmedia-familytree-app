@@ -33,6 +33,7 @@ export interface ChatPanelProps {
   loadingMessages: boolean;
   loadingOlder: boolean;
   onlineIds: ReadonlySet<string>;
+  offlineIds?: ReadonlySet<string>;
   typingNames: string[];
   onBackMobile: () => void;
   onToggleSearch: () => void;
@@ -82,6 +83,7 @@ export function ChatPanel({
   loadingMessages,
   loadingOlder,
   onlineIds,
+  offlineIds,
   typingNames,
   onBackMobile,
   onToggleSearch,
@@ -115,7 +117,11 @@ export function ChatPanel({
   const title = conversation.name ?? conversation.peer?.fullName ?? t('Thành viên');
   const isPeerOnline =
     conversation.type === 'DIRECT' && conversation.peer
-      ? Boolean(conversation.peer.isOnline || onlineIds.has(conversation.peer.accountId))
+      ? onlineIds.has(conversation.peer.accountId)
+        ? true
+        : offlineIds?.has(conversation.peer.accountId)
+          ? false
+          : Boolean(conversation.peer.isOnline)
       : false;
   const subtitle =
     conversation.type === 'DIRECT'

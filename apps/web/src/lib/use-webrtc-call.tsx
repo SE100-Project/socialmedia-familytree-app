@@ -11,6 +11,7 @@ import {
 import { useToast } from '../components/ui';
 import { callsApi } from './calls-api';
 import { useT } from './i18n';
+import { useMe } from './me';
 import { useChatSocket } from './use-chat-socket';
 
 export type CallKind = 'AUDIO' | 'VIDEO';
@@ -61,6 +62,7 @@ function formatEndReasonToast(reason: string, t: (s: string) => string): string 
 }
 
 export function CallProvider({ children }: { children: ReactNode }) {
+  const { user } = useMe();
   const { onSocketEvent, emitSocketEvent } = useChatSocket();
   const { show } = useToast();
   const t = useT();
@@ -82,16 +84,24 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const callIdRef = useRef<string | null>(null);
   const kindRef = useRef<CallKind>('AUDIO');
   const statusRef = useRef<CallStatus>('IDLE');
+  const sessionTokenRef = useRef(0);
+  const startingRef = useRef(false);
+  const acceptingRef = useRef(false);
+  const prevUserIdRef = useRef<string | null>(user?.id ?? null);
 
   callIdRef.current = callId;
   kindRef.current = kind;
   statusRef.current = status;
 
   const cleanup = useCallback(() => {
+    sessionTokenRef.current += 1;
+    startingRef.current = false;
+    acceptingRef.current = false;
     if (pcRef.current) {
       pcRef.current.onicecandidate = null;
       pcRef.current.ontrack = null;
       pcRef.current.onconnectionstatechange = null;
+      pcRef.current.oniceconnectionstatechange = null;
       pcRef.current.close();
       pcRef.current = null;
     }
@@ -100,6 +110,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
       localStreamRef.current = null;
     }
     queuedIceRef.current = [];
+    callIdRef.current = null;
+    statusRef.current = 'IDLE';
     setLocalStream(null);
     setRemoteStream(null);
     setMicMuted(false);
@@ -110,6 +122,23 @@ export function CallProvider({ children }: { children: ReactNode }) {
     setPeer(null);
     setStatus('IDLE');
   }, []);
+
+  // Dọn tài nguyên media/PC khi CallProvider unmount
+  useEffect(() => () => cleanup(), [cleanup]);
+
+  // Dọn cuộc gọi khi đăng xuất hoặc đổi tài khoản
+  useEffect(() => {
+    const nextUserId = user?.id ?? null;
+    if (prevUserIdRef.current !== nextUserId) {
+      prevUserIdRef.current = nextUserId;
+      const activeId = callIdRef.current;
+      if (activeId) {
+        const ev = statusRef.current === 'OUTGOING' ? 'call:cancel' : 'call:end';
+        void emitSocketEvent(ev, { callId: activeId });
+      }
+      cleanup();
+    }
+  }, [cleanup, emitSocketEvent, user?.id]);
 
   const acquireMedia = useCallback(
     async (callKind: CallKind): Promise<MediaStream | null> => {
@@ -122,8 +151,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
           audio: true,
           video: callKind === 'VIDEO',
         });
-        localStreamRef.current = stream;
-        setLocalStream(stream);
         return stream;
       } catch {
         show('error', t('Vui lòng cấp quyền micro/camera để thực hiện cuộc gọi'));
@@ -134,8 +161,14 @@ export function CallProvider({ children }: { children: ReactNode }) {
   );
 
   const createPeerConnection = useCallback(
-    async (activeCallId: string): Promise<RTCPeerConnection> => {
+    async (activeCallId: string, expectedToken: number): Promise<RTCPeerConnection | null> => {
+      if (sessionTokenRef.current !== expectedToken || callIdRef.current !== activeCallId) {
+        return null;
+      }
       const cfg = await callsApi.getIceServers();
+      if (sessionTokenRef.current !== expectedToken || callIdRef.current !== activeCallId) {
+        return null;
+      }
       const pc = new RTCPeerConnection({ iceServers: cfg.iceServers });
 
       if (localStreamRef.current) {
@@ -159,7 +192,19 @@ export function CallProvider({ children }: { children: ReactNode }) {
       };
 
       pc.onconnectionstatechange = () => {
+        if (sessionTokenRef.current !== expectedToken) return;
         if (pc.connectionState === 'connected') {
+          setStatus('ACTIVE');
+        } else if (pc.connectionState === 'failed') {
+          void emitSocketEvent('call:end', { callId: activeCallId });
+          show('error', t('Không thể thiết lập kết nối cuộc gọi'));
+          cleanup();
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (sessionTokenRef.current !== expectedToken) return;
+        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
           setStatus('ACTIVE');
         }
       };
@@ -167,7 +212,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       pcRef.current = pc;
       return pc;
     },
-    [emitSocketEvent],
+    [cleanup, emitSocketEvent, show, t],
   );
 
   const flushQueuedIce = useCallback(async (pc: RTCPeerConnection) => {
@@ -194,7 +239,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
       kind: CallKind;
       caller: CallPeerInfo;
     }>('call:incoming', (data) => {
-      if (statusRef.current !== 'IDLE') return;
+      if (statusRef.current !== 'IDLE' || startingRef.current) return;
+      callIdRef.current = data.callId;
+      kindRef.current = data.kind;
+      statusRef.current = 'INCOMING';
       setCallId(data.callId);
       setConversationId(data.conversationId);
       setKind(data.kind);
@@ -204,16 +252,23 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
     const offAccepted = onSocketEvent<{ callId: string }>('call:accepted', async (data) => {
       if (data.callId !== callIdRef.current) return;
+      const token = sessionTokenRef.current;
+      statusRef.current = 'CONNECTING';
       setStatus('CONNECTING');
       try {
-        const pc = await createPeerConnection(data.callId);
+        const pc = await createPeerConnection(data.callId, token);
+        if (!pc || sessionTokenRef.current !== token) return;
         const offer = await pc.createOffer();
+        if (sessionTokenRef.current !== token) return;
         await pc.setLocalDescription(offer);
+        if (sessionTokenRef.current !== token) return;
         void emitSocketEvent('call:offer', { callId: data.callId, sdp: offer });
       } catch {
-        void emitSocketEvent('call:end', { callId: data.callId });
-        show('error', t('Không thể thiết lập kết nối cuộc gọi'));
-        cleanup();
+        if (sessionTokenRef.current === token) {
+          void emitSocketEvent('call:end', { callId: data.callId });
+          show('error', t('Không thể thiết lập kết nối cuộc gọi'));
+          cleanup();
+        }
       }
     });
 
@@ -221,19 +276,26 @@ export function CallProvider({ children }: { children: ReactNode }) {
       'call:offer',
       async (data) => {
         if (data.callId !== callIdRef.current) return;
+        const token = sessionTokenRef.current;
+        statusRef.current = 'CONNECTING';
         setStatus('CONNECTING');
         try {
-          const pc = pcRef.current ?? (await createPeerConnection(data.callId));
+          const pc = pcRef.current ?? (await createPeerConnection(data.callId, token));
+          if (!pc || sessionTokenRef.current !== token) return;
           await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          if (sessionTokenRef.current !== token) return;
           await flushQueuedIce(pc);
           const answer = await pc.createAnswer();
+          if (sessionTokenRef.current !== token) return;
           await pc.setLocalDescription(answer);
+          if (sessionTokenRef.current !== token) return;
           void emitSocketEvent('call:answer', { callId: data.callId, sdp: answer });
-          setStatus('ACTIVE');
         } catch {
-          void emitSocketEvent('call:end', { callId: data.callId });
-          show('error', t('Không thể thiết lập kết nối cuộc gọi'));
-          cleanup();
+          if (sessionTokenRef.current === token) {
+            void emitSocketEvent('call:end', { callId: data.callId });
+            show('error', t('Không thể thiết lập kết nối cuộc gọi'));
+            cleanup();
+          }
         }
       },
     );
@@ -242,14 +304,17 @@ export function CallProvider({ children }: { children: ReactNode }) {
       'call:answer',
       async (data) => {
         if (data.callId !== callIdRef.current || !pcRef.current) return;
+        const token = sessionTokenRef.current;
         try {
           await pcRef.current.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          if (sessionTokenRef.current !== token) return;
           await flushQueuedIce(pcRef.current);
-          setStatus('ACTIVE');
         } catch {
-          void emitSocketEvent('call:end', { callId: data.callId });
-          show('error', t('Không thể thiết lập kết nối cuộc gọi'));
-          cleanup();
+          if (sessionTokenRef.current === token) {
+            void emitSocketEvent('call:end', { callId: data.callId });
+            show('error', t('Không thể thiết lập kết nối cuộc gọi'));
+            cleanup();
+          }
         }
       },
     );
@@ -299,14 +364,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
       async (data) => {
         if (data.callId !== callIdRef.current) return;
         const pc = pcRef.current;
-        if (
-          pc &&
-          pc.localDescription?.type === 'offer' &&
-          (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed')
-        ) {
+        const token = sessionTokenRef.current;
+        if (pc && pc.localDescription?.type === 'offer' && pc.signalingState === 'stable') {
           try {
             const offer = await pc.createOffer({ iceRestart: true });
+            if (sessionTokenRef.current !== token) return;
             await pc.setLocalDescription(offer);
+            if (sessionTokenRef.current !== token) return;
             void emitSocketEvent('call:offer', { callId: data.callId, sdp: offer });
           } catch {
             /* giữ nguyên trạng thái nếu ICE restart không khả dụng */
@@ -331,53 +395,102 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const startCall = useCallback(
     async (params: { conversationId: string; peer: CallPeerInfo; kind: CallKind }) => {
-      if (statusRef.current !== 'IDLE') return;
-      const stream = await acquireMedia(params.kind);
-      if (!stream) return;
-
+      if (statusRef.current !== 'IDLE' || startingRef.current) return;
+      startingRef.current = true;
+      const token = ++sessionTokenRef.current;
+      statusRef.current = 'OUTGOING';
+      kindRef.current = params.kind;
       setConversationId(params.conversationId);
       setPeer(params.peer);
       setKind(params.kind);
       setStatus('OUTGOING');
 
-      const ack = await emitSocketEvent<{ ok: boolean; callId?: string; message?: string }>(
-        'call:invite',
-        {
-          conversationId: params.conversationId,
-          calleeId: params.peer.accountId,
-          kind: params.kind,
-        },
-        true,
-      );
-      if (!ack || !ack.ok || !ack.callId) {
-        if (ack?.message) show('error', ack.message);
-        cleanup();
-        return;
+      try {
+        const stream = await acquireMedia(params.kind);
+        if (sessionTokenRef.current !== token) {
+          stream?.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        if (!stream) {
+          cleanup();
+          return;
+        }
+        localStreamRef.current = stream;
+        setLocalStream(stream);
+
+        const ack = await emitSocketEvent<{ ok: boolean; callId?: string; message?: string }>(
+          'call:invite',
+          {
+            conversationId: params.conversationId,
+            calleeId: params.peer.accountId,
+            kind: params.kind,
+          },
+          true,
+        );
+        if (sessionTokenRef.current !== token) {
+          if (ack?.ok && ack.callId) {
+            void emitSocketEvent('call:cancel', { callId: ack.callId });
+          }
+          return;
+        }
+        if (!ack || !ack.ok || !ack.callId) {
+          if (ack?.message) show('error', ack.message);
+          cleanup();
+          return;
+        }
+        callIdRef.current = ack.callId;
+        setCallId(ack.callId);
+      } finally {
+        if (sessionTokenRef.current === token) {
+          startingRef.current = false;
+        }
       }
-      setCallId(ack.callId);
     },
     [acquireMedia, cleanup, emitSocketEvent, show],
   );
 
   const acceptCall = useCallback(async () => {
     const activeId = callIdRef.current;
-    if (!activeId) return;
-    const stream = await acquireMedia(kindRef.current);
-    if (!stream) {
-      void emitSocketEvent('call:reject', { callId: activeId });
-      cleanup();
-      return;
+    if (!activeId || acceptingRef.current) return;
+    acceptingRef.current = true;
+    const token = sessionTokenRef.current;
+
+    try {
+      const stream = await acquireMedia(kindRef.current);
+      if (sessionTokenRef.current !== token || callIdRef.current !== activeId) {
+        stream?.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      if (!stream) {
+        void emitSocketEvent('call:reject', { callId: activeId });
+        cleanup();
+        return;
+      }
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+
+      const ack = await emitSocketEvent<{ ok: boolean }>(
+        'call:accept',
+        { callId: activeId },
+        true,
+      );
+      if (sessionTokenRef.current !== token || callIdRef.current !== activeId) {
+        if (ack?.ok) {
+          void emitSocketEvent('call:end', { callId: activeId });
+        }
+        return;
+      }
+      if (!ack?.ok) {
+        cleanup();
+        return;
+      }
+      statusRef.current = 'CONNECTING';
+      setStatus('CONNECTING');
+    } finally {
+      if (sessionTokenRef.current === token) {
+        acceptingRef.current = false;
+      }
     }
-    const ack = await emitSocketEvent<{ ok: boolean }>(
-      'call:accept',
-      { callId: activeId },
-      true,
-    );
-    if (!ack?.ok) {
-      cleanup();
-      return;
-    }
-    setStatus('CONNECTING');
   }, [acquireMedia, cleanup, emitSocketEvent]);
 
   const rejectCall = useCallback(() => {

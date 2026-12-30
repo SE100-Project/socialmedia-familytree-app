@@ -19,7 +19,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap';
 import type { CalendarType, Gender } from '../../lib/genealogy-api';
 import { useT } from '../../lib/i18n';
 import { translateServerMessage } from '../../lib/i18n/server-messages';
-import { isClanHead, useMe } from '../../lib/me';
+import { isClanHead, isPureTechSupport, useMe } from '../../lib/me';
 import { messagingApi } from '../../lib/messaging-api';
 import {
   profileDetailApi,
@@ -181,6 +181,7 @@ export function ProfileDetailDrawer({
   const toast = useToast();
   const navigate = useNavigate();
   const clanHead = isClanHead(user);
+  const canUseChat = Boolean(user?.profileId) && !isPureTechSupport(user);
   const [openingChat, setOpeningChat] = useState(false);
 
   const viewerKey = `${user?.id ?? 'anon'}:${user?.clanId ?? 'none'}`;
@@ -574,7 +575,7 @@ export function ProfileDetailDrawer({
                   {t('Cập nhật hôn nhân')}
                 </DrawerMenuItem>
               )}
-              {!detail.isOwner && detail.hasAccount && detail.status !== 'REMOVED' && (
+              {canUseChat && !detail.isOwner && detail.hasAccount && detail.status !== 'REMOVED' && (
                 <DrawerMenuItem
                   icon={<MessageCircle size={16} />}
                   onSelect={() => {

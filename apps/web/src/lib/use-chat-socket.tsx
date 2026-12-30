@@ -58,6 +58,7 @@ interface ChatSocketContextValue {
   unreadConversations: number;
   unreadMessages: number;
   onlineIds: ReadonlySet<string>;
+  offlineIds: ReadonlySet<string>;
   setActiveConversationId: (id: string | null) => void;
   setUnreadTotal: (unreadMessages: number, unreadConversations?: number) => void;
   syncMutedConversations: (items: Array<{ id: string; mutedUntil: string | null }>) => void;
@@ -104,6 +105,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
   const [unreadConversations, setUnreadConversations] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
+  const [offlineIds, setOfflineIds] = useState<Set<string>>(() => new Set());
 
   const socketRef = useRef<Socket | null>(null);
   const activeConvRef = useRef<string | null>(null);
@@ -175,6 +177,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       setUnreadConversations(0);
       setUnreadMessages(0);
       setOnlineIds(new Set());
+      setOfflineIds(new Set());
       setConnected(false);
       socketRef.current?.disconnect();
       socketRef.current = null;
@@ -248,12 +251,31 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
 
     socket.on('presence:update', (payload: { accountId: string; isOnline: boolean }) => {
       if (!payload?.accountId) return;
-      setOnlineIds((prev) => {
-        const next = new Set(prev);
-        if (payload.isOnline) next.add(payload.accountId);
-        else next.delete(payload.accountId);
-        return next;
-      });
+      if (payload.isOnline) {
+        setOnlineIds((prev) => {
+          const next = new Set(prev);
+          next.add(payload.accountId);
+          return next;
+        });
+        setOfflineIds((prev) => {
+          if (!prev.has(payload.accountId)) return prev;
+          const next = new Set(prev);
+          next.delete(payload.accountId);
+          return next;
+        });
+      } else {
+        setOnlineIds((prev) => {
+          if (!prev.has(payload.accountId)) return prev;
+          const next = new Set(prev);
+          next.delete(payload.accountId);
+          return next;
+        });
+        setOfflineIds((prev) => {
+          const next = new Set(prev);
+          next.add(payload.accountId);
+          return next;
+        });
+      }
     });
 
     const callEvents = [
@@ -281,10 +303,10 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
         socket.disconnect();
         return;
       }
+      socket.auth = { token: latest };
       if (change.sameAccount && socket.connected) {
         socket.emit('auth:refresh', { token: latest });
       } else {
-        socket.auth = { token: latest };
         socket.disconnect().connect();
       }
     });
@@ -296,6 +318,8 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
         socketRef.current = null;
       }
       setConnected(false);
+      setOnlineIds(new Set());
+      setOfflineIds(new Set());
     };
   }, [canUseChat, refreshUnreadCount, show, syncMutedConversations, t]);
 
@@ -433,6 +457,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       unreadConversations,
       unreadMessages,
       onlineIds,
+      offlineIds,
       setActiveConversationId,
       setUnreadTotal,
       syncMutedConversations,
@@ -455,6 +480,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       unreadConversations,
       unreadMessages,
       onlineIds,
+      offlineIds,
       setActiveConversationId,
       setUnreadTotal,
       syncMutedConversations,
@@ -482,6 +508,7 @@ const FALLBACK_CTX: ChatSocketContextValue = {
   unreadConversations: 0,
   unreadMessages: 0,
   onlineIds: new Set<string>(),
+  offlineIds: new Set<string>(),
   setActiveConversationId: () => {},
   setUnreadTotal: () => {},
   syncMutedConversations: () => {},

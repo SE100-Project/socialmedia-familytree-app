@@ -1,6 +1,6 @@
 import { MessageCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ChatPanel } from '../components/messaging/ChatPanel';
 import { ConversationList } from '../components/messaging/ConversationList';
 import { GroupInfoDrawer } from '../components/messaging/GroupInfoDrawer';
@@ -8,7 +8,7 @@ import { MessageSearchPanel } from '../components/messaging/MessageSearchPanel';
 import { NewConversationDialog } from '../components/messaging/NewConversationDialog';
 import { Button, useToast } from '../components/ui';
 import { useT } from '../lib/i18n';
-import { useMe } from '../lib/me';
+import { isPureTechSupport, useMe } from '../lib/me';
 import {
   messagingApi,
   type ConversationDetail,
@@ -23,12 +23,13 @@ export function MessagesPage() {
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
   const t = useT();
-  const { user } = useMe();
+  const { user, loading: loadingMe } = useMe();
   const { show } = useToast();
   const chat = useChatSocket();
   const call = useCall();
 
   const myAccountId = user?.id ?? '';
+  const canUseChat = Boolean(user?.profileId) && !isPureTechSupport(user);
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -45,6 +46,7 @@ export function MessagesPage() {
 
   const {
     onlineIds,
+    offlineIds,
     setActiveConversationId,
     setUnreadTotal,
     syncMutedConversations,
@@ -74,8 +76,9 @@ export function MessagesPage() {
   }, [setUnreadTotal, show, syncMutedConversations, t]);
 
   useEffect(() => {
+    if (!canUseChat) return;
     void loadConversations();
-  }, [loadConversations]);
+  }, [canUseChat, loadConversations]);
 
   useEffect(() => {
     setActiveConversationId(conversationId ?? null);
@@ -87,7 +90,7 @@ export function MessagesPage() {
     setSearchOpen(false);
     setInfoOpen(false);
 
-    if (!conversationId) {
+    if (!canUseChat || !conversationId) {
       setActiveConv(null);
       setMessages([]);
       setNextCursor(null);
@@ -123,7 +126,7 @@ export function MessagesPage() {
     return () => {
       cancelled = true;
     };
-  }, [conversationId, markReadWs, navigate, show, t]);
+  }, [canUseChat, conversationId, markReadWs, navigate, show, t]);
 
   // Đăng ký sự kiện thời gian thực từ Socket.IO
   useEffect(() => {
@@ -367,12 +370,17 @@ export function MessagesPage() {
     }
   }
 
+  if (!loadingMe && !canUseChat) {
+    return <Navigate to={isPureTechSupport(user) ? '/tech' : '/'} replace />;
+  }
+
   return (
     <div className={`msg-layout${conversationId ? ' has-active-thread' : ''}`}>
       <ConversationList
         conversations={conversations}
         activeId={conversationId ?? null}
         onlineIds={onlineIds}
+        offlineIds={offlineIds}
         loading={loadingList}
         onSelect={(id) => navigate(`/messages/${id}`)}
         onOpenNew={() => setNewDialogOpen(true)}
@@ -381,6 +389,7 @@ export function MessagesPage() {
       {activeConv ? (
         <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
           <ChatPanel
+            key={activeConv.id}
             conversation={activeConv}
             myAccountId={myAccountId}
             messages={messages}
@@ -388,6 +397,7 @@ export function MessagesPage() {
             loadingMessages={loadingMessages}
             loadingOlder={loadingOlder}
             onlineIds={onlineIds}
+            offlineIds={offlineIds}
             typingNames={Object.values(typingByUser)}
             onBackMobile={() => navigate('/messages')}
             onToggleSearch={() => {

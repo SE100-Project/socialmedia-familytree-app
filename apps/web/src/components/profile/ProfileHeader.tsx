@@ -2,6 +2,7 @@ import { Camera, Eye, MessageCircle, Network, Pencil, Plus } from 'lucide-react'
 import { useState, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useT } from '../../lib/i18n';
+import { isPureTechSupport, useMe } from '../../lib/me';
 import { messagingApi } from '../../lib/messaging-api';
 import type { ProfileDetailView } from '../../lib/profile-detail-api';
 import { getInitials } from '../../lib/text';
@@ -39,10 +40,13 @@ export function ProfileHeader({
 }: ProfileHeaderProps) {
   const t = useT();
   const navigate = useNavigate();
+  const { user } = useMe();
   const { show } = useToast();
   const [openingChat, setOpeningChat] = useState(false);
 
-  const canMessage = !isOwnProfile && detail.hasAccount && detail.status !== 'REMOVED' && !detail.isAnonymous;
+  const canUseChat = Boolean(user?.profileId) && !isPureTechSupport(user);
+  const canMessage =
+    canUseChat && !isOwnProfile && detail.hasAccount && detail.status !== 'REMOVED' && !detail.isAnonymous;
 
   async function handleStartDirectChat() {
     setOpeningChat(true);

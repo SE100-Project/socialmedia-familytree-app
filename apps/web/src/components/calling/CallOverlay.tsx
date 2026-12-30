@@ -1,5 +1,5 @@
 import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useT } from '../../lib/i18n';
 import { getInitials } from '../../lib/text';
@@ -17,8 +17,6 @@ export function CallOverlay() {
   const t = useT();
   const call = useCall();
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
-  const localVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const isOpen = call.status !== 'IDLE';
   useFocusTrap({
@@ -29,17 +27,23 @@ export function CallOverlay() {
     },
   });
 
-  useEffect(() => {
-    if (remoteVideoRef.current && call.remoteStream) {
-      remoteVideoRef.current.srcObject = call.remoteStream;
-    }
-  }, [call.remoteStream]);
+  const attachRemoteMedia = useCallback(
+    (node: HTMLMediaElement | null) => {
+      if (node && node.srcObject !== call.remoteStream) {
+        node.srcObject = call.remoteStream;
+      }
+    },
+    [call.remoteStream],
+  );
 
-  useEffect(() => {
-    if (localVideoRef.current && call.localStream) {
-      localVideoRef.current.srcObject = call.localStream;
-    }
-  }, [call.localStream]);
+  const attachLocalVideo = useCallback(
+    (node: HTMLVideoElement | null) => {
+      if (node && node.srcObject !== call.localStream) {
+        node.srcObject = call.localStream;
+      }
+    },
+    [call.localStream],
+  );
 
   if (!isOpen || !call.peer) return null;
 
@@ -64,10 +68,11 @@ export function CallOverlay() {
     >
       <div className="call-stage" ref={stageRef}>
         {isVideo && call.remoteStream && (
-          <video ref={remoteVideoRef} autoPlay playsInline className="call-remote-video" />
+          <video ref={attachRemoteMedia} autoPlay playsInline className="call-remote-video" />
         )}
+        {!isVideo && call.remoteStream && <audio ref={attachRemoteMedia} autoPlay />}
         {isVideo && call.localStream && !call.cameraOff && (
-          <video ref={localVideoRef} autoPlay muted playsInline className="call-local-pip" />
+          <video ref={attachLocalVideo} autoPlay muted playsInline className="call-local-pip" />
         )}
 
         <div className="call-header">
