@@ -3,8 +3,6 @@ import {
   AtSign,
   Bell,
   Calendar,
-  CheckCheck,
-  ChevronRight,
   FileEdit,
   Heart,
   LifeBuoy,
@@ -14,8 +12,9 @@ import {
   UserPlus,
   Wallet,
 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useT } from '../../lib/i18n';
 import { useMe } from '../../lib/me';
 import {
   formatNotificationDateTime,
@@ -30,7 +29,9 @@ import {
   syncNotificationReadInCache,
   type NotificationCategory,
   type NotificationItem,
+  type NotificationListResponse,
 } from '../../lib/notifications-api';
+import { usePopover } from '../../lib/use-popover';
 import {
   NOTIFICATION_FALLBACK_POLL_MS,
   useRealtimeNotifications,
@@ -80,15 +81,20 @@ export function NotificationBell() {
   const toast = useOptionalToast();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const location = useLocation();
-  const popoverId = useId();
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const t = useT();
+  const { open, close, toggle, popoverId, wrapRef, triggerRef } = usePopover();
+  const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const inFlightReadIdsRef = useRef<Set<string>>(new Set());
 
   const userId = user?.id;
+  const unreadListQueryKey = [...NOTIFICATION_QUERY_KEYS.list(userId, 'unread'), 'bell'] as const;
   const realtime = useRealtimeNotifications(userId);
+
+  useEffect(() => {
+    if (!open) {
+      setFilter('all');
+    }
+  }, [open]);
 
   const unreadQuery = useQuery({
     queryKey: NOTIFICATION_QUERY_KEYS.unreadCount(userId),
@@ -106,14 +112,24 @@ export function NotificationBell() {
     staleTime: 15_000,
   });
 
+  const unreadListQuery = useQuery({
+    queryKey: unreadListQueryKey,
+    queryFn: () => notificationsApi.list({ unread: true, limit: 8 }),
+    enabled: open && filter === 'unread' && Boolean(userId),
+    staleTime: 0,
+  });
+
   const markReadMutation = useMutation({
     mutationFn: (id: string) => notificationsApi.markAsRead(id),
     onMutate: (id) => {
       inFlightReadIdsRef.current.add(id);
       syncNotificationReadInCache(queryClient, userId, id);
+      queryClient.setQueryData<NotificationListResponse>(unreadListQueryKey, (old) =>
+        old ? { ...old, items: old.items.filter((item) => item.id !== id) } : old,
+      );
     },
     onError: () => {
-      toast?.show('error', 'Không thể đánh dấu thông báo đã đọc.');
+      toast?.show('error', t('Không thể đánh dấu thông báo đã đọc.'));
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.unreadCount(userId) }),
         queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.preview(userId) }),
@@ -129,12 +145,17 @@ export function NotificationBell() {
     mutationFn: () => notificationsApi.markAllAsRead(),
     onSuccess: (res) => {
       syncAllNotificationsReadInCache(queryClient, userId);
+      queryClient.setQueryData<NotificationListResponse>(unreadListQueryKey, {
+        items: [],
+        nextCursor: null,
+      });
+      void queryClient.invalidateQueries({ queryKey: unreadListQueryKey });
       if (res.updated > 0) {
-        toast?.show('success', `Đã đánh dấu ${res.updated} thông báo là đã đọc.`);
+        toast?.show('success', t('Đã đánh dấu {count} thông báo là đã đọc.', { count: res.updated }));
       }
     },
     onError: () => {
-      toast?.show('error', 'Không thể đánh dấu tất cả là đã đọc.');
+      toast?.show('error', t('Không thể đánh dấu tất cả là đã đọc.'));
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.unreadCount(userId) }),
         queryClient.invalidateQueries({ queryKey: NOTIFICATION_QUERY_KEYS.preview(userId) }),
@@ -143,42 +164,27 @@ export function NotificationBell() {
     },
   });
 
-  useEffect(() => {
-    setOpen(false);
-  }, [location.pathname, location.search]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    function handlePointerDown(event: PointerEvent) {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    }
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
-
   if (!userId) return null;
 
   const unreadCount = unreadQuery.data?.count ?? 0;
   const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
   const triggerLabel =
-    unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : 'Thông báo';
-  const items = previewQuery.data?.items ?? [];
+    unreadCount > 0 ? t('Thông báo ({count} chưa đọc)', { count: unreadCount }) : t('Thông báo');
+  const activeQuery = filter === 'unread' ? unreadListQuery : previewQuery;
+  const items = activeQuery.data?.items ?? [];
+  const unreadItems = items.filter((item) => !item.read);
+  const readItems = filter === 'all' ? items.filter((item) => item.read) : [];
+  const markAllButton =
+    unreadCount > 0 ? (
+      <button
+        type="button"
+        className="notif-mark-all-btn"
+        disabled={markAllMutation.isPending}
+        onClick={() => markAllMutation.mutate()}
+      >
+        {t('Đánh dấu đã đọc hết')}
+      </button>
+    ) : null;
 
   async function handleSelectItem(item: NotificationItem) {
     const target = resolveNotificationTarget(item, user);
@@ -192,7 +198,7 @@ export function NotificationBell() {
     if (target?.shouldRefreshMe) {
       await refreshMe();
     }
-    setOpen(false);
+    close();
     if (target) {
       const keys = getNotificationInvalidationKeys(target.to);
       for (const queryKey of keys) {
@@ -204,9 +210,33 @@ export function NotificationBell() {
 
   const liveStatusText = unreadQuery.isSuccess
     ? unreadCount > 0
-      ? `Bạn có ${unreadCount} thông báo chưa đọc`
-      : 'Không có thông báo chưa đọc'
+      ? t('Bạn có {count} thông báo chưa đọc', { count: unreadCount })
+      : t('Không có thông báo chưa đọc')
     : '';
+
+  function renderItem(item: NotificationItem) {
+    const meta = getNotificationCategory(item.type);
+    return (
+      <li key={item.id}>
+        <button
+          type="button"
+          className={`notif-panel-item${item.read ? '' : ' notif-item--unread'}`}
+          onClick={() => void handleSelectItem(item)}
+        >
+          <span className={`notif-item-icon notif-item-icon--${meta.category} notif-panel-icon`}>
+            <NotificationCategoryIcon category={meta.category} type={item.type} size={22} />
+          </span>
+          <span className="notif-item-body">
+            <span className="notif-panel-content">{item.content}</span>
+            <span className="notif-panel-time" title={formatNotificationDateTime(item.createdAt)}>
+              {formatNotificationRelativeTime(item.createdAt)}
+            </span>
+          </span>
+          {!item.read && <span className="notif-panel-dot" aria-label={t('Chưa đọc')} />}
+        </button>
+      </li>
+    );
+  }
 
   return (
     <div className="notif-bell-wrap" ref={wrapRef}>
@@ -216,15 +246,15 @@ export function NotificationBell() {
       <button
         ref={triggerRef}
         type="button"
-        className="app-icon-btn notif-bell-btn"
+        className="topbar-icon-btn notif-bell-btn"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
         aria-label={triggerLabel}
         title={triggerLabel}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={toggle}
       >
-        <Bell size={18} aria-hidden="true" />
+        <Bell size={22} aria-hidden="true" />
         {unreadCount > 0 && (
           <span className="notif-badge" aria-hidden="true">
             {badgeText}
@@ -233,132 +263,101 @@ export function NotificationBell() {
       </button>
 
       {open && (
-        <>
-          <div
-            className="notif-popover-backdrop"
-            aria-hidden="true"
-            onClick={() => setOpen(false)}
-          />
-          <div
-            id={popoverId}
-            role="dialog"
-            aria-label="Thông báo gần đây"
-            className="notif-popover"
-          >
-            <div className="notif-popover-head">
-              <div className="notif-popover-title-wrap">
-                <h2 className="notif-popover-title">Thông báo</h2>
-                {unreadCount > 0 && (
-                  <span className="badge badge-brand">{badgeText} chưa đọc</span>
-                )}
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={unreadCount === 0 || markAllMutation.isPending}
-                onClick={() => markAllMutation.mutate()}
+        <div
+          id={popoverId}
+          role="dialog"
+          aria-label={t('Thông báo gần đây')}
+          className="notif-popover notif-panel"
+        >
+          <div className="notif-panel-head">
+            <h2 className="notif-panel-title">{t('Thông báo')}</h2>
+            <div className="notif-filter-row">
+              <button
+                type="button"
+                className="notif-filter-pill"
+                aria-pressed={filter === 'all'}
+                onClick={() => setFilter('all')}
               >
-                <CheckCheck size={14} aria-hidden="true" />
-                <span>Đọc tất cả</span>
-              </Button>
-            </div>
-
-            <div className="notif-popover-body">
-              {previewQuery.isLoading ? (
-                <div
-                  className="notif-skeleton-list"
-                  aria-busy="true"
-                  aria-label="Đang tải thông báo"
-                >
-                  {[0, 1, 2].map((idx) => (
-                    <div key={idx} className="notif-skeleton-item">
-                      <span className="notif-skeleton-circle" aria-hidden="true" />
-                      <div className="notif-skeleton-lines" aria-hidden="true">
-                        <span className="notif-skeleton-line notif-skeleton-line--long" />
-                        <span className="notif-skeleton-line notif-skeleton-line--short" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : previewQuery.isError ? (
-                <div className="notif-state-box">
-                  <span>Không tải được thông báo.</span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void previewQuery.refetch()}
-                  >
-                    Thử lại
-                  </Button>
-                </div>
-              ) : items.length === 0 ? (
-                <div className="notif-state-box">
-                  <Bell size={20} aria-hidden="true" className="muted-text" />
-                  <span>Chưa có thông báo nào</span>
-                </div>
-              ) : (
-                <ul className="notif-popover-list">
-                  {items.map((item) => {
-                    const meta = getNotificationCategory(item.type);
-                    const target = resolveNotificationTarget(item, user);
-                    return (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          className={`notif-popover-item${item.read ? '' : ' notif-item--unread'}`}
-                          onClick={() => void handleSelectItem(item)}
-                        >
-                          <span
-                            className={`notif-item-icon notif-item-icon--${meta.category}`}
-                          >
-                            <NotificationCategoryIcon
-                              category={meta.category}
-                              type={item.type}
-                              size={15}
-                            />
-                          </span>
-                          <span className="notif-item-body">
-                            <span className="notif-item-content">{item.content}</span>
-                            <span
-                              className="notif-item-meta"
-                              title={formatNotificationDateTime(item.createdAt)}
-                            >
-                              <span>{meta.label}</span>
-                              <span aria-hidden="true">·</span>
-                              <span>{formatNotificationRelativeTime(item.createdAt)}</span>
-                            </span>
-                          </span>
-                          <span className="notif-item-trailing">
-                            {!item.read && (
-                              <span className="notif-item-dot" aria-label="Chưa đọc" />
-                            )}
-                            {target && (
-                              <ChevronRight
-                                size={15}
-                                aria-hidden="true"
-                                className="notif-item-chevron"
-                              />
-                            )}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-
-            <div className="notif-popover-foot">
-              <Link
-                to="/notifications"
-                className="notif-popover-all-link"
-                onClick={() => setOpen(false)}
+                {t('Tất cả')}
+              </button>
+              <button
+                type="button"
+                className="notif-filter-pill"
+                aria-pressed={filter === 'unread'}
+                onClick={() => setFilter('unread')}
               >
-                Xem tất cả thông báo
-              </Link>
+                {unreadCount > 0 ? t('Chưa đọc {count}', { count: badgeText }) : t('Chưa đọc')}
+              </button>
             </div>
           </div>
-        </>
+
+          <div className="notif-panel-body">
+            {activeQuery.isLoading ? (
+              <div
+                className="notif-skeleton-list"
+                aria-busy="true"
+                aria-label={t('Đang tải thông báo')}
+              >
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} className="notif-skeleton-item">
+                    <span className="notif-skeleton-circle" aria-hidden="true" />
+                    <div className="notif-skeleton-lines" aria-hidden="true">
+                      <span className="notif-skeleton-line notif-skeleton-line--long" />
+                      <span className="notif-skeleton-line notif-skeleton-line--short" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : activeQuery.isError ? (
+              <div className="notif-state-box">
+                <span>{t('Không tải được thông báo.')}</span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void activeQuery.refetch()}
+                >
+                  {t('Thử lại')}
+                </Button>
+              </div>
+            ) : filter === 'unread' && unreadItems.length === 0 ? (
+              <div className="notif-state-box">
+                <Bell size={20} aria-hidden="true" className="muted-text" />
+                <span>{t('Không có thông báo chưa đọc')}</span>
+              </div>
+            ) : items.length === 0 ? (
+              <div className="notif-state-box">
+                <Bell size={20} aria-hidden="true" className="muted-text" />
+                <span>{t('Chưa có thông báo nào')}</span>
+              </div>
+            ) : (
+              <>
+                {unreadItems.length > 0 && (
+                  <section className="notif-panel-group">
+                    <div className="notif-panel-group-head">
+                      <h3 className="notif-panel-group-title">{t('Mới')}</h3>
+                      {markAllButton}
+                    </div>
+                    <ul className="notif-panel-list">{unreadItems.map(renderItem)}</ul>
+                  </section>
+                )}
+
+                {readItems.length > 0 && (
+                  <section className="notif-panel-group">
+                    <div className="notif-panel-group-head">
+                      <h3 className="notif-panel-group-title">{t('Trước đó')}</h3>
+                      {unreadItems.length === 0 && markAllButton}
+                    </div>
+                    <ul className="notif-panel-list">{readItems.map(renderItem)}</ul>
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+
+          <Link to="/notifications" className="notif-panel-all-link" onClick={() => close()}>
+            {t('Xem tất cả thông báo')}
+          </Link>
+        </div>
       )}
     </div>
   );

@@ -11,24 +11,19 @@ import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
-  FileEdit,
   FolderTree,
   Heart,
   ImagePlus,
-  Link2,
   Lock,
   MessageCircle,
   Network,
   Pin,
   RotateCcw,
   Send,
-  Shield,
   Smile,
   Sparkles,
   Tag,
   ThumbsUp,
-  UserCheck,
   Users,
   Video,
   X,
@@ -57,20 +52,15 @@ import {
   type FeedReactionKind,
 } from '../lib/feed-api';
 import { genealogyApi, type PaginatedResult } from '../lib/genealogy-api';
-import { profileDetailApi } from '../lib/profile-detail-api';
 import {
   ALLOWED_VIDEO_TYPES,
   mediaApi,
   UploadAbortedError,
   validatePostMediaFile,
 } from '../lib/media-api';
-import {
-  canViewAuditLogs,
-  formatRoleLabel,
-  getManagedBranchIds,
-  isClanHead,
-  useMe,
-} from '../lib/me';
+import { canViewAuditLogs, useMe } from '../lib/me';
+import { useCreateIntent } from '../lib/use-create-intent';
+import { useMyProfile } from '../lib/use-my-profile';
 import { formatRelativeTime, REACTION_LABELS, type FamilyStory } from '../lib/feed-format';
 
 const SCOPE_META: Record<FeedPostScope, { label: string; icon: typeof Users }> = {
@@ -166,7 +156,6 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
   const { user } = useMe();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const canReviewJoinRequests = isClanHead(user) || getManagedBranchIds(user).length > 0;
   const showAuditLink = canViewAuditLogs(user);
 
   const [stories, setStories] = useState<FamilyStory[]>([]);
@@ -188,6 +177,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
   const [composerCategory, setComposerCategory] = useState<FeedPostCategory>('KY_NIEM_GIA_DINH');
   const [composerMedia, setComposerMedia] = useState<ComposerMediaDraft[]>([]);
   const [composerMediaNotice, setComposerMediaNotice] = useState<string | null>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const [loadMoreSentinel, setLoadMoreSentinel] = useState<HTMLDivElement | null>(null);
   const composerMediaRef = useRef<ComposerMediaDraft[]>([]);
@@ -285,13 +275,17 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
     queryKey: ['clan', 'stats'],
     queryFn: () => genealogyApi.getClanStats(),
   });
-  const myProfileQuery = useQuery({
-    queryKey: ['profile-detail', user?.profileId],
-    queryFn: () =>
-      profileDetailApi.getProfileDetail(user!.profileId!, {
-        profileId: user!.profileId,
-      }),
-    enabled: Boolean(user?.profileId),
+  const myProfileQuery = useMyProfile();
+
+  useCreateIntent({
+    ready: !clan.isLoading,
+    allowed: true,
+    onOpen: () => {
+      const el = composerTextareaRef.current;
+      if (!el) return;
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      el.focus();
+    },
   });
 
   const apiScopeParam =
@@ -455,7 +449,6 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
   });
 
   const myProfile = myProfileQuery.data ?? null;
-  const myBranchName = myProfile?.branchName ?? null;
 
   const authorDisplay =
     myProfile?.displayName ??
@@ -746,97 +739,6 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
 
   return (
     <div className="feed-layout">
-      {/* Left Sidebar: Family Navigation Shortcuts */}
-      <aside className="feed-sidebar feed-sidebar--left" aria-label="Lối tắt gia phả">
-        <div className="card stack-sm" style={{ padding: 16 }}>
-          <div className="row-wrap" style={{ gap: 10 }}>
-            <Avatar
-              src={user?.avatarUrl ?? user?.portraitUrl ?? null}
-              fallbackText={authorInitials}
-              size="md"
-              decorative
-            />
-            <div style={{ minWidth: 0 }}>
-              <div className="feed-post-name" style={{ overflowWrap: 'anywhere' }}>
-                {authorDisplay}
-              </div>
-              <div className="row-wrap" style={{ gap: 6, marginTop: 4 }}>
-                <span className="badge badge-brand">{formatRoleLabel(user)}</span>
-                {myProfile?.generation != null && (
-                  <span className="badge badge-muted">Đời {myProfile.generation}</span>
-                )}
-              </div>
-              {myBranchName && (
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-                  {myBranchName}
-                </div>
-              )}
-            </div>
-          </div>
-          {clan.data?.clanCode && (
-            <div className="feed-clan-code-box">
-              <span>Mã gia phả</span>
-              <strong>{clan.data.clanCode}</strong>
-            </div>
-          )}
-        </div>
-
-        <nav className="feed-nav-card" aria-label="Lối tắt nhanh">
-          <Link to="/tree" className="feed-nav-item">
-            <span className="feed-nav-icon" aria-hidden="true">
-              <Network size={18} />
-            </span>
-            <span>Cây gia phả trực quan</span>
-          </Link>
-          <Link to="/profiles" className="feed-nav-item">
-            <span className="feed-nav-icon" aria-hidden="true">
-              <Users size={18} />
-            </span>
-            <span>Hồ sơ thành viên</span>
-          </Link>
-          <Link to="/branches" className="feed-nav-item">
-            <span className="feed-nav-icon" aria-hidden="true">
-              <FolderTree size={18} />
-            </span>
-            <span>Quản lý chi phái</span>
-          </Link>
-          <Link to="/relationships" className="feed-nav-item">
-            <span className="feed-nav-icon" aria-hidden="true">
-              <Link2 size={18} />
-            </span>
-            <span>Quan hệ &amp; Sơ đồ đời</span>
-          </Link>
-          <Link to="/update-requests" className="feed-nav-item">
-            <span className="feed-nav-icon" aria-hidden="true">
-              <FileEdit size={18} />
-            </span>
-            <span>Đề nghị cập nhật phả hệ</span>
-          </Link>
-          {canReviewJoinRequests && (
-            <Link to="/join-requests" className="feed-nav-item">
-              <span className="feed-nav-icon" aria-hidden="true">
-                <UserCheck size={18} />
-              </span>
-              <span>Quản lý gia nhập</span>
-            </Link>
-          )}
-          {showAuditLink && (
-            <Link to="/audit-logs" className="feed-nav-item">
-              <span className="feed-nav-icon" aria-hidden="true">
-                <ClipboardList size={18} />
-              </span>
-              <span>Nhật ký hoạt động</span>
-            </Link>
-          )}
-          <Link to="/account" className="feed-nav-item">
-            <span className="feed-nav-icon" aria-hidden="true">
-              <Shield size={18} />
-            </span>
-            <span>Bảo mật tài khoản</span>
-          </Link>
-        </nav>
-      </aside>
-
       {/* Center Column: Clan Banner, Stories, Composer & Family Feed */}
       <section className="feed-main" aria-label="Bảng tin gia tộc">
         <div className="feed-clan-banner">
@@ -891,6 +793,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
               decorative
             />
             <textarea
+              ref={composerTextareaRef}
               className="feed-composer-textarea"
               aria-label="Viết chia sẻ với gia đình"
               placeholder="Chia sẻ tin vui, lịch họp mặt hoặc kỷ niệm gia đình..."
@@ -1454,6 +1357,12 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
           </div>
 
           <div className="feed-stat-list" aria-busy={clanStats.isLoading}>
+            {clan.data?.clanCode && (
+              <div className="feed-stat-row">
+                <span>Mã gia phả</span>
+                <strong>{clan.data.clanCode}</strong>
+              </div>
+            )}
             {clanStats.isError ? (
               <div className="stack-xs" role="alert">
                 <span className="page-subtitle" style={{ margin: 0, fontSize: '0.84rem' }}>

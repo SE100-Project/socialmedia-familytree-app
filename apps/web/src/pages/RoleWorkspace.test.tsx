@@ -83,10 +83,10 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
 
     await screen.findByText('Trung tâm Vận hành Hệ thống', undefined, { timeout: 5000 });
     expect(screen.getAllByText('Tổng quan').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Nhật ký hệ thống').length).toBeGreaterThanOrEqual(1);
-    // Tài khoản & Bảo mật nằm trong menu avatar
-    fireEvent.click(container.querySelector('button[aria-haspopup="menu"]')!);
-    expect(screen.getByRole('menuitem', { name: /Tài khoản & Bảo mật/ })).toBeTruthy();
+    expect(screen.getAllByText('Nhật ký').length).toBeGreaterThanOrEqual(1);
+    // Tài khoản và bảo mật nằm trong menu tài khoản
+    fireEvent.click(screen.getByRole('button', { name: 'Mở menu tài khoản' }));
+    expect(screen.getByRole('menuitem', { name: /Tài khoản và bảo mật/ })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /Đăng xuất/ })).toBeTruthy();
     expect(screen.queryByText('Xin gia nhập dòng họ')).toBeNull();
     expect(container.textContent).not.toMatch(/UC-\d+|BR-\d+|NFR-\d+|TECH_SUPPORT|TOTP/);

@@ -61,6 +61,7 @@ import {
 } from '../lib/funds-api';
 import { genealogyApi } from '../lib/genealogy-api';
 import { getManagedBranchIds, isClanHead, useMe } from '../lib/me';
+import { useCreateIntent } from '../lib/use-create-intent';
 
 type FundsTab = 'funds' | 'campaigns' | 'contributions' | 'expenses';
 const RECENT_TX_LIMIT = 15;
@@ -528,6 +529,27 @@ export function FundsPage() {
     setCampaignSubmitConflict(false);
     setCampaignModalOpen(true);
   }
+
+  useCreateIntent({
+    ready: activeTab === 'campaigns' ? !allFundsQuery.isPending : true,
+    allowed:
+      activeTab === 'contributions'
+        ? true
+        : activeTab === 'expenses'
+          ? canCreateFund
+          : activeTab === 'campaigns'
+            ? manageableFunds.length > 0
+            : false,
+    onOpen: () => {
+      if (activeTab === 'contributions') {
+        openContributionModal();
+      } else if (activeTab === 'expenses') {
+        openExpenseModal();
+      } else if (activeTab === 'campaigns') {
+        openCreateCampaignModal(campaignFundFilter || undefined);
+      }
+    },
+  });
 
   function openEditCampaignModal(campaign: CampaignView) {
     setEditingCampaign(campaign);

@@ -36,7 +36,11 @@ export type DropdownMenuProps = {
 
 function getItems(panel: HTMLElement | null): HTMLElement[] {
   if (!panel) return [];
-  return Array.from(panel.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])'));
+  return Array.from(
+    panel.querySelectorAll<HTMLElement>(
+      '[role="menuitem"]:not([aria-disabled="true"]), [role="menuitemradio"]:not([aria-disabled="true"])',
+    ),
+  );
 }
 
 export function DropdownMenu({
@@ -65,7 +69,7 @@ export function DropdownMenu({
   // Đóng khi đổi trang
   useEffect(() => {
     setOpen(false);
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
 
   // Click ra ngoài
   useEffect(() => {
@@ -92,16 +96,16 @@ export function DropdownMenu({
     if (e.key === 'Escape') {
       e.preventDefault();
       close(true);
-    } else if (e.key === 'ArrowDown') {
+    } else if (e.key === 'ArrowDown' && items.length > 0) {
       e.preventDefault();
       items[(index + 1) % items.length]?.focus();
-    } else if (e.key === 'ArrowUp') {
+    } else if (e.key === 'ArrowUp' && items.length > 0) {
       e.preventDefault();
       items[(index - 1 + items.length) % items.length]?.focus();
-    } else if (e.key === 'Home') {
+    } else if (e.key === 'Home' && items.length > 0) {
       e.preventDefault();
       items[0]?.focus();
-    } else if (e.key === 'End') {
+    } else if (e.key === 'End' && items.length > 0) {
       e.preventDefault();
       items[items.length - 1]?.focus();
     } else if (e.key === 'Tab') {
