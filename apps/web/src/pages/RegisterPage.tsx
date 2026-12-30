@@ -92,10 +92,22 @@ export function RegisterPage() {
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
   const otpRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const google = useGoogleSignIn({
     onStart: () => setError(''),
+    context: 'register',
   });
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -258,7 +270,11 @@ export function RegisterPage() {
     try {
       await navigator.clipboard.writeText(successInfo.accountCode);
       setCopiedCode(true);
-      window.setTimeout(() => setCopiedCode(false), 2000);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedCode(false);
+      }, 2000);
     } catch {
       /* trình duyệt chặn clipboard */
     }

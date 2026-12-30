@@ -41,9 +41,11 @@
     color 0.15s ease;
 }
 
-.pw-toggle:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .pw-toggle:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 /* Ô nhập mã 6 chữ số (code-) */
@@ -58,7 +60,7 @@
   min-width: 0;
   height: 60px;
   border: 1px solid var(--border-control);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-family: var(--font-heading);
@@ -71,11 +73,6 @@
     border-color 0.15s ease,
     box-shadow 0.15s ease,
     color 0.15s ease;
-}
-
-.code-box.is-filled {
-  border-color: var(--border-strong);
-  background: var(--bg-surface);
 }
 
 .code-box:focus {

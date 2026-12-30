@@ -39,8 +39,12 @@ export function classifyAuthError(err: unknown, context: 'login' | 'register'): 
   return { kind: 'general', message: formatAuthError(err, context) };
 }
 
-export function useGoogleSignIn(options?: { onStart?: () => void }) {
+export function useGoogleSignIn(options?: {
+  onStart?: () => void;
+  context?: 'login' | 'register';
+}) {
   const navigate = useNavigate();
+  const context = options?.context ?? 'login';
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [pendingGoogle, setPendingGoogle] = useState<PendingGoogleState | null>(null);
   const [googlePhone, setGooglePhone] = useState('');
@@ -67,12 +71,12 @@ export function useGoogleSignIn(options?: { onStart?: () => void }) {
         setToken(res.accessToken);
         navigate('/', { replace: true });
       } catch (err) {
-        setGoogleError(classifyAuthError(err, 'login'));
+        setGoogleError(classifyAuthError(err, context));
       } finally {
         setGoogleSubmitting(false);
       }
     },
-    [navigate],
+    [navigate, context],
   );
 
   const onSubmitGooglePhone = useCallback(

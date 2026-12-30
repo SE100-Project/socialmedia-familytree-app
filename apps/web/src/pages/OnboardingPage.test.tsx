@@ -965,4 +965,51 @@ describe('OnboardingPage — Sync GET /join-requests/me, JoinForm & CreateClanWi
     expect((clanBodies[0].creator as Record<string, unknown>).intermediates).toBeUndefined();
     expect((clanBodies[0].creator as Record<string, unknown>).generation).toBeUndefined();
   });
+
+  it('rời trang khi đang đồng bộ thì kết quả cũ không làm mới tài khoản hay chuyển trang', async () => {
+    let resolveRequests!: (value: Response) => void;
+    let meCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/me')) {
+        meCalls += 1;
+        return jsonResponse(unlinkedUser);
+      }
+      if (url.endsWith('/api/join-requests/me')) {
+        return new Promise<Response>((resolve) => {
+          resolveRequests = resolve;
+        });
+      }
+      if (url.includes('/api/invitations/me')) return jsonResponse({ items: [], nextCursor: null });
+      return jsonResponse({});
+    });
+
+    await renderOnboarding();
+    expect(meCalls).toBe(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+    await act(async () => {
+      resolveRequests(
+        jsonResponse([
+          {
+            id: 'jr-late',
+            requesterId: unlinkedUser.id,
+            kind: 'BY_CLAN_CODE',
+            referenceCode: 'CLAN-NGUYEN-DG',
+            declaredRelation: 'Con trai',
+            targetProfileId: 'prof-linked-1',
+            status: 'APPROVED',
+            createdAt: '2026-12-14T00:00:00.000Z',
+            routing: { clanId: 'clan-1', branchId: null, routedToRole: 'CLAN_HEAD' },
+            decision: { approved: true, reason: null, decidedAt: '2026-12-14T01:00:00.000Z' },
+          },
+        ]),
+      );
+    });
+    await flushUi();
+
+    expect(meCalls).toBe(1);
+  });
 });

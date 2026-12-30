@@ -20,9 +20,9 @@ export function AuthenticatorDialog({ onClose }: { onClose: () => void }) {
   const t = useT();
   const toast = useToast();
   const passwordRef = useRef<HTMLInputElement>(null);
-  const codeRef = useRef<HTMLInputElement>(null);
   const scanRef = useRef<HTMLDivElement>(null);
-  const cancelCloseRef = useRef<HTMLButtonElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
   const [step, setStep] = useState<Step>('confirm');
   const [password, setPassword] = useState('');
   const [setup, setSetup] = useState<TotpSetupResponse | null>(null);
@@ -33,9 +33,12 @@ export function AuthenticatorDialog({ onClose }: { onClose: () => void }) {
   const [askingClose, setAskingClose] = useState(false);
 
   useEffect(() => {
-    if (askingClose) return;
-    if (step === 'code') codeRef.current?.focus();
-    else if (step === 'scan') scanRef.current?.focus();
+    if (askingClose) {
+      backRef.current?.focus();
+      return;
+    }
+    if (step === 'scan') scanRef.current?.focus();
+    else if (step === 'code') codeRef.current?.focus();
   }, [step, askingClose]);
 
   function requestClose() {
@@ -124,11 +127,10 @@ export function AuthenticatorDialog({ onClose }: { onClose: () => void }) {
         onClose={requestClose}
         title={t('Khóa mới chưa được xác nhận')}
         mobile="card"
-        initialFocusRef={cancelCloseRef}
         footer={
           <>
             <button
-              ref={cancelCloseRef}
+              ref={backRef}
               type="button"
               className="ui-btn ui-btn--secondary ui-btn--md"
               onClick={() => setAskingClose(false)}

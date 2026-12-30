@@ -55,7 +55,7 @@
 .ob-card {
   background: var(--bg-surface);
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 28px;
   box-shadow: var(--shadow-sm);
   display: flex;
@@ -144,7 +144,7 @@
 
 .ob-option-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 24px;
   min-height: 260px;
   box-shadow: var(--shadow-sm);
@@ -211,14 +211,14 @@
   justify-content: center;
   gap: 6px;
   height: var(--control-h-md);
-  padding: 0 16px;
+  padding: 0 20px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--gold);
   color: var(--text-on-gold);
   font-family: inherit;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
@@ -226,15 +226,21 @@
   transition: background-color 0.15s ease;
 }
 
-.ob-btn-gold:hover {
-  background: color-mix(in srgb, var(--gold) 88%, var(--text-on-gold));
-  text-decoration: none;
+a.ob-btn-gold:active {
+  scale: 0.98;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ob-btn-gold:hover {
+    background: var(--gold-hover);
+    text-decoration: none;
+  }
 }
 
 /* Dải mã tài khoản (8.1 & 8.6) */
 .ob-code-strip {
   background: var(--brand-accent-soft);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 24px;
   display: flex;
   align-items: center;
@@ -287,7 +293,7 @@
   align-items: center;
   gap: 12px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--brand-primary-soft);
   color: var(--brand-primary);
   font-size: 0.9375rem;
@@ -297,9 +303,16 @@
   min-height: 52px;
 }
 
-.ob-banner-link:hover {
-  text-decoration: none;
-  background: color-mix(in srgb, var(--brand-primary-soft) 88%, var(--brand-primary));
+.ob-banner-link:active {
+  scale: none;
+  background: var(--bg-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ob-banner-link:hover {
+    text-decoration: none;
+    background: color-mix(in srgb, var(--brand-primary-soft) 88%, var(--brand-primary));
+  }
 }
 
 .ob-banner-link-text {
@@ -337,7 +350,7 @@
   align-items: flex-start;
   gap: 10px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-control);
   background: var(--bg-surface);
   cursor: pointer;
@@ -345,6 +358,10 @@
   transition:
     border-color 0.15s ease,
     background-color 0.15s ease;
+}
+
+.ob-radio-card:active {
+  scale: 0.98;
 }
 
 .ob-radio-card input[type='radio'] {
@@ -440,7 +457,7 @@
 .ob-missing-note {
   margin: 0;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 0.8125rem;
@@ -538,7 +555,7 @@
 /* 8.4 JoinRejected */
 .ob-feedback-box {
   background: var(--bg-page);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -684,7 +701,7 @@
   align-items: center;
   gap: 16px;
   padding: 20px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--brand-accent-soft);
   min-width: 0;
 }
@@ -769,7 +786,7 @@
 
 .ob-intermediate-card {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 16px;
   background: var(--bg-subtle);
   display: flex;
@@ -789,7 +806,7 @@
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--official-soft);
   color: var(--official);
   font-size: 0.9375rem;
@@ -803,7 +820,7 @@
 
 .ob-tree-preview {
   background: var(--bg-chrome);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 28px 24px;
   display: flex;
   flex-direction: column;
@@ -957,6 +974,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ob-btn-gold,
   .ob-radio-card {
     transition: none;
   }

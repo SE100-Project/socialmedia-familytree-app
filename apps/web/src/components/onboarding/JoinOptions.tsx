@@ -9,10 +9,8 @@ import { JoinHistory } from './JoinHistory';
 export interface JoinOptionsProps {
   displayName: string | null;
   accountCode: string;
-  copiedCode: boolean;
   pendingInviteCount: number;
   history: MyJoinRequestItem[];
-  onCopyAccountCode: () => void;
   onSelectJoin: () => void;
   onSelectCreate: () => void;
 }
@@ -20,10 +18,8 @@ export interface JoinOptionsProps {
 export function JoinOptions({
   displayName,
   accountCode,
-  copiedCode,
   pendingInviteCount,
   history,
-  onCopyAccountCode,
   onSelectJoin,
   onSelectCreate,
 }: JoinOptionsProps) {
@@ -118,11 +114,7 @@ export function JoinOptions({
         </article>
       </div>
 
-      <AccountCodeStrip
-        accountCode={accountCode}
-        copied={copiedCode}
-        onCopy={onCopyAccountCode}
-      />
+      <AccountCodeStrip accountCode={accountCode} />
 
       <Link to="/account" className="ob-banner-link">
         <ShieldCheck size={20} className="ob-banner-link-icon" aria-hidden="true" />

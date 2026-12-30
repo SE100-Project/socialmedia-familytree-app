@@ -5,44 +5,46 @@ import { Button, useToast } from '../ui';
 
 export interface AccountCodeStripProps {
   accountCode: string;
-  copied?: boolean;
-  onCopy?: () => void;
 }
 
-export function AccountCodeStrip({ accountCode, copied, onCopy }: AccountCodeStripProps) {
+export function AccountCodeStrip({ accountCode }: AccountCodeStripProps) {
   const t = useT();
   const toast = useToast();
   const [localCopied, setLocalCopied] = useState(false);
-  const resetTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
 
-  const isCopied = copied ?? localCopied;
-
   async function handleCopy() {
-    if (onCopy) {
-      onCopy();
-      return;
-    }
     if (!accountCode || accountCode === '—') return;
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     try {
       await navigator.clipboard.writeText(accountCode);
+      if (!mountedRef.current) return;
       setLocalCopied(true);
       toast.show('success', t('Đã sao chép mã tài khoản để chia sẻ với người thân.'));
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
       }
-      resetTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setLocalCopied(false);
-        resetTimerRef.current = null;
       }, 2000);
     } catch {
+      if (!mountedRef.current) return;
       toast.show('info', t('Mã tài khoản của bạn: {code}', { code: accountCode }));
     }
   }
@@ -59,7 +61,7 @@ export function AccountCodeStrip({ accountCode, copied, onCopy }: AccountCodeStr
           {t('Đọc mã này cho Trưởng chi để được mời trực tiếp.')}
         </p>
         <Button type="button" size="sm" variant="secondary" onClick={() => void handleCopy()}>
-          {isCopied ? (
+          {localCopied ? (
             <>
               <Check size={15} aria-hidden="true" />
               {t('Đã sao chép')}

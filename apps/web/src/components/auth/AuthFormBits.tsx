@@ -134,7 +134,7 @@ export const OtpCodeInput = forwardRef<HTMLInputElement, OtpCodeInputProps>(
             })}
             aria-invalid={hasError || undefined}
             aria-describedby={describedBy}
-            className={`code-box${hasError ? ' is-error' : ''}${digit ? ' is-filled' : ''}`}
+            className={`code-box${hasError ? ' is-error' : ''}`}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setDigitAt(index, e.target.value)}
             onKeyDown={(e) => onKeyDown(index, e)}

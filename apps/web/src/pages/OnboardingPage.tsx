@@ -75,7 +75,6 @@ export function OnboardingPage() {
   const toast = useToast();
 
   const pendingInviteCount = useInviteCount();
-  const [copiedCode, setCopiedCode] = useState(false);
 
   // Trạng thái đồng bộ yêu cầu ban đầu
   const [initialSynced, setInitialSynced] = useState(false);
@@ -104,28 +103,19 @@ export function OnboardingPage() {
   const referenceCodeRef = useRef<HTMLInputElement>(null);
   const focusRefCodeOnJoinRef = useRef(false);
   const prefilledRejectedIdRef = useRef<string | null>(null);
-
-  async function onCopyAccountCode() {
-    const codeToCopy = user?.accountCode ?? user?.phone ?? '';
-    if (!codeToCopy) return;
-    try {
-      await navigator.clipboard.writeText(codeToCopy);
-      setCopiedCode(true);
-      toast.show('success', t('Đã sao chép mã tài khoản để chia sẻ với người thân.'));
-      window.setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      toast.show('info', t('Mã tài khoản của bạn: {code}', { code: codeToCopy }));
-    }
-  }
+  const syncSeqRef = useRef(0);
 
   const syncMyJoinRequests = useCallback(
     async (options?: { showFeedback?: boolean }) => {
       if (!user?.id) return;
+      const seq = ++syncSeqRef.current;
+      const isStale = () => seq !== syncSeqRef.current;
       if (options?.showFeedback) {
         setJoinError('');
       }
       try {
         const requests = await genealogyApi.listMyJoinRequests();
+        if (isStale()) return;
         const safeList = Array.isArray(requests) ? requests : [];
         setRequestHistory(safeList);
         setSyncError(false);
@@ -191,13 +181,14 @@ export function OnboardingPage() {
           toast.show('info', tRef.current('Đã cập nhật trạng thái yêu cầu mới nhất.'));
         }
       } catch (err) {
+        if (isStale()) return;
         if (options?.showFeedback) {
           setJoinError(formatOnboardingError(err));
         } else {
           setSyncError(true);
         }
       } finally {
-        setInitialSynced(true);
+        if (!isStale()) setInitialSynced(true);
       }
     },
     [navigate, refreshMe, toast, user?.id],
@@ -209,6 +200,9 @@ export function OnboardingPage() {
     setPendingJoin(loadStoredJoin(user?.id));
     setLatestRejected(null);
     void syncMyJoinRequests();
+    return () => {
+      syncSeqRef.current += 1;
+    };
   }, [syncMyJoinRequests, user?.id]);
 
   async function onSubmitJoin(e: FormEvent) {
@@ -444,10 +438,8 @@ export function OnboardingPage() {
         <JoinOptions
           displayName={myName}
           accountCode={displayAccountCode}
-          copiedCode={copiedCode}
           pendingInviteCount={pendingInviteCount}
           history={requestHistory}
-          onCopyAccountCode={() => void onCopyAccountCode()}
           onSelectJoin={() => setSearchParams({ view: 'join' })}
           onSelectCreate={() => setSearchParams({ view: 'create' })}
         />

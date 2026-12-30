@@ -179,6 +179,7 @@ html:has(.gx-page) {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  margin-block: -8px;
   font-size: 0.8125rem;
   line-height: 1.25rem;
   color: var(--text-secondary);
@@ -186,9 +187,11 @@ html:has(.gx-page) {
   padding: 4px 0;
 }
 
-.gx-privacy-link:hover {
-  color: var(--brand-primary);
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .gx-privacy-link:hover {
+    color: var(--brand-primary);
+    text-decoration: underline;
+  }
 }
 
 /* Các khối dùng chung bên trong biểu mẫu gx- */
@@ -209,6 +212,7 @@ html:has(.gx-page) {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  margin-block: -6px;
   font-size: 0.9375rem;
   line-height: 1.5rem;
   font-weight: 600;
@@ -217,8 +221,10 @@ html:has(.gx-page) {
   padding: 4px 0;
 }
 
-.gx-forgot-link:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .gx-forgot-link:hover {
+    text-decoration: underline;
+  }
 }
 
 .gx-switch-line {
@@ -266,7 +272,7 @@ html:has(.gx-page) {
   align-items: flex-start;
   gap: 12px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -303,7 +309,7 @@ html:has(.gx-page) {
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   min-width: 0;
 }
@@ -343,12 +349,14 @@ html:has(.gx-page) {
   font-weight: 600;
   min-height: 44px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
-.gx-text-btn:hover:not(:disabled) {
-  background: var(--brand-primary-soft);
+@media (hover: hover) and (pointer: fine) {
+  .gx-text-btn:hover:not(:disabled) {
+    background: var(--brand-primary-soft);
+  }
 }
 
 .gx-text-btn:disabled {
@@ -398,12 +406,14 @@ html:has(.gx-page) {
   font-weight: 600;
   min-height: 44px;
   padding: 6px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
-.gx-resend-btn:hover:not(:disabled) {
-  background: var(--brand-primary-soft);
+@media (hover: hover) and (pointer: fine) {
+  .gx-resend-btn:hover:not(:disabled) {
+    background: var(--brand-primary-soft);
+  }
 }
 
 .gx-dev-otp {
@@ -412,7 +422,7 @@ html:has(.gx-page) {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--brand-primary-soft);
   border: 1px solid var(--brand-mid);
   font-size: 0.8125rem;
@@ -453,7 +463,7 @@ html:has(.gx-page) {
   gap: 12px;
   flex-wrap: wrap;
   padding: 16px 18px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--brand-accent-soft);
 }
 
@@ -480,7 +490,7 @@ html:has(.gx-page) {
   justify-content: center;
   min-height: 48px;
   padding: 10px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-control);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -491,8 +501,13 @@ html:has(.gx-page) {
   cursor: pointer;
   transition:
     border-color 0.15s ease,
+    box-shadow 0.15s ease,
     background-color 0.15s ease,
     color 0.15s ease;
+}
+
+.gx-method-option:active {
+  scale: 0.98;
 }
 
 .gx-method-option input {
@@ -515,6 +530,12 @@ html:has(.gx-page) {
   background: var(--brand-primary-soft);
   color: var(--brand-primary);
   font-weight: 600;
+}
+
+.gx-method-option.is-selected:has(input:focus-visible) {
+  box-shadow:
+    inset 0 0 0 1px var(--brand-primary),
+    0 0 0 4px var(--brand-primary-ring);
 }
 
 .gx-status-note {
@@ -566,16 +587,15 @@ html:has(.gx-page) {
 
 .gx-demo-details {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 12px 14px;
   background: var(--bg-subtle);
 }
 
 .gx-demo-summary {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  width: 100%;
   gap: 8px;
   cursor: pointer;
   list-style: none;
@@ -584,6 +604,7 @@ html:has(.gx-page) {
   font-weight: 600;
   color: var(--text-primary);
   min-height: 44px;
+  margin-block: -4px;
 }
 
 .gx-demo-summary::-webkit-details-marker {
@@ -609,7 +630,7 @@ html:has(.gx-page) {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-family: inherit;
@@ -620,9 +641,11 @@ html:has(.gx-page) {
   cursor: pointer;
 }
 
-.gx-demo-chip:hover {
-  background: var(--brand-primary-soft);
-  border-color: var(--brand-primary);
+@media (hover: hover) and (pointer: fine) {
+  .gx-demo-chip:hover {
+    background: var(--brand-primary-soft);
+    border-color: var(--brand-primary);
+  }
 }
 
 .gx-demo-chip[aria-pressed='true'] {

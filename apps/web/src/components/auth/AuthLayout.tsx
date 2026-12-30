@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { useT } from '../../lib/i18n';
 import { BrandMark } from '../layout/BrandMark';
 import { LanguageControl, ThemeControl } from '../layout/DisplayControls';
-import '../layout/app-shell.css';
 import { Stepper } from '../ui/Stepper';
 import { RingsArt } from './RingsArt';
 import './auth.css';

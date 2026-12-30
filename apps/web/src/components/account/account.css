@@ -209,6 +209,11 @@
   align-items: start;
 }
 
+.ac-scan:focus {
+  outline: none;
+  box-shadow: none;
+}
+
 /* Nền trắng cả ở giao diện tối để máy ảnh đọc được mã. */
 .ac-qr {
   padding: 8px;
