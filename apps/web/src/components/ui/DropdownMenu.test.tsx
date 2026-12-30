@@ -84,12 +84,15 @@ describe('DropdownMenu — menuitemcheckbox và điều hướng bàn phím', ()
     });
 
     const trigger = container.querySelector('button')!;
+    expect(trigger.getAttribute('aria-controls')).toBeNull();
+
     await act(async () => {
       trigger.click();
     });
 
     const menu = container.querySelector('[role="menu"]') as HTMLElement;
     expect(menu).not.toBeNull();
+    expect(trigger.getAttribute('aria-controls')).toBe(menu.id);
 
     const checkbox = container.querySelector(
       '[role="menuitemcheckbox"]:not([aria-disabled="true"])',
@@ -130,6 +133,135 @@ describe('DropdownMenu — menuitemcheckbox và điều hướng bàn phím', ()
       menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(trigger.getAttribute('aria-controls')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+
+    // Mở lại rồi pointerdown ngoài menu thì đóng
+    await act(async () => {
+      trigger.click();
+    });
+    expect(container.querySelector('[role="menu"]')).not.toBeNull();
+    await act(async () => {
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(trigger.getAttribute('aria-controls')).toBeNull();
+  });
+});
+
+function FloatingHarness({ onAction }: { onAction: () => void }) {
+  return (
+    <MemoryRouter>
+      <div data-testid="scroll-wrap" style={{ overflowX: 'auto' }}>
+        <DropdownMenu
+          floating
+          label="Thao tác hàng"
+          trigger={(props) => (
+            <button type="button" {...props}>
+              Thao tác
+            </button>
+          )}
+        >
+          <DropdownMenuItem onSelect={onAction}>Xem chi tiết</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onAction}>Đảo khoản này</DropdownMenuItem>
+        </DropdownMenu>
+      </div>
+    </MemoryRouter>
+  );
+}
+
+describe('DropdownMenu — floating', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('vẽ bảng ra ngoài khung cuộn, bấm trong bảng không đóng, Escape và Tab trả tiêu điểm về nút, cuộn thì đóng', async () => {
+    const onAction = vi.fn();
+    await act(async () => {
+      root.render(<FloatingHarness onAction={onAction} />);
+    });
+
+    const scrollWrap = container.querySelector('[data-testid="scroll-wrap"]') as HTMLDivElement;
+    const trigger = scrollWrap.querySelector('button') as HTMLButtonElement;
+
+    // Mở menu -> bảng nằm trực tiếp trong document.body, ngoài khung cuộn
+    await act(async () => {
+      trigger.click();
+    });
+
+    expect(scrollWrap.querySelector('[role="menu"]')).toBeNull();
+    const menu = document.body.querySelector('[role="menu"]') as HTMLElement;
+    expect(menu).not.toBeNull();
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.classList.contains('ui-menu-panel--floating')).toBe(true);
+    expect(trigger.getAttribute('aria-controls')).toBe(menu.id);
+    expect(menu.style.top).toMatch(/^\d+px$/);
+    expect(menu.style.left).toMatch(/^\d+px$/);
+
+    const firstItem = menu.querySelector('[role="menuitem"]') as HTMLButtonElement;
+    expect(document.activeElement).toBe(firstItem);
+
+    // pointerdown trong bảng nổi không đóng menu
+    await act(async () => {
+      firstItem.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    expect(document.body.querySelector('[role="menu"]')).toBe(menu);
+
+    // Cuộn bên trong chính bảng nổi không đóng menu
+    await act(async () => {
+      menu.dispatchEvent(new Event('scroll'));
+    });
+    expect(document.body.querySelector('[role="menu"]')).toBe(menu);
+
+    // Escape đóng bảng và trả tiêu điểm về nút mở
+    await act(async () => {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Mở lại rồi nhấn Tab -> đóng bảng và trả tiêu điểm về nút mở
+    await act(async () => {
+      trigger.click();
+    });
+    const menuAfterReopen = document.body.querySelector('[role="menu"]') as HTMLElement;
+    expect(menuAfterReopen).not.toBeNull();
+    await act(async () => {
+      menuAfterReopen.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Mở lại rồi cuộn khung cuộn chứa nút -> đóng bảng
+    await act(async () => {
+      trigger.click();
+    });
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+    await act(async () => {
+      scrollWrap.dispatchEvent(new Event('scroll'));
+    });
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+
+    // Mở lại rồi cuộn trang -> đóng bảng
+    await act(async () => {
+      trigger.click();
+    });
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+    await act(async () => {
+      document.dispatchEvent(new Event('scroll'));
+    });
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
   });
 });

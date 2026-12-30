@@ -727,6 +727,7 @@ export const en: Record<string, string> = {
     'Could not complete this feed action. Please try again.',
   'Ảnh của {name}': "{name}'s photos",
   'Xem ảnh': 'View photo',
+  'Xem bài viết có ảnh': 'View photo post',
   'Ảnh {current} trên {total}': 'Photo {current} of {total}',
   'Ảnh {current}': 'Photo {current}',
   'Ảnh trước': 'Previous photo',
@@ -750,7 +751,6 @@ export const en: Record<string, string> = {
   '{count} phút trước': '{count} min ago',
   '1 giờ trước': '1 hour ago',
   '{count} giờ trước': '{count} {count:hour|hours} ago',
-  '1 ngày trước': '1 day ago',
   '{count} ngày trước': '{count} {count:day|days} ago',
   'Tổng quan gia phả': 'Family overview',
   'Chưa kết nối': 'Disconnected',
@@ -1542,7 +1542,6 @@ export const en: Record<string, string> = {
   'Đã đóng': 'Closed',
 
   'Thu': 'Income',
-  'Triệu đồng': 'Million VND',
   'Đang tải số liệu thu chi': 'Loading income and expense data',
   'Chưa tải được': 'Could not load',
   'Chưa có thu chi trong thời gian này': 'No income or expense in this period',
@@ -3565,4 +3564,6 @@ export const en: Record<string, string> = {
   'Bạn có thông báo mới.': 'You have a new notification.',
   'Không tải được dịch vụ đăng nhập Google': "Couldn't load Google sign-in",
   'Chưa chọn hồ sơ cần nối vào cây.': 'Choose a profile to add to the tree.',
+  'Thu và chi 12 tháng cuối kỳ': 'Income and expenses, last 12 months of the period',
+  'Năm này không có tháng nhuận đã chọn': 'This year does not have the selected leap month',
 };

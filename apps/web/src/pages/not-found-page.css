@@ -85,7 +85,7 @@ html:has(.nf-page) {
   gap: 8px;
   min-height: 48px;
   padding: 0 22px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   font-family: inherit;
   font-size: 0.9375rem;
   line-height: 1.5rem;
@@ -94,8 +94,7 @@ html:has(.nf-page) {
   white-space: nowrap;
   transition:
     background-color 0.15s ease,
-    border-color 0.15s ease,
-    opacity 0.15s ease;
+    border-color 0.15s ease;
 }
 
 .nf-btn-primary {
@@ -104,8 +103,14 @@ html:has(.nf-page) {
   color: var(--text-on-gold);
 }
 
-.nf-btn-primary:hover {
-  background: color-mix(in srgb, var(--gold) 88%, var(--text-on-gold));
+a.nf-btn-primary:active {
+  scale: 0.98;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nf-btn-primary:hover {
+    background: var(--gold-hover);
+  }
 }
 
 .nf-btn-back {
@@ -114,8 +119,10 @@ html:has(.nf-page) {
   color: var(--text-on-fill);
 }
 
-.nf-btn-back:hover {
-  background: var(--bg-chrome-raised);
+@media (hover: hover) and (pointer: fine) {
+  .nf-btn-back:hover {
+    background: var(--bg-chrome-raised);
+  }
 }
 
 .nf-foot {

@@ -67,9 +67,7 @@ export function formatRelative(
   }
 
   if (calendarDayDiff >= 2 && calendarDayDiff < 7) {
-    return calendarDayDiff === 1
-      ? t('1 ngày trước')
-      : t('{count} ngày trước', { count: calendarDayDiff });
+    return t('{count} ngày trước', { count: calendarDayDiff });
   }
 
   return formatDateDMY(date);

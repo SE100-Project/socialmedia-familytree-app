@@ -1,3 +1,23 @@
+@keyframes dlgBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dlgPanelIn {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
 .dlg-backdrop {
   position: fixed;
   inset: 0;
@@ -6,18 +26,20 @@
   place-items: center;
   padding: 24px 16px;
   background: var(--bg-backdrop);
+  animation: dlgBackdropIn 150ms var(--ease-out);
 }
 
 .dlg-panel {
   width: 100%;
   max-height: calc(100dvh - 48px);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
+  animation: dlgPanelIn 150ms var(--ease-out);
 }
 
 .dlg-panel--md {
@@ -53,7 +75,7 @@
   height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   display: inline-grid;
@@ -65,9 +87,11 @@
     color 0.15s ease;
 }
 
-.dlg-close:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .dlg-close:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 .dlg-close-icon-mobile {

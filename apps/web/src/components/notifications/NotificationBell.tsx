@@ -85,6 +85,7 @@ export function NotificationBell() {
   const lang = useLanguage();
   const { open, close, toggle, popoverId, wrapRef, triggerRef } = usePopover();
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  const panelRef = useRef<HTMLDivElement>(null);
   const inFlightReadIdsRef = useRef<Set<string>>(new Set());
 
   const userId = user?.id;
@@ -92,7 +93,9 @@ export function NotificationBell() {
   const realtime = useRealtimeNotifications(userId);
 
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      panelRef.current?.focus({ preventScroll: true });
+    } else {
       setFilter('all');
     }
   }, [open]);
@@ -265,9 +268,11 @@ export function NotificationBell() {
 
       {open && (
         <div
+          ref={panelRef}
           id={popoverId}
           role="dialog"
           aria-label={t('Thông báo gần đây')}
+          tabIndex={-1}
           className="notif-popover notif-panel"
         >
           <div className="notif-panel-head">

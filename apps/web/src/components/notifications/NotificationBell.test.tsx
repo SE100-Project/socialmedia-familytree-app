@@ -163,7 +163,9 @@ describe('NotificationBell', () => {
     expect(screen.getByRole('status').textContent).toBe('Bạn có 2 thông báo chưa đọc');
     fireEvent.click(trigger);
 
-    expect(await screen.findByRole('dialog', { name: 'Thông báo gần đây' })).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: 'Thông báo gần đây' });
+    expect(dialog.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(dialog);
     expect(await screen.findByText(/Có yêu cầu gia nhập mới đang chờ duyệt/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Tất cả' }).getAttribute('aria-pressed')).toBe(
       'true',

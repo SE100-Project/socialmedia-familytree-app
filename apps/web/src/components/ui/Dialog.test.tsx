@@ -7,6 +7,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   document.body.removeAttribute('style');
+  document.documentElement.style.removeProperty('--scrollbar-comp');
 });
 
 /** Giả lập máy có thanh cuộn chiếm chỗ. */
@@ -193,16 +194,20 @@ describe('Dialog: tiêu điểm và khóa cuộn', () => {
 
     const { rerender } = render(dialogs(true, false));
     expect(document.body.style.paddingRight).toBe('19px');
+    expect(document.documentElement.style.getPropertyValue('--scrollbar-comp')).toBe('15px');
 
     rerender(dialogs(true, true));
     expect(document.body.style.paddingRight).toBe('19px');
+    expect(document.documentElement.style.getPropertyValue('--scrollbar-comp')).toBe('15px');
 
     rerender(dialogs(false, true));
     expect(document.body.style.paddingRight).toBe('19px');
+    expect(document.documentElement.style.getPropertyValue('--scrollbar-comp')).toBe('15px');
 
     rerender(dialogs(false, false));
     expect(document.body.style.paddingRight).toBe('4px');
     expect(document.body.style.overflow).toBe('');
+    expect(document.documentElement.style.getPropertyValue('--scrollbar-comp')).toBe('');
   });
 
   it('không thêm khoảng bù khi thanh cuộn không chiếm chỗ', () => {
@@ -214,5 +219,6 @@ describe('Dialog: tiêu điểm và khóa cuộn', () => {
     );
     expect(document.body.style.overflow).toBe('hidden');
     expect(document.body.style.paddingRight).toBe('');
+    expect(document.documentElement.style.getPropertyValue('--scrollbar-comp')).toBe('');
   });
 });

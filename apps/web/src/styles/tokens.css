@@ -17,11 +17,14 @@
   --bg-surface: #ffffff; /* nen/be-mat */
   --bg-subtle: #f5f8fc; /* nen/lom */
   --bg-hover: #dae2ef; /* vien/nhat, nền rê chuột của menu trái */
+  --bg-backdrop: rgba(19, 32, 75, 0.55);
+  --bg-backdrop-strong: rgba(19, 32, 75, 0.62);
 
   /* Viền */
   --border: #dae2ef; /* vien/nhat */
   --border-strong: #a9b6d1; /* vien/ro */
   --border-control: #7a849f; /* (chỉnh) viền ô nhập, 3,73:1; vien/ro chỉ đạt 2,04:1 */
+  --border-floating: transparent;
 
   /* Chữ */
   --text-primary: #16213f; /* chu/chinh */
@@ -42,8 +45,10 @@
 
   /* Hoè: "bạn" và điểm nhấn */
   --gold: #f4b62c; /* nhan/hoe */
+  --gold-hover: #ffc94f;
   --brand-accent: #6f4b00; /* nhan/hoe-chu */
   --brand-accent-soft: #fdf1cc; /* nhan/hoe-nhat */
+  --qr-surface: #ffffff; /* máy quét cần nền trắng */
 
   /* Trạng thái */
   --success: #0f7a5a; /* chu/ngoc */
@@ -76,16 +81,12 @@
   --shadow-sm: 0 1px 2px rgba(19, 32, 75, 0.06);
   --shadow-md: 0 2px 6px rgba(19, 32, 75, 0.08), 0 12px 32px -4px rgba(19, 32, 75, 0.16);
   --shadow-lg: 0 2px 6px rgba(19, 32, 75, 0.08), 0 12px 32px -4px rgba(19, 32, 75, 0.16);
-  --bg-backdrop: rgba(19, 32, 75, 0.55);
-  --bg-backdrop-strong: rgba(19, 32, 75, 0.62);
-  --qr-surface: #ffffff;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --radius-xs: 6px; /* bo/nho: nhãn trạng thái */
   --radius-sm: 10px; /* bo/vua: nút, ô nhập, mục menu */
   --radius-md: 18px; /* bo/lon: thẻ */
   --radius-lg: 18px;
   --radius-pill: 999px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
   /* Kích thước */
   --topbar-height: 64px;
@@ -114,10 +115,13 @@
   --bg-surface: #182239;
   --bg-subtle: #131c30;
   --bg-hover: #2b3854;
+  --bg-backdrop: rgba(4, 8, 18, 0.7);
+  --bg-backdrop-strong: rgba(4, 8, 18, 0.78);
 
   --border: #2b3854;
   --border-strong: #4a5a80;
   --border-control: #6f7b9b; /* (chỉnh) 3,76:1; vien/ro chỉ đạt 2,31:1 */
+  --border-floating: var(--border);
 
   --text-primary: #e8edf8;
   --text-secondary: #b1bcd6;
@@ -135,8 +139,10 @@
   --brand-primary-ring: rgba(157, 179, 255, 0.32);
 
   --gold: #f4b62c;
+  --gold-hover: #ffc94f;
   --brand-accent: #f6ce73;
   --brand-accent-soft: #3a2f14;
+  --qr-surface: #ffffff;
 
   --success: #6fd3b0;
   --success-fill: #12805f;
@@ -166,6 +172,4 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px -4px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px -4px rgba(0, 0, 0, 0.5);
-  --bg-backdrop: rgba(7, 11, 22, 0.72);
-  --bg-backdrop-strong: rgba(7, 11, 22, 0.8);
 }

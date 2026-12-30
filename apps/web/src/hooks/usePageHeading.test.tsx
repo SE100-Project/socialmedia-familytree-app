@@ -101,4 +101,32 @@ describe('usePageHeading', () => {
     await act(async () => {});
     expect(document.activeElement).toBe(screen.getByLabelText('Tên'));
   });
+
+  it('chỉ theo dõi #root, không phản ứng với phần tử gắn ngoài #root', async () => {
+    cleanup();
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.appendChild(root);
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+
+    try {
+      render(
+        <MemoryRouter>
+          <App />
+        </MemoryRouter>,
+        { container: root },
+      );
+
+      setTimeoutSpy.mockClear();
+      const portal = document.createElement('div');
+      portal.textContent = 'Hộp thoại ngoài root';
+      document.body.appendChild(portal);
+      await act(async () => {});
+      expect(setTimeoutSpy).not.toHaveBeenCalled();
+      portal.remove();
+    } finally {
+      cleanup();
+      root.remove();
+    }
+  });
 });

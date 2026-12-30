@@ -4,21 +4,12 @@
   box-sizing: border-box;
 }
 
-html {
-  scrollbar-gutter: stable;
-}
-
 html,
 body,
 #root {
   margin: 0;
   padding: 0;
   min-height: 100%;
-}
-
-::selection {
-  background: var(--brand-primary-soft);
-  color: var(--text-primary);
 }
 
 body {
@@ -31,13 +22,26 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+::selection {
+  background: var(--brand-primary-soft);
+  color: var(--text-primary);
+}
+
+[data-surface='chrome']::selection,
+[data-surface='chrome'] ::selection {
+  background: var(--gold);
+  color: var(--text-on-gold);
+}
+
 a {
   color: var(--brand-primary);
   text-decoration: none;
 }
 
-a:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  a:hover {
+    text-decoration: underline;
+  }
 }
 
 h1,
@@ -114,6 +118,17 @@ h1[tabindex='-1']:focus {
   }
 }
 
+@keyframes popoverIn {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
 .ui-spinner {
   animation: spin 0.8s linear infinite;
 }
@@ -138,11 +153,14 @@ h1[tabindex='-1']:focus {
     border-color 0.15s ease,
     color 0.15s ease,
     box-shadow 0.15s ease,
-    transform 0.08s ease;
+    scale 0.08s ease;
 }
 
-.ui-btn:active:not(:disabled) {
-  transform: scale(0.985);
+/* Dùng `scale` để không đè `transform` riêng của từng nút. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(button:not(:disabled), .ui-btn):active {
+    scale: 0.98;
+  }
 }
 
 .ui-btn--sm {
@@ -175,8 +193,10 @@ h1[tabindex='-1']:focus {
   color: var(--text-on-fill);
 }
 
-.ui-btn--primary:hover:not(:disabled) {
-  background: var(--brand-fill-hover);
+@media (hover: hover) and (pointer: fine) {
+  .ui-btn--primary:hover:not(:disabled) {
+    background: var(--brand-fill-hover);
+  }
 }
 
 .ui-btn--secondary {
@@ -185,8 +205,10 @@ h1[tabindex='-1']:focus {
   border-color: var(--border-strong);
 }
 
-.ui-btn--secondary:hover:not(:disabled) {
-  background: var(--brand-primary-soft);
+@media (hover: hover) and (pointer: fine) {
+  .ui-btn--secondary:hover:not(:disabled) {
+    background: var(--brand-primary-soft);
+  }
 }
 
 .ui-btn--danger {
@@ -194,8 +216,10 @@ h1[tabindex='-1']:focus {
   color: var(--text-on-fill);
 }
 
-.ui-btn--danger:hover:not(:disabled) {
-  background: var(--danger-hover);
+@media (hover: hover) and (pointer: fine) {
+  .ui-btn--danger:hover:not(:disabled) {
+    background: var(--danger-hover);
+  }
 }
 
 .ui-btn--ghost {
@@ -204,8 +228,10 @@ h1[tabindex='-1']:focus {
   border-color: transparent;
 }
 
-.ui-btn--ghost:hover:not(:disabled) {
-  background: var(--brand-primary-soft);
+@media (hover: hover) and (pointer: fine) {
+  .ui-btn--ghost:hover:not(:disabled) {
+    background: var(--brand-primary-soft);
+  }
 }
 
 .ui-btn:disabled:not([aria-busy='true']) {
@@ -375,46 +401,6 @@ textarea.ui-input.has-error:focus {
   line-height: 1.25rem;
 }
 
-.ui-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(28, 30, 33, 0.55);
-  backdrop-filter: blur(2px);
-}
-
-.ui-modal-panel {
-  width: calc(100vw - 24px);
-  max-width: 480px;
-  max-height: calc(100dvh - 32px);
-  overflow: auto;
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-lg);
-  padding: 22px;
-}
-
-.ui-modal-title {
-  font-family: var(--font-heading);
-  font-size: 1.3125rem;
-  line-height: 1.75rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 14px;
-}
-
-.ui-modal-footer {
-  margin-top: 18px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .ui-table-wrap {
   overflow-x: auto;
   width: 100%;
@@ -447,8 +433,10 @@ textarea.ui-input.has-error:focus {
   vertical-align: middle;
 }
 
-.ui-table tbody tr:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .ui-table tbody tr:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .ui-toast-stack {
@@ -774,30 +762,15 @@ html.font-size-large {
     color 0.15s ease;
 }
 
-.c09-seg-opt:hover:not(.is-active) {
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .c09-seg-opt:hover:not(.is-active) {
+    color: var(--text-primary);
+  }
 }
 
 .c09-seg-opt.is-active {
   background: var(--brand-fill);
   color: var(--text-on-fill);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    scroll-behavior: auto !important;
-    transition-property: color, background-color, border-color, opacity, box-shadow !important;
-    transition-duration: 0.12s !important;
-  }
-
-  /* Vẫn phải thấy là đang chờ: nhấp nháy chậm thay cho xoay. */
-  .ui-spinner,
-  .spin {
-    animation: spinnerPulse 2s ease-in-out infinite !important;
-  }
 }
 
 /* =========================
@@ -877,9 +850,11 @@ html.font-size-large {
   cursor: pointer;
 }
 
-.ui-combobox-clear:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .ui-combobox-clear:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
 }
 
 .ui-combobox-list {
@@ -895,9 +870,11 @@ html.font-size-large {
   padding: 4px;
   list-style: none;
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-floating);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-lg);
+  transform-origin: top center;
+  animation: popoverIn 150ms var(--ease-out);
 }
 
 .ui-combobox-option {
@@ -911,6 +888,11 @@ html.font-size-large {
 
 .ui-combobox-option.is-active {
   background: var(--bg-subtle);
+}
+
+.ui-combobox-option:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .ui-combobox-option.is-selected .ui-combobox-option-label {
@@ -948,21 +930,29 @@ html.font-size-large {
   max-width: min(320px, calc(100vw - 24px));
   padding: 6px;
   background: var(--bg-surface);
-  border: 0;
+  border: 1px solid var(--border-floating);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
-}
-
-:root[data-theme='dark'] .ui-menu-panel {
-  border: 1px solid var(--border);
+  transform-origin: top right;
+  animation: popoverIn 150ms var(--ease-out);
 }
 
 .ui-menu-panel--end {
   right: 0;
+  transform-origin: top right;
 }
 
 .ui-menu-panel--start {
   left: 0;
+  transform-origin: top left;
+}
+
+.ui-menu-panel--floating {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: auto;
+  margin: 0;
 }
 
 .ui-menu-item {
@@ -983,10 +973,21 @@ html.font-size-large {
   cursor: pointer;
 }
 
-.ui-menu-item:hover,
+@media (hover: hover) and (pointer: fine) {
+  .ui-menu-item:hover {
+    background: var(--bg-subtle);
+    text-decoration: none;
+  }
+}
+
 .ui-menu-item:focus-visible {
   background: var(--bg-subtle);
   text-decoration: none;
+}
+
+.ui-menu-item:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .ui-menu-item-icon {
@@ -1061,8 +1062,10 @@ html.font-size-large {
   cursor: pointer;
 }
 
-.ui-tab:hover {
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .ui-tab:hover {
+    color: var(--text-primary);
+  }
 }
 
 .ui-tab.active {
@@ -1111,8 +1114,10 @@ html.font-size-large {
   cursor: pointer;
 }
 
-.link-btn:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .link-btn:hover {
+    text-decoration: underline;
+  }
 }
 
 .link-btn:disabled {
@@ -1192,6 +1197,12 @@ html.font-size-large {
   outline-offset: 2px;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .segmented-option:active {
+    scale: 0.98;
+  }
+}
+
 /* =========================
    Quản lý gia nhập (review)
    ========================= */
@@ -1223,6 +1234,12 @@ html.font-size-large {
   font-weight: 700;
   user-select: none;
   border: 1px solid var(--border);
+}
+
+.ui-avatar.ui-avatar--hoe {
+  background: var(--gold);
+  color: var(--text-on-gold);
+  border-color: transparent;
 }
 
 .ui-avatar--xs {
@@ -1277,17 +1294,6 @@ html.font-size-large {
   box-shadow: 0 0 0 3px var(--brand-primary-ring);
 }
 
-@keyframes notifPopoverIn {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @keyframes notifSkeletonPulse {
   0%,
   100% {
@@ -1326,11 +1332,17 @@ html.font-size-large {
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-floating);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
-  animation: notifPopoverIn 140ms ease-out;
+  transform-origin: top right;
+  animation: popoverIn 150ms var(--ease-out);
+}
+
+.notif-popover:focus {
+  outline: none;
+  box-shadow: var(--shadow-lg);
 }
 
 .notif-state-box {
@@ -1473,28 +1485,18 @@ html.font-size-large {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .notif-popover,
-  .notif-skeleton-circle,
-  .notif-skeleton-line {
-    animation: none;
-    transition: none;
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition-property:
+      color, background-color, border-color, outline-color, box-shadow, opacity, fill, stroke !important;
+    scroll-behavior: auto !important;
   }
-}
 
-/* =========================
-   Funds & Campaigns
-   ========================= */
-.funds-page {
-  max-width: 1120px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.funds-page select:focus-visible,
-.funds-page textarea:focus-visible {
-  outline: 2px solid var(--brand-primary);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 3px var(--brand-primary-ring);
+  /* Vẫn phải thấy là đang chờ: nhấp nháy chậm thay cho xoay. */
+  .ui-spinner,
+  .spin {
+    animation: spinnerPulse 2s ease-in-out infinite !important;
+  }
 }

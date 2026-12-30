@@ -1,7 +1,6 @@
 import { Compass } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { LanguageControl, ThemeControl } from '../components/layout/DisplayControls';
-import '../components/layout/app-shell.css';
 import { useT } from '../lib/i18n';
 import { getDefaultRouteForUser, useMe } from '../lib/me';
 import './not-found-page.css';

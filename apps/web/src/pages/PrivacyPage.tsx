@@ -2,7 +2,6 @@ import { ArrowLeft, Lock, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BrandMark } from '../components/layout/BrandMark';
 import { LanguageControl, ThemeControl } from '../components/layout/DisplayControls';
-import '../components/layout/app-shell.css';
 import { useT } from '../lib/i18n';
 import './privacy-page.css';
 

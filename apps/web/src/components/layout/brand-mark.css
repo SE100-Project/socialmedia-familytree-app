@@ -1,0 +1,25 @@
+/* BrandMark SVG */
+.brand-mark {
+  display: block;
+  flex-shrink: 0;
+}
+
+.brand-mark--on-chrome .brand-mark-outer {
+  stroke: var(--text-on-fill);
+}
+
+.brand-mark--on-chrome .brand-mark-inner {
+  stroke: var(--text-on-chrome);
+}
+
+.brand-mark--on-page .brand-mark-outer {
+  stroke: var(--brand-primary);
+}
+
+.brand-mark--on-page .brand-mark-inner {
+  stroke: var(--brand-mid);
+}
+
+.brand-mark-center {
+  fill: var(--gold);
+}

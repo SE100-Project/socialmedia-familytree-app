@@ -27,6 +27,8 @@ export function usePageHeading() {
   const waitingForHeading = useRef(false);
 
   useEffect(() => {
+    let timerId: number | null = null;
+
     const sync = () => {
       const heading = document.querySelector<HTMLElement>(HEADING_SELECTOR);
       const text = heading?.textContent?.replace(/\s+/g, ' ').trim();
@@ -39,30 +41,29 @@ export function usePageHeading() {
       }
     };
 
+    const scheduleSync = () => {
+      if (timerId !== null) return;
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        sync();
+      }, 50);
+    };
+
     if (previousPathname.current !== pathname) {
       previousPathname.current = pathname;
       waitingForHeading.current = true;
     }
     sync();
 
-    let rafId: number | null = null;
-    const scheduleSync = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        sync();
-      });
-    };
-
-    const target =
-      document.querySelector('main') ??
-      document.getElementById('root') ??
-      document.body;
+    const target = document.getElementById('root') ?? document.body;
     const observer = new MutationObserver(scheduleSync);
     observer.observe(target, { childList: true, subtree: true, characterData: true });
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
     };
   }, [pathname]);
 }

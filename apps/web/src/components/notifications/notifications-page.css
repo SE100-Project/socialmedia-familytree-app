@@ -41,7 +41,7 @@
   height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -54,9 +54,11 @@
     color 0.15s ease;
 }
 
-.np-icon-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .np-icon-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
 }
 
 .np-icon-btn:disabled {
@@ -98,9 +100,11 @@
   height: auto;
 }
 
-.np-tabs .ui-tab:hover:not(.active) {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .np-tabs .ui-tab:hover:not(.active) {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 .np-tabs .ui-tab.active {
@@ -150,22 +154,26 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   min-width: 0;
   transition: background-color 0.15s ease;
 }
 
-.np-item:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .np-item:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .np-item--unread {
   background: var(--brand-primary-soft);
 }
 
-.np-item--unread:hover {
-  background: color-mix(in srgb, var(--brand-primary-soft) 82%, var(--brand-mid));
+@media (hover: hover) and (pointer: fine) {
+  .np-item--unread:hover {
+    background: color-mix(in srgb, var(--brand-primary-soft) 82%, var(--brand-mid));
+  }
 }
 
 .np-item-main {
@@ -176,12 +184,17 @@
   gap: 12px;
   padding: 14px 16px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   text-align: left;
   cursor: pointer;
   color: inherit;
   font-family: inherit;
+}
+
+.np-item-main:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .np-item-icon {
@@ -240,7 +253,7 @@
   margin-right: 6px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--brand-primary);
   font-family: inherit;
@@ -251,8 +264,10 @@
   transition: background-color 0.15s ease;
 }
 
-.np-item-mark:hover {
-  background: color-mix(in srgb, var(--brand-primary) 12%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .np-item-mark:hover {
+    background: color-mix(in srgb, var(--brand-primary) 12%, transparent);
+  }
 }
 
 /* Khung chờ dạng hàng */
@@ -277,7 +292,7 @@
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
 }
 
@@ -316,7 +331,7 @@
 /* Trạng thái lỗi & tải thêm */
 .np-error-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 40px 20px;
   text-align: center;
   display: flex;

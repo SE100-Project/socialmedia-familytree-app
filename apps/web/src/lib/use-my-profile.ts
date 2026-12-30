@@ -7,7 +7,7 @@ export function useMyProfile() {
   const profileId = user?.profileId ?? null;
 
   return useQuery({
-    queryKey: ['profile-detail', user?.profileId],
+    queryKey: ['profile-detail', 'page', profileId],
     queryFn: () =>
       profileDetailApi.getProfileDetail(profileId!, {
         profileId,

@@ -1,3 +1,5 @@
+import './brand-mark.css';
+
 export interface BrandMarkProps {
   size?: number;
   tone: 'on-chrome' | 'on-page';

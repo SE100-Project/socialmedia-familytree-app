@@ -20,6 +20,7 @@ function acquireScrollLock() {
     if (scrollbarWidth > 0) {
       const currentPadding = Number.parseFloat(getComputedStyle(document.body).paddingRight) || 0;
       style.paddingRight = `${currentPadding + scrollbarWidth}px`;
+      document.documentElement.style.setProperty('--scrollbar-comp', `${scrollbarWidth}px`);
     }
   }
   scrollLockCount += 1;
@@ -31,6 +32,7 @@ function releaseScrollLock() {
   if (scrollLockCount === 0) {
     document.body.style.overflow = savedBodyOverflow;
     document.body.style.paddingRight = savedBodyPaddingRight;
+    document.documentElement.style.removeProperty('--scrollbar-comp');
   }
 }
 

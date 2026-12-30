@@ -4,11 +4,13 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 
 type MenuContextValue = { close: (restoreFocus?: boolean) => void };
@@ -28,6 +30,8 @@ export type DropdownMenuProps = {
   /** Render nút kích hoạt; bắt buộc trải toàn bộ props vào một <button>. */
   trigger: (props: DropdownTriggerProps, open: boolean) => ReactNode;
   align?: 'start' | 'end';
+  /** Vẽ bảng qua portal với `position: fixed` để không bị khung cuộn cắt. */
+  floating?: boolean;
   label: string;
   className?: string;
   panelClassName?: string;
@@ -46,12 +50,14 @@ function getItems(panel: HTMLElement | null): HTMLElement[] {
 export function DropdownMenu({
   trigger,
   align = 'end',
+  floating = false,
   label,
   className,
   panelClassName,
   children,
 }: DropdownMenuProps) {
   const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
   const baseId = useId();
   const triggerId = `${baseId}-trigger`;
   const panelId = `${baseId}-menu`;
@@ -75,11 +81,85 @@ export function DropdownMenu({
   useEffect(() => {
     if (!open) return;
     const onDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (rootRef.current?.contains(target) || panelRef.current?.contains(target)) {
+        return;
+      }
+      setOpen(false);
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [open]);
+
+  // Định vị bảng nổi trước lần vẽ đầu để bảng luôn nhận được tiêu điểm
+  useLayoutEffect(() => {
+    if (!open || !floating) {
+      setCoords((prev) => (prev === null ? prev : null));
+      return;
+    }
+
+    function updatePosition() {
+      const triggerEl = triggerRef.current;
+      const panelEl = panelRef.current;
+      if (!triggerEl || !panelEl) return;
+
+      const rect = triggerEl.getBoundingClientRect();
+      const margin = 12;
+      const gap = 6;
+      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+
+      // Đo bảng bằng offsetWidth/offsetHeight vì hiệu ứng mở (scale: 0.97) làm getBoundingClientRect nhỏ đi
+      const panelWidth = panelEl.offsetWidth || 196;
+      const panelHeight = panelEl.offsetHeight || 140;
+
+      let left = align === 'start' ? rect.left : rect.right - panelWidth;
+      if (vw > 0) {
+        left = Math.min(left, vw - margin - panelWidth);
+        left = Math.max(margin, left);
+      }
+
+      let top = rect.bottom + gap;
+      if (vh > 0 && top + panelHeight > vh - margin && rect.top - gap - panelHeight >= margin) {
+        top = rect.top - gap - panelHeight;
+      }
+      if (vh > 0) {
+        top = Math.max(margin, Math.min(top, vh - margin - panelHeight));
+      }
+
+      const nextTop = Math.round(top);
+      const nextLeft = Math.round(left);
+      setCoords((prev) =>
+        prev && prev.top === nextTop && prev.left === nextLeft
+          ? prev
+          : { top: nextTop, left: nextLeft },
+      );
+    }
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (panelRef.current && target instanceof Node && panelRef.current.contains(target)) {
+        return;
+      }
+      if (
+        target === window ||
+        target === document ||
+        (target instanceof Node &&
+          (target === document.documentElement ||
+            target === document.body ||
+            (triggerRef.current !== null && target.contains(triggerRef.current))))
+      ) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [open, floating, align]);
 
   // Focus mục đầu/cuối khi mở
   useEffect(() => {
@@ -109,7 +189,12 @@ export function DropdownMenu({
       e.preventDefault();
       items[items.length - 1]?.focus();
     } else if (e.key === 'Tab') {
-      setOpen(false);
+      if (floating) {
+        e.preventDefault();
+        close(true);
+      } else {
+        setOpen(false);
+      }
     }
   }
 
@@ -131,24 +216,36 @@ export function DropdownMenu({
     },
   };
 
+  const panel = open ? (
+    <div
+      ref={panelRef}
+      id={panelId}
+      role="menu"
+      aria-label={label}
+      className={[
+        'ui-menu-panel',
+        `ui-menu-panel--${align}`,
+        floating ? 'ui-menu-panel--floating' : '',
+        panelClassName ?? '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={
+        floating && coords ? { top: `${coords.top}px`, left: `${coords.left}px` } : undefined
+      }
+      onKeyDown={onPanelKeyDown}
+    >
+      {children}
+    </div>
+  ) : null;
+
   return (
     <MenuContext.Provider value={{ close }}>
       <div ref={rootRef} className={['ui-menu', className ?? ''].filter(Boolean).join(' ')}>
         {trigger(triggerProps, open)}
-        {open && (
-          <div
-            ref={panelRef}
-            id={panelId}
-            role="menu"
-            aria-label={label}
-            className={['ui-menu-panel', `ui-menu-panel--${align}`, panelClassName ?? '']
-              .filter(Boolean)
-              .join(' ')}
-            onKeyDown={onPanelKeyDown}
-          >
-            {children}
-          </div>
-        )}
+        {floating && panel && typeof document !== 'undefined'
+          ? createPortal(panel, document.body)
+          : panel}
       </div>
     </MenuContext.Provider>
   );
