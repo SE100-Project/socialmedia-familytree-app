@@ -540,6 +540,8 @@ function createVerticalSliceDb() {
           fromId: data.fromId,
           toId: data.toId,
           startDate: data.startDate ?? null,
+          endReason: data.endReason ?? null,
+          endDate: data.endDate ?? null,
           active: data.active ?? true,
         };
         store.relationships.push(row);

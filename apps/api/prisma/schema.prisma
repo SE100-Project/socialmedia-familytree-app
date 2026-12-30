@@ -76,6 +76,11 @@ enum RelationType {
   SPOUSE
 }
 
+/// Lý do hôn nhân kết thúc khi quan hệ vẫn được giữ trên cây. Góa suy ra từ MemberStatus.
+enum RelationshipEndReason {
+  DIVORCED
+}
+
 enum VisibilityScope {
   PRIVATE
   BRANCH
@@ -370,6 +375,9 @@ model Relationship {
   fromId    String
   toId      String
   startDate DateTime?    @db.Date
+  /// Chỉ dùng cho SPOUSE; null = hôn nhân đang hiệu lực (ADR-0014)
+  endReason RelationshipEndReason?
+  endDate   DateTime?              @db.Date
   active    Boolean      @default(true)
 
   from MemberProfile @relation("RelFrom", fields: [fromId], references: [id])

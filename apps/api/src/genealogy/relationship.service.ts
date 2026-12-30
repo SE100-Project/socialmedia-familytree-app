@@ -8,26 +8,31 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  CalendarType,
   MemberProfile,
   MemberStatus,
   Prisma,
   Relationship,
+  RelationshipEndReason,
   RelationType,
   RoleType,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
+import { convertLunarToSolar, getLunarMonthMetadata } from '../events/lunar-calendar';
 import { PrismaService } from '../prisma/prisma.service';
 import { TreeRepository } from '../tree/tree.repository';
 import { CreateRelationshipDto, ListRelationshipsQueryDto } from './dto';
 import {
   acquireProfileLifecycleLocks,
   acquireTxAdvisoryLock,
+  assertDateNotFutureVietnam,
   AUDIT_ENTITY_TYPES,
   isPrismaUniqueError,
   parseOptionalDate,
   resolveMemberClanId,
+  toUtcDateKey,
 } from './genealogy.helpers';
 import { TREE_ANCESTOR_CHECKER, TreeAncestorChecker } from './tree-ancestor.port';
 
@@ -179,6 +184,8 @@ export class RelationshipService {
           where: { id: existingInactiveSameEdge.id, active: false },
           data: {
             active: true,
+            endReason: null,
+            endDate: null,
             ...(hasExplicitStartDate ? { startDate: parsedStartDate ?? null } : {}),
           },
         });
@@ -362,14 +369,264 @@ export class RelationshipService {
       action: 'DEACTIVATE_RELATIONSHIP',
       entityType: AUDIT_ENTITY_TYPES.RELATIONSHIP,
       entityId: updated.id,
-      before: {
-        id: existing.id,
-        type: existing.type,
-        fromId: existing.fromId,
-        toId: existing.toId,
-        startDate: existing.startDate,
-        active: existing.active,
+      before: this.snapshotRelationship(existing),
+      after: updated,
+      tx,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Kiểm tra điều kiện nghiệp vụ để ghi nhận ly hôn (dùng chung cho lúc gửi đề nghị và lúc duyệt).
+   */
+  assertCanRecordDivorce(
+    rel: Pick<Relationship, 'type' | 'active' | 'startDate' | 'endReason'>,
+    endDate: Date | null,
+    spouses?: readonly (
+      | Pick<MemberProfile, 'birthDate' | 'deathDate' | 'deathCalendar' | 'status'>
+      | null
+      | undefined
+    )[],
+  ): void {
+    if (rel.type !== RelationType.SPOUSE) {
+      throw new BadRequestException('Chỉ ghi nhận ly hôn cho quan hệ vợ chồng');
+    }
+    if (!rel.active) {
+      throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
+    }
+    if (rel.endReason != null) {
+      throw new ConflictException('Quan hệ này đã được ghi nhận ly hôn');
+    }
+    if (endDate && rel.startDate && toUtcDateKey(endDate) < toUtcDateKey(rel.startDate)) {
+      throw new BadRequestException('Ngày ly hôn không được trước ngày kết hôn');
+    }
+    if (endDate) {
+      assertDateNotFutureVietnam(endDate, 'Ngày ly hôn');
+      const endKey = toUtcDateKey(endDate);
+      for (const spouse of spouses ?? []) {
+        if (!spouse) continue;
+        if (spouse.birthDate && endKey < toUtcDateKey(spouse.birthDate)) {
+          throw new BadRequestException('Ngày ly hôn không được trước ngày sinh của vợ hoặc chồng');
+        }
+        if (spouse.deathDate) {
+          const deathKey = toUtcDateKey(spouse.deathDate);
+          let effectiveDeathKey = deathKey;
+          if (spouse.deathCalendar === CalendarType.LUNAR) {
+            const [year, month, day] = deathKey.split('-').map(Number);
+            // Hồ sơ không lưu tháng nhuận: nếu năm có tháng nhuận trùng số, lấy ngày muộn hơn để tránh chặn nhầm.
+            const isLeapMonth = getLunarMonthMetadata(month, year, true) !== null;
+            const meta = getLunarMonthMetadata(month, year, isLeapMonth);
+            const solarKey =
+              meta && convertLunarToSolar(Math.min(day, meta.daysInMonth), month, year, isLeapMonth);
+            if (solarKey) {
+              effectiveDeathKey = solarKey;
+            }
+          }
+          if (endKey > effectiveDeathKey) {
+            throw new BadRequestException('Ngày ly hôn không được sau ngày mất của vợ hoặc chồng');
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Kiểm tra điều kiện nghiệp vụ để khôi phục hôn nhân (dùng chung cho lúc gửi đề nghị và lúc duyệt).
+   */
+  assertCanRestoreMarriage(
+    rel: Pick<Relationship, 'type' | 'active' | 'endReason'>,
+  ): void {
+    if (rel.type !== RelationType.SPOUSE) {
+      throw new BadRequestException('Chỉ khôi phục hôn nhân cho quan hệ vợ chồng');
+    }
+    if (!rel.active) {
+      throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
+    }
+    if (rel.endReason !== RelationshipEndReason.DIVORCED) {
+      throw new ConflictException('Hai người đang có quan hệ hôn nhân');
+    }
+  }
+
+  /**
+   * Kiểm tra ngày kết hôn không được sau ngày ly hôn khi cập nhật `startDate` (dùng chung lúc gửi và lúc duyệt).
+   */
+  assertStartDateNotAfterEndDate(
+    startDate: Date | null,
+    endDate: Date | null | undefined,
+  ): void {
+    if (startDate && endDate && toUtcDateKey(startDate) > toUtcDateKey(endDate)) {
+      throw new BadRequestException('Ngày kết hôn không được sau ngày ly hôn');
+    }
+  }
+
+  /**
+   * UC-10 / UC-13 (ADR-0014): Ghi nhận ly hôn trên quan hệ vợ chồng trong transaction đang mở.
+   * Giữ `active = true` để người đã ly hôn không rơi khỏi cây và con chung giữ đủ cha mẹ.
+   */
+  async applyRecordDivorceInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      clanId: string;
+      relationshipId: string;
+      actorId: string;
+      endDate: Date | null;
+    },
+  ): Promise<Relationship> {
+    const { clanId, relationshipId, actorId, endDate } = params;
+    const target = await tx.relationship.findUnique({
+      where: { id: relationshipId },
+      select: { fromId: true, toId: true },
+    });
+    if (!target) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
+
+    await acquireProfileLifecycleLocks(tx, [target.fromId, target.toId]);
+
+    const existing = await tx.relationship.findUnique({
+      where: { id: relationshipId },
+      include: {
+        from: {
+          select: {
+            id: true,
+            clanId: true,
+            branchId: true,
+            status: true,
+            birthDate: true,
+            deathDate: true,
+            deathCalendar: true,
+          },
+        },
+        to: {
+          select: {
+            id: true,
+            clanId: true,
+            branchId: true,
+            status: true,
+            birthDate: true,
+            deathDate: true,
+            deathCalendar: true,
+          },
+        },
       },
+    });
+
+    if (!existing || existing.from.clanId !== clanId || existing.to.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
+
+    if (
+      existing.from.status === MemberStatus.REMOVED ||
+      existing.to.status === MemberStatus.REMOVED
+    ) {
+      throw new BadRequestException(
+        'Không thể ghi nhận ly hôn cho quan hệ của hồ sơ đã xóa mềm để bảo toàn cấu trúc cây',
+      );
+    }
+
+    this.assertCanRecordDivorce(existing, endDate, [existing.from, existing.to]);
+
+    const result = await tx.relationship.updateMany({
+      where: { id: relationshipId, active: true, endReason: null },
+      data: {
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate,
+      },
+    });
+
+    if (result.count === 0) {
+      throw new ConflictException('Quan hệ này đã được ghi nhận ly hôn');
+    }
+
+    const updated = await tx.relationship.findUniqueOrThrow({
+      where: { id: relationshipId },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'RECORD_DIVORCE',
+      entityType: AUDIT_ENTITY_TYPES.RELATIONSHIP,
+      entityId: updated.id,
+      before: this.snapshotRelationship(existing),
+      after: updated,
+      tx,
+    });
+
+    return updated;
+  }
+
+  /**
+   * UC-10 / UC-13 (ADR-0014): Khôi phục hôn nhân (tái hôn hoặc sửa ghi nhầm ly hôn) trong transaction đang mở.
+   */
+  async applyRestoreMarriageInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      clanId: string;
+      relationshipId: string;
+      actorId: string;
+    },
+  ): Promise<Relationship> {
+    const { clanId, relationshipId, actorId } = params;
+    const target = await tx.relationship.findUnique({
+      where: { id: relationshipId },
+      select: { fromId: true, toId: true },
+    });
+    if (!target) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
+
+    await acquireProfileLifecycleLocks(tx, [target.fromId, target.toId]);
+
+    const existing = await tx.relationship.findUnique({
+      where: { id: relationshipId },
+      include: {
+        from: { select: { id: true, clanId: true, branchId: true, status: true } },
+        to: { select: { id: true, clanId: true, branchId: true, status: true } },
+      },
+    });
+
+    if (!existing || existing.from.clanId !== clanId || existing.to.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy quan hệ phả hệ trong dòng họ');
+    }
+
+    if (
+      existing.from.status === MemberStatus.REMOVED ||
+      existing.to.status === MemberStatus.REMOVED
+    ) {
+      throw new BadRequestException(
+        'Không thể khôi phục hôn nhân cho quan hệ của hồ sơ đã xóa mềm để bảo toàn cấu trúc cây',
+      );
+    }
+
+    this.assertCanRestoreMarriage(existing);
+
+    const result = await tx.relationship.updateMany({
+      where: {
+        id: relationshipId,
+        active: true,
+        endReason: RelationshipEndReason.DIVORCED,
+      },
+      data: {
+        endReason: null,
+        endDate: null,
+      },
+    });
+
+    if (result.count === 0) {
+      throw new ConflictException('Hai người đang có quan hệ hôn nhân');
+    }
+
+    const updated = await tx.relationship.findUniqueOrThrow({
+      where: { id: relationshipId },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'RESTORE_MARRIAGE',
+      entityType: AUDIT_ENTITY_TYPES.RELATIONSHIP,
+      entityId: updated.id,
+      before: this.snapshotRelationship(existing),
       after: updated,
       tx,
     });
@@ -426,6 +683,8 @@ export class RelationshipService {
       throw new BadRequestException('Không thể chỉnh sửa quan hệ phả hệ đã kết thúc');
     }
 
+    this.assertStartDateNotAfterEndDate(startDate, existing.endDate);
+
     const updated = await tx.relationship.update({
       where: { id: relationshipId },
       data: { startDate },
@@ -436,14 +695,7 @@ export class RelationshipService {
       action: 'UPDATE_RELATIONSHIP',
       entityType: AUDIT_ENTITY_TYPES.RELATIONSHIP,
       entityId: updated.id,
-      before: {
-        id: existing.id,
-        type: existing.type,
-        fromId: existing.fromId,
-        toId: existing.toId,
-        startDate: existing.startDate,
-        active: existing.active,
-      },
+      before: this.snapshotRelationship(existing),
       after: updated,
       tx,
     });
@@ -474,7 +726,7 @@ export class RelationshipService {
   ): Promise<Relationship[]> {
     const clanId = resolveMemberClanId(this.policy, user);
 
-    return this.prisma.relationship.findMany({
+    const rows = await this.prisma.relationship.findMany({
       where: {
         active: true,
         from: { clanId },
@@ -485,8 +737,35 @@ export class RelationshipService {
             }
           : {}),
       },
+      include: {
+        from: { select: { status: true } },
+        to: { select: { status: true } },
+      },
       orderBy: [{ type: 'asc' }, { id: 'asc' }],
     });
+
+    return rows.map(({ from, to, ...rel }) => {
+      const hasRemovedEndpoint =
+        from?.status === MemberStatus.REMOVED || to?.status === MemberStatus.REMOVED;
+      return {
+        ...rel,
+        endReason: hasRemovedEndpoint ? null : (rel.endReason ?? null),
+        endDate: hasRemovedEndpoint ? null : (rel.endDate ?? null),
+      };
+    });
+  }
+
+  private snapshotRelationship(rel: Relationship): Record<string, unknown> {
+    return {
+      id: rel.id,
+      type: rel.type,
+      fromId: rel.fromId,
+      toId: rel.toId,
+      startDate: rel.startDate,
+      endReason: rel.endReason ?? null,
+      endDate: rel.endDate ?? null,
+      active: rel.active,
+    };
   }
 
   private async assertNoDuplicateOrCycleInTx(
@@ -553,6 +832,11 @@ export class RelationshipService {
       },
     });
     if (duplicateSpouse) {
+      if (duplicateSpouse.endReason === RelationshipEndReason.DIVORCED) {
+        throw new ConflictException(
+          'Hai người đã ly hôn. Nếu tái hôn, hãy gửi đề nghị khôi phục hôn nhân.',
+        );
+      }
       throw new ConflictException('Quan hệ vợ/chồng này đã tồn tại');
     }
 

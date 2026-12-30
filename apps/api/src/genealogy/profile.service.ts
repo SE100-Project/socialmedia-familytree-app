@@ -25,6 +25,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { isDeathBeforeBirth, isDeathDateInFuture } from '../events/lunar-calendar';
 import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { ConversationSyncService } from '../messaging/conversation-sync.service';
@@ -249,7 +250,7 @@ export class ProfileService {
 
     const birthDate = this.coerceDate(input.birthDate, 'Ngày sinh') ?? null;
     const deathDate = this.coerceDate(input.deathDate, 'Ngày mất') ?? null;
-    this.validateProfileDatesAndStatus(status, birthDate, deathDate);
+    this.validateProfileDatesAndStatus(status, birthDate, deathDate, input.deathCalendar ?? null);
 
     if (input.branchId) {
       await this.assertBranchBelongsToClan(db, input.clanId, input.branchId);
@@ -463,6 +464,7 @@ export class ProfileService {
         type: true,
         fromId: true,
         toId: true,
+        endReason: true,
         from: { select: RELATION_NODE_SELECT },
         to: { select: RELATION_NODE_SELECT },
       },
@@ -1069,13 +1071,19 @@ export class ProfileService {
       parsedDeath = null;
     } else {
       parsedDeath = parseStrictIsoDate(dto.deathDate, 'Ngày mất');
-      assertDateNotFutureVietnam(parsedDeath, 'Ngày mất');
     }
 
     const effectiveBirth = parsedBirth !== undefined ? parsedBirth : existing.birthDate;
     const effectiveDeath = parsedDeath !== undefined ? parsedDeath : existing.deathDate;
+    const effectiveDeathCalendar =
+      dto.deathCalendar !== undefined ? dto.deathCalendar : existing.deathCalendar;
 
-    this.validateProfileDatesAndStatus(nextStatus, effectiveBirth, effectiveDeath);
+    this.validateProfileDatesAndStatus(
+      nextStatus,
+      effectiveBirth,
+      effectiveDeath,
+      effectiveDeathCalendar,
+    );
 
     const updateData: Prisma.MemberProfileUncheckedUpdateManyInput = {
       ...(dto.branchId !== undefined ? { branchId: dto.branchId } : {}),
@@ -1191,8 +1199,12 @@ export class ProfileService {
     }
 
     const parsedDeathDate = parseStrictIsoDate(rawDeathDate, 'Ngày mất');
-    assertDateNotFutureVietnam(parsedDeathDate, 'Ngày mất');
-    this.validateProfileDatesAndStatus(MemberStatus.DECEASED, existing.birthDate, parsedDeathDate);
+    this.validateProfileDatesAndStatus(
+      MemberStatus.DECEASED,
+      existing.birthDate,
+      parsedDeathDate,
+      deathCalendar,
+    );
 
     const linkedAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, existing);
     const now = new Date();
@@ -1484,11 +1496,15 @@ export class ProfileService {
     status: MemberStatus,
     birthDate: Date | null,
     deathDate: Date | null,
+    deathCalendar: CalendarType | null,
   ): void {
     if (status === MemberStatus.ALIVE && deathDate !== null) {
       throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có ngày mất');
     }
-    if (birthDate && deathDate && toUtcDateKey(deathDate) < toUtcDateKey(birthDate)) {
+    if (deathDate && isDeathDateInFuture(deathDate, deathCalendar)) {
+      throw new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại');
+    }
+    if (birthDate && deathDate && isDeathBeforeBirth(birthDate, deathDate, deathCalendar)) {
       throw new BadRequestException('Ngày mất không được nhỏ hơn ngày sinh');
     }
   }
