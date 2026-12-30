@@ -8,6 +8,7 @@ import {
   getLunarLeapMonth,
   getLunarMonthMetadata,
   isDeathBeforeBirth,
+  isDeathDateInFuture,
   parseAndValidateOriginalDate,
   projectOccurrencesInRange,
   resolveNextRecurringOccurrence,
@@ -260,6 +261,29 @@ describe('Vietnamese Lunar-Solar Calendar Engine (B2-09 / UC-15, UTC+7)', () => 
       const deathDate = new Date('2025-12-15T00:00:00.000Z');
       expect(isDeathBeforeBirth(birthDate, deathDate, CalendarType.SOLAR)).toBe(true);
       expect(isDeathBeforeBirth(birthDate, deathDate, null)).toBe(true);
+    });
+  });
+
+  describe('isDeathDateInFuture', () => {
+    const now = new Date('2026-12-30T05:00:00.000Z'); // 2026-12-30 giờ Việt Nam
+
+    it('SOLAR và null: quá khứ/hôm nay -> false, tương lai -> true', () => {
+      expect(isDeathDateInFuture(new Date('2026-12-29T00:00:00.000Z'), CalendarType.SOLAR, now)).toBe(false);
+      expect(isDeathDateInFuture(new Date('2026-12-30T00:00:00.000Z'), CalendarType.SOLAR, now)).toBe(false);
+      expect(isDeathDateInFuture(new Date('2026-12-31T00:00:00.000Z'), CalendarType.SOLAR, now)).toBe(true);
+      expect(isDeathDateInFuture(new Date('2026-12-31T00:00:00.000Z'), null, now)).toBe(true);
+    });
+
+    it('LUNAR 2026-12-15 (dương 2027-01-22) so với hôm nay 2026-12-30 -> true', () => {
+      expect(isDeathDateInFuture(new Date('2026-12-15T00:00:00.000Z'), CalendarType.LUNAR, now)).toBe(true);
+    });
+
+    it('LUNAR 2026-11-15 (dương 2026-12-23) so với hôm nay 2026-12-30 -> false', () => {
+      expect(isDeathDateInFuture(new Date('2026-11-15T00:00:00.000Z'), CalendarType.LUNAR, now)).toBe(false);
+    });
+
+    it('LUNAR 2024-12-30 tháng thiếu (kẹp về 29 -> dương 2025-01-28) không ném lỗi', () => {
+      expect(isDeathDateInFuture(new Date('2024-12-30T00:00:00.000Z'), CalendarType.LUNAR, now)).toBe(false);
     });
   });
 });

@@ -25,7 +25,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
-import { isDeathBeforeBirth } from '../events/lunar-calendar';
+import { isDeathBeforeBirth, isDeathDateInFuture } from '../events/lunar-calendar';
 import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1057,7 +1057,6 @@ export class ProfileService {
       parsedDeath = null;
     } else {
       parsedDeath = parseStrictIsoDate(dto.deathDate, 'Ngày mất');
-      assertDateNotFutureVietnam(parsedDeath, 'Ngày mất');
     }
 
     const effectiveBirth = parsedBirth !== undefined ? parsedBirth : existing.birthDate;
@@ -1186,7 +1185,6 @@ export class ProfileService {
     }
 
     const parsedDeathDate = parseStrictIsoDate(rawDeathDate, 'Ngày mất');
-    assertDateNotFutureVietnam(parsedDeathDate, 'Ngày mất');
     this.validateProfileDatesAndStatus(
       MemberStatus.DECEASED,
       existing.birthDate,
@@ -1488,6 +1486,9 @@ export class ProfileService {
   ): void {
     if (status === MemberStatus.ALIVE && deathDate !== null) {
       throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có ngày mất');
+    }
+    if (deathDate && isDeathDateInFuture(deathDate, deathCalendar)) {
+      throw new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại');
     }
     if (birthDate && deathDate && isDeathBeforeBirth(birthDate, deathDate, deathCalendar)) {
       throw new BadRequestException('Ngày mất không được nhỏ hơn ngày sinh');

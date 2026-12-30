@@ -1105,4 +1105,26 @@ describe('ProfileService (B2-03 & B2-05)', () => {
       jest.useRealTimers();
     }
   });
+
+  it('chặn ngày mất âm lịch có chuỗi <= hôm nay nhưng quy đổi dương lịch vượt quá hôm nay', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-30T05:00:00.000Z'));
+    try {
+      const clanHead = makeUser();
+      await expect(
+        service.createProfile(clanHead, {
+          branchId: BRANCH_1_ID,
+          fullName: 'Nguyễn Văn Mất Âm Tương Lai',
+          gender: Gender.MALE,
+          status: MemberStatus.DECEASED,
+          birthDate: '1980-01-01',
+          // 15/12/2026 âm lịch = 2027-01-22 dương lịch (> 2026-12-30)
+          deathDate: '2026-12-15',
+          deathCalendar: CalendarType.LUNAR,
+        }),
+      ).rejects.toThrow(new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại'));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

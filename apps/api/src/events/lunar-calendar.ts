@@ -365,6 +365,25 @@ export function isDeathBeforeBirth(
 }
 
 /**
+ * Ngày mất có nằm sau ngày hiện tại theo giờ Việt Nam hay không.
+ * Với ngày âm lịch: quy đổi theo tháng thường (ngày dương sớm nhất có thể) để tránh chặn nhầm năm có tháng nhuận.
+ */
+export function isDeathDateInFuture(
+  deathDate: Date,
+  deathCalendar: CalendarType | null,
+  now: Date = new Date(),
+): boolean {
+  const todayKey = getTodayVietnamDateKey(now);
+  const deathKey = toUtcDateKey(deathDate);
+  if (deathCalendar !== CalendarType.LUNAR) return deathKey > todayKey;
+
+  const [year, month, day] = deathKey.split('-').map(Number);
+  const meta = getLunarMonthMetadata(month, year, false);
+  const solarKey = meta && convertLunarToSolar(Math.min(day, meta.daysInMonth), month, year, false);
+  return solarKey ? solarKey > todayKey : false;
+}
+
+/**
  * Kiểm tra xem năm Dương lịch có phải năm nhuận hay không.
  */
 export function isSolarLeapYear(year: number): boolean {

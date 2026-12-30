@@ -2757,4 +2757,32 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       jest.useRealTimers();
     }
   });
+
+  it('UC-14: chặn đề nghị ghi nhận qua đời với ngày mất âm lịch quy đổi dương lịch ở tương lai', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-30T05:00:00.000Z'));
+    try {
+      const { service, profileService } = harness;
+      const target = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Nguyễn Văn Âm Tương Lai',
+        gender: Gender.MALE,
+        birthDate: '1980-01-01',
+        generation: 4,
+      });
+
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: target.id,
+          // 15/12/2026 âm lịch = 2027-01-22 dương lịch (> 2026-12-30)
+          deathDate: '2026-12-15',
+          deathCalendar: CalendarType.LUNAR,
+          reason: 'Thử gửi ngày mất âm lịch quy đổi sang tương lai',
+        }),
+      ).rejects.toThrow(new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại'));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
