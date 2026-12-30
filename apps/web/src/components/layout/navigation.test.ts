@@ -95,16 +95,16 @@ describe('buildNavigation', () => {
     assertUniqueTargets(nav.create);
   });
 
-  it('Trưởng chi: thêm tab Duyệt, bỏ Quan hệ phả hệ khỏi personal, có nhóm Quản lý chi không gồm Chi và Trưởng chi', () => {
+  it('Trưởng chi: thêm tab Bàn việc, bỏ Quan hệ phả hệ khỏi personal, có nhóm Quản lý chi không gồm Chi và Trưởng chi', () => {
     const nav = buildNavigation(branchHead);
     expect(nav.tabs.map((i) => i.label)).toEqual([
       'Bảng tin',
       'Cây gia phả',
       'Lịch họ',
       'Quỹ họ',
-      'Duyệt',
+      'Bàn việc',
     ]);
-    expect(nav.mobile.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Duyệt']);
+    expect(nav.mobile.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Bàn việc']);
     expect(nav.mobileOverflow.map((i) => i.to)).toEqual(['/funds']);
     expect(nav.personal.map((i) => i.label)).toEqual([
       'Thành viên',
@@ -139,9 +139,9 @@ describe('buildNavigation', () => {
       'Cây gia phả',
       'Lịch họ',
       'Quỹ họ',
-      'Duyệt',
+      'Bàn việc',
     ]);
-    expect(nav.mobile.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Duyệt']);
+    expect(nav.mobile.map((i) => i.label)).toEqual(['Bảng tin', 'Cây gia phả', 'Lịch họ', 'Bàn việc']);
     expect(nav.mobileOverflow.map((i) => i.to)).toEqual(['/funds']);
     expect(nav.personal.map((i) => i.label)).toEqual([
       'Thành viên',
@@ -303,5 +303,20 @@ describe('isNavItemActive', () => {
         search: '?tab=contributions&scope=managed',
       }),
     ).toBe(false);
+  });
+});
+
+describe('Đơn gia nhập và Mời gia nhập', () => {
+  it('hai mục cùng trang nhưng không sáng cùng lúc', () => {
+    const items = buildNavigation(clanHead).groups[0].items.filter((item) =>
+      item.to.startsWith('/join-requests'),
+    );
+    expect(items.map((item) => item.label)).toEqual(['Đơn gia nhập', 'Mời gia nhập']);
+    const activeAt = (search: string) =>
+      items
+        .filter((item) => isNavItemActive(item, { pathname: '/join-requests', search }))
+        .map((item) => item.label);
+    expect(activeAt('?tab=requests&request=jr-1')).toEqual(['Đơn gia nhập']);
+    expect(activeAt('?tab=invite')).toEqual(['Mời gia nhập']);
   });
 });

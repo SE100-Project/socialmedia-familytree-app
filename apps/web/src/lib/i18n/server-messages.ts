@@ -121,9 +121,41 @@ const SERVER_MESSAGE_PATTERNS: readonly ServerMessagePattern[] = [
     template: 'Không thể xuất báo cáo (HTTP {status}).',
     extract: (match) => ({ status: Number(match[1]) }),
   },
+  {
+    pattern: /^Không tìm thấy tài khoản với mã "(.+)"$/,
+    template: 'Không tìm thấy tài khoản với mã "{code}"',
+    extract: (match) => ({ code: match[1] }),
+  },
+  {
+    pattern: /^Chi \S+ không thuộc dòng họ hoặc không có Trưởng chi đương nhiệm hợp lệ$/,
+    template: 'Chi được chọn không còn Trưởng chi. Tải lại rồi chọn lại.',
+    extract: () => ({}),
+  },
+  {
+    pattern: /^Cần quá nửa \(> 50%\) số Trưởng chi đương nhiệm đồng ý \(hiện đạt (\d+)\/(\d+)\)$/,
+    template: 'Cần quá nửa số Trưởng chi đương nhiệm đồng ý (hiện đạt {agreed}/{total})',
+    extract: (match) => ({ agreed: Number(match[1]), total: Number(match[2]) }),
+  },
 ];
 
-export function translateServerMessage(t: Translate, message: string): string {
+const RULE_CODES = '(?:BR|NFR|UC)-\\d+(?:\\s*[/,]\\s*(?:BR|NFR|UC)-\\d+)*';
+const INTERNAL_NOTE = new RegExp(
+  [
+    `\\s*\\((?:bắt buộc theo )?${RULE_CODES}\\)`,
+    `\\s+theo ${RULE_CODES}`,
+    // Tên trường hoặc hằng số trong ngoặc: "(deathDate)", "(ALIVE)".
+    '\\s*\\((?:gender|[A-Z_]{4,}|[a-z]+(?:[A-Z][a-z]+)+(?:\\s*=\\s*\\w+)?)\\)',
+  ].join('|'),
+  'g',
+);
+
+/** Bỏ mã quy tắc và tên trường nội bộ khỏi câu lỗi máy chủ. */
+export function stripInternalNotes(message: string): string {
+  return message.replace(INTERNAL_NOTE, '');
+}
+
+export function translateServerMessage(t: Translate, rawMessage: string): string {
+  const message = stripInternalNotes(rawMessage);
   for (const entry of SERVER_MESSAGE_PATTERNS) {
     const match = entry.pattern.exec(message);
     if (match) {

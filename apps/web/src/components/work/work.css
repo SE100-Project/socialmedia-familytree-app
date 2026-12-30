@@ -1,0 +1,396 @@
+/* Giai đoạn 7: bàn việc (`wk-`). Thẻ và khung chờ dùng lại của `rq-`. */
+
+.wk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wk-chips {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wk-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.wk-chip-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.wk-sort {
+  flex-shrink: 0;
+}
+
+.wk-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 24px;
+  align-items: start;
+  min-width: 0;
+}
+
+.wk-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.wk-card .rq-card-title {
+  margin-bottom: 4px;
+}
+
+.wk-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wk-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.wk-row:last-child {
+  border-bottom: 0;
+}
+
+.wk-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+}
+
+.wk-icon--brand {
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+
+.wk-icon--success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.wk-icon--warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.wk-icon--danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.wk-icon--official {
+  background: var(--official-soft);
+  color: var(--official);
+}
+
+.wk-copy {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wk-title {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.wk-sub {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.wk-badge,
+.wk-action {
+  flex-shrink: 0;
+}
+
+.wk-failed {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+
+.wk-failed > svg {
+  flex-shrink: 0;
+}
+
+.wk-failed > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Vòng số người theo chi */
+.wk-ring-card {
+  display: grid;
+  gap: 18px;
+}
+
+.wk-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.wk-ring svg {
+  transform: rotate(-90deg);
+}
+
+.wk-seg {
+  fill: none;
+}
+
+.wk-seg--1 {
+  stroke: var(--brand-fill);
+}
+
+.wk-seg--2 {
+  stroke: var(--success-fill);
+}
+
+.wk-seg--3 {
+  stroke: var(--official-fill);
+}
+
+.wk-seg--4 {
+  stroke: var(--gold);
+}
+
+.wk-seg--5 {
+  stroke: var(--danger-fill);
+}
+
+.wk-seg--rest {
+  stroke: var(--neutral);
+}
+
+.wk-seg--none {
+  stroke: var(--border-strong);
+}
+
+.wk-ring-copy {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.wk-ring-copy strong {
+  font-family: var(--font-heading);
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.wk-legend {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wk-legend li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-primary);
+}
+
+.wk-legend-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wk-legend strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.wk-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.wk-dot--1 {
+  background: var(--brand-fill);
+}
+
+.wk-dot--2 {
+  background: var(--success-fill);
+}
+
+.wk-dot--3 {
+  background: var(--official-fill);
+}
+
+.wk-dot--4 {
+  background: var(--gold);
+}
+
+.wk-dot--5 {
+  background: var(--danger-fill);
+}
+
+.wk-dot--rest {
+  background: var(--neutral);
+}
+
+.wk-dot--none {
+  background: var(--border-strong);
+}
+
+.wk-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.wk-warning > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.wk-warning-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.wk-warning-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 1099px) {
+  .wk-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Điện thoại: mỗi việc một thẻ, cả thẻ là một liên kết */
+@media (max-width: 639px) {
+  .wk-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .wk-chips {
+    margin: 0 -16px;
+    padding: 0 16px;
+  }
+
+  .wk-sort {
+    align-self: flex-end;
+  }
+
+  .rq-card.wk-card {
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .wk-list {
+    display: grid;
+    gap: 12px;
+  }
+
+  .wk-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px 12px;
+    padding: 16px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .wk-copy {
+    flex-basis: calc(100% - 52px);
+    width: calc(100% - 52px);
+  }
+
+  .wk-badge {
+    margin-left: 52px;
+  }
+
+  .wk-action.ui-btn {
+    position: absolute;
+    inset: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+  }
+
+  .wk-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .wk-card .rq-card-title {
+    margin-bottom: 12px;
+  }
+}

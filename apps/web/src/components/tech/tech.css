@@ -1,0 +1,150 @@
+/* Giai đoạn 7: tổng quan của kỹ thuật viên (`tc-`). Khung hai cột và thẻ dùng lại của `rq-`. */
+
+.tc-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.tc-card-head .rq-card-title {
+  margin: 0;
+}
+
+.tc-link {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--brand-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 8px;
+}
+
+.tc-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tc-empty {
+  margin: 0;
+  padding: 12px 0;
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+.tc-health-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+  color: var(--success);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+
+.tc-health-state.is-down {
+  color: var(--danger);
+}
+
+.tc-health-state.is-waiting {
+  color: var(--text-secondary);
+}
+
+.tc-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.tc-health-ms {
+  margin: -8px 0 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-health-time {
+  margin: 2px 0 16px;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-history {
+  margin: 16px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.tc-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-history strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.tc-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--brand-primary-soft);
+  color: var(--text-primary);
+}
+
+.tc-note > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brand-primary);
+}
+
+.tc-note p {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.tc-note .tc-note-title {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Một cột: tình trạng máy chủ lên đầu như bản thiết kế điện thoại */
+@media (max-width: 1099px) {
+  .tc-columns > * {
+    display: contents;
+  }
+
+  .tc-columns .tc-health {
+    order: -1;
+  }
+}

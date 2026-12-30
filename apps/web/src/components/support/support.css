@@ -1,0 +1,484 @@
+/* Giai đoạn 7: hỗ trợ dữ liệu (`sp-`). Khung, thẻ, hàng, dải báo dùng lại của `rq-`. */
+
+.sp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sp-head .ui-btn {
+  flex-shrink: 0;
+}
+
+.sp-chips {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sp-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.sp-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.sp-table-head,
+.sp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px 132px 64px;
+  gap: 16px;
+  align-items: center;
+}
+
+.sp-table-head {
+  padding: 0 8px 10px;
+  border-bottom: 1px solid var(--border-strong);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.sp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Cả hàng bấm được: vùng bấm của nút "Mở" phủ lên hàng */
+.sp-row {
+  position: relative;
+  min-height: 69px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sp-row:last-child {
+  border-bottom: 0;
+}
+
+.sp-row:hover {
+  background: var(--bg-subtle);
+}
+
+.sp-row-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sp-row-title {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.sp-row-sub {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.sp-row-date {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-row-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sp-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+/* Chi tiết phiếu */
+.sp-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.sp-card-head .rq-card-title {
+  margin: 0;
+}
+
+.sp-card-head .badge {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.sp-title-tip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sp-text {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.sp-label {
+  margin: 16px 0 4px;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+
+.sp-form,
+.sp-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.sp-form .rq-card-title {
+  margin: 0;
+}
+
+.sp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sp-actions-main {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.sp-danger.ui-btn--secondary {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.sp-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+}
+
+.sp-sender-date {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.sp-sender {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sp-sender-name {
+  display: block;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sp-profile {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.sp-profile .sp-label {
+  margin-top: 0;
+}
+
+.sp-code-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-page);
+}
+
+.sp-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.sp-code-row .ui-btn {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.sp-timeline {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+}
+
+.sp-timeline li {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sp-timeline li::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: -22px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--brand-fill);
+}
+
+.sp-timeline li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 21px;
+  bottom: -19px;
+  left: -18px;
+  width: 2px;
+  background: var(--border);
+}
+
+.sp-step-title {
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+
+.sp-step-meta {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+/* Bảng sửa hồ sơ */
+.sp-fix {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.sp-fix th,
+.sp-fix td {
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.sp-fix thead th {
+  padding-top: 0;
+  border-bottom-color: var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+
+.sp-fix tbody th {
+  font-weight: 600;
+}
+
+.sp-fix th:first-child {
+  width: 26%;
+}
+
+.sp-fix th:last-child {
+  width: 44%;
+}
+
+.sp-fix td:last-child {
+  padding-right: 0;
+}
+
+.sp-fix tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.sp-fix .is-changed .sp-fix-old {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+.sp-fix .is-changed .ui-input,
+.sp-fix .is-changed .select-input {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.sp-fix-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.sp-manual {
+  justify-self: start;
+  min-height: 44px;
+  margin-top: -8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-primary);
+  font: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sp-manual:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 639px) {
+  .sp-table-head {
+    display: none;
+  }
+
+  .sp-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    padding: 14px 4px;
+  }
+
+  .sp-row-copy {
+    grid-column: 1 / -1;
+  }
+
+  .sp-row-date {
+    align-self: center;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+  }
+
+  .sp-row-status {
+    justify-content: flex-end;
+  }
+
+  /* Cả hàng đã bấm được, chữ "Mở" chỉ còn cho trình đọc màn hình */
+  .sp-open.ui-btn {
+    position: absolute;
+    inset: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .sp-open-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .sp-actions,
+  .sp-actions-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .sp-actions-main {
+    order: -1;
+  }
+
+  .sp-fix,
+  .sp-fix tbody,
+  .sp-fix tr,
+  .sp-fix tbody th:first-child,
+  .sp-fix tbody td {
+    display: block;
+    width: 100%;
+  }
+
+  .sp-fix thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .sp-fix tr {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sp-fix tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .sp-fix tbody th,
+  .sp-fix tbody td {
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .sp-fix td:last-child {
+    margin-top: 6px;
+  }
+
+  .sp-fix-old {
+    color: var(--text-secondary);
+  }
+}

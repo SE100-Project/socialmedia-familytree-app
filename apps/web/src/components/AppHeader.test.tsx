@@ -114,10 +114,10 @@ describe('Khung điều hướng Men lam', () => {
     expect(await screen.findByRole('button', { name: 'Đăng xuất' })).toBeTruthy();
   });
 
-  it('Trưởng họ thấy Duyệt, Mời gia nhập, Chi và Trưởng chi và Nhật ký', () => {
+  it('Trưởng họ thấy Bàn việc, Mời gia nhập, Chi và Trưởng chi và Nhật ký', () => {
     renderAt('/', clanHead);
     const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
-    expect(within(nav).getByRole('link', { name: 'Duyệt' })).toBeTruthy();
+    expect(within(nav).getByRole('link', { name: 'Bàn việc' })).toBeTruthy();
 
     const sideNav = screen.getByRole('navigation', { name: 'Menu cá nhân và quản lý' });
     expect(within(sideNav).getByRole('link', { name: 'Chi và Trưởng chi' })).toBeTruthy();
@@ -125,10 +125,10 @@ describe('Khung điều hướng Men lam', () => {
     expect(within(sideNav).getByRole('link', { name: 'Nhật ký' })).toBeTruthy();
   });
 
-  it('Trưởng chi thấy Duyệt, Mời gia nhập, Nhật ký nhưng không thấy Chi và Trưởng chi', () => {
+  it('Trưởng chi thấy Bàn việc, Mời gia nhập, Nhật ký nhưng không thấy Chi và Trưởng chi', () => {
     renderAt('/', branchHead);
     const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
-    expect(within(nav).getByRole('link', { name: 'Duyệt' })).toBeTruthy();
+    expect(within(nav).getByRole('link', { name: 'Bàn việc' })).toBeTruthy();
 
     const sideNav = screen.getByRole('navigation', { name: 'Menu cá nhân và quản lý' });
     expect(within(sideNav).getByRole('link', { name: 'Mời gia nhập' })).toBeTruthy();

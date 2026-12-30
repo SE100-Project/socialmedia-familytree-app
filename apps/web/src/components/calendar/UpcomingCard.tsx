@@ -10,10 +10,12 @@ export function UpcomingCard({
   items,
   today,
   isLoading,
+  limit = UPCOMING_COUNT,
 }: {
   items: readonly CalendarItem[];
   today: string;
   isLoading: boolean;
+  limit?: number;
 }) {
   const t = useT();
   return (
@@ -22,12 +24,12 @@ export function UpcomingCard({
         {t('Sắp tới')}
       </h2>
       {isLoading ? (
-        <EventRowSkeleton />
+        <EventRowSkeleton rows={Math.min(limit, 5)} />
       ) : items.length === 0 ? (
         <p className="cal-empty">{t('Chưa có sự kiện nào trong 12 tháng tới')}</p>
       ) : (
         <ul className="cal-rows">
-          {items.slice(0, UPCOMING_COUNT).map((item) => {
+          {items.slice(0, limit).map((item) => {
             const days = daysBetween(today, item.date);
             return (
               <EventRow
