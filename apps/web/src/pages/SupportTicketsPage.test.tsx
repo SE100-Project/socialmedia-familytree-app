@@ -347,6 +347,69 @@ describe('SupportTicketsPage (UC-39)', () => {
     });
   });
 
+  it('ProfileCorrectionForm đánh dấu lỗi ô căn cứ và làm mới lịch sự kiện sau khi lưu', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (
+        String(input).includes('/support-tickets/t-err/profile-correction') &&
+        init?.method === 'POST'
+      ) {
+        return jsonResponse({
+          id: 't-err',
+          category: 'PROFILE_DATA',
+          title: 'Sửa ngày mất',
+          description: 'desc',
+          reason: 'reason',
+          status: 'IN_PROGRESS',
+          requesterName: 'Nguyễn Văn B',
+          targetProfileId: 'prof-dead-1',
+          targetProfileName: 'Cụ Nguyễn Tổ',
+          createdAt: '2026-12-01T08:00:00.000Z',
+          updatedAt: '2026-12-05T10:30:00.000Z',
+          entries: [],
+          availableActions: [],
+          correctableProfile: null,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter>
+            <ProfileCorrectionForm
+              ticketId="t-err"
+              profile={{
+                id: 'prof-dead-1',
+                status: 'DECEASED',
+                fullName: 'Cụ Nguyễn Tổ',
+                birthDate: '1910-01-01',
+                deathDate: '1985-08-15',
+                deathCalendar: 'LUNAR',
+                updatedAt: '2026-12-01T08:00:00.000Z',
+              }}
+              onSuccess={vi.fn()}
+              onConflict={vi.fn()}
+              onCancel={vi.fn()}
+            />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Ngày mất'), { target: { value: '1985-08-16' } });
+    const note = screen.getByLabelText(/Căn cứ chỉnh sửa/);
+    expect(note.className).not.toContain('has-error');
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu chỉnh sửa' }));
+    expect(note.className).toContain('has-error');
+
+    fireEvent.change(note, { target: { value: 'Theo bia mộ' } });
+    expect(note.className).not.toContain('has-error');
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu chỉnh sửa' }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['events'] }));
+  });
+
   it('chi tiết phiếu hiển thị mã hồ sơ kèm nút sao chép, hiện Tải lại phiếu khi 403 và giữ form khi refetch lỗi', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {

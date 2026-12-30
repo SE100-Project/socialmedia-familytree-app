@@ -1,5 +1,12 @@
 import { ChevronDown, ChevronRight, Focus } from 'lucide-react';
-import { useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { useT } from '../../lib/i18n';
 import type { TreeBranchSummary, TreeFamilyUnit, TreeMember } from '../../lib/tree-api';
 import { Avatar, Spinner } from '../ui';
@@ -21,10 +28,11 @@ export function scrollToOutlineMember(memberId: string) {
         ? CSS.escape(memberId)
         : memberId.replace(/["\\]/g, '\\$&');
     const target = document.querySelector(`[data-outline-member-id="${escaped}"]`);
-    const prefersReduced =
+    const reduced =
+      typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    target?.scrollIntoView?.({ block: 'center', behavior: prefersReduced ? 'auto' : 'smooth' });
+    target?.scrollIntoView?.({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
   });
 }
 
@@ -64,17 +72,54 @@ export function TreeOutline({
   const t = useT();
   const treeRef = useRef<HTMLUListElement | null>(null);
   const [activeMemberId, setActiveMemberId] = useState<string | null>(null);
-  const defaultRootMemberId = rootUnit.members[0]?.id ?? null;
-  const focusableMemberId = activeMemberId ?? defaultRootMemberId;
+
+  const rootMemberId = rootUnit.members[0]?.id ?? null;
+
+  const visibleMemberIds = useMemo(() => {
+    const ids = new Set<string>();
+    const visited = new Set<string>();
+    const walk = (family: TreeFamilyUnit) => {
+      if (visited.has(family.id)) return;
+      visited.add(family.id);
+      const primary = family.members[0];
+      if (!primary) return;
+      ids.add(primary.id);
+      for (const spouse of family.members.slice(1)) {
+        ids.add(spouse.id);
+      }
+      if (family.childCount > 0 && expandedIds.has(family.id)) {
+        for (const child of childrenById[family.id] ?? []) {
+          walk(child);
+        }
+      }
+    };
+    walk(rootUnit);
+    return ids;
+  }, [rootUnit, childrenById, expandedIds]);
+
+  const tabStopMemberId =
+    activeMemberId && visibleMemberIds.has(activeMemberId) ? activeMemberId : rootMemberId;
 
   const getAllRows = useCallback((): HTMLElement[] => {
     if (!treeRef.current) return [];
     return Array.from(treeRef.current.querySelectorAll<HTMLElement>('[data-outline-row="true"]'));
   }, []);
 
+  const focusItem = useCallback((el: HTMLElement | undefined) => {
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const row = Array.from(el.children).find((child) => child.classList.contains('tr-outline-row'));
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+
+  const handleItemFocus = useCallback((e: ReactFocusEvent<HTMLLIElement>, memberId: string) => {
+    if ((e.target as HTMLElement).closest('[data-outline-row]') !== e.currentTarget) return;
+    setActiveMemberId(memberId);
+  }, []);
+
   const handleRowKeyDown = useCallback(
     (
-      e: ReactKeyboardEvent<HTMLDivElement>,
+      e: ReactKeyboardEvent<HTMLLIElement>,
       info: {
         memberId: string;
         familyId: string;
@@ -84,6 +129,7 @@ export function TreeOutline({
         parentMemberId: string | null;
       },
     ) => {
+      if ((e.target as HTMLElement).closest('[data-outline-row]') !== e.currentTarget) return;
       // Tiêu điểm ở nút bên trong hàng: chỉ mũi tên lên, xuống chuyển hàng, phím khác để nút xử lý.
       if (e.target !== e.currentTarget && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
 
@@ -92,22 +138,22 @@ export function TreeOutline({
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        rows[Math.min(rows.length - 1, idx + 1)]?.focus();
+        focusItem(rows[Math.min(rows.length - 1, idx + 1)]);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        rows[Math.max(0, idx - 1)]?.focus();
+        focusItem(rows[Math.max(0, idx - 1)]);
       } else if (e.key === 'Home') {
         e.preventDefault();
-        rows[0]?.focus();
+        focusItem(rows[0]);
       } else if (e.key === 'End') {
         e.preventDefault();
-        rows[rows.length - 1]?.focus();
+        focusItem(rows[rows.length - 1]);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         if (info.isPrimary && info.canExpand && !info.expanded) {
           toggleBranch(info.familyId);
         } else if (idx >= 0 && idx + 1 < rows.length) {
-          rows[idx + 1]?.focus();
+          focusItem(rows[idx + 1]);
         }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -115,16 +161,16 @@ export function TreeOutline({
           toggleBranch(info.familyId);
         } else if (info.parentMemberId && treeRef.current) {
           const parentRow = rows.find(
-            (el) => el.getAttribute('data-outline-member-id') === info.parentMemberId,
+            (el) => el.getAttribute('data-member-id') === info.parentMemberId,
           );
-          parentRow?.focus();
+          focusItem(parentRow);
         }
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         selectProfile(info.memberId);
       }
     },
-    [getAllRows, selectProfile, toggleBranch],
+    [focusItem, getAllRows, selectProfile, toggleBranch],
   );
 
   const formatOutlineMeta = (member: TreeMember, isSelf: boolean): string => {
@@ -194,15 +240,28 @@ export function TreeOutline({
       <li
         key={family.id}
         role="treeitem"
+        tabIndex={tabStopMemberId === primary.id ? 0 : -1}
         aria-expanded={canExpand ? expanded : undefined}
+        aria-selected={selectedId === primary.id}
+        aria-label={primaryAriaLabel}
+        data-outline-row="true"
+        data-member-id={primary.id}
         className="tr-outline-item"
+        onFocus={(e) => handleItemFocus(e, primary.id)}
+        onKeyDown={(e) =>
+          handleRowKeyDown(e, {
+            memberId: primary.id,
+            familyId: family.id,
+            isPrimary: true,
+            canExpand,
+            expanded,
+            parentMemberId,
+          })
+        }
       >
         <div
-          tabIndex={focusableMemberId === primary.id ? 0 : -1}
-          data-outline-row="true"
           data-outline-member-id={primary.id}
           data-depth={depth}
-          aria-label={primaryAriaLabel}
           className={[
             'tr-outline-row',
             `tr-tone-${tone}`,
@@ -212,21 +271,7 @@ export function TreeOutline({
           ]
             .filter(Boolean)
             .join(' ')}
-          onFocus={() => setActiveMemberId(primary.id)}
-          onClick={() => {
-            setActiveMemberId(primary.id);
-            selectProfile(primary.id);
-          }}
-          onKeyDown={(e) =>
-            handleRowKeyDown(e, {
-              memberId: primary.id,
-              familyId: family.id,
-              isPrimary: true,
-              canExpand,
-              expanded,
-              parentMemberId,
-            })
-          }
+          onClick={() => selectProfile(primary.id)}
         >
           <div className="tr-outline-main">
             {canExpand ? (
@@ -338,12 +383,28 @@ export function TreeOutline({
               });
 
               return (
-                <li key={spouse.id} role="treeitem">
+                <li
+                  key={spouse.id}
+                  role="treeitem"
+                  tabIndex={tabStopMemberId === spouse.id ? 0 : -1}
+                  aria-selected={selectedId === spouse.id}
+                  aria-label={spouseAriaLabel}
+                  data-outline-row="true"
+                  data-member-id={spouse.id}
+                  onFocus={(e) => handleItemFocus(e, spouse.id)}
+                  onKeyDown={(e) =>
+                    handleRowKeyDown(e, {
+                      memberId: spouse.id,
+                      familyId: family.id,
+                      isPrimary: false,
+                      canExpand: false,
+                      expanded: false,
+                      parentMemberId: primary.id,
+                    })
+                  }
+                >
                   <div
-                    tabIndex={focusableMemberId === spouse.id ? 0 : -1}
-                    data-outline-row="true"
                     data-outline-member-id={spouse.id}
-                    aria-label={spouseAriaLabel}
                     className={[
                       'tr-outline-row',
                       'tr-outline-row--spouse',
@@ -353,21 +414,7 @@ export function TreeOutline({
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                    onFocus={() => setActiveMemberId(spouse.id)}
-                    onClick={() => {
-                      setActiveMemberId(spouse.id);
-                      selectProfile(spouse.id);
-                    }}
-                    onKeyDown={(e) =>
-                      handleRowKeyDown(e, {
-                        memberId: spouse.id,
-                        familyId: family.id,
-                        isPrimary: false,
-                        canExpand: false,
-                        expanded: false,
-                        parentMemberId: primary.id,
-                      })
-                    }
+                    onClick={() => selectProfile(spouse.id)}
                   >
                     <div className="tr-outline-main">
                       <TreeSymbol kind={status} size={24} />

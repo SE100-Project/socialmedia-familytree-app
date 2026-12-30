@@ -96,9 +96,17 @@ label.sc-check {
   cursor: pointer;
 }
 
-label.sc-branch:hover,
-label.sc-check:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  label.sc-branch:hover,
+  label.sc-check:hover {
+    background: var(--bg-subtle);
+  }
+}
+
+label.sc-branch:active,
+label.sc-check:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .sc-branch.is-checked {
@@ -167,9 +175,11 @@ label.sc-check:hover {
   cursor: pointer;
 }
 
-.sc-manual:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+@media (hover: hover) and (pointer: fine) {
+  .sc-manual:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 .sc-grid-2 {

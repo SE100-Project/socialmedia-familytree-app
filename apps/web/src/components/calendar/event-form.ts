@@ -90,15 +90,20 @@ export function eventToFormValues(event: EventView): EventFormValues {
   };
 }
 
-/** Ngày gốc người dùng đang nhập; chưa đủ hoặc ngoài khoảng năm cho phép thì `null`. */
-export function readDate(value: EventDateValue): OriginalDate | null {
+/** Ngày gốc người dùng đang nhập, không giới hạn năm; chưa đủ thì `null`. */
+export function readDateAnyYear(value: EventDateValue): OriginalDate | null {
   const text =
     value.calendar === 'SOLAR'
       ? value.solar
       : /^\d{4}$/.test(value.year) && value.day && value.month
         ? `${toDateKey(Number(value.year), Number(value.month), Number(value.day))}${value.isLeapMonth ? '-L' : ''}`
         : '';
-  const date = parseOriginalDate(value.calendar, text);
+  return parseOriginalDate(value.calendar, text);
+}
+
+/** Ngày gốc người dùng đang nhập; chưa đủ hoặc ngoài khoảng năm cho phép thì `null`. */
+export function readDate(value: EventDateValue): OriginalDate | null {
+  const date = readDateAnyYear(value);
   return date && date.year >= MIN_EVENT_YEAR && date.year <= MAX_EVENT_YEAR ? date : null;
 }
 
@@ -157,7 +162,8 @@ export function validateDate(
   }
   if (date.calendar === 'SOLAR' || recurringYearly) return undefined;
   const length = getLunarMonthLength(date.month, date.year, date.isLeapMonth);
-  return length !== null && date.day > length
+  if (length === null) return t('Năm này không có tháng nhuận đã chọn');
+  return date.day > length
     ? t('Tháng này âm lịch chỉ có {count} ngày', { count: length })
     : undefined;
 }
@@ -177,7 +183,7 @@ export function previewOccurrence(
   recurringYearly: boolean,
   today: string,
 ): OccurrenceDate | null {
-  const date = readDate(value);
+  const date = readDateAnyYear(value);
   if (!date) return null;
   if (recurringYearly) return yearlyDatesInRange(date, today, addDays(today, 730))[0] ?? null;
   const solarDate = toSolarDate(date);

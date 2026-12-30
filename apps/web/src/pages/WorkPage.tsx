@@ -24,18 +24,24 @@ import { getDefaultRouteForUser, isClanHead, useMe } from '../lib/me';
 
 export function WorkPage() {
   const { user } = useMe();
-  const { isReviewer } = useWorkQueue();
+  const queue = useWorkQueue();
   if (!user) return null;
-  if (!isReviewer) return <Navigate to={getDefaultRouteForUser(user)} replace />;
-  return <WorkBoard isClanHead={isClanHead(user)} />;
+  if (!queue.isReviewer) return <Navigate to={getDefaultRouteForUser(user)} replace />;
+  return <WorkBoard queue={queue} isClanHead={isClanHead(user)} />;
 }
 
-function WorkBoard({ isClanHead: clanHead }: { isClanHead: boolean }) {
+function WorkBoard({
+  queue,
+  isClanHead: clanHead,
+}: {
+  queue: ReturnType<typeof useWorkQueue>;
+  isClanHead: boolean;
+}) {
   const t = useT();
   const language = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const today = getTodayVietnamDateKey();
-  const { queries, sources } = useWorkQueue();
+  const { queries, sources } = queue;
   const { profileById, branchNameById } = useRequestLookups();
 
   const group = WORK_GROUPS.find((value) => value === searchParams.get('type'));

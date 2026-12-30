@@ -86,6 +86,35 @@ describe('audit-model', () => {
     ]);
   });
 
+  it('chỉ đánh dấu dịch giá trị đã đổi sang nhãn, chữ người dùng nhập giữ nguyên', () => {
+    const rows = auditDetailRows(
+      log({
+        before: { name: 'Chi', status: 'OPEN', gender: 'MALE', bio: null },
+        after: { name: 'Chi', status: 'RESOLVED', gender: 'MALE', bio: 'Mới' },
+      }),
+    );
+    const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
+    expect(byKey.name).toMatchObject({
+      beforeText: 'Chi',
+      afterText: 'Chi',
+      beforeMapped: false,
+      afterMapped: false,
+    });
+    expect(byKey.status).toMatchObject({
+      beforeText: 'Đang mở',
+      afterText: 'Đã xử lý',
+      beforeMapped: true,
+      afterMapped: true,
+    });
+    expect(byKey.gender).toMatchObject({ afterText: 'Nam', afterMapped: true });
+    expect(byKey.bio).toMatchObject({
+      beforeText: '—',
+      beforeMapped: true,
+      afterText: 'Mới',
+      afterMapped: false,
+    });
+  });
+
   it('7 ngày gần đây tính cả hôm nay, mốc giờ theo giờ Việt Nam', () => {
     expect(recentFromKey('2026-12-30')).toBe('2026-12-24');
     expect(recentFromKey('2027-01-02')).toBe('2026-12-27');

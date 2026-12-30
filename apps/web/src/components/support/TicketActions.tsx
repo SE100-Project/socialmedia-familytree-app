@@ -328,7 +328,7 @@ function NoteForm({
       >
         <textarea
           id="ticket-note-input"
-          className="textarea-input"
+          className={`textarea-input${error ? ' has-error' : ''}`}
           rows={4}
           maxLength={2000}
           autoFocus

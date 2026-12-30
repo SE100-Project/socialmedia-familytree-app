@@ -8,6 +8,7 @@ import { addDays } from '../../lib/lunar';
 import { Button } from '../ui';
 import {
   groupByMonth,
+  MAX_MONTH,
   monthTitle,
   tetInRange,
   toCalendarItems,
@@ -33,7 +34,8 @@ export function EventList({ today, filters }: { today: string; filters: EventFil
       const to = addDays(from, YEAR_DAYS - 1);
       return { from, to, events: await eventsApi.listEvents({ from, to, ...filters }, signal) };
     },
-    getNextPageParam: (_, pages) => pages.length,
+    getNextPageParam: (last, pages) =>
+      last.to.slice(0, 7) >= MAX_MONTH ? undefined : pages.length,
     staleTime: 60_000,
   });
 

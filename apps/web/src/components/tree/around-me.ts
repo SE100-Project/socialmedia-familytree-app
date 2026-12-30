@@ -107,6 +107,11 @@ function parentsIn(unit: TreeFamilyUnit, parentUnit: TreeFamilyUnit | undefined)
   return parentUnit.members.length <= 2 ? [...parentUnit.members] : parentUnit.members.slice(0, 1);
 }
 
+/** Bỏ hộ không có thành viên nào, vì mọi chỗ dưới đây lấy `members[0]` làm người đại diện. */
+function childUnitsOf(childrenById: ChildrenMap, unitId: string): TreeFamilyUnit[] {
+  return (childrenById[unitId] ?? []).filter((c) => c.members.length > 0);
+}
+
 function isChildOf(child: TreeFamilyUnit, parentId: string): boolean {
   const ids = child.parentMemberIds;
   return !ids || ids.length === 0 || ids.includes(parentId);
@@ -183,7 +188,9 @@ export function buildAroundMe(
 
   const parentUnit = index.parentUnitById.get(unit.id);
   const parents = parentsIn(unit, parentUnit);
-  const childUnits = (index.childrenById[unit.id] ?? []).filter((c) => isChildOf(c, center.id));
+  const childUnits = childUnitsOf(index.childrenById, unit.id).filter((c) =>
+    isChildOf(c, center.id),
+  );
   const childTitle = (m: TreeMember) => byGender(m, 'Con trai', 'Con gái', 'Người con');
 
   // Vợ chồng: người đã ly hôn không vào vòng.
@@ -200,7 +207,7 @@ export function buildAroundMe(
   const grandchildCells = () =>
     keep(
       childUnits.flatMap((c) =>
-        (index.childrenById[c.id] ?? []).map((g) => person(g.members[0], g, 'Cháu')),
+        childUnitsOf(index.childrenById, c.id).map((g) => person(g.members[0], g, 'Cháu')),
       ),
     );
 
@@ -228,7 +235,7 @@ export function buildAroundMe(
         )
       : [];
     const siblingUnits = parentUnit
-      ? (index.childrenById[parentUnit.id] ?? []).filter((s) => s.id !== unit.id)
+      ? childUnitsOf(index.childrenById, parentUnit.id).filter((s) => s.id !== unit.id)
       : [];
     const siblingCells = keep(
       siblingUnits.map((s) => person(s.members[0], s, siblingTitle(s.members[0], center))),
@@ -254,7 +261,7 @@ export function buildAroundMe(
       : [];
     const auntUncleUnits =
       grandUnit && parentUnit
-        ? (index.childrenById[grandUnit.id] ?? []).filter((a) => a.id !== parentUnit.id)
+        ? childUnitsOf(index.childrenById, grandUnit.id).filter((a) => a.id !== parentUnit.id)
         : [];
     const auntsUncles = clanParent
       ? keep(
@@ -266,7 +273,7 @@ export function buildAroundMe(
     const cousins = clanParent
       ? keep(
           auntUncleUnits.flatMap((a) =>
-            (index.childrenById[a.id] ?? []).map((c) =>
+            childUnitsOf(index.childrenById, a.id).map((c) =>
               person(c.members[0], c, cousinTitle(c.members[0], a.members[0], clanParent)),
             ),
           ),
@@ -274,7 +281,7 @@ export function buildAroundMe(
       : [];
     const niblings = keep(
       siblingUnits.flatMap((s) =>
-        (index.childrenById[s.id] ?? []).map((n) => person(n.members[0], n, 'Cháu ruột')),
+        childUnitsOf(index.childrenById, s.id).map((n) => person(n.members[0], n, 'Cháu ruột')),
       ),
     );
     outer = arrange(

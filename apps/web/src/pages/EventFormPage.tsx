@@ -9,7 +9,7 @@ import {
   eventToFormValues,
   makeEventDefaults,
   previewOccurrence,
-  readDate,
+  readDateAnyYear,
   toCreatePayload,
   toUpdatePayload,
   validateDate,
@@ -176,6 +176,8 @@ function EventForm({ event }: { event: EventDetail | null }) {
   const branchName =
     branches.find((branch) => branch.id === values.target)?.name ?? event?.branchName ?? '';
   const canPickTarget = clanHead || managedBranchIds.length > 1;
+  const targetError =
+    errors.target ?? (branchesQuery.isError ? t('Không tải được danh sách chi') : undefined);
 
   return (
     <div className="page-container">
@@ -218,11 +220,7 @@ function EventForm({ event }: { event: EventDetail | null }) {
               />
             </FormField>
 
-            {canPickTarget ? (() => {
-              const targetError =
-                errors.target ??
-                (branchesQuery.isError ? t('Không tải được danh sách chi') : undefined);
-              return (
+            {canPickTarget ? (
               <FormField
                 label={t('Dành cho')}
                 htmlFor="event-target"
@@ -253,8 +251,7 @@ function EventForm({ event }: { event: EventDetail | null }) {
                   )}
                 </select>
               </FormField>
-              );
-            })() : (
+            ) : (
               <StaticField label={t('Dành cho')}>{branchName}</StaticField>
             )}
 
@@ -342,7 +339,7 @@ function EventForm({ event }: { event: EventDetail | null }) {
           <aside className="cal-detail-aside">
             <section className="cal-card">
               <h2 className="cal-card-title">{t('Mọi người sẽ thấy')}</h2>
-              <EventPreview values={values} today={today} />
+              <EventPreview values={values} today={today} isMemorial={isMemorial} />
             </section>
           </aside>
         </div>
@@ -402,7 +399,7 @@ function StaticField({
 
 function MemorialDate({ values }: { values: EventFormValues }) {
   const t = useT();
-  const date = readDate(values.date);
+  const date = readDateAnyYear(values.date);
   if (!date) return null;
   return (
     <>
@@ -413,9 +410,17 @@ function MemorialDate({ values }: { values: EventFormValues }) {
   );
 }
 
-function EventPreview({ values, today }: { values: EventFormValues; today: string }) {
+function EventPreview({
+  values,
+  today,
+  isMemorial,
+}: {
+  values: EventFormValues;
+  today: string;
+  isMemorial: boolean;
+}) {
   const t = useT();
-  const valid = !validateDate(t, values.date, values.recurringYearly);
+  const valid = isMemorial || !validateDate(t, values.date, values.recurringYearly);
   const occurrence = valid ? previewOccurrence(values.date, values.recurringYearly, today) : null;
   const location = values.location.trim() || null;
   return (

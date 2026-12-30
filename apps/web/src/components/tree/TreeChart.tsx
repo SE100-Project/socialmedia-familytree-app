@@ -6,7 +6,6 @@ import {
   type Edge,
   type FitViewOptions,
   type Node,
-  type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { LocateFixed, Maximize, Minus, Plus } from 'lucide-react';
@@ -289,40 +288,22 @@ interface GenerationMarker {
 /** Bề dày vùng mép khung mà nhãn "Đời n" chiếm (trái ở cây dọc, trên ở cây ngang). */
 const RAIL_SIZE = { TB: 66, LR: 54 } as const;
 
-export interface TreeChartProps {
-  nodes: TreeMemberNodeType[];
-  edges: Edge[];
-  layout: FamilyTreeLayoutResult;
+interface GenerationRailProps {
+  markers: readonly GenerationMarker[];
   direction: TreeLayoutDirection;
-  branches: readonly TreeBranchSummary[];
-  viewerProfileId: string | null;
-  onNodeClick: (event: ReactMouseEvent, node: Node) => void;
-  onMoveEnd: (event: unknown, viewport: { zoom: number }) => void;
-  onOpenGuide: () => void;
-  onFitAll: () => void;
-  /** Có thì hiện nút "Về chỗ tôi" trong nhóm nút thu phóng (điện thoại). */
-  onLocateViewer?: () => void;
-  locatingViewer?: boolean;
+  nodeWidth: number;
+  nodeHeight: number;
 }
 
 const GenerationRail = memo(function GenerationRail({
-  direction,
   markers,
+  direction,
   nodeWidth,
   nodeHeight,
-}: {
-  direction: TreeLayoutDirection;
-  markers: readonly GenerationMarker[];
-  nodeWidth: number;
-  nodeHeight: number;
-}) {
+}: GenerationRailProps) {
   const t = useT();
   const viewport = useViewport();
   const isLr = direction === 'LR';
-  const mainOffset = isLr ? viewport.x : viewport.y;
-  const crossOffset = isLr ? viewport.y : viewport.x;
-  const mainSize = isLr ? nodeWidth : nodeHeight;
-  const crossSize = (isLr ? nodeHeight : nodeWidth) * viewport.zoom;
 
   return (
     <div
@@ -330,7 +311,12 @@ const GenerationRail = memo(function GenerationRail({
       aria-hidden="true"
     >
       {markers.map((marker) => {
+        const mainOffset = isLr ? viewport.x : viewport.y;
+        const crossOffset = isLr ? viewport.y : viewport.x;
+        const mainSize = isLr ? nodeWidth : nodeHeight;
+        const crossSize = (isLr ? nodeHeight : nodeWidth) * viewport.zoom;
         const startOnScreen = marker.start * viewport.zoom + mainOffset;
+        // Có thẻ chạy vào vùng nhãn thì nhãn thu còn số và lùi vào khe giữa hai đời, không che tên.
         const covered = marker.crossStarts.some((cross) => {
           const begin = cross * viewport.zoom + crossOffset;
           return begin < RAIL_SIZE[direction] && begin + crossSize > 0;
@@ -351,6 +337,22 @@ const GenerationRail = memo(function GenerationRail({
     </div>
   );
 });
+
+export interface TreeChartProps {
+  nodes: TreeMemberNodeType[];
+  edges: Edge[];
+  layout: FamilyTreeLayoutResult;
+  direction: TreeLayoutDirection;
+  branches: readonly TreeBranchSummary[];
+  viewerProfileId: string | null;
+  onNodeClick: (event: ReactMouseEvent, node: Node) => void;
+  onMoveEnd: (event: unknown, viewport: { zoom: number }) => void;
+  onOpenGuide: () => void;
+  onFitAll: () => void;
+  /** Có thì hiện nút "Về chỗ tôi" trong nhóm nút thu phóng (điện thoại). */
+  onLocateViewer?: () => void;
+  locatingViewer?: boolean;
+}
 
 export function TreeChart({
   nodes,
@@ -426,13 +428,6 @@ export function TreeChart({
     [branches, viewerProfileId],
   );
 
-  const handleMoveEnd = useCallback(
-    (event: unknown, nextViewport: Viewport) => {
-      onMoveEnd(event, nextViewport);
-    },
-    [onMoveEnd],
-  );
-
   const showMiniMap = containerWidth >= 1100 && nodes.length > 60;
   const compactLegend = containerWidth < 1000;
 
@@ -449,7 +444,7 @@ export function TreeChart({
         elementsSelectable={false}
         onlyRenderVisibleElements
         onNodeClick={onNodeClick}
-        onMoveEnd={handleMoveEnd}
+        onMoveEnd={onMoveEnd}
         fitView
         fitViewOptions={TREE_FIT_VIEW_OPTIONS}
         minZoom={0.1}
@@ -465,13 +460,14 @@ export function TreeChart({
             nodeColor={getMiniMapNodeColor}
           />
         )}
-        <GenerationRail
-          direction={direction}
-          markers={generationMarkers}
-          nodeWidth={layout.nodeWidth}
-          nodeHeight={layout.nodeHeight}
-        />
       </ReactFlow>
+
+      <GenerationRail
+        markers={generationMarkers}
+        direction={direction}
+        nodeWidth={layout.nodeWidth}
+        nodeHeight={layout.nodeHeight}
+      />
 
       <TreeLegend compact={compactLegend} onOpenGuide={onOpenGuide} />
 

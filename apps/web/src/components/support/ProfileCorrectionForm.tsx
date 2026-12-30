@@ -81,6 +81,7 @@ export function ProfileCorrectionForm({
         ['profiles'],
         ['profile-detail'],
         ['clan', 'stats'],
+        ['events'],
       ]) {
         void queryClient.invalidateQueries({ queryKey });
       }
@@ -249,7 +250,7 @@ export function ProfileCorrectionForm({
       >
         <textarea
           id={FIELD_IDS.note}
-          className="textarea-input"
+          className={`textarea-input${errors.note ? ' has-error' : ''}`}
           rows={3}
           maxLength={2000}
           value={values.note}

@@ -105,13 +105,15 @@ function SpouseList({
           );
         })}
       </ul>
-      <Link
-        to={`/update-requests/new?type=marriage&subject=${encodeURIComponent(primary.id)}`}
-        className="ui-btn ui-btn--secondary ui-btn--md ui-btn--full"
-      >
-        <FilePenLine size={18} aria-hidden="true" />
-        <span>{t('Đề nghị cập nhật')}</span>
-      </Link>
+      {!primary.isAnonymous && (
+        <Link
+          to={`/update-requests/new?type=marriage&subject=${encodeURIComponent(primary.id)}`}
+          className="ui-btn ui-btn--secondary ui-btn--md ui-btn--full"
+        >
+          <FilePenLine size={18} aria-hidden="true" />
+          <span>{t('Đề nghị cập nhật')}</span>
+        </Link>
+      )}
     </>
   );
 }

@@ -625,4 +625,95 @@ describe('SuccessionPage (UC-09)', () => {
       (screen.getByLabelText(/Biên bản họp họ/) as HTMLTextAreaElement).value,
     ).toBe('Biên bản họp họ đang soạn dở');
   });
+
+  it('hiện ngay câu "Trưởng họ mới: ..." sau khi chuyển dù context chưa tải lại', async () => {
+    const dualTech: Me = {
+      id: 'acc-dual',
+      profileId: 'prof-dual',
+      clanId: 'clan-1',
+      displayName: 'KTV Kiêm Thành Viên',
+      roles: [{ type: 'TECH_SUPPORT', clanId: 'clan-1', branchId: null }],
+    };
+
+    let contextCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/succession-context')) {
+        contextCalls += 1;
+        if (contextCalls > 1) {
+          return new Promise<Response>(() => {});
+        }
+        return jsonResponse({
+          clanId: 'clan-1',
+          clanName: 'Họ Nguyễn',
+          previousClanHead: {
+            roleAssignmentId: 'r-1',
+            accountId: 'acc-old',
+            profileId: PREV_ID,
+            fullName: 'Nguyễn Văn Cụ',
+            status: 'DECEASED',
+            roleValidTo: '2026-12-01T00:00:00.000Z',
+          },
+          activeBranchHeads: [],
+          activeBranchHeadCount: 0,
+          requiredAgreements: 0,
+          requiresFallback: true,
+        });
+      }
+      if (url.includes('/profiles')) {
+        return jsonResponse({
+          items: [
+            {
+              id: SUCC_ID,
+              clanId: 'clan-1',
+              branchId: 'br-1',
+              fullName: 'Nguyễn Kế Nhiệm',
+              gender: 'MALE',
+              status: 'ALIVE',
+              generation: 2,
+              birthDate: null,
+              deathDate: null,
+              deathCalendar: null,
+              bio: null,
+              updatedAt: '2026-12-01T00:00:00.000Z',
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (url.includes('/transfer-clan-head') && init?.method === 'POST') {
+        return jsonResponse({
+          clanId: 'clan-1',
+          mode: 'FALLBACK_NO_BRANCH_HEADS',
+          newClanHeadRoleId: 'r-new',
+          newClanHeadAccountId: 'acc-new',
+          newClanHeadProfileId: SUCC_ID,
+          previousClanHeadAccountId: 'acc-old',
+          previousClanHeadProfileId: PREV_ID,
+          denominator: 0,
+          agreedBranchIds: [],
+          closedSuccessorBranchHeadRoleIds: [],
+          oldClanHeadMarkedDeceased: false,
+          notifiedCount: 2,
+        });
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    renderSuccession(dualTech);
+    expect(await screen.findByText(/Nguyễn Văn Cụ/)).toBeTruthy();
+
+    fireEvent.focus(screen.getByRole('combobox', { name: /Hồ sơ người kế nhiệm/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /Nguyễn Kế Nhiệm/ }));
+    fireEvent.change(screen.getByLabelText(/Biên bản họp họ/), {
+      target: { value: 'Biên bản họp họ ngày 20/12/2026' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Chuyển vai trò' }));
+
+    expect(await screen.findByText('Đã chuyển vai trò Trưởng họ')).toBeTruthy();
+    expect(screen.getByText('Trưởng họ mới: Nguyễn Kế Nhiệm')).toBeTruthy();
+  });
 });

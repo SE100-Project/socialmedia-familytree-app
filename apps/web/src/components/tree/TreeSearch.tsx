@@ -88,11 +88,14 @@ export function TreeSearch({
           type="search"
           role="combobox"
           aria-autocomplete="list"
+          aria-haspopup="listbox"
           className="tr-search-input"
           placeholder={t('Tìm trên cây...')}
           aria-label={t('Tìm trên cây')}
           aria-expanded={showDropdown}
-          aria-controls="tr-search-suggestions"
+          aria-controls={
+            showDropdown && suggestions.length > 0 ? 'tr-search-suggestions' : undefined
+          }
           aria-activedescendant={
             showDropdown && activeIndex >= 0 && suggestions[activeIndex]
               ? `tr-search-opt-${activeIndex}`
@@ -156,9 +159,14 @@ export function TreeSearch({
       </div>
 
       {showDropdown && (
-        <div id="tr-search-suggestions" className="tr-search-dropdown">
+        <div className="tr-search-dropdown">
           {suggestions.length > 0 ? (
-            <ul role="listbox" aria-label={t('Gợi ý thành viên')} className="tr-outline">
+            <ul
+              id="tr-search-suggestions"
+              role="listbox"
+              aria-label={t('Gợi ý thành viên')}
+              className="tr-outline"
+            >
               {suggestions.map((member, index) => {
                 const metaParts = [
                   member.generation != null

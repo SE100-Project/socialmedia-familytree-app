@@ -75,9 +75,11 @@ export function YearRing({ items, today }: { items: readonly CalendarItem[]; tod
   const geometry = useMemo(() => yearRingGeometry(size), [size]);
   const dots = useMemo(() => placeDots(items, today, geometry), [items, today, geometry]);
   const eventDots = dots.filter((dot) => dot.item.event);
-  const nearest = eventDots[0]?.item ?? dots[0]?.item ?? null;
+  const nearest = eventDots[0]?.item ?? null;
   const center = items.find((item) => item.key === activeKey) ?? nearest;
-  const tabStop = dots.some((dot) => dot.item.key === tabKey) ? tabKey : nearest?.key;
+  const tabStop = dots.some((dot) => dot.item.key === tabKey)
+    ? tabKey
+    : (nearest?.key ?? dots[0]?.item.key);
   const fontSize = LABEL_PX * rootFontScale() * (size < 480 ? 0.93 : 1);
 
   const renderSegments = (
@@ -111,7 +113,11 @@ export function YearRing({ items, today }: { items: readonly CalendarItem[]; tod
     const current = dots.findIndex((dot) => dot.item.key === tabStop);
     const next = dots[(current + step + dots.length) % dots.length].item.key;
     setTabKey(next);
-    svgRef.current?.querySelector<SVGElement>(`[data-dot="${CSS.escape(next)}"]`)?.focus();
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(next)
+        : next.replace(/["\\]/g, '\\$&');
+    svgRef.current?.querySelector<SVGElement>(`[data-dot="${escaped}"]`)?.focus();
   };
 
   const half = size / 2 + 4;
@@ -148,60 +154,46 @@ export function YearRing({ items, today }: { items: readonly CalendarItem[]; tod
 
         {dots.map(({ item, x, y, r, hit }) => {
           const label = `${itemTitle(t, item)}, ${formatFullDate(t, item.date)}`;
+          const d = r * 1.15;
           const shape = (
             <>
               <title>{label}</title>
               <circle cx={x} cy={y} r={hit} className="cal-dot-hit" />
               {item.tone === 'LICH_GIO' ? (
-                <rect
-                  x={x - r * 0.85}
-                  y={y - r * 0.85}
-                  width={r * 1.7}
-                  height={r * 1.7}
-                  transform={`rotate(45 ${x} ${y})`}
+                <polygon
+                  points={`${x},${y - d} ${x + d},${y} ${x},${y + d} ${x - d},${y}`}
                   className="cal-dot-shape"
+                />
+              ) : item.tone === 'TET' ? (
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={Math.max(3, r - 1)}
+                  className="cal-dot-shape cal-dot-shape--ring"
                 />
               ) : (
                 <circle cx={x} cy={y} r={r} className="cal-dot-shape" />
               )}
             </>
           );
-          const hover = {
+          const shared = {
+            className: `cal-dot cal-tone-${item.tone}`,
+            tabIndex: item.key === tabStop ? 0 : -1,
+            'aria-label': `${label}, ${toneLabel(t, item.tone)}`,
             onPointerEnter: () => setActiveKey(item.key),
             onPointerLeave: () => setActiveKey(null),
+            onFocus: () => {
+              setActiveKey(item.key);
+              setTabKey(item.key);
+            },
+            onBlur: () => setActiveKey(null),
           };
           return item.event ? (
-            <Link
-              key={item.key}
-              {...linkOf(item)}
-              {...hover}
-              data-dot={item.key}
-              className={`cal-dot cal-tone-${item.tone}`}
-              tabIndex={item.key === tabStop ? 0 : -1}
-              aria-label={`${label}, ${toneLabel(t, item.tone)}`}
-              onFocus={() => {
-                setActiveKey(item.key);
-                setTabKey(item.key);
-              }}
-              onBlur={() => setActiveKey(null)}
-            >
+            <Link key={item.key} {...linkOf(item)} data-dot={item.key} {...shared}>
               {shape}
             </Link>
           ) : (
-            <g
-              key={item.key}
-              data-dot={item.key}
-              role="button"
-              tabIndex={item.key === tabStop ? 0 : -1}
-              aria-label={`${label}, ${toneLabel(t, item.tone)}`}
-              className={`cal-dot cal-tone-${item.tone}`}
-              {...hover}
-              onFocus={() => {
-                setActiveKey(item.key);
-                setTabKey(item.key);
-              }}
-              onBlur={() => setActiveKey(null)}
-            >
+            <g key={item.key} role="img" data-dot={item.key} {...shared}>
               {shape}
             </g>
           );

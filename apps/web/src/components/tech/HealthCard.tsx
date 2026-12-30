@@ -2,18 +2,26 @@ import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
-import { getLanguage, useT } from '../../lib/i18n';
+import { useLanguage, useT, type Language } from '../../lib/i18n';
 import { Button } from '../ui';
 import './tech.css';
 
 interface HealthSample {
   id: string;
-  checkedAt: string;
+  checkedAt: number;
   ok: boolean;
   latencyMs: number;
 }
 
 const HISTORY_LIMIT = 5;
+
+function formatCheckedAt(checkedAt: number, language: Language): string {
+  return new Date(checkedAt).toLocaleTimeString(language === 'en' ? 'en-GB' : 'vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
 
 async function measureHealth(): Promise<Omit<HealthSample, 'id'>> {
   const start = performance.now();
@@ -21,16 +29,13 @@ async function measureHealth(): Promise<Omit<HealthSample, 'id'>> {
   return {
     ok: response.status === 'ok',
     latencyMs: Math.max(1, Math.round(performance.now() - start)),
-    checkedAt: new Date().toLocaleTimeString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }),
+    checkedAt: Date.now(),
   };
 }
 
 export function HealthCard() {
   const t = useT();
+  const language = useLanguage();
   const [history, setHistory] = useState<HealthSample[]>([]);
   // Khóa riêng: ['health'] ở trang khác lưu dữ liệu dạng khác.
   const { data, dataUpdatedAt, isError, isFetching, refetch } = useQuery({
@@ -65,7 +70,9 @@ export function HealthCard() {
           {data.ok && (
             <p className="tc-health-ms">{t('Phản hồi {ms} ms', { ms: data.latencyMs })}</p>
           )}
-          <p className="tc-health-time">{t('Kiểm tra lúc {time}', { time: data.checkedAt })}</p>
+          <p className="tc-health-time">
+            {t('Kiểm tra lúc {time}', { time: formatCheckedAt(data.checkedAt, language) })}
+          </p>
         </>
       )}
       <Button
@@ -83,7 +90,7 @@ export function HealthCard() {
         <ul className="tc-history" aria-label={t('Các lần kiểm tra gần đây')}>
           {history.map((sample) => (
             <li key={sample.id}>
-              <span>{sample.checkedAt}</span>
+              <span>{formatCheckedAt(sample.checkedAt, language)}</span>
               <strong>{sample.ok ? `${sample.latencyMs} ms` : t('Không phản hồi')}</strong>
             </li>
           ))}

@@ -216,16 +216,33 @@ export function formatAuditTime(t: Translate, iso: string, now: Date = new Date(
   return `${formatDateDMY(date)} ${time}`;
 }
 
+/** Dòng chi tiết; `beforeMapped`, `afterMapped` báo giá trị là nhãn đã ánh xạ (được dịch), không phải chữ gốc. */
+export interface AuditDetailRow extends AuditDiffRow {
+  beforeMapped: boolean;
+  afterMapped: boolean;
+}
+
 /** Các dòng đọc được; mã nội bộ, trường chưa đặt tên và giá trị lồng nhau không hiện ra. */
-export function auditDetailRows(item: Pick<AuditLogItem, 'before' | 'after'>): AuditDiffRow[] {
+export function auditDetailRows(item: Pick<AuditLogItem, 'before' | 'after'>): AuditDetailRow[] {
   const readable = (text: string) => EXTRA_VALUE_LABELS[text] ?? text;
+  // Chữ hiện ra khác giá trị gốc nghĩa là đã được đổi sang nhãn; còn lại là chữ người dùng nhập.
+  const mapped = (source: Record<string, unknown> | null, key: string, text: string) => {
+    const raw = source && typeof source === 'object' ? source[key] : undefined;
+    return typeof raw !== 'string' || raw !== text;
+  };
   return buildAuditDiffRows(item.before, item.after)
-    .map((row) => ({
-      ...row,
-      label: EXTRA_FIELD_LABELS[row.key] ?? row.label,
-      beforeText: readable(row.beforeText),
-      afterText: readable(row.afterText),
-    }))
+    .map((row) => {
+      const beforeText = readable(row.beforeText);
+      const afterText = readable(row.afterText);
+      return {
+        ...row,
+        label: EXTRA_FIELD_LABELS[row.key] ?? row.label,
+        beforeText,
+        afterText,
+        beforeMapped: mapped(item.before, row.key, beforeText),
+        afterMapped: mapped(item.after, row.key, afterText),
+      };
+    })
     .filter(
       (row) =>
         row.label !== UNNAMED_FIELD &&

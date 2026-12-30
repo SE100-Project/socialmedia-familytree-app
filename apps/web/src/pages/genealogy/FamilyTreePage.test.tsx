@@ -1231,6 +1231,11 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
     );
     expect(membersLink?.getAttribute('href')).toBe('/profiles?q=khong%20ton%20tai');
 
+    expect(searchInput.getAttribute('role')).toBe('combobox');
+    expect(searchInput.getAttribute('aria-autocomplete')).toBe('list');
+    expect(searchInput.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(searchInput.getAttribute('aria-controls')).toBeNull();
+
     await act(async () => {
       setter?.call(searchInput, 'chi thu');
       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1240,16 +1245,20 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
 
     const dropdown = container.querySelector('#tr-search-suggestions');
     expect(dropdown).not.toBeNull();
-    const optionBtn = dropdown!.querySelector('li.tr-search-option') as HTMLElement;
-    expect(optionBtn.textContent).toContain('Nguyễn Chi Thứ');
+    expect(dropdown!.getAttribute('role')).toBe('listbox');
+    expect(searchInput.getAttribute('aria-controls')).toBe('tr-search-suggestions');
+    const optionItem = dropdown!.querySelector('[role="option"].tr-search-option') as HTMLElement;
+    expect(optionItem.textContent).toContain('Nguyễn Chi Thứ');
+    expect(optionItem.querySelector('button')).toBeNull();
 
     await act(async () => {
-      optionBtn.click();
+      optionItem.click();
     });
     await flushUi(2);
 
     expect(onSelect).toHaveBeenCalledWith('prof-child-2');
     expect(container.querySelector('#tr-search-suggestions')).toBeNull();
+    expect(searchInput.getAttribute('aria-controls')).toBeNull();
   });
 
   it('hiện nút "Về chỗ tôi" khi người dùng đang nằm trên cây và chọn đúng hồ sơ', async () => {
@@ -1283,15 +1292,15 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
     await flushUi(4);
 
     const options = Array.from(
-      container.querySelectorAll('#tr-search-suggestions li.tr-search-option'),
+      container.querySelectorAll('#tr-search-suggestions [role="option"].tr-search-option'),
     ) as HTMLElement[];
     expect(options.length).toBeGreaterThanOrEqual(2);
-    const pickedBtn = options.find((btn) => btn.textContent?.includes('Nguyễn Chi Thứ'))!;
-    expect(pickedBtn).toBeDefined();
+    const pickedOpt = options.find((opt) => opt.textContent?.includes('Nguyễn Chi Thứ'))!;
+    expect(pickedOpt).toBeDefined();
 
     fitViewMock.mockClear();
     await act(async () => {
-      pickedBtn.click();
+      pickedOpt.click();
     });
     await flushUi(4);
 
@@ -1438,23 +1447,23 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
     const onSelect = vi.fn();
     await renderLargeTree(onSelect, { initialEntry: '/tree?view=list' });
 
-    const rootRow = container.querySelector(
-      '[data-outline-member-id="prof-root"]',
+    const rootItem = container.querySelector(
+      '[role="treeitem"][data-member-id="prof-root"]',
     ) as HTMLElement;
-    expect(rootRow).not.toBeNull();
+    expect(rootItem).not.toBeNull();
     await act(async () => {
-      rootRow.focus();
-      rootRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      rootItem.focus();
+      rootItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
     // Hàng tiếp theo là Trần Cụ Bà (vợ của cụ tổ)
-    expect(document.activeElement?.getAttribute('data-outline-member-id')).toBe('prof-root-spouse');
+    expect(document.activeElement?.getAttribute('data-member-id')).toBe('prof-root-spouse');
 
     await act(async () => {
       document.activeElement!.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
       );
     });
-    expect(document.activeElement?.getAttribute('data-outline-member-id')).toBe('prof-child-1');
+    expect(document.activeElement?.getAttribute('data-member-id')).toBe('prof-child-1');
 
     // ArrowRight mở nhánh Nguyễn Chi Trưởng -> hiện Nguyễn Đời Ba
     await act(async () => {
@@ -1466,19 +1475,19 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
     expect(container.textContent).toContain('Nguyễn Đời Ba');
 
     // ArrowLeft gập nhánh Nguyễn Chi Trưởng -> ẩn Nguyễn Đời Ba
-    const child1Row = container.querySelector(
-      '[data-outline-member-id="prof-child-1"]',
+    const child1Item = container.querySelector(
+      '[role="treeitem"][data-member-id="prof-child-1"]',
     ) as HTMLElement;
     await act(async () => {
-      child1Row.focus();
-      child1Row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      child1Item.focus();
+      child1Item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     });
     await flushUi(2);
     expect(container.textContent).not.toContain('Nguyễn Đời Ba');
 
     // Enter mở hồ sơ
     await act(async () => {
-      child1Row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      child1Item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onSelect).toHaveBeenCalledWith('prof-child-1');
   });
@@ -1500,7 +1509,7 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
     await act(async () => {
       toggle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
-    expect(document.activeElement?.getAttribute('data-outline-member-id')).toBe('prof-root-spouse');
+    expect(document.activeElement?.getAttribute('data-member-id')).toBe('prof-root-spouse');
   });
 
   it('"Về chỗ tôi" hiển thị và tự mở nhánh khi người xem thuộc đời 3 chưa mở', async () => {

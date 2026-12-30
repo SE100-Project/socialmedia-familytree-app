@@ -462,6 +462,7 @@ export function TreeRing({
   };
 
   const center = ring.cells[0];
+  if (!center) return null;
   const centerPeople = root.members.slice(0, 2);
   const centerDeceased =
     centerPeople.length > 0 && centerPeople.every((m) => !m.isAnonymous && m.status === 'DECEASED');

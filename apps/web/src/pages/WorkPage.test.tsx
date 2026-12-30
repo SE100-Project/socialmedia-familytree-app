@@ -202,6 +202,7 @@ describe('Bàn việc', () => {
     // Việc chờ người gửi không nằm trong số đếm.
     expect(screen.getByRole('button', { name: 'Tất cả 4' })).toBeTruthy();
     expect(screen.getByTestId('work-badge').textContent).toBe('4');
+    expect(genealogy.genealogyApi.listJoinRequests).toHaveBeenCalledTimes(1);
     expect(supportApi.list).toHaveBeenCalledWith(
       expect.objectContaining({ scope: 'managed', status: 'PENDING' }),
     );

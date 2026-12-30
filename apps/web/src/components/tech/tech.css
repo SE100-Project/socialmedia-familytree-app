@@ -26,9 +26,11 @@
   border-radius: 8px;
 }
 
-.tc-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+@media (hover: hover) and (pointer: fine) {
+  .tc-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 .tc-empty {

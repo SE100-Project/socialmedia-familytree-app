@@ -107,7 +107,7 @@
   min-height: 69px;
   padding: 12px 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   font-family: inherit;
@@ -115,8 +115,15 @@
   cursor: pointer;
 }
 
-.au-row:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .au-row:hover {
+    background: var(--bg-subtle);
+  }
+}
+
+.au-row:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .au-row:focus-visible {

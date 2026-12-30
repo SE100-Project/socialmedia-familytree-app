@@ -65,8 +65,15 @@
   border-bottom: 0;
 }
 
-.sp-row:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .sp-row:hover {
+    background: var(--bg-subtle);
+  }
+}
+
+.sp-row:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .sp-row-copy {
@@ -382,9 +389,11 @@
   cursor: pointer;
 }
 
-.sp-manual:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+@media (hover: hover) and (pointer: fine) {
+  .sp-manual:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 @media (max-width: 639px) {

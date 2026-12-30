@@ -115,10 +115,14 @@ function SuccessionForm({ clanId }: { clanId: string }) {
 
   // Chuyển xong thì dòng họ đã có Trưởng họ mới, không còn gì để làm ở trang này.
   if (succession.result) {
+    const { transfer, newHeadName } = succession.result;
+    const head = context.previousClanHead;
     return (
       <ResultBanner
-        result={succession.result}
-        newHeadName={succession.result.newHeadName}
+        result={transfer}
+        newHeadName={
+          newHeadName ?? (head?.profileId === transfer.newClanHeadProfileId ? head.fullName : null)
+        }
       />
     );
   }

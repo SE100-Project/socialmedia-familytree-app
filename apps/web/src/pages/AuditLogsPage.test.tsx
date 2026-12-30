@@ -217,6 +217,27 @@ it('kỹ thuật viên chỉ có nhóm kỹ thuật, không lọc theo chi, nhó
   expect(screen.queryByLabelText('Chi')).toBeNull();
 });
 
+it('bản tiếng Anh giữ nguyên chữ người dùng nhập, chỉ dịch nhãn đã ánh xạ', async () => {
+  setLanguage('en');
+  const entry = log('l-1', {
+    before: { name: 'Chi', status: 'OPEN' },
+    after: { name: 'Chi', status: 'RESOLVED' },
+  });
+  vi.spyOn(auditApi, 'list').mockResolvedValue({ items: [entry], nextCursor: null });
+  vi.mocked(auditApi.getById).mockResolvedValue(entry);
+  renderPage();
+  fireEvent.click(await screen.findByRole('button', { name: /Profile updated/ }));
+  const dialog = within(await screen.findByRole('dialog'));
+  const nameRow = dialog.getAllByRole('row').find((row) => row.textContent?.includes('Chi'));
+  expect(nameRow?.textContent).not.toContain('Branch');
+  expect(
+    dialog
+      .getAllByRole('row')
+      .map((row) => row.textContent)
+      .join(' '),
+  ).not.toContain('OPEN');
+});
+
 it('bản tiếng Anh dịch đủ', async () => {
   setLanguage('en');
   vi.spyOn(auditApi, 'list').mockResolvedValue({ items: [log('l-1')], nextCursor: null });

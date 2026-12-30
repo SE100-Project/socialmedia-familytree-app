@@ -57,11 +57,11 @@ export function AuditDetailDialog({ item, onClose }: { item: AuditLogItem; onClo
                 <th scope="row">{t(row.label)}</th>
                 <td>
                   <span className="au-diff-tag">{t('Trước khi đổi')}: </span>
-                  {t(row.beforeText)}
+                  {row.beforeMapped ? t(row.beforeText) : row.beforeText}
                 </td>
                 <td>
                   <span className="au-diff-tag">{t('Sau khi đổi')}: </span>
-                  {t(row.afterText)}
+                  {row.afterMapped ? t(row.afterText) : row.afterText}
                 </td>
               </tr>
             ))}

@@ -43,7 +43,7 @@ export function AgreementStep({ succession }: { succession: Succession }) {
         aria-valuemax={needed}
         aria-valuenow={Math.min(agreedBranchIds.length, needed)}
       >
-        <span style={{ transform: `scaleX(${Math.max(0, Math.min(1, progress / 100))})` }} />
+        <span style={{ transform: `scaleX(${progress / 100})` }} />
       </div>
       <ul className="sc-branches">
         {branchHeads.map((head) => {

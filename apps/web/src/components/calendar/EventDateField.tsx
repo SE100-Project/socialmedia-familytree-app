@@ -68,6 +68,7 @@ export function EventDateField({
           value={value.solar}
           hasError={Boolean(error)}
           disabled={disabled}
+          aria-invalid={Boolean(error)}
           aria-describedby={described}
           onChange={(event) => onChange({ ...value, solar: event.target.value })}
         />
@@ -110,11 +111,11 @@ export function EventDateField({
             inputMode="numeric"
             maxLength={4}
             aria-label={t('Năm âm')}
+            aria-invalid={Boolean(error)}
+            aria-describedby={described}
             placeholder={t('Năm')}
             value={value.year}
             hasError={Boolean(error)}
-            aria-invalid={Boolean(error)}
-            aria-describedby={described}
             disabled={disabled}
             onChange={(event) => changeLunar({ year: event.target.value.replace(/\D/g, '') })}
           />

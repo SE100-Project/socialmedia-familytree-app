@@ -198,6 +198,22 @@ describe('buildAroundMe', () => {
     expect(result.inner.length + result.innerRest).toBe(17);
   });
 
+  it('bỏ qua hộ không có thành viên ở mọi vòng', () => {
+    const emptyUnit = (id: string) => ({ ...family([person(id, 'MALE')]), members: [] });
+    const withEmpty = bigFamily();
+    for (const key of ['Ông', 'Bố', 'BácCả', 'Chú', 'Tôi', 'AnhCả', 'ConTrai']) {
+      withEmpty.childrenById[key] = [emptyUnit(`Trống${key}`), ...withEmpty.childrenById[key]];
+    }
+    const result = buildAroundMe(
+      buildTreeIndex(withEmpty.root, withEmpty.childrenById),
+      'Tôi',
+      'Tôi',
+    )!;
+    const expected = buildAroundMe(index, 'Tôi', 'Tôi')!;
+    expect(titles(result.inner)).toEqual(titles(expected.inner));
+    expect(titles(result.outer)).toEqual(titles(expected.outer));
+  });
+
   it('khuyết danh không kèm danh xưng, người không có trên cây thì trả null', () => {
     const hidden = bigFamily();
     hidden.childrenById['Ông'][1].members[0] = person('Bố', 'MALE', 1955, { isAnonymous: true });

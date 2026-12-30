@@ -7,6 +7,8 @@ import {
   makeEventDefaults,
   pickOccurrence,
   previewOccurrence,
+  readDate,
+  readDateAnyYear,
   switchCalendar,
   toCreatePayload,
   toUpdatePayload,
@@ -65,6 +67,29 @@ describe('ô ngày sự kiện', () => {
     expect(validateDate(t, lunar(1, 1, 1700), false)).toBe('Năm phải từ 1800 đến 2200');
     expect(validateDate(t, lunar(30, 12, 2025), false)).toBe('Tháng này âm lịch chỉ có 29 ngày');
     expect(validateDate(t, lunar(30, 12, 2025), true)).toBeUndefined();
+  });
+
+  it('sự kiện không lặp: chọn tháng nhuận mà năm đó không có thì báo lỗi', () => {
+    expect(validateDate(t, lunar(5, 6, 2026, true), false)).toBe(
+      'Năm này không có tháng nhuận đã chọn',
+    );
+    expect(validateDate(t, lunar(5, 6, 2025, true), false)).toBeUndefined();
+    expect(validateDate(t, lunar(5, 6, 2026, true), true)).toBeUndefined();
+  });
+
+  it('ngày giỗ của người mất trước năm 1800: vẫn đọc được và có xem trước, validateDate vẫn chặn năm', () => {
+    const old = lunar(10, 3, 1750);
+    expect(readDate(old)).toBeNull();
+    expect(readDateAnyYear(old)).toMatchObject({
+      calendar: 'LUNAR',
+      year: 1750,
+      month: 3,
+      day: 10,
+    });
+    const solar = { ...makeEventDefaults('', '2025-08-08').date, solar: '1750-03-10' };
+    expect(readDateAnyYear(solar)).toMatchObject({ calendar: 'SOLAR', year: 1750 });
+    expect(validateDate(t, old, true)).toBe('Năm phải từ 1800 đến 2200');
+    expect(previewOccurrence(old, true, '2026-12-30')?.solarDate).toMatch(/^2027-/);
   });
 
   it('xem trước: một lần lấy đúng ngày, hằng năm lấy lần gần nhất', () => {
