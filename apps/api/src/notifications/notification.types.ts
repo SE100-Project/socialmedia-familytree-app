@@ -103,9 +103,7 @@ export function buildFeedNotificationContent(
     case NOTIFICATION_TYPES.POST_MENTIONED:
       return `Có ${count} người đã nhắc đến bạn trong một bài viết.`;
     case NOTIFICATION_TYPES.POST_TAGGED:
-      return count === 1
-        ? 'Bạn đã được gắn thẻ trong một bài viết, đang chờ xác nhận.'
-        : `Có ${count} người đã gắn thẻ bạn trong bài viết.`;
+      return 'Bạn đã được gắn thẻ trong một bài viết, đang chờ xác nhận.';
     case NOTIFICATION_TYPES.POST_SHARED:
       return `Có ${count} người đã chia sẻ bài viết của bạn.`;
   }

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -9,6 +10,8 @@ import {
 import {
   AccountStatus,
   ContentStatus,
+  MediaKind,
+  MediaStatus,
   MemberStatus,
   PostTagStatus,
   Prisma,
@@ -41,11 +44,16 @@ import {
 } from './dto';
 import {
   AvatarViewerContext,
+  DbClient,
   FeedContextService,
   FeedViewerContext,
   SAFE_MEDIA_SELECT,
 } from './feed-context.service';
 import { FeedMentionService } from './feed-mention.service';
+
+const MENTION_PREVIEW_DISPLAY_REGEX =
+  /@\[([^\]]{1,120})\]\([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\)/gi;
+const PENDING_TAG_PREVIEW_MAX_CODE_POINTS = 140;
 
 interface TagProfileSource {
   id: string;
@@ -155,18 +163,38 @@ export class PostTagService {
       throw new ForbiddenException('Chỉ tác giả bài viết mới có quyền gắn thẻ thành viên');
     }
 
-    const postMediaId = dto.postMediaId ?? null;
+    const postMediaId = dto.postMediaId ? dto.postMediaId.trim().toLowerCase() : null;
     if (postMediaId) {
       const attachment = await this.prisma.attachment.findFirst({
         where: { id: postMediaId, postId },
-        select: { id: true },
+        select: {
+          id: true,
+          mimeType: true,
+          mediaAsset: { select: { status: true, kind: true } },
+        },
       });
       if (!attachment) {
         throw new NotFoundException('Không tìm thấy ảnh đính kèm thuộc bài viết này');
       }
+      if (attachment.mediaAsset) {
+        if (attachment.mediaAsset.status !== MediaStatus.READY) {
+          throw new BadRequestException('Ảnh đính kèm chưa sẵn sàng để gắn thẻ');
+        }
+        if (attachment.mediaAsset.kind !== MediaKind.IMAGE) {
+          throw new BadRequestException('Chỉ hỗ trợ gắn thẻ trực tiếp trên tệp ảnh');
+        }
+      } else if (
+        typeof attachment.mimeType === 'string' &&
+        attachment.mimeType.length > 0 &&
+        !attachment.mimeType.toLowerCase().startsWith('image/')
+      ) {
+        throw new BadRequestException('Chỉ hỗ trợ gắn thẻ trực tiếp trên tệp ảnh');
+      }
     }
 
-    const uniqueProfileIds = Array.from(new Set(dto.taggedProfileIds.map((id) => id.trim())));
+    const uniqueProfileIds = Array.from(
+      new Set(dto.taggedProfileIds.map((id) => id.trim().toLowerCase())),
+    );
     if (uniqueProfileIds.length === 0) {
       throw new BadRequestException('Vui lòng chọn ít nhất 1 thành viên để gắn thẻ');
     }
@@ -217,7 +245,7 @@ export class PostTagService {
       },
     });
 
-    const profileMap = new Map(targetProfiles.map((p) => [p.id, p]));
+    const profileMap = new Map(targetProfiles.map((p) => [p.id.toLowerCase(), p]));
     const validatedTargets: Array<{
       profile: (typeof targetProfiles)[number];
       accountId: string;
@@ -231,6 +259,9 @@ export class PostTagService {
       }
       if (profile.status === MemberStatus.REMOVED) {
         throw new BadRequestException('Không thể gắn thẻ hồ sơ đã xóa mềm (Khuyết danh)');
+      }
+      if (profile.status !== MemberStatus.ALIVE) {
+        throw new BadRequestException('Chỉ có thể gắn thẻ thành viên còn sống');
       }
 
       const linkedAccount = profile.account ?? profile.accountProfileLink?.account ?? null;
@@ -261,81 +292,129 @@ export class PostTagService {
       });
     }
 
-    const recipientAccountIdsToNotify: string[] = [];
-
-    const savedRows = await this.prisma.$transaction(async (tx) => {
-      const activeTags = await tx.postTag.findMany({
-        where: {
-          postId,
-          status: { in: [PostTagStatus.PENDING, PostTagStatus.APPROVED] },
-        },
-        include: { taggedProfile: { select: TAG_PROFILE_SELECT } },
-      });
-
-      const activeByKey = new Map<string, PostTagRowSource>();
-      for (const tag of activeTags) {
-        activeByKey.set(`${tag.postMediaId ?? ''}:${tag.taggedProfileId}`, tag);
-      }
-
-      const toCreate = validatedTargets.filter(
-        (t) => !activeByKey.has(`${postMediaId ?? ''}:${t.profile.id}`),
-      );
-      if (activeTags.length + toCreate.length > MAX_TAGS_PER_POST) {
-        throw new BadRequestException(
-          `Mỗi bài viết chỉ được gắn tối đa ${MAX_TAGS_PER_POST} thẻ đang hiệu lực`,
-        );
-      }
-
-      const results: PostTagRowSource[] = [];
-      for (const target of validatedTargets) {
-        const key = `${postMediaId ?? ''}:${target.profile.id}`;
-        const existing = activeByKey.get(key);
-        if (existing) {
-          results.push(existing);
-          continue;
+    const { savedRows, recipientAccountIdsToNotify } = await this.prisma.$transaction(
+      async (tx) => {
+        if (typeof tx.$queryRaw === 'function') {
+          await tx.$queryRaw`SELECT "id" FROM "Post" WHERE "id" = ${postId} FOR UPDATE`;
         }
 
-        const created = await tx.postTag.create({
-          data: {
+        const activeTags = await tx.postTag.findMany({
+          where: {
             postId,
-            postMediaId,
-            taggedProfileId: target.profile.id,
-            taggedById: user.id,
-            status: target.autoApprove ? PostTagStatus.APPROVED : PostTagStatus.PENDING,
-            respondedAt: target.autoApprove ? now : null,
+            status: { in: [PostTagStatus.PENDING, PostTagStatus.APPROVED] },
           },
           include: { taggedProfile: { select: TAG_PROFILE_SELECT } },
         });
 
-        await this.audit.log({
-          actorId: user.id,
-          action: 'POST_TAG_CREATED',
-          entityType: 'POST_TAG',
-          entityId: created.id,
-          after: {
-            clanId: viewer.clanId,
-            branchId: post.branchId,
-            postId,
-            postMediaId,
-            taggedProfileId: target.profile.id,
-            status: created.status,
-          },
-          tx,
-        });
-
-        if (!target.autoApprove) {
-          recipientAccountIdsToNotify.push(target.accountId);
+        const activeByKey = new Map<string, PostTagRowSource>();
+        for (const tag of activeTags) {
+          activeByKey.set(`${tag.postMediaId ?? ''}:${tag.taggedProfileId}`, tag);
         }
-        results.push(created);
-      }
 
-      return results;
-    });
+        const toCreate = validatedTargets.filter(
+          (t) => !activeByKey.has(`${postMediaId ?? ''}:${t.profile.id}`),
+        );
+
+        const nonSelfNewTargetProfileIds = toCreate
+          .filter((t) => !t.autoApprove)
+          .map((t) => t.profile.id);
+        if (nonSelfNewTargetProfileIds.length > 0) {
+          const priorRemovedTags = await tx.postTag.findMany({
+            where: {
+              postId,
+              taggedProfileId: { in: nonSelfNewTargetProfileIds },
+              status: PostTagStatus.REMOVED,
+            },
+            select: { taggedProfileId: true, removedById: true },
+          });
+          const optOutProfileIds = new Set<string>();
+          for (const target of toCreate) {
+            if (target.autoApprove) continue;
+            if (
+              priorRemovedTags.some(
+                (row) =>
+                  row.taggedProfileId === target.profile.id &&
+                  row.removedById === target.accountId,
+              )
+            ) {
+              optOutProfileIds.add(target.profile.id);
+            }
+          }
+          if (optOutProfileIds.size > 0) {
+            throw new ForbiddenException(
+              'Thành viên này đã từ chối hoặc gỡ thẻ khỏi bài viết này, không thể gắn thẻ lại',
+            );
+          }
+        }
+
+        if (activeTags.length + toCreate.length > MAX_TAGS_PER_POST) {
+          throw new BadRequestException(
+            `Mỗi bài viết chỉ được gắn tối đa ${MAX_TAGS_PER_POST} thẻ đang hiệu lực`,
+          );
+        }
+
+        const results: PostTagRowSource[] = [];
+        const notifyRecipients: string[] = [];
+        for (const target of validatedTargets) {
+          const key = `${postMediaId ?? ''}:${target.profile.id}`;
+          const existing = activeByKey.get(key);
+          if (existing) {
+            results.push(existing);
+            continue;
+          }
+
+          let created: PostTagRowSource;
+          try {
+            created = await tx.postTag.create({
+              data: {
+                postId,
+                postMediaId,
+                taggedProfileId: target.profile.id,
+                taggedById: user.id,
+                status: target.autoApprove ? PostTagStatus.APPROVED : PostTagStatus.PENDING,
+                respondedAt: target.autoApprove ? now : null,
+              },
+              include: { taggedProfile: { select: TAG_PROFILE_SELECT } },
+            });
+          } catch (err) {
+            if (this.context.isPrismaUniqueError(err)) {
+              throw new ConflictException(
+                'Thành viên này đã được gắn thẻ trong bài viết hoặc ảnh này',
+              );
+            }
+            throw err;
+          }
+
+          await this.audit.log({
+            actorId: user.id,
+            action: 'POST_TAG_CREATED',
+            entityType: 'POST_TAG',
+            entityId: created.id,
+            after: {
+              clanId: viewer.clanId,
+              branchId: post.branchId,
+              postId,
+              postMediaId,
+              taggedProfileId: target.profile.id,
+              status: created.status,
+            },
+            tx,
+          });
+
+          if (!target.autoApprove) {
+            notifyRecipients.push(target.accountId);
+          }
+          results.push(created);
+        }
+
+        return { savedRows: results, recipientAccountIdsToNotify: notifyRecipients };
+      },
+    );
 
     if (recipientAccountIdsToNotify.length > 0) {
       await this.dispatchTagNotifications(user.id, recipientAccountIdsToNotify, {
         postId,
-        groupKey: postMediaId ? `${postId}:${postMediaId}` : postId,
+        groupKey: postId,
       });
     }
 
@@ -410,7 +489,7 @@ export class PostTagService {
       where: cursorClause ? { AND: [baseWhere, cursorClause] } : baseWhere,
       include: {
         taggedProfile: { select: TAG_PROFILE_SELECT },
-        post: { select: { content: true, createdAt: true } },
+        post: { select: { id: true, branchId: true, content: true, createdAt: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
@@ -418,15 +497,31 @@ export class PostTagService {
 
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
-    const views = await this.mapTagViews(page, user, viewer);
+    const uniquePostsForMasking = Array.from(
+      new Map(
+        page.map((row) => [
+          row.post.id ?? row.postId,
+          {
+            id: row.post.id ?? row.postId,
+            branchId: row.post.branchId ?? null,
+            content: row.post.content ?? '',
+          },
+        ]),
+      ).values(),
+    );
+    const [views, mentionHydration] = await Promise.all([
+      this.mapTagViews(page, user, viewer),
+      this.mention.hydrateMentionsAndMaskContent(uniquePostsForMasking, viewer.clanId),
+    ]);
 
     const items: PendingPostTagItemDto[] = views.map((view, idx) => {
-      const rawContent = page[idx].post.content ?? '';
+      const rowPost = page[idx].post;
+      const postKey = rowPost.id ?? page[idx].postId;
+      const rawContent = mentionHydration.get(postKey)?.content ?? rowPost.content ?? '';
       return {
         ...view,
-        postContentPreview:
-          rawContent.length > 140 ? `${rawContent.slice(0, 140).trimEnd()}…` : rawContent,
-        postCreatedAt: page[idx].post.createdAt.toISOString(),
+        postContentPreview: this.buildPostContentPreview(rawContent),
+        postCreatedAt: rowPost.createdAt.toISOString(),
       };
     });
 
@@ -443,7 +538,15 @@ export class PostTagService {
     dto: RespondPostTagDto,
   ): Promise<PostTagViewDto> {
     const viewer = await this.context.resolveViewerContext(user);
-    const post = await this.context.assertPostInteractable(postId, viewer);
+    const post = await this.prisma.post.findUnique({
+      where: { id: postId },
+      select: { id: true, clanId: true, branchId: true, status: true, authorId: true },
+    });
+    if (!post || post.clanId !== viewer.clanId) {
+      throw new NotFoundException('Không tìm thấy bài viết');
+    }
+
+    const approve = dto.action === 'APPROVE';
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.postTag.findFirst({
@@ -451,17 +554,27 @@ export class PostTagService {
         include: { taggedProfile: { select: TAG_PROFILE_SELECT } },
       });
       if (!existing) {
+        // Giữ hành vi không rò rỉ trạng thái bài ngoài chi với người không phải người được gắn thẻ
+        this.context.assertCanViewPostScope(post, viewer);
         throw new NotFoundException('Không tìm thấy thẻ gắn thành viên trong bài viết');
       }
 
-      if (!this.isTaggedMember(existing.taggedProfile, user)) {
+      const isTagged = this.isTaggedMember(existing.taggedProfile, user);
+      if (!isTagged) {
+        this.context.assertCanViewPostScope(post, viewer);
         throw new ForbiddenException(
           'Chỉ người được gắn thẻ mới có quyền xác nhận hoặc từ chối thẻ này',
         );
       }
 
-      if (existing.taggedProfile.status === MemberStatus.REMOVED) {
-        throw new BadRequestException('Hồ sơ gắn thẻ đã bị xóa mềm, không thể xác nhận');
+      if (approve) {
+        this.context.assertCanViewPostScope(post, viewer);
+        if (post.status !== ContentStatus.PUBLISHED) {
+          throw new BadRequestException('Bài viết đã bị ẩn hoặc đã xóa, không thể xác nhận thẻ');
+        }
+        if (existing.taggedProfile.status === MemberStatus.REMOVED) {
+          throw new BadRequestException('Hồ sơ gắn thẻ đã bị xóa mềm, không thể xác nhận');
+        }
       }
 
       if (existing.status !== PostTagStatus.PENDING) {
@@ -469,16 +582,25 @@ export class PostTagService {
       }
 
       const now = new Date();
-      const approve = dto.action === 'APPROVE';
-      const saved = await tx.postTag.update({
-        where: { id: tagId },
+      const nextStatus = approve ? PostTagStatus.APPROVED : PostTagStatus.REMOVED;
+      const updateResult = await tx.postTag.updateMany({
+        where: { id: tagId, postId, status: PostTagStatus.PENDING },
         data: {
-          status: approve ? PostTagStatus.APPROVED : PostTagStatus.REMOVED,
+          status: nextStatus,
           respondedAt: now,
-          ...(approve ? {} : { removedAt: now }),
+          ...(approve ? {} : { removedAt: now, removedById: user.id }),
         },
-        include: { taggedProfile: { select: TAG_PROFILE_SELECT } },
       });
+      if (updateResult.count === 0) {
+        throw new BadRequestException('Thẻ này đã được xử lý hoặc đã bị gỡ trước đó');
+      }
+
+      const saved: PostTagRowSource = {
+        ...existing,
+        status: nextStatus,
+        respondedAt: now,
+        removedAt: approve ? existing.removedAt : now,
+      };
 
       await this.audit.log({
         actorId: user.id,
@@ -496,6 +618,8 @@ export class PostTagService {
         tx,
       });
 
+      await this.cleanupPendingTagNotificationInTx(tx, postId, existing.taggedProfile);
+
       return saved;
     });
 
@@ -512,7 +636,6 @@ export class PostTagService {
     if (!post || post.clanId !== viewer.clanId) {
       throw new NotFoundException('Không tìm thấy bài viết');
     }
-    this.context.assertCanViewPostScope(post, viewer);
 
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.postTag.findFirst({
@@ -520,11 +643,15 @@ export class PostTagService {
         include: { taggedProfile: { select: TAG_PROFILE_SELECT } },
       });
       if (!existing) {
+        this.context.assertCanViewPostScope(post, viewer);
         throw new NotFoundException('Không tìm thấy thẻ gắn thành viên trong bài viết');
       }
 
       const isAuthor = post.authorId === user.id;
       const isTagged = this.isTaggedMember(existing.taggedProfile, user);
+      if (!isTagged) {
+        this.context.assertCanViewPostScope(post, viewer);
+      }
       if (!isAuthor && !isTagged) {
         throw new ForbiddenException(
           'Chỉ tác giả bài viết hoặc người được gắn thẻ mới có quyền gỡ thẻ này',
@@ -536,13 +663,17 @@ export class PostTagService {
       }
 
       const now = new Date();
-      await tx.postTag.update({
-        where: { id: tagId },
+      const updateResult = await tx.postTag.updateMany({
+        where: { id: tagId, postId, status: { not: PostTagStatus.REMOVED } },
         data: {
           status: PostTagStatus.REMOVED,
           removedAt: now,
+          removedById: user.id,
         },
       });
+      if (updateResult.count === 0) {
+        throw new BadRequestException('Thẻ này đã được gỡ trước đó');
+      }
 
       await this.audit.log({
         actorId: user.id,
@@ -566,6 +697,10 @@ export class PostTagService {
         },
         tx,
       });
+
+      if (existing.status === PostTagStatus.PENDING) {
+        await this.cleanupPendingTagNotificationInTx(tx, postId, existing.taggedProfile);
+      }
 
       return {
         id: tagId,
@@ -673,6 +808,67 @@ export class PostTagService {
         };
       }),
     );
+  }
+
+  private buildPostContentPreview(maskedContent: string): string {
+    const readable = maskedContent.replace(
+      new RegExp(MENTION_PREVIEW_DISPLAY_REGEX.source, 'gi'),
+      (_match, fullName: string) => `@${fullName}`,
+    );
+    const codePoints = Array.from(readable);
+    if (codePoints.length <= PENDING_TAG_PREVIEW_MAX_CODE_POINTS) {
+      return readable;
+    }
+    return `${codePoints.slice(0, PENDING_TAG_PREVIEW_MAX_CODE_POINTS).join('').trimEnd()}…`;
+  }
+
+  private async cleanupPendingTagNotificationInTx(
+    tx: DbClient,
+    postId: string,
+    taggedProfile: TagProfileSource,
+  ): Promise<void> {
+    const recipientAccountId =
+      taggedProfile.account?.id ??
+      taggedProfile.accountProfileLink?.accountId ??
+      taggedProfile.accountId;
+    if (
+      !recipientAccountId ||
+      !tx.notification ||
+      typeof tx.notification.deleteMany !== 'function'
+    ) {
+      return;
+    }
+
+    const remainingPending =
+      typeof tx.postTag?.count === 'function'
+        ? await tx.postTag.count({
+            where: {
+              postId,
+              taggedProfileId: taggedProfile.id,
+              status: PostTagStatus.PENDING,
+            },
+          })
+        : (
+            await tx.postTag.findMany({
+              where: {
+                postId,
+                taggedProfileId: taggedProfile.id,
+                status: PostTagStatus.PENDING,
+              },
+              select: { id: true },
+            })
+          ).length;
+
+    if (remainingPending > 0) {
+      return;
+    }
+
+    const dedupeKey = buildGroupedNotificationDedupeKey(
+      NOTIFICATION_TYPES.POST_TAGGED,
+      postId,
+      recipientAccountId,
+    );
+    await tx.notification.deleteMany({ where: { dedupeKey } });
   }
 
   private isTaggedMember(profile: TagProfileSource, user: AuthUser): boolean {

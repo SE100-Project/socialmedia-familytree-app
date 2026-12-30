@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PostTagStatus } from '@prisma/client';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -25,6 +25,11 @@ export class CreatePostTagsDto {
     description: `Danh sách UUID hồ sơ thành viên cần gắn thẻ (1..${MAX_TAGS_PER_POST})`,
     example: ['55555555-5555-4555-8555-555555555555'],
   })
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? value.map((item) => (typeof item === 'string' ? item.trim().toLowerCase() : item))
+      : value,
+  )
   @IsArray({ message: 'taggedProfileIds phải là mảng UUID hợp lệ' })
   @ArrayMinSize(1, { message: 'Vui lòng chọn ít nhất 1 thành viên để gắn thẻ' })
   @ArrayMaxSize(MAX_TAGS_PER_POST, {
@@ -39,6 +44,7 @@ export class CreatePostTagsDto {
     description: 'UUID ảnh đính kèm (Attachment.id) thuộc bài viết nếu gắn thẻ trực tiếp trên ảnh',
   })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
   @IsUUID('all', { message: 'postMediaId phải là UUID hợp lệ' })
   postMediaId?: string;
 }
@@ -58,6 +64,7 @@ export class ListPendingTagsQueryDto {
     description: 'Con trỏ phân trang (ID thẻ cuối trang trước)',
   })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
   @IsUUID('all', { message: 'cursor phải là UUID hợp lệ' })
   cursor?: string;
 

@@ -136,6 +136,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 23 | `20261227150000_add_post_share_target_index` | Partial expression index `Post_clanId_share_targetPostId_published_idx` trên `Post("clanId", ("embedPayload"->>'targetPostId'))` cho bài chia sẻ `PUBLISHED` (PR 3B) |
 | 24 | `20261227160000_media_storage_purge` | Thêm `MediaAsset.storagePurgedAt` để xóa lại tệp còn sót trên kho lưu trữ; index `(status, createdAt)` và `(status, storagePurgedAt, updatedAt)` |
 | 25 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
+| 26 | `20261229200000_add_post_tags` | Enum `PostTagStatus` (`PENDING`, `APPROVED`, `REMOVED`), bảng `PostTag` (`postId`, `postMediaId`, `taggedProfileId`, `taggedById`, `removedById`, `status`, `respondedAt`, `removedAt`), 5 FK index và 2 partial unique index chống trùng thẻ hiệu lực (B3-18) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -164,6 +165,7 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
 | `Post_clanId_share_targetPostId_published_idx` | `Post` | Partial expression index trên `("clanId", ("embedPayload"->>'targetPostId')) WHERE status = 'PUBLISHED' AND "embedType" = 'SHARE' AND "embedPayload"->>'targetPostId' IS NOT NULL` tối ưu đếm lượt chia sẻ bài viết | `20261227150000_add_post_share_target_index` |
 | `trg_audit_log_set_scope` | `AuditLog` | Tính `clanIds`, `branchIds` lúc ghi (hàm `fn_audit_log_scope`), ghi đè giá trị tự gán | `20261227170000_audit_log_scope` |
+| `PostTag_post_profile_active_key`, `PostTag_media_profile_active_key` | `PostTag` | Partial unique index chống trùng thẻ đang hiệu lực (`status <> 'REMOVED'`) trên cùng bài viết (`postMediaId IS NULL`) hoặc cùng ảnh (`postMediaId IS NOT NULL`), vẫn cho phép tác giả gắn lại nếu đã gỡ nhầm | `20261229200000_add_post_tags` |
 
 **Phạm vi xem nhật ký (UC-40):** `clanIds`, `branchIds` được chốt tại lúc ghi. Nơi ghi nhật ký không cần truyền, nhưng phải ghi **sau** khi đã lưu dữ liệu liên quan trong cùng transaction. Thêm `entityType` mới thì phải có `clanId`/`branchId` trong `before`/`after`, hoặc thêm một nhánh vào `fn_audit_log_scope` bằng migration mới; nếu không, Trưởng họ và Trưởng chi sẽ không thấy dòng đó.
 

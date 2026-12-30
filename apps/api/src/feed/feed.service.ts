@@ -80,10 +80,21 @@ export class FeedService {
     const comment =
       commentService ??
       new CommentService(prisma, policy, audit, ctx, mention, react, notifications);
+    const tags = postTagService ?? new PostTagService(prisma, audit, ctx, mention, notifications);
     const mod =
       feedModeration ??
-      new FeedModerationService(prisma, policy, audit, ctx, fMedia, fEmbed, mention, share, react);
-    const tags = postTagService ?? new PostTagService(prisma, audit, ctx, mention, notifications);
+      new FeedModerationService(
+        prisma,
+        policy,
+        audit,
+        ctx,
+        fMedia,
+        fEmbed,
+        mention,
+        share,
+        react,
+        tags,
+      );
     this.feedMention = mention;
     this.feedShare = share;
     this.reactionService = react;

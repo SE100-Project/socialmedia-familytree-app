@@ -9,6 +9,7 @@ CREATE TABLE "PostTag" (
     "postMediaId" TEXT,
     "taggedProfileId" TEXT NOT NULL,
     "taggedById" TEXT NOT NULL,
+    "removedById" TEXT,
     "status" "PostTagStatus" NOT NULL DEFAULT 'PENDING',
     "respondedAt" TIMESTAMP(3),
     "removedAt" TIMESTAMP(3),
@@ -22,6 +23,7 @@ CREATE INDEX "PostTag_postId_status_idx" ON "PostTag"("postId", "status");
 CREATE INDEX "PostTag_postMediaId_idx" ON "PostTag"("postMediaId");
 CREATE INDEX "PostTag_taggedProfileId_status_createdAt_idx" ON "PostTag"("taggedProfileId", "status", "createdAt");
 CREATE INDEX "PostTag_taggedById_idx" ON "PostTag"("taggedById");
+CREATE INDEX "PostTag_removedById_idx" ON "PostTag"("removedById");
 
 -- Chống trùng thẻ đang chờ duyệt hoặc đã xác nhận trên cùng bài viết / cùng ảnh (cho phép gắn lại nếu đã REMOVED)
 CREATE UNIQUE INDEX "PostTag_post_profile_active_key"
@@ -43,3 +45,6 @@ ALTER TABLE "PostTag" ADD CONSTRAINT "PostTag_taggedProfileId_fkey"
 
 ALTER TABLE "PostTag" ADD CONSTRAINT "PostTag_taggedById_fkey"
     FOREIGN KEY ("taggedById") REFERENCES "Account"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+ALTER TABLE "PostTag" ADD CONSTRAINT "PostTag_removedById_fkey"
+    FOREIGN KEY ("removedById") REFERENCES "Account"("id") ON DELETE SET NULL ON UPDATE CASCADE;

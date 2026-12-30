@@ -340,6 +340,7 @@ export class ListPostsQueryDto {
     description: 'Lọc các bài viết có gắn thẻ đã xác nhận (APPROVED) của hồ sơ thành viên này',
   })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
   @IsUUID('all', { message: 'taggedProfileId phải là UUID hợp lệ' })
   taggedProfileId?: string;
 

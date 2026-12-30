@@ -92,6 +92,15 @@ export class PostService {
         hydrateMentionsAndMaskContent: this.mention.hydrateMentionsAndMaskContent.bind(
           this.mention,
         ),
+        hydrateApprovedTagsForPosts: this.postTags
+          ? (postIds, viewerUser, viewerScope, avatarCache) =>
+              this.postTags!.hydrateApprovedTagsForPosts(
+                postIds,
+                viewerUser,
+                viewerScope,
+                avatarCache,
+              )
+          : undefined,
       },
       options,
     );
@@ -294,8 +303,9 @@ export class PostService {
         ? {
             tags: {
               some: {
-                taggedProfileId: query.taggedProfileId,
+                taggedProfileId: query.taggedProfileId.trim().toLowerCase(),
                 status: PostTagStatus.APPROVED,
+                taggedProfile: { status: { not: MemberStatus.REMOVED } },
               },
             },
           }
@@ -778,8 +788,9 @@ export class PostService {
     const viewer = await this.context.resolveViewerContext(user);
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
 
+    const normalizedProfileId = profileId.trim().toLowerCase();
     const targetProfile = await this.prisma.memberProfile.findFirst({
-      where: { id: profileId, clanId: viewer.clanId },
+      where: { id: normalizedProfileId, clanId: viewer.clanId },
       select: {
         id: true,
         status: true,

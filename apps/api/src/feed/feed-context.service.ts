@@ -243,6 +243,12 @@ export interface SinglePostHydrationDeps {
     viewer: FeedViewerScope,
   ) => Promise<Map<string, number>>;
   hydrateMentionsAndMaskContent: MentionHydrator;
+  hydrateApprovedTagsForPosts?: (
+    postIds: readonly string[],
+    user: AuthUser,
+    viewer: FeedViewerContext,
+    avatarCache?: Map<string, Promise<string | null>>,
+  ) => Promise<Map<string, PostTagViewDto[]> | undefined>;
 }
 
 export type SinglePostHydrationOptions =
@@ -250,6 +256,7 @@ export type SinglePostHydrationOptions =
   | {
       includeReactions?: boolean;
       includeShareCount?: boolean;
+      includeTags?: boolean;
       resolvedMentions?: ResolvedMentionDto[];
     };
 
@@ -768,10 +775,11 @@ export class FeedContextService {
   ): Promise<PostViewDto> {
     const normalized =
       typeof options === 'boolean'
-        ? { includeReactions: options, includeShareCount: options }
+        ? { includeReactions: options, includeShareCount: options, includeTags: true }
         : {
             includeReactions: options.includeReactions ?? true,
             includeShareCount: options.includeShareCount ?? true,
+            includeTags: options.includeTags ?? true,
             resolvedMentions: options.resolvedMentions,
           };
 
@@ -783,19 +791,29 @@ export class FeedContextService {
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     };
-    const [avatarUrl, hydratedEmbeds, reactionSummaries, shareCounts, mentionHydration, media] =
-      await Promise.all([
-        this.resolveAuthorAvatarUrl(post.author, avatarViewer, avatarCache),
-        deps.hydrateEmbedPayloads([post], viewer, avatarCache, avatarViewer),
-        normalized.includeReactions
-          ? deps.aggregateReactionsForPosts([post.id], user.id)
-          : Promise.resolve(new Map<string, ReactionSummary>()),
-        normalized.includeShareCount
-          ? deps.aggregateShareCountsForPosts([post.id], viewer)
-          : Promise.resolve(new Map<string, number>()),
-        deps.hydrateMentionsAndMaskContent([post], viewer.clanId),
-        deps.mapMediaList(post.attachments, mediaUrlCache),
-      ]);
+    const [
+      avatarUrl,
+      hydratedEmbeds,
+      reactionSummaries,
+      shareCounts,
+      mentionHydration,
+      media,
+      approvedTags,
+    ] = await Promise.all([
+      this.resolveAuthorAvatarUrl(post.author, avatarViewer, avatarCache),
+      deps.hydrateEmbedPayloads([post], viewer, avatarCache, avatarViewer),
+      normalized.includeReactions
+        ? deps.aggregateReactionsForPosts([post.id], user.id)
+        : Promise.resolve(new Map<string, ReactionSummary>()),
+      normalized.includeShareCount
+        ? deps.aggregateShareCountsForPosts([post.id], viewer)
+        : Promise.resolve(new Map<string, number>()),
+      deps.hydrateMentionsAndMaskContent([post], viewer.clanId),
+      deps.mapMediaList(post.attachments, mediaUrlCache),
+      normalized.includeTags && deps.hydrateApprovedTagsForPosts
+        ? deps.hydrateApprovedTagsForPosts([post.id], user, viewer, avatarCache)
+        : Promise.resolve(undefined),
+    ]);
 
     const mentionData = mentionHydration.get(post.id);
     const mentions =
@@ -811,6 +829,7 @@ export class FeedContextService {
       hydratedEmbeds.get(post.id) ?? null,
       shareCounts.get(post.id) ?? 0,
       mentions,
+      approvedTags?.get(post.id),
     );
   }
 }

@@ -1,4 +1,4 @@
-// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 35 model trên schema public.
+// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 36 model trên schema public.
 // Quy ước: tên model/field tiếng Anh, chú thích tiếng Việt; ánh xạ khái niệm với Báo cáo CSDL xem docs/database.md.
 // Partial/expression index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
 
@@ -278,6 +278,7 @@ model Account {
   assignedTickets       SupportTicket[]        @relation("SupportTicketAssignee")
   supportTicketEntries  SupportTicketEntry[]
   createdPostTags       PostTag[]              @relation("PostTagCreator")
+  removedPostTags       PostTag[]              @relation("PostTagRemover")
 }
 
 /// Bảo mật xác thực TOTP (Google Authenticator) - Bảng bảo mật riêng biệt
@@ -527,6 +528,7 @@ model PostTag {
   postMediaId     String?
   taggedProfileId String
   taggedById      String
+  removedById     String?
   status          PostTagStatus @default(PENDING)
   respondedAt     DateTime?
   removedAt       DateTime?
@@ -537,11 +539,13 @@ model PostTag {
   postMedia     Attachment?   @relation(fields: [postMediaId], references: [id], onDelete: Cascade)
   taggedProfile MemberProfile @relation(fields: [taggedProfileId], references: [id], onDelete: Restrict)
   taggedBy      Account       @relation("PostTagCreator", fields: [taggedById], references: [id], onDelete: Restrict)
+  removedBy     Account?      @relation("PostTagRemover", fields: [removedById], references: [id], onDelete: SetNull)
 
   @@index([postId, status])
   @@index([postMediaId])
   @@index([taggedProfileId, status, createdAt])
   @@index([taggedById])
+  @@index([removedById])
   // Partial unique indexes "PostTag_post_profile_active_key" và "PostTag_media_profile_active_key"
   // chống trùng thẻ đang hiệu lực (status <> 'REMOVED'):
   // xem apps/api/prisma/migrations/20261229200000_add_post_tags/migration.sql.

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
   ValidationPipe,
@@ -10,10 +11,12 @@ import {
 import {
   AccountStatus,
   ContentStatus,
+  MediaKind,
   MediaStatus,
   MemberStatus,
   PostEmbedType,
   PostTagStatus,
+  Prisma,
   RoleType,
   VisibilityScope,
 } from '@prisma/client';
@@ -21,8 +24,15 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { MediaService } from '../media/media.service';
-import { NotificationService } from '../notifications/notification.service';
-import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from '../notifications/notification.types';
+import {
+  buildGroupedNotificationDedupeKey,
+  NotificationService,
+} from '../notifications/notification.service';
+import {
+  buildFeedNotificationContent,
+  NOTIFICATION_REF_TYPES,
+  NOTIFICATION_TYPES,
+} from '../notifications/notification.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePostTagsDto, RespondPostTagDto } from './dto';
 import { FeedController } from './feed.controller';
@@ -70,6 +80,7 @@ interface MockTag {
   postMediaId: string | null;
   taggedProfileId: string;
   taggedById: string;
+  removedById: string | null;
   status: PostTagStatus;
   respondedAt: Date | null;
   removedAt: Date | null;
@@ -83,6 +94,9 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
   const postPublicId = '33333333-3333-4333-8333-333333333301';
   const postBranchAId = '33333333-3333-4333-8333-333333333302';
   const media1Id = '44444444-4444-4444-8444-444444444401';
+  const media2Id = '44444444-4444-4444-8444-444444444402';
+  const mediaPendingId = '44444444-4444-4444-8444-444444444403';
+  const mediaVideoId = '44444444-4444-4444-8444-444444444404';
 
   const profAuthorAId = '55555555-5555-4555-8555-555555555501';
   const profPeerAId = '55555555-5555-4555-8555-555555555502';
@@ -90,6 +104,7 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
   const profHeadId = '55555555-5555-4555-8555-555555555504';
   const profRemovedId = '55555555-5555-4555-8555-555555555505';
   const profNoAccountId = '55555555-5555-4555-8555-555555555506';
+  const profDeceasedId = '55555555-5555-4555-8555-555555555507';
 
   const authorA: AuthUser = {
     id: 'acc-author-a',
@@ -244,6 +259,26 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
         account: null,
         accountProfileLink: null,
       },
+      {
+        id: profDeceasedId,
+        clanId,
+        branchId: branchA,
+        fullName: 'Cụ Đã Mất',
+        status: MemberStatus.DECEASED,
+        generation: 3,
+        accountId: 'acc-deceased',
+        branch: { name: 'Chi Trưởng' },
+        portraitMedia: null,
+        privacy: null,
+        account: {
+          id: 'acc-deceased',
+          status: AccountStatus.ACTIVE,
+          displayName: 'Cụ Đã Mất',
+          avatarMedia: null,
+          roles: [],
+        },
+        accountProfileLink: null,
+      },
     ];
 
     const posts: MockPost[] = [
@@ -277,8 +312,34 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
       },
     ];
 
-    const attachments = [{ id: media1Id, postId: postPublicId }];
+    const attachments = [
+      {
+        id: media1Id,
+        postId: postPublicId,
+        mimeType: 'image/jpeg',
+        mediaAsset: { status: MediaStatus.READY, kind: MediaKind.IMAGE },
+      },
+      {
+        id: media2Id,
+        postId: postPublicId,
+        mimeType: 'image/png',
+        mediaAsset: { status: MediaStatus.READY, kind: MediaKind.IMAGE },
+      },
+      {
+        id: mediaPendingId,
+        postId: postPublicId,
+        mimeType: 'image/jpeg',
+        mediaAsset: { status: MediaStatus.PENDING, kind: MediaKind.IMAGE },
+      },
+      {
+        id: mediaVideoId,
+        postId: postPublicId,
+        mimeType: 'video/mp4',
+        mediaAsset: { status: MediaStatus.READY, kind: MediaKind.VIDEO },
+      },
+    ];
     const tags: MockTag[] = [];
+    const deletedNotificationKeys: string[] = [];
     let tagSeq = 1;
 
     const matchesTagWhere = (row: MockTag, where?: Record<string, any>): boolean => {
@@ -304,6 +365,7 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
       if (where.status) {
         if (typeof where.status === 'string' && row.status !== where.status) return false;
         if (Array.isArray(where.status.in) && !where.status.in.includes(row.status)) return false;
+        if (where.status.not !== undefined && row.status === where.status.not) return false;
       }
       if (where.taggedProfile?.status?.not) {
         const prof = profiles.find((p) => p.id === row.taggedProfileId);
@@ -388,7 +450,39 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
         findMany: jest.fn(async () => []),
       },
       post: {
-        findUnique: jest.fn(async ({ where }: any) => posts.find((p) => p.id === where.id) ?? null),
+        findUnique: jest.fn(async ({ where }: any) => {
+          const found = posts.find((p) => p.id === where.id);
+          if (!found) return null;
+          return {
+            ...found,
+            branch: found.branchId === branchA ? { name: 'Chi Trưởng' } : null,
+            author: {
+              id: found.authorId,
+              displayName: 'Nguyễn Tác Giả A',
+              avatarMedia: null,
+              profile: profiles.find((pr) => pr.accountId === found.authorId) ?? null,
+            },
+            attachments: [],
+            _count: { comments: 0 },
+          };
+        }),
+        update: jest.fn(async ({ where, data }: any) => {
+          const found = posts.find((p) => p.id === where.id);
+          if (!found) throw new Error('Post not found');
+          Object.assign(found, data);
+          return {
+            ...found,
+            branch: found.branchId === branchA ? { name: 'Chi Trưởng' } : null,
+            author: {
+              id: found.authorId,
+              displayName: 'Nguyễn Tác Giả A',
+              avatarMedia: null,
+              profile: profiles.find((pr) => pr.accountId === found.authorId) ?? null,
+            },
+            attachments: [],
+            _count: { comments: 0 },
+          };
+        }),
         findMany: jest.fn(async ({ where }: any) =>
           posts
             .filter((p) => matchesPostWhere(p, where))
@@ -406,6 +500,12 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
             })),
         ),
       },
+      notification: {
+        deleteMany: jest.fn(async ({ where }: any) => {
+          if (where?.dedupeKey) deletedNotificationKeys.push(where.dedupeKey);
+          return { count: 1 };
+        }),
+      },
       postTag: {
         findFirst: jest.fn(async ({ where }: any) => {
           const found = tags.find((t) => matchesTagWhere(t, where));
@@ -414,6 +514,9 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
         findMany: jest.fn(async ({ where }: any) =>
           tags.filter((t) => matchesTagWhere(t, where)).map(attachTagRelations),
         ),
+        count: jest.fn(async ({ where }: any) =>
+          tags.filter((t) => matchesTagWhere(t, where)).length,
+        ),
         create: jest.fn(async ({ data }: any) => {
           const created: MockTag = {
             id: `66666666-6666-4666-8666-66666666660${tagSeq++}`,
@@ -421,6 +524,7 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
             postMediaId: data.postMediaId ?? null,
             taggedProfileId: data.taggedProfileId,
             taggedById: data.taggedById,
+            removedById: data.removedById ?? null,
             status: data.status ?? PostTagStatus.PENDING,
             respondedAt: data.respondedAt ?? null,
             removedAt: data.removedAt ?? null,
@@ -435,7 +539,18 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
           if ('status' in data) target.status = data.status;
           if ('respondedAt' in data) target.respondedAt = data.respondedAt;
           if ('removedAt' in data) target.removedAt = data.removedAt;
+          if ('removedById' in data) target.removedById = data.removedById;
           return attachTagRelations(target);
+        }),
+        updateMany: jest.fn(async ({ where, data }: any) => {
+          const matched = tags.filter((t) => matchesTagWhere(t, where));
+          for (const target of matched) {
+            if ('status' in data) target.status = data.status;
+            if ('respondedAt' in data) target.respondedAt = data.respondedAt;
+            if ('removedAt' in data) target.removedAt = data.removedAt;
+            if ('removedById' in data) target.removedById = data.removedById;
+          }
+          return { count: matched.length };
         }),
       },
     };
@@ -468,7 +583,17 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
     );
     const controller = new FeedController(feedService);
 
-    return { controller, feedService, tags, profiles, auditLogs, notifications };
+    return {
+      controller,
+      feedService,
+      prisma,
+      posts,
+      tags,
+      profiles,
+      auditLogs,
+      notifications,
+      deletedNotificationKeys,
+    };
   }
 
   it('gắn thẻ trên bài viết/ảnh, gửi thông báo POST_TAGGED, xác nhận -> hiện ngay trên bài viết & tường cá nhân, gỡ thẻ -> biến mất ngay lập tức', async () => {
@@ -637,7 +762,178 @@ describe('PostTagService — B3-18: Gắn thẻ thành viên trong bài viết &
     expect(migrationSql).toContain('CREATE INDEX "PostTag_postMediaId_idx"');
     expect(migrationSql).toContain('CREATE INDEX "PostTag_taggedProfileId_status_createdAt_idx"');
     expect(migrationSql).toContain('CREATE INDEX "PostTag_taggedById_idx"');
+    expect(migrationSql).toContain('CREATE INDEX "PostTag_removedById_idx"');
     expect(migrationSql).toContain('CREATE UNIQUE INDEX "PostTag_post_profile_active_key"');
     expect(migrationSql).toContain('CREATE UNIQUE INDEX "PostTag_media_profile_active_key"');
+
+    // Chuẩn hóa UUID chữ thường trong CreatePostTagsDto trước khi kiểm tra @ArrayUnique
+    await expect(
+      pipe.transform(
+        {
+          taggedProfileIds: [profPeerAId.toUpperCase(), profPeerAId.toLowerCase()],
+        },
+        { type: 'body', metatype: CreatePostTagsDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    const normalizedDto = (await pipe.transform(
+      {
+        taggedProfileIds: [`  ${profPeerAId.toUpperCase()}  `],
+        postMediaId: ` ${media1Id.toUpperCase()} `,
+      },
+      { type: 'body', metatype: CreatePostTagsDto },
+    )) as CreatePostTagsDto;
+    expect(normalizedDto.taggedProfileIds).toEqual([profPeerAId]);
+    expect(normalizedDto.postMediaId).toBe(media1Id);
+
+    // Thông báo POST_TAGGED luôn dùng dạng một tác giả
+    expect(buildFeedNotificationContent(NOTIFICATION_TYPES.POST_TAGGED, 2)).toBe(
+      'Bạn đã được gắn thẻ trong một bài viết, đang chờ xác nhận.',
+    );
+  });
+
+  it('[P1/P2] che BR-13 ở taggedProfileId & postContentPreview, khóa đồng thời/P2002/updateMany, hydrate tags khi sửa/ghim bài và cô lập TRONG_CHI', async () => {
+    const { controller, prisma, posts, tags, profiles, auditLogs, deletedNotificationKeys } =
+      makeHarness();
+
+    // 1) BR-13 ở GET /posts?taggedProfileId=<removedId>: không lộ bài của hồ sơ REMOVED
+    tags.push({
+      id: '66666666-6666-4666-8666-666666666699',
+      postId: postPublicId,
+      postMediaId: null,
+      taggedProfileId: profRemovedId,
+      taggedById: authorA.id,
+      removedById: null,
+      status: PostTagStatus.APPROVED,
+      respondedAt: new Date(),
+      removedAt: null,
+      createdAt: new Date(),
+    });
+    const leakQuery = await controller.listPosts(memberB, { taggedProfileId: profRemovedId });
+    expect(leakQuery.items).toHaveLength(0);
+
+    // 2) BR-13 ở GET /posts/tags/pending: che @[Họ tên thật](removedId) -> @Khuyết danh và bỏ UUID token thô
+    posts[0].content =
+      `Chúc mừng @[Hồ Sơ Đã Xóa](${profRemovedId}) cùng @[Nguyễn Tác Giả A](${profAuthorAId}) ` +
+      '🎉'.repeat(130);
+    const [pendingTag] = await controller.createPostTags(authorA, postPublicId, {
+      taggedProfileIds: [profPeerAId.toUpperCase()],
+      postMediaId: media1Id.toUpperCase(),
+    });
+    const pendingRes = await controller.listPendingTags(peerA, {});
+    expect(pendingRes.items).toHaveLength(1);
+    expect(pendingRes.items[0].postContentPreview).toContain('@Khuyết danh');
+    expect(pendingRes.items[0].postContentPreview).toContain('@Nguyễn Tác Giả A');
+    expect(pendingRes.items[0].postContentPreview).not.toContain('Hồ Sơ Đã Xóa');
+    expect(pendingRes.items[0].postContentPreview).not.toContain(profRemovedId);
+    expect(pendingRes.items[0].postContentPreview).not.toContain(profAuthorAId);
+    expect(pendingRes.items[0].postContentPreview.endsWith('…')).toBe(true);
+
+    // 3) Gắn thêm thẻ cho peerA trên ảnh thứ 2 của cùng bài -> thông báo gộp theo postId (không theo từng ảnh)
+    const [pendingTag2] = await controller.createPostTags(authorA, postPublicId, {
+      taggedProfileIds: [profPeerAId],
+      postMediaId: media2Id,
+    });
+    // Gỡ 1 trong 2 thẻ đang chờ -> vẫn còn 1 thẻ PENDING nên CHƯA xóa thông báo
+    await controller.removePostTag(authorA, postPublicId, pendingTag2.id);
+    expect(deletedNotificationKeys).toHaveLength(0);
+
+    // 4) Phê duyệt thẻ còn lại -> xóa thông báo chờ xác nhận; updatePost & pinPost phải trả kèm tags!
+    await controller.respondToPostTag(peerA, postPublicId, pendingTag.id, { action: 'APPROVE' });
+    const expectedDedupeKey = buildGroupedNotificationDedupeKey(
+      NOTIFICATION_TYPES.POST_TAGGED,
+      postPublicId,
+      peerA.id,
+    );
+    expect(deletedNotificationKeys).toContain(expectedDedupeKey);
+
+    const edited = await controller.updatePost(authorA, postPublicId, {
+      content: 'Nội dung đã cập nhật',
+    });
+    expect(edited.tags?.map((t) => t.taggedProfileId)).toEqual([profPeerAId]);
+
+    const pinned = await controller.pinPost(clanHead, postPublicId, { pinned: true });
+    expect(pinned.tags?.map((t) => t.taggedProfileId)).toEqual([profPeerAId]);
+
+    // 5) Chặn hồ sơ DECEASED & kiểm tra Attachment READY + IMAGE
+    await expect(
+      controller.createPostTags(authorA, postPublicId, { taggedProfileIds: [profDeceasedId] }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      controller.createPostTags(authorA, postPublicId, {
+        taggedProfileIds: [profMemberBId],
+        postMediaId: mediaPendingId,
+      }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      controller.createPostTags(authorA, postPublicId, {
+        taggedProfileIds: [profMemberBId],
+        postMediaId: mediaVideoId,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // 6) Cô lập TRONG_CHI trên listProfilePosts: memberB (Chi B) xem tường authorA và peerA (Chi A) không thấy postBranchAId
+    const [branchTag] = await controller.createPostTags(authorA, postBranchAId, {
+      taggedProfileIds: [profPeerAId],
+    });
+    await controller.respondToPostTag(peerA, postBranchAId, branchTag.id, { action: 'APPROVE' });
+
+    const authorWallForB = await controller.listProfilePosts(memberB, profAuthorAId, {});
+    expect(authorWallForB.items.map((p) => p.id)).toEqual([postPublicId]);
+    const peerWallForB = await controller.listProfilePosts(memberB, profPeerAId, {});
+    expect(peerWallForB.items.map((p) => p.id)).toEqual([postPublicId]);
+
+    // 7) Người được gắn thẻ chuyển sang Chi B vẫn tự gỡ thẻ & tự từ chối thẻ bài Chi A được (không 403), nhưng không APPROVE được
+    const peerProfile = profiles.find((p) => p.id === profPeerAId)!;
+    peerProfile.branchId = branchB;
+    const selfRemovedAfterMove = await controller.removePostTag(peerA, postBranchAId, branchTag.id);
+    expect(selfRemovedAfterMove.status).toBe(PostTagStatus.REMOVED);
+
+    // 8) Người được gắn thẻ tự gỡ -> tác giả KHÔNG được gắn lại trên cùng bài (403)
+    peerProfile.branchId = branchA;
+    await expect(
+      controller.createPostTags(authorA, postBranchAId, { taggedProfileIds: [profPeerAId] }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Tác giả gắn nhầm rồi TÁC GIẢ tự gỡ -> xóa thông báo chờ & tác giả vẫn gắn lại được
+    const [mistakeTag] = await controller.createPostTags(authorA, postPublicId, {
+      taggedProfileIds: [profMemberBId],
+    });
+    deletedNotificationKeys.length = 0;
+    await controller.removePostTag(authorA, postPublicId, mistakeTag.id);
+    expect(deletedNotificationKeys).toContain(
+      buildGroupedNotificationDedupeKey(NOTIFICATION_TYPES.POST_TAGGED, postPublicId, memberB.id),
+    );
+    const [retaggedAfterAuthorRemove] = await controller.createPostTags(authorA, postPublicId, {
+      taggedProfileIds: [profMemberBId],
+    });
+    // memberB tự từ chối -> tác giả KHÔNG được gắn lại nữa (403)
+    await controller.respondToPostTag(memberB, postPublicId, retaggedAfterAuthorRemove.id, {
+      action: 'REJECT',
+    });
+    await expect(
+      controller.createPostTags(authorA, postPublicId, { taggedProfileIds: [profMemberBId] }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // 9) Race condition: updateMany trả count=0 (thẻ vừa bị gỡ song song) -> ném 400 và không ghi AuditLog
+    const [raceTag] = await controller.createPostTags(authorA, postBranchAId, {
+      taggedProfileIds: [profHeadId],
+    });
+    const auditBeforeRace = auditLogs.length;
+    prisma.postTag.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(
+      controller.respondToPostTag(clanHead, postBranchAId, raceTag.id, { action: 'APPROVE' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(auditLogs.length).toBe(auditBeforeRace);
+
+    // 10) P2002 trong createTags -> 409 Conflict (không 500)
+    const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: '6.0.0',
+    });
+    prisma.postTag.create.mockRejectedValueOnce(p2002);
+    await expect(
+      controller.createPostTags(authorA, postPublicId, { taggedProfileIds: [profHeadId] }),
+    ).rejects.toThrow(ConflictException);
   });
 });
