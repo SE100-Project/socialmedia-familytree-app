@@ -471,11 +471,9 @@ export function PostCommentsPanel({
     if (!scrollTargetId) return;
     const root = sectionRef.current;
     if (!root) return;
-    const escapedId =
-      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-        ? CSS.escape(scrollTargetId)
-        : scrollTargetId.replace(/"/g, '\\"');
-    const target = root.querySelector<HTMLElement>(`[data-comment-id="${escapedId}"]`);
+    const target = Array.from(root.querySelectorAll<HTMLElement>('[data-comment-id]')).find(
+      (el) => el.dataset.commentId === scrollTargetId,
+    );
     if (target) {
       if (typeof target.scrollIntoView === 'function') {
         target.scrollIntoView({ block: 'nearest' });

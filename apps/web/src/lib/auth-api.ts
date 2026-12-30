@@ -1,4 +1,4 @@
-import { api } from './api';
+import { api, replaceToken } from './api';
 
 export interface TotpSetupResponse {
   secret: string;
@@ -108,12 +108,18 @@ export const authApi = {
       },
     ),
 
-  /** Đổi mật khẩu đăng xuất mọi phiên đã cấp; `accessToken` mới thay cho phiên hiện tại. */
-  changePassword: (payload: { oldPassword: string; newPassword: string }) =>
-    api<AuthActionResponse & { accessToken: string }>('/auth/change-password', {
+  /** Đổi mật khẩu đăng xuất mọi phiên đã cấp; tự thay `accessToken` mới cho phiên hiện tại. */
+  changePassword: async (payload: {
+    oldPassword: string;
+    newPassword: string;
+  }): Promise<AuthActionResponse> => {
+    const res = await api<AuthActionResponse & { accessToken: string }>('/auth/change-password', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    replaceToken(res.accessToken);
+    return { success: res.success, message: res.message };
+  },
 
   setupTotp: (payload: { currentPassword: string }) =>
     api<TotpSetupResponse>('/auth/totp/setup', {
