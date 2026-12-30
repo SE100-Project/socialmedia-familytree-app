@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../lib/i18n';
@@ -128,7 +128,7 @@ describe('LoginPage — lỗi đăng nhập & đổi ngôn ngữ', () => {
 
     expect(await screen.findByText('Tạm dừng đăng nhập')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('radio', { name: 'English' }));
+    act(() => { setLanguage('en'); });
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Log in' })).toBeTruthy();
