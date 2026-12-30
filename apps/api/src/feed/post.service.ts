@@ -27,6 +27,7 @@ import {
 import {
   FeedContextService,
   FeedViewerContext,
+  isSystemGeneratedEmbed,
   POST_ATTACHMENT_MEDIA_SELECT,
   PostViewSource,
   SAFE_AUTHOR_SELECT,
@@ -594,6 +595,7 @@ export class PostService {
       this.context.assertCanViewPostScope(existing, viewer);
 
       const isAuthor = existing.authorId === user.id;
+      const isSystemPost = isSystemGeneratedEmbed(existing.embedPayload);
       const isScopeManager = this.moderation.canManageScope(
         user,
         existing.clanId,
@@ -601,14 +603,27 @@ export class PostService {
       );
 
       // Kiểm tra quyền TRƯỚC khi kiểm tra trạng thái để không rò rỉ trạng thái bài viết ngoài phạm vi
-      if (wantsEditContent && !isAuthor) {
-        throw new ForbiddenException(
-          'Chỉ tác giả bài viết mới có quyền chỉnh sửa nội dung hoặc chuyên mục bài viết',
-        );
+      if (wantsEditContent) {
+        if (isSystemPost) {
+          throw new ForbiddenException(
+            'Không thể chỉnh sửa nội dung hoặc chuyên mục của bài viết tự động từ hệ thống',
+          );
+        }
+        if (!isAuthor) {
+          throw new ForbiddenException(
+            'Chỉ tác giả bài viết mới có quyền chỉnh sửa nội dung hoặc chuyên mục bài viết',
+          );
+        }
       }
 
       if (wantsStatusChange) {
-        if (dto.status === ContentStatus.DELETED) {
+        if (isSystemPost) {
+          if (!isScopeManager) {
+            throw new ForbiddenException(
+              'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ẩn, xóa hoặc khôi phục bài viết tự động từ hệ thống',
+            );
+          }
+        } else if (dto.status === ContentStatus.DELETED) {
           if (
             !this.moderation.canModeratePost(
               user,
@@ -651,7 +666,8 @@ export class PostService {
       const statusChanged = desiredStatus !== existing.status;
       const isManagerModeration =
         wantsStatusChange &&
-        (dto.status === ContentStatus.HIDDEN ||
+        (isSystemPost ||
+          dto.status === ContentStatus.HIDDEN ||
           (dto.status === ContentStatus.PUBLISHED && existing.status === ContentStatus.HIDDEN) ||
           (dto.status === ContentStatus.DELETED && !isAuthor));
 

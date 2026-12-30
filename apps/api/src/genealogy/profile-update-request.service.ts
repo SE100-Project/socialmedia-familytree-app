@@ -28,6 +28,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { ClanHeadApprovalProxy } from '../auth/clan-head-proxy';
 import { PolicyService } from '../auth/policy.service';
+import { ANONYMOUS_MEMBER_NAME, loadMemberNames } from '../common/member-names';
 import { PaginatedResult } from '../common/pagination.dto';
 import { NotificationService } from '../notifications/notification.service';
 import {
@@ -131,6 +132,8 @@ export interface ProfileUpdateRequestDetail extends ProfileUpdateRequest {
     }
   >;
   routing: ProfileUpdateRequestRouting;
+  /** Có ở danh sách và chi tiết; kết quả tạo mới không kèm. */
+  requesterName?: string;
 }
 
 export interface ApproveProfileUpdateResult {
@@ -383,11 +386,7 @@ export class ProfileUpdateRequestService {
     await this.notifications.notifyInTx(tx, {
       type: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
       recipientIds: approverIds,
-      content: buildNotificationContent(
-        NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
-        created.id,
-        created.type,
-      ),
+      content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED, created.type),
       refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
       refId: created.id,
       dedupeScope: created.id,
@@ -695,10 +694,21 @@ export class ProfileUpdateRequestService {
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
     const sanitized = await this.sanitizeRequestsBeforeForViewer(this.prisma, clanId, user, sliced);
-    const routings = await this.buildStoredRoutings(user, clanId, proxy, sanitized);
+    const [routings, names] = await Promise.all([
+      this.buildStoredRoutings(user, clanId, proxy, sanitized),
+      loadMemberNames(
+        this.prisma,
+        clanId,
+        sanitized.map((req) => req.requesterId),
+      ),
+    ]);
 
     return {
-      items: sanitized.map((req, index) => ({ ...req, routing: routings[index] })),
+      items: sanitized.map((req, index) => ({
+        ...req,
+        routing: routings[index],
+        requesterName: names.get(req.requesterId) ?? ANONYMOUS_MEMBER_NAME,
+      })),
       nextCursor,
     };
   }
@@ -730,8 +740,15 @@ export class ProfileUpdateRequestService {
     const [sanitized] = await this.sanitizeRequestsBeforeForViewer(this.prisma, clanId, user, [
       req,
     ]);
-    const [routing] = await this.buildStoredRoutings(user, clanId, proxy, [sanitized]);
-    return { ...sanitized, routing };
+    const [[routing], names] = await Promise.all([
+      this.buildStoredRoutings(user, clanId, proxy, [sanitized]),
+      loadMemberNames(this.prisma, clanId, [sanitized.requesterId]),
+    ]);
+    return {
+      ...sanitized,
+      routing,
+      requesterName: names.get(sanitized.requesterId) ?? ANONYMOUS_MEMBER_NAME,
+    };
   }
 
   /**
@@ -970,11 +987,7 @@ export class ProfileUpdateRequestService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
         recipientIds: approverIds,
-        content: buildNotificationContent(
-          NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
-          requestId,
-          req.type,
-        ),
+        content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED, req.type),
         refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -1124,11 +1137,7 @@ export class ProfileUpdateRequestService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED,
         recipientIds: [req.requesterId],
-        content: buildNotificationContent(
-          NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED,
-          requestId,
-          req.type,
-        ),
+        content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED, req.type),
         refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -1251,11 +1260,7 @@ export class ProfileUpdateRequestService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED,
         recipientIds: [req.requesterId],
-        content: buildNotificationContent(
-          NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED,
-          requestId,
-          req.type,
-        ),
+        content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED, req.type),
         refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
