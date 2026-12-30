@@ -211,6 +211,69 @@ describe('NewUpdateRequestPage', () => {
     );
   });
 
+  it('ghi nhận qua đời cho người sinh 2026-01-10 với ngày mất âm 2025-12-15 gửi được, đổi sang dương lịch thì báo lỗi', async () => {
+    const infantProfile: MemberProfile = {
+      ...PROFILE_A,
+      id: '66666666-6666-6666-6666-666666666666',
+      fullName: 'Nguyễn Minh Khôi',
+      birthDate: '2026-01-10T00:00:00.000Z',
+    };
+    session.user = makeUser();
+    setupLookups([PROFILE_A, infantProfile]);
+    const deathReqSpy = vi.spyOn(updateRequestsApi, 'createDeathRecordRequest').mockResolvedValue({
+      data: { id: 'req-death-lunar' } as ProfileUpdateRequestView,
+      message: 'Đã gửi',
+    });
+    vi.spyOn(updateRequestsApi, 'getRequest').mockResolvedValue({
+      id: 'req-death-lunar',
+      clanId: CLAN_ID,
+      branchId: BRANCH_ID,
+      requesterId: 'acc-member',
+      type: 'MARK_DECEASED',
+      subjectId: infantProfile.id,
+      before: { fullName: infantProfile.fullName },
+      proposed: { status: 'DECEASED', deathDate: '2025-12-15', deathCalendar: 'LUNAR' },
+      reason: 'Gia đình báo tin buồn',
+      status: 'PENDING',
+      createdAt: '2026-12-26T00:00:00.000Z',
+    });
+
+    renderAt(`/update-requests/new?type=death&subject=${infantProfile.id}`);
+    await screen.findByDisplayValue('Nguyễn Minh Khôi');
+
+    const calendarSelect = document.getElementById('death-calendar') as HTMLSelectElement;
+    expect(calendarSelect.value).toBe('LUNAR');
+
+    fireEvent.change(document.getElementById('death-date')!, {
+      target: { value: '2025-12-15' },
+    });
+    fireEvent.change(document.getElementById('death-reason')!, {
+      target: { value: 'Gia đình báo tin buồn' },
+    });
+
+    // Đổi sang dương lịch thì 2025-12-15 nhỏ hơn 2026-01-10 nên phải báo lỗi
+    fireEvent.change(calendarSelect, { target: { value: 'SOLAR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề nghị' }));
+
+    expect(await screen.findByText('Ngày mất không được nhỏ hơn ngày sinh.')).toBeTruthy();
+    expect(deathReqSpy).not.toHaveBeenCalled();
+
+    // Đổi về âm lịch (15/12/2025 âm = 02/02/2026 dương) thì gửi được
+    fireEvent.change(calendarSelect, { target: { value: 'LUNAR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề nghị' }));
+
+    await waitFor(() => expect(deathReqSpy).toHaveBeenCalledTimes(1));
+    expect(deathReqSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: infantProfile.id,
+        deathDate: '2025-12-15',
+        deathCalendar: 'LUNAR',
+        expectedUpdatedAt: infantProfile.updatedAt,
+        reason: 'Gia đình báo tin buồn',
+      }),
+    );
+  });
+
   it('thêm con mới gửi đúng ADD_CHILD (không gửi branchId, generation) và chặn ngày sinh sớm hơn cha mẹ', async () => {
     session.user = makeUser();
     setupLookups();

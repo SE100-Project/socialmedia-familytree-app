@@ -113,4 +113,65 @@ describe('support-api validators', () => {
     expect(valid.valid).toBe(true);
     expect(valid.changedFields).toEqual({ deathDate: '1985-08-16' });
   });
+
+  it('validateProfileCorrectionForm chấp nhận ngày mất âm lịch 2025-12-15 với ngày sinh dương lịch 2026-01-10', () => {
+    const todayKey = '2026-12-26';
+    const profile: CorrectableProfile = {
+      ...deceasedProfile,
+      birthDate: '2026-01-10',
+      deathDate: '2026-02-02',
+      deathCalendar: 'SOLAR',
+    };
+
+    const lunarValid = validateProfileCorrectionForm(
+      {
+        fullName: profile.fullName,
+        birthDate: '2026-01-10',
+        deathDate: '2025-12-15',
+        deathCalendar: 'LUNAR',
+        note: 'Chuyển sang ngày mất âm lịch',
+      },
+      profile,
+      todayKey,
+    );
+    expect(lunarValid.valid).toBe(true);
+    expect(lunarValid.errors.deathDate).toBeUndefined();
+    expect(lunarValid.changedFields).toEqual({
+      deathDate: '2025-12-15',
+      deathCalendar: 'LUNAR',
+    });
+
+    const solarInvalid = validateProfileCorrectionForm(
+      {
+        fullName: profile.fullName,
+        birthDate: '2026-01-10',
+        deathDate: '2025-12-15',
+        deathCalendar: 'SOLAR',
+        note: 'Nhập nhầm lịch dương',
+      },
+      profile,
+      todayKey,
+    );
+    expect(solarInvalid.valid).toBe(false);
+    expect(solarInvalid.errors.deathDate).toBeTruthy();
+
+    const lunarFallbackProfile: CorrectableProfile = {
+      ...deceasedProfile,
+      birthDate: '2026-01-10',
+      deathDate: '2025-12-14',
+      deathCalendar: 'LUNAR',
+    };
+    const fallbackResult = validateProfileCorrectionForm(
+      {
+        fullName: lunarFallbackProfile.fullName,
+        birthDate: '2026-01-10',
+        deathDate: '2025-12-15',
+        deathCalendar: '',
+        note: 'Chỉ sửa ngày mất khi chưa truyền lại loại lịch',
+      },
+      lunarFallbackProfile,
+      todayKey,
+    );
+    expect(fallbackResult.errors.deathDate).toBeUndefined();
+  });
 });

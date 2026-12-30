@@ -84,20 +84,24 @@ export function EventList({ today, filters }: { today: string; filters: EventFil
           </ul>
         </section>
       ))}
-      <div className="cal-list-more">
-        {query.isFetchNextPageError && (
-          <p className="cal-inline-error" role="alert">
-            {t('Không tải được sự kiện')}
-          </p>
-        )}
-        <Button
-          variant="secondary"
-          isLoading={query.isFetchingNextPage}
-          onClick={() => void query.fetchNextPage()}
-        >
-          {t('Xem 12 tháng tiếp theo')}
-        </Button>
-      </div>
+      {(query.hasNextPage || query.isFetchNextPageError) && (
+        <div className="cal-list-more">
+          {query.isFetchNextPageError && (
+            <p className="cal-inline-error" role="alert">
+              {t('Không tải được sự kiện')}
+            </p>
+          )}
+          {query.hasNextPage && (
+            <Button
+              variant="secondary"
+              isLoading={query.isFetchingNextPage}
+              onClick={() => void query.fetchNextPage()}
+            >
+              {t('Xem 12 tháng tiếp theo')}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

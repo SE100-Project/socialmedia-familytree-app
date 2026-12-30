@@ -278,6 +278,59 @@ describe('RelationshipsPage', () => {
     expect(profileCursors).toEqual([null, 'page-2']);
   });
 
+  it('dừng sau 2 lần gọi danh sách hồ sơ khi máy chủ luôn trả cùng một nextCursor', async () => {
+    const profileCursors: Array<string | null> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://test.local');
+      if (url.pathname === '/api/branches') {
+        return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+      }
+      if (url.pathname === '/api/profiles') {
+        profileCursors.push(url.searchParams.get('cursor'));
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'prof-1',
+                fullName: 'Nguyễn Minh Quân',
+                gender: 'MALE',
+                generation: 3,
+                status: 'ALIVE',
+                branchId: null,
+              },
+            ],
+            nextCursor: 'same-cursor',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === '/api/relationships') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'rel-loop-guard',
+              type: 'SPOUSE',
+              fromId: 'prof-1',
+              toId: 'prof-missing',
+              startDate: null,
+              active: true,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderRelationshipsPage('/relationships?view=relations');
+    expect(await screen.findByText('Nguyễn Minh Quân')).toBeTruthy();
+    expect(await screen.findByText('Chưa tải hồ sơ')).toBeTruthy();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(profileCursors).toEqual([null, 'same-cursor']);
+  });
+
   it('ghi Đã ly hôn kèm ngày và dẫn tới biểu mẫu đúng cuộc hôn nhân', async () => {
     const person = (id: string, fullName: string) => ({
       id,

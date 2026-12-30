@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { isDeathBeforeBirth } from '../../../../lib/death-date';
 import { useT } from '../../../../lib/i18n';
 import { updateRequestsApi } from '../../../../lib/update-requests-api';
 import { Button, FormField } from '../../../ui';
@@ -113,7 +114,7 @@ export function AddRelativeForm({
       person.status === 'DECEASED' &&
       person.birthDate &&
       person.deathDate &&
-      person.deathDate < person.birthDate
+      isDeathBeforeBirth(person.birthDate, person.deathDate, person.deathCalendar)
     ) {
       nextErrors.deathDate = 'Ngày mất không được nhỏ hơn ngày sinh.';
       focusTarget ??= () => deathDateRef.current?.focus();

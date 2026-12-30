@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../../../../lib/api';
 import { getTodayVietnamDateKey } from '../../../../lib/date';
+import { isDeathBeforeBirth } from '../../../../lib/death-date';
 import {
   genealogyApi,
   type CalendarType,
@@ -254,7 +255,7 @@ export function EditProfileForm({
         currentProfile.status === 'DECEASED' &&
         birthDate &&
         deathDate &&
-        deathDate < birthDate
+        isDeathBeforeBirth(birthDate, deathDate, deathCalendar)
       ) {
         nextDeathError = 'Ngày mất không được nhỏ hơn ngày sinh.';
         focusTarget ??= () => deathDateRef.current?.focus();
