@@ -51,7 +51,7 @@ export function validateEmailOptional(value: string): string | null {
   return null;
 }
 
-export const PERSON_NAME_REGEX = /^[\p{L}\s]+$/u;
+export const PERSON_NAME_REGEX = /^[\p{L}\p{M} ]+$/u;
 export const PERSON_NAME_INVALID_ERROR = 'Họ và tên chỉ được chứa chữ cái và khoảng trắng.';
 
 export function isValidPersonName(value: string): boolean {

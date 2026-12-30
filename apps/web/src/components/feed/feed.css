@@ -2164,6 +2164,9 @@
   .fd-action-btn,
   .fd-rx-option,
   .fd-rx-option .fd-rx-badge,
+  .fd-viewer-close,
+  .fd-viewer-thumbs,
+  .fd-viewer-thumb,
   .fd-cmt-action,
   .fd-cmt-input {
     transition: none;
