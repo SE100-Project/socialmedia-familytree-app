@@ -175,6 +175,7 @@ export class BranchService {
               where: { id: branchId },
               data: { name: nextName },
             });
+            await this.conversationSync?.syncBranchRoomName(clanId, branchId, nextName, tx);
           } catch (err) {
             if (isPrismaUniqueError(err)) {
               throw new ConflictException(`Chi "${nextName}" đã tồn tại trong dòng họ`);

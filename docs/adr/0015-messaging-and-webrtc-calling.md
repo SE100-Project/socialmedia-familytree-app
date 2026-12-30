@@ -32,7 +32,7 @@ Bối cảnh là **đồ án môn học** (ưu tiên chi phí **0 đồng** khi 
 - `CallRegistryService` lưu trạng thái cuộc gọi đang đổ chuông/đàm thoại trong bộ nhớ (phù hợp mô hình 1 instance); nhật ký cuộc gọi (`CALL_LOG`) vẫn được lưu bền vững trong bảng `Message` của PostgreSQL.
 - Trên Docker local cùng mạng/máy, WebRTC kết nối trực tiếp qua STUN miễn phí; để gọi xuyên mạng 4G/NAT khắt khe trong production cần cấu hình thêm `TURN_URLS` + `TURN_SECRET`.
 
-## Điểm cần xác nhận trước khi triển khai Milestone 1A
+## Ghi chú triển khai
 
-1. Duyệt lược đồ Prisma (`Conversation`, `ConversationMember`, `Message`, `MessageAttachment`, `MessageReaction`, `UserBlock`) — có cần bổ sung trường nào cho báo cáo CSDL của nhóm không?
-2. Xác nhận bắt đầu từ **Milestone 1A** (Prisma migration + `MessagingModule` REST API + Jest tests) trên nhánh `feat/messaging-and-calling`.
+- Lược đồ Prisma (`Conversation`, `ConversationMember`, `Message`, `MessageAttachment`, `MessageReaction`, `UserBlock`) đã được triển khai qua migration #28 (`20261230150000_add_messaging`).
+- Multi-instance Socket.IO là tùy chọn: cần khai báo `REDIS_URL` và cài thêm `redis` + `@socket.io/redis-adapter` khi mở rộng sang nhiều instance.

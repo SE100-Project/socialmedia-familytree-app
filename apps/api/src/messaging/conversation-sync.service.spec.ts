@@ -3,7 +3,6 @@ import {
   ConversationMemberRole,
   ConversationType,
   MemberStatus,
-  Prisma,
   RoleType,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,7 +14,12 @@ describe('ConversationSyncService', () => {
     branch: { findFirst: jest.fn() },
     memberProfile: { findFirst: jest.fn() },
     account: { findUnique: jest.fn() },
-    conversation: { upsert: jest.fn(), findUnique: jest.fn() },
+    conversation: {
+      createMany: jest.fn(),
+      updateMany: jest.fn(),
+      upsert: jest.fn(),
+      findUnique: jest.fn(),
+    },
     conversationMember: {
       upsert: jest.fn(),
       update: jest.fn(),
@@ -50,7 +54,8 @@ describe('ConversationSyncService', () => {
     });
     prisma.clan.findUnique.mockResolvedValue({ id: 'clan-1', name: 'Nguyễn Văn' });
     prisma.branch.findFirst.mockResolvedValue({ id: 'branch-new', name: 'Chi Hai' });
-    prisma.conversation.upsert
+    prisma.conversation.createMany.mockResolvedValue({ count: 1 });
+    prisma.conversation.findUnique
       .mockResolvedValueOnce({ id: 'conv-clan' })
       .mockResolvedValueOnce({ id: 'conv-branch-new' });
     prisma.conversationMember.findMany.mockResolvedValueOnce([{ conversationId: 'conv-branch-old' }]);
@@ -131,16 +136,15 @@ describe('ConversationSyncService', () => {
     );
   });
 
-  it('xử lý P2002 khi mở hộp thư đồng thời ở nhiều tab', async () => {
+  it('dùng createMany skipDuplicates khi mở hộp thư đồng thời để không làm hỏng PostgreSQL transaction', async () => {
     prisma.clan.findUnique.mockResolvedValue({ id: 'clan-1', name: 'Nguyễn Văn' });
-    const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
-      code: 'P2002',
-      clientVersion: '6.19.3',
-    });
-    prisma.conversation.upsert.mockRejectedValueOnce(p2002);
+    prisma.conversation.createMany.mockResolvedValueOnce({ count: 0 });
     prisma.conversation.findUnique.mockResolvedValueOnce({ id: 'conv-clan-existing' });
 
     const room = await service.ensureClanRoom('clan-1');
+    expect(prisma.conversation.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skipDuplicates: true }),
+    );
     expect(room).toEqual({ id: 'conv-clan-existing' });
   });
 });

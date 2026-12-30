@@ -79,8 +79,12 @@ export class ChatIoAdapter extends IoAdapter {
     return server;
   }
 
-  async close(): Promise<void> {
-    await Promise.allSettled(this.redisClients.map((client) => client.quit()));
-    this.redisClients = [];
+  override async close(server: Parameters<IoAdapter['close']>[0]): Promise<void> {
+    try {
+      await super.close(server);
+    } finally {
+      await Promise.allSettled(this.redisClients.map((client) => client.quit()));
+      this.redisClients = [];
+    }
   }
 }

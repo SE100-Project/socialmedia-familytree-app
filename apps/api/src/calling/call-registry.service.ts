@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ForbiddenException, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy } from '@nestjs/common';
 import { CallEndReason, CallKind, ConversationType, MessageType, Prisma } from '@prisma/client';
 import { ChatMemberContext } from '../messaging/chat-member.guard';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,12 +9,16 @@ export const DEFAULT_CALL_RING_TIMEOUT_MS = 45_000;
 export const CALL_CONNECTING_TIMEOUT_MS = 30_000;
 export const CALL_MAX_DURATION_MS = 4 * 60 * 60 * 1000;
 export const CALL_DISCONNECT_GRACE_MS = 10_000;
+export const CALL_INVITE_RATE_LIMIT = 5;
+export const CALL_INVITE_RATE_WINDOW_MS = 60_000;
 
 @Injectable()
 export class CallRegistryService implements OnModuleDestroy {
+  private readonly logger = new Logger(CallRegistryService.name);
   private readonly sessionsById = new Map<string, ActiveCallSession>();
   private readonly activeCallIdByAccount = new Map<string, string>();
   private readonly activeCallIdBySocket = new Map<string, string>();
+  private readonly inviteTimestampsByAccount = new Map<string, number[]>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -25,6 +29,7 @@ export class CallRegistryService implements OnModuleDestroy {
     this.sessionsById.clear();
     this.activeCallIdByAccount.clear();
     this.activeCallIdBySocket.clear();
+    this.inviteTimestampsByAccount.clear();
   }
 
   getRingTimeoutMs(): number {
@@ -52,6 +57,8 @@ export class CallRegistryService implements OnModuleDestroy {
         message: 'Không thể tự gọi cho chính mình',
       });
     }
+
+    this.assertInviteRateLimit(ctx.accountId);
 
     const conv = await this.prisma.conversation.findFirst({
       where: {
@@ -132,7 +139,8 @@ export class CallRegistryService implements OnModuleDestroy {
       ringTimer: null,
       connectingTimer: null,
       maxDurationTimer: null,
-      disconnectTimer: null,
+      callerDisconnectTimer: null,
+      calleeDisconnectTimer: null,
     };
 
     session.ringTimer = setTimeout(() => {
@@ -213,19 +221,29 @@ export class CallRegistryService implements OnModuleDestroy {
     return session;
   }
 
-  rebindAccountSocket(accountId: string, newSocketId: string): ActiveCallSession | null {
+  rebindAccountSocket(
+    accountId: string,
+    newSocketId: string,
+    explicitCallId?: string,
+  ): ActiveCallSession | null {
     const callId = this.activeCallIdByAccount.get(accountId);
     if (!callId) return null;
+    if (explicitCallId && explicitCallId !== callId) return null;
     const session = this.sessionsById.get(callId);
     if (!session || session.state === 'ENDED') return null;
 
-    if (session.disconnectTimer) {
-      clearTimeout(session.disconnectTimer);
-      session.disconnectTimer = null;
-    }
-
     if (session.callerId === accountId) {
-      if (session.callerSocketId !== newSocketId) {
+      const hasDisconnected = session.callerDisconnectTimer !== null;
+      const isSameSocket = session.callerSocketId === newSocketId;
+      // Không để tab mới mở cướp cuộc gọi khi socket đang gọi vẫn còn sống
+      if (!hasDisconnected && !explicitCallId && !isSameSocket) {
+        return null;
+      }
+      if (session.callerDisconnectTimer) {
+        clearTimeout(session.callerDisconnectTimer);
+        session.callerDisconnectTimer = null;
+      }
+      if (!isSameSocket) {
         if (this.activeCallIdBySocket.get(session.callerSocketId) === callId) {
           this.activeCallIdBySocket.delete(session.callerSocketId);
         }
@@ -236,7 +254,16 @@ export class CallRegistryService implements OnModuleDestroy {
     }
 
     if (session.calleeId === accountId) {
-      if (session.calleeSocketId && session.calleeSocketId !== newSocketId) {
+      const hasDisconnected = session.calleeDisconnectTimer !== null;
+      const isSameSocket = session.calleeSocketId === newSocketId;
+      if (!hasDisconnected && !explicitCallId && !isSameSocket) {
+        return null;
+      }
+      if (session.calleeDisconnectTimer) {
+        clearTimeout(session.calleeDisconnectTimer);
+        session.calleeDisconnectTimer = null;
+      }
+      if (session.calleeSocketId && !isSameSocket) {
         if (this.activeCallIdBySocket.get(session.calleeSocketId) === callId) {
           this.activeCallIdBySocket.delete(session.calleeSocketId);
         }
@@ -327,29 +354,40 @@ export class CallRegistryService implements OnModuleDestroy {
       return;
     }
 
-    if (session.disconnectTimer) {
-      clearTimeout(session.disconnectTimer);
+    const isCaller = session.callerSocketId === socketId;
+    const timerKey: 'callerDisconnectTimer' | 'calleeDisconnectTimer' = isCaller
+      ? 'callerDisconnectTimer'
+      : 'calleeDisconnectTimer';
+
+    if (session[timerKey]) {
+      clearTimeout(session[timerKey]);
     }
 
-    session.disconnectTimer = setTimeout(() => {
+    session[timerKey] = setTimeout(() => {
       void (async () => {
         const current = this.sessionsById.get(callId);
         if (!current) return;
         const reason = current.answeredAt
           ? CallEndReason.COMPLETED
-          : current.state === 'RINGING' && current.callerSocketId === socketId
+          : current.state === 'RINGING' && isCaller
             ? CallEndReason.CANCELLED
             : CallEndReason.FAILED;
-        const actor = current.callerSocketId === socketId ? current.callerId : current.calleeId;
-        try {
-          const result = await this.terminateCall(callId, actor, reason);
-          onEnded(result);
-        } catch {
-          this.releaseSession(current);
-        }
+        const durationSec = current.answeredAt
+          ? Math.max(0, Math.round((Date.now() - current.answeredAt.getTime()) / 1000))
+          : 0;
+        const callLogMessage = await this.safeReleaseAndLog(current, reason, durationSec);
+        onEnded({
+          callId: current.callId,
+          conversationId: current.conversationId,
+          callerId: current.callerId,
+          calleeId: current.calleeId,
+          reason,
+          durationSec,
+          callLogMessage,
+        });
       })();
     }, CALL_DISCONNECT_GRACE_MS);
-    session.disconnectTimer.unref?.();
+    session[timerKey].unref?.();
   }
 
   private async handleRingTimeout(
@@ -358,16 +396,7 @@ export class CallRegistryService implements OnModuleDestroy {
   ): Promise<void> {
     const session = this.sessionsById.get(callId);
     if (!session || session.state !== 'RINGING') return;
-    this.releaseSession(session);
-    const callLogMessage = await this.persistCallLog({
-      conversationId: session.conversationId,
-      callerId: session.callerId,
-      calleeId: session.calleeId,
-      callId: session.callId,
-      kind: session.kind,
-      status: CallEndReason.MISSED,
-      durationSec: 0,
-    });
+    const callLogMessage = await this.safeReleaseAndLog(session, CallEndReason.MISSED, 0);
     onTimeout({
       callId: session.callId,
       conversationId: session.conversationId,
@@ -385,16 +414,7 @@ export class CallRegistryService implements OnModuleDestroy {
   ): Promise<void> {
     const session = this.sessionsById.get(callId);
     if (!session || session.state !== 'CONNECTING') return;
-    this.releaseSession(session);
-    const callLogMessage = await this.persistCallLog({
-      conversationId: session.conversationId,
-      callerId: session.callerId,
-      calleeId: session.calleeId,
-      callId: session.callId,
-      kind: session.kind,
-      status: CallEndReason.FAILED,
-      durationSec: 0,
-    });
+    const callLogMessage = await this.safeReleaseAndLog(session, CallEndReason.FAILED, 0);
     onTimeout({
       callId: session.callId,
       conversationId: session.conversationId,
@@ -415,16 +435,11 @@ export class CallRegistryService implements OnModuleDestroy {
     const durationSec = session.answeredAt
       ? Math.max(0, Math.round((Date.now() - session.answeredAt.getTime()) / 1000))
       : 0;
-    this.releaseSession(session);
-    const callLogMessage = await this.persistCallLog({
-      conversationId: session.conversationId,
-      callerId: session.callerId,
-      calleeId: session.calleeId,
-      callId: session.callId,
-      kind: session.kind,
-      status: CallEndReason.COMPLETED,
+    const callLogMessage = await this.safeReleaseAndLog(
+      session,
+      CallEndReason.COMPLETED,
       durationSec,
-    });
+    );
     onTimeout({
       callId: session.callId,
       conversationId: session.conversationId,
@@ -434,6 +449,45 @@ export class CallRegistryService implements OnModuleDestroy {
       durationSec,
       callLogMessage,
     });
+  }
+
+  private assertInviteRateLimit(accountId: string): void {
+    const now = Date.now();
+    const cutoff = now - CALL_INVITE_RATE_WINDOW_MS;
+    const recent = (this.inviteTimestampsByAccount.get(accountId) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length >= CALL_INVITE_RATE_LIMIT) {
+      this.inviteTimestampsByAccount.set(accountId, recent);
+      throw new ForbiddenException({
+        code: 'CALL_RATE_LIMITED',
+        message: 'Bạn gọi quá nhiều lần liên tiếp, vui lòng thử lại sau',
+      });
+    }
+    recent.push(now);
+    this.inviteTimestampsByAccount.set(accountId, recent);
+  }
+
+  private async safeReleaseAndLog(
+    session: ActiveCallSession,
+    status: CallEndReason,
+    durationSec: number,
+  ): Promise<Record<string, unknown> | null> {
+    this.releaseSession(session);
+    try {
+      return await this.persistCallLog({
+        conversationId: session.conversationId,
+        callerId: session.callerId,
+        calleeId: session.calleeId,
+        callId: session.callId,
+        kind: session.kind,
+        status,
+        durationSec,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Không thể ghi nhật ký cuộc gọi ${session.callId} (${status}): ${(err as Error).message}`,
+      );
+      return null;
+    }
   }
 
   private releaseSession(session: ActiveCallSession): void {
@@ -467,9 +521,13 @@ export class CallRegistryService implements OnModuleDestroy {
       clearTimeout(session.maxDurationTimer);
       session.maxDurationTimer = null;
     }
-    if (session.disconnectTimer) {
-      clearTimeout(session.disconnectTimer);
-      session.disconnectTimer = null;
+    if (session.callerDisconnectTimer) {
+      clearTimeout(session.callerDisconnectTimer);
+      session.callerDisconnectTimer = null;
+    }
+    if (session.calleeDisconnectTimer) {
+      clearTimeout(session.calleeDisconnectTimer);
+      session.calleeDisconnectTimer = null;
     }
   }
 

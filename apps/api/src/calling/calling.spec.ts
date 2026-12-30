@@ -236,4 +236,114 @@ describe('CallingModule', () => {
     await jest.advanceTimersByTimeAsync(CALL_DISCONNECT_GRACE_MS);
     expect(onEnded).not.toHaveBeenCalled();
   });
+
+  it('mở tab thứ 2 khi socket đang gọi vẫn còn kết nối KHÔNG cướp cuộc gọi của tab đang gọi', async () => {
+    const res = await registry.initiateCall({
+      ctx: ctxA,
+      conversationId: 'conv-1',
+      calleeId: 'acc-2',
+      callerSocketId: 'sock-a',
+      kind: CallKind.VIDEO,
+      onTimeout: jest.fn(),
+    });
+    if (res.busy) return;
+    registry.acceptCall(res.session.callId, 'acc-2', 'sock-b');
+    registry.markActive(res.session.callId, 'acc-1');
+
+    // Tab thứ hai của A và B mở khi tab đầu vẫn đang kết nối
+    expect(registry.rebindAccountSocket('acc-1', 'sock-a-tab2')).toBeNull();
+    expect(registry.rebindAccountSocket('acc-2', 'sock-b-tab2')).toBeNull();
+
+    // Tín hiệu vẫn đi đúng giữa sock-a và sock-b
+    expect(registry.getRelayPeerSocketId(res.session.callId, 'sock-a')).toBe('sock-b');
+    expect(registry.getRelayPeerSocketId(res.session.callId, 'sock-b')).toBe('sock-a');
+    expect(registry.getRelayPeerSocketId(res.session.callId, 'sock-a-tab2')).toBeNull();
+
+    // Tab gọi chủ động gửi call:resume kèm callId vẫn rebind được
+    const explicit = registry.rebindAccountSocket('acc-1', 'sock-a-tab2', res.session.callId);
+    expect(explicit?.callerSocketId).toBe('sock-a-tab2');
+  });
+
+  it('tách disconnectTimer riêng cho hai bên: B quay lại không hủy timer của A', async () => {
+    const onEnded = jest.fn();
+    const res = await registry.initiateCall({
+      ctx: ctxA,
+      conversationId: 'conv-1',
+      calleeId: 'acc-2',
+      callerSocketId: 'sock-a',
+      kind: CallKind.AUDIO,
+      onTimeout: jest.fn(),
+    });
+    if (res.busy) return;
+    registry.acceptCall(res.session.callId, 'acc-2', 'sock-b');
+    registry.markActive(res.session.callId, 'acc-1');
+
+    registry.handleSocketDisconnect('sock-a', onEnded);
+    registry.handleSocketDisconnect('sock-b', onEnded);
+
+    await jest.advanceTimersByTimeAsync(4_000);
+    // Chỉ B quay lại
+    expect(registry.rebindAccountSocket('acc-2', 'sock-b-new')?.calleeSocketId).toBe('sock-b-new');
+
+    // Hết 10s kể từ lúc A mất kết nối -> cuộc gọi vẫn phải kết thúc
+    await jest.advanceTimersByTimeAsync(CALL_DISCONNECT_GRACE_MS);
+    expect(onEnded).toHaveBeenCalledTimes(1);
+    expect(onEnded).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: CallEndReason.COMPLETED }),
+    );
+    expect(registry.getSession(res.session.callId)).toBeNull();
+  });
+
+  it('khi persistCallLog lỗi DB lúc timeout vẫn giải phóng session và gọi onTimeout', async () => {
+    prisma.message.create.mockRejectedValueOnce(new Error('DB temporarily unavailable'));
+    const onTimeout = jest.fn();
+    const res = await registry.initiateCall({
+      ctx: ctxA,
+      conversationId: 'conv-1',
+      calleeId: 'acc-2',
+      callerSocketId: 'sock-a',
+      kind: CallKind.AUDIO,
+      onTimeout,
+    });
+    if (res.busy) return;
+
+    await jest.advanceTimersByTimeAsync(45_000);
+
+    expect(registry.getSession(res.session.callId)).toBeNull();
+    expect(onTimeout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: res.session.callId,
+        reason: CallEndReason.MISSED,
+        callLogMessage: null,
+      }),
+    );
+  });
+
+  it('chặn gọi quá 5 lần trong 60 giây với mã CALL_RATE_LIMITED', async () => {
+    for (let i = 0; i < 5; i++) {
+      const res = await registry.initiateCall({
+        ctx: ctxA,
+        conversationId: 'conv-1',
+        calleeId: 'acc-2',
+        callerSocketId: `sock-a-${i}`,
+        kind: CallKind.AUDIO,
+        onTimeout: jest.fn(),
+      });
+      expect(res.busy).toBe(false);
+      if (!res.busy) {
+        await registry.terminateCall(res.session.callId, 'acc-1', CallEndReason.CANCELLED);
+      }
+    }
+
+    await expect(
+      registry.initiateCall({
+        ctx: ctxA,
+        conversationId: 'conv-1',
+        calleeId: 'acc-2',
+        callerSocketId: 'sock-a-6',
+        kind: CallKind.AUDIO,
+        onTimeout: jest.fn(),
+      }),
+    ).rejects.toThrow(ForbiddenException);
+  });
 });

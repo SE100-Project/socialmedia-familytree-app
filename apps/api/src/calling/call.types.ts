@@ -27,7 +27,8 @@ export interface ActiveCallSession {
   ringTimer: NodeJS.Timeout | null;
   connectingTimer: NodeJS.Timeout | null;
   maxDurationTimer: NodeJS.Timeout | null;
-  disconnectTimer: NodeJS.Timeout | null;
+  callerDisconnectTimer: NodeJS.Timeout | null;
+  calleeDisconnectTimer: NodeJS.Timeout | null;
 }
 
 export interface CallEndNotification {

@@ -5,6 +5,7 @@ import {
   MessageBody,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
@@ -84,7 +85,9 @@ function extractErrorAck(err: unknown): WsAckError {
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 @WebSocketGateway({ namespace: '/chat' })
-export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy {
+export class ChatGateway
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
+{
   @WebSocketServer()
   server?: Server;
 
@@ -105,52 +108,105 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, On
     this.conversationSync?.registerGateway(this);
   }
 
+  afterInit(server: Server): void {
+    server.use((client, next) => {
+      void (async () => {
+        const rawToken = client.handshake?.auth?.token;
+        const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+        if (!token) {
+          next(new Error('UNAUTHORIZED'));
+          return;
+        }
+        try {
+          const verified = await this.verifyAndLoadSession(token);
+          if (!this.presence.canRegisterSocket(verified.chatMember.accountId)) {
+            next(new Error('TOO_MANY_CONNECTIONS'));
+            return;
+          }
+          const data = client.data as ChatSocketData;
+          data.authUser = verified.authUser;
+          data.chatMember = verified.chatMember;
+          data.tokenExpMs = verified.tokenExpMs;
+          data.sessionVersion = verified.sessionVersion;
+          next();
+        } catch {
+          next(new Error('UNAUTHORIZED'));
+        }
+      })();
+    });
+  }
+
   async handleConnection(client: Socket): Promise<void> {
-    // Chỉ nhận token từ handshake.auth.token (không đọc query string để tránh lộ vào log proxy)
-    const rawToken = client.handshake?.auth?.token;
-    const token = typeof rawToken === 'string' ? rawToken.trim() : '';
-    if (!token) {
-      this.rejectSocket(client, 'UNAUTHORIZED', 'Thiếu token xác thực');
-      return;
+    const data = client.data as ChatSocketData;
+    let verified: VerifiedSession | null =
+      data.authUser && data.chatMember && data.tokenExpMs !== undefined && data.sessionVersion !== undefined
+        ? {
+            authUser: data.authUser,
+            chatMember: data.chatMember,
+            tokenExpMs: data.tokenExpMs,
+            sessionVersion: data.sessionVersion,
+          }
+        : null;
+
+    if (!verified) {
+      // Fallback cho unit test gọi trực tiếp handleConnection (không qua middleware namespace)
+      const rawToken = client.handshake?.auth?.token;
+      const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+      if (!token) {
+        this.rejectSocket(client, 'UNAUTHORIZED', 'Thiếu token xác thực');
+        return;
+      }
+      try {
+        verified = await this.verifyAndLoadSession(token);
+      } catch {
+        this.rejectSocket(client, 'UNAUTHORIZED', 'Phiên kết nối không hợp lệ');
+        return;
+      }
+      if (!this.presence.canRegisterSocket(verified.chatMember.accountId)) {
+        this.rejectSocket(client, 'TOO_MANY_CONNECTIONS', 'Vượt quá giới hạn kết nối đồng thời');
+        return;
+      }
+      data.authUser = verified.authUser;
+      data.chatMember = verified.chatMember;
+      data.tokenExpMs = verified.tokenExpMs;
+      data.sessionVersion = verified.sessionVersion;
     }
 
-    let verified: VerifiedSession;
-    try {
-      verified = await this.verifyAndLoadSession(token);
-    } catch {
-      this.rejectSocket(client, 'UNAUTHORIZED', 'Phiên kết nối không hợp lệ');
-      return;
-    }
+    const isStillConnected = () => (client as { connected?: boolean }).connected !== false;
 
     const { chatMember } = verified;
-    if (!this.presence.canRegisterSocket(chatMember.accountId)) {
-      this.rejectSocket(client, 'TOO_MANY_CONNECTIONS', 'Vượt quá giới hạn kết nối đồng thời');
+    if (!isStillConnected()) {
       return;
     }
-
-    const data = client.data as ChatSocketData;
-    data.authUser = verified.authUser;
-    data.chatMember = chatMember;
-    data.tokenExpMs = verified.tokenExpMs;
-    data.sessionVersion = verified.sessionVersion;
-
     if (!this.scheduleTokenExpiry(client, verified.tokenExpMs)) {
       return;
     }
 
-    await client.join(userRoom(chatMember.accountId));
-    await client.join(clanRoom(chatMember.clanId));
+    try {
+      await client.join(userRoom(chatMember.accountId));
+      await client.join(clanRoom(chatMember.clanId));
 
-    const memberships = await this.prisma.conversationMember.findMany({
-      where: {
-        accountId: chatMember.accountId,
-        leftAt: null,
-        conversation: { clanId: chatMember.clanId, archivedAt: null },
-      },
-      select: { conversationId: true },
-    });
-    for (const m of memberships) {
-      await client.join(convRoom(m.conversationId));
+      const memberships = await this.prisma.conversationMember.findMany({
+        where: {
+          accountId: chatMember.accountId,
+          leftAt: null,
+          conversation: { clanId: chatMember.clanId, archivedAt: null },
+        },
+        select: { conversationId: true },
+      });
+      for (const m of memberships) {
+        await client.join(convRoom(m.conversationId));
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Lỗi nạp phòng chat cho tài khoản ${chatMember.accountId}: ${(err as Error).message}`,
+      );
+      this.rejectSocket(client, 'INTERNAL_ERROR', 'Không thể khởi tạo phiên kết nối');
+      return;
+    }
+
+    if (!isStillConnected()) {
+      return;
     }
 
     const { becameOnline } = this.presence.registerSocket(
@@ -531,6 +587,41 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, On
     @MessageBody() payload: unknown,
   ) {
     return this.handleCallTerminateEvent(client, payload);
+  }
+
+  @SubscribeMessage('call:resume')
+  handleCallResume(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: unknown,
+  ) {
+    const ctx = this.assertAuthenticated(client);
+    if (!ctx || !this.calls) {
+      return { ok: false, code: 'UNAUTHORIZED', message: 'Phiên kết nối không hợp lệ' };
+    }
+    const callId =
+      typeof payload === 'object' && payload !== null
+        ? (payload as { callId?: unknown }).callId
+        : undefined;
+    if (!isUuid(callId)) {
+      return { ok: false, code: 'CALL_INVALID_PAYLOAD', message: 'Mã cuộc gọi không hợp lệ' };
+    }
+    const resumed = this.calls.rebindAccountSocket(ctx.accountId, client.id, callId);
+    if (!resumed) {
+      return { ok: false, code: 'CALL_NOT_FOUND', message: 'Cuộc gọi không tồn tại hoặc đã kết thúc' };
+    }
+    const body = {
+      callId: resumed.callId,
+      conversationId: resumed.conversationId,
+      state: resumed.state,
+      rejoinedAccountId: ctx.accountId,
+    };
+    client.emit('call:resumed', body);
+    const peerSocketId =
+      resumed.callerId === ctx.accountId ? resumed.calleeSocketId : resumed.callerSocketId;
+    if (peerSocketId && this.server) {
+      this.server.to(peerSocketId).emit('call:resumed', body);
+    }
+    return { ok: true, callId: resumed.callId, state: resumed.state };
   }
 
   @SubscribeMessage('call:offer')

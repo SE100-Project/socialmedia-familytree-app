@@ -40,23 +40,18 @@ export class ConversationSyncService {
     });
     if (!clan) return null;
 
-    try {
-      return await db.conversation.upsert({
-        where: { clanRoomKey: clanId },
-        update: {},
-        create: {
+    await db.conversation.createMany({
+      data: [
+        {
           clanId,
           type: ConversationType.CLAN,
           clanRoomKey: clanId,
           name: `Cả họ ${clan.name}`,
         },
-      });
-    } catch (err) {
-      if (isUniqueViolation(err)) {
-        return db.conversation.findUnique({ where: { clanRoomKey: clanId } });
-      }
-      throw err;
-    }
+      ],
+      skipDuplicates: true,
+    });
+    return db.conversation.findUnique({ where: { clanRoomKey: clanId } });
   }
 
   async ensureBranchRoom(clanId: string, branchId: string, tx?: Prisma.TransactionClient) {
@@ -67,23 +62,31 @@ export class ConversationSyncService {
     });
     if (!branch) return null;
 
-    try {
-      return await db.conversation.upsert({
-        where: { branchId },
-        update: {},
-        create: {
+    await db.conversation.createMany({
+      data: [
+        {
           clanId,
           branchId,
           type: ConversationType.BRANCH,
           name: branch.name,
         },
-      });
-    } catch (err) {
-      if (isUniqueViolation(err)) {
-        return db.conversation.findUnique({ where: { branchId } });
-      }
-      throw err;
-    }
+      ],
+      skipDuplicates: true,
+    });
+    return db.conversation.findUnique({ where: { branchId } });
+  }
+
+  async syncBranchRoomName(
+    clanId: string,
+    branchId: string,
+    name: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const db: DbClient = tx ?? this.prisma;
+    await db.conversation.updateMany({
+      where: { clanId, branchId, type: ConversationType.BRANCH },
+      data: { name },
+    });
   }
 
   async syncAccountAutoRooms(
