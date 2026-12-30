@@ -180,4 +180,27 @@ describe('InvitationsPage', () => {
     }) as HTMLButtonElement;
     expect(acceptBtn.disabled).toBe(true);
   });
+
+  it('hiện tên người gửi khi có senderName và không hiện mã; thiếu senderName thì hiện mã', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({
+        items: [{ ...sampleInvite, senderName: 'Nguyễn Quốc Hưng' }],
+        nextCursor: null,
+      }),
+    );
+
+    renderInvitations();
+
+    expect(await screen.findByText(/Người gửi: Nguyễn Quốc Hưng/)).toBeTruthy();
+    expect(screen.queryByText(/ACC00002/)).toBeNull();
+    cleanup();
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({ items: [sampleInvite], nextCursor: null }),
+    );
+
+    renderInvitations();
+
+    expect(await screen.findByText(/Người gửi: ACC00002/)).toBeTruthy();
+  });
 });

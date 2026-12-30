@@ -44,6 +44,7 @@ export interface ProfileUpdateRequestView {
   clanId: string;
   branchId: string | null;
   requesterId: string;
+  requesterName?: string;
   type: ProfileRequestType;
   subjectId: string | null;
   before: Record<string, unknown> | null;

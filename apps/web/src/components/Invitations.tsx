@@ -4,6 +4,7 @@ import { invitations } from '../lib/invitations';
 import { useLanguage, useT } from '../lib/i18n';
 import { translateServerMessage } from '../lib/i18n/server-messages';
 import { useMe } from '../lib/me';
+import { displayMemberName } from '../lib/member-name';
 import { AccountCodeStrip } from './onboarding/AccountCodeStrip';
 import './onboarding/onboarding.css';
 import { Avatar, Button, useToast } from './ui';
@@ -113,8 +114,12 @@ export function ReceivedInvitations({
                 {t('{clan} mời bạn tham gia', { clan: clanName })}
               </h2>
               <p className="ob-card-sub">
-                {t('Người gửi: {code}', { code: i.sender.accountCode })} ·{' '}
-                {formatInviteDateTime(i.createdAt, lang)}
+                {t('Người gửi: {name}', {
+                  name: i.senderName
+                    ? displayMemberName(t, i.senderName)
+                    : i.sender.accountCode,
+                })}{' '}
+                · {formatInviteDateTime(i.createdAt, lang)}
               </p>
             </div>
 

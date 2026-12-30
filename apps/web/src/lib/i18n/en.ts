@@ -361,7 +361,7 @@ export const en: Record<string, string> = {
   'Làm mới': 'Refresh',
   'Đang kiểm tra lời mời…': 'Checking invitations…',
   '{clan} mời bạn tham gia': '{clan} invited you to join',
-  'Người gửi: {code}': 'From: {code}',
+  'Người gửi: {name}': 'From: {name}',
   'Hồ sơ không còn tồn tại': 'Profile no longer exists',
   'Nhận lời sẽ gắn tài khoản {code} với hồ sơ này và hủy yêu cầu gia nhập đang chờ, nếu có.':
     'Accepting links account {code} to this profile and cancels any pending join request.',

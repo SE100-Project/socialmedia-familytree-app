@@ -80,7 +80,7 @@ describe('NotificationsPage', () => {
       {
         id: 'n-1',
         type: 'PROFILE_REQUEST_APPROVED',
-        content: 'Đề nghị chỉnh sửa hồ sơ (#11111111) đã được duyệt.',
+        content: 'Đề nghị chỉnh sửa hồ sơ đã được duyệt.',
         refType: 'PROFILE_UPDATE_REQUEST',
         refId: '11111111',
         read: false,
@@ -165,7 +165,7 @@ describe('NotificationsPage', () => {
 
     renderPage();
 
-    expect(await screen.findByText(/11111111/)).toBeTruthy();
+    expect(await screen.findByText(/Đề nghị chỉnh sửa hồ sơ đã được duyệt/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Hôm nay' })).toBeTruthy();
     expect(screen.queryByText(/bình luận mới/)).toBeNull();
 

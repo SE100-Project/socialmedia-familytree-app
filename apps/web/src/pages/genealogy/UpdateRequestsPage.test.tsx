@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../components/ui';
@@ -414,5 +414,59 @@ describe('UpdateRequestsPage — Danh sách, chi tiết và phê duyệt đề n
     ).toBeTruthy();
     expect(screen.getByRole('radio', { name: /Thêm con/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Tiếp tục' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('thẻ Người gửi hiện tên khi có requesterName, dự phòng Thành viên trong họ khi thiếu, và giữ Bạn với đề nghị của mình', async () => {
+    const baseReq: ProfileUpdateRequestView = {
+      id: 'req-sender-1',
+      clanId: CLAN_ID,
+      branchId: BRANCH_ID,
+      requesterId: 'acc-other',
+      type: 'EDIT_PROFILE',
+      subjectId: PROFILE_A.id,
+      before: { fullName: 'Nguyễn Văn An' },
+      proposed: { fullName: 'Nguyễn Văn An 2' },
+      reason: 'Đối chiếu gia phả',
+      status: 'PENDING',
+      createdAt: '2026-03-01T10:00:00.000Z',
+      decision: null,
+      messages: [],
+    };
+    vi.spyOn(genealogyApi, 'listBranches').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(genealogyApi, 'listProfiles').mockResolvedValue({
+      items: [PROFILE_A],
+      nextCursor: null,
+    });
+    const getRequestSpy = vi.spyOn(updateRequestsApi, 'getRequest');
+
+    // Đề nghị của người khác có requesterName
+    session.user = makeUser({ id: 'acc-reviewer' });
+    getRequestSpy.mockResolvedValueOnce({ ...baseReq, requesterName: 'Nguyễn Quốc Hưng' });
+    renderAt('/update-requests?tab=inbox&id=req-sender-1');
+    const namedCard = await screen.findByRole('region', { name: 'Người gửi' });
+    expect(within(namedCard).getByText('Nguyễn Quốc Hưng')).toBeTruthy();
+    expect(within(namedCard).queryByText('Thành viên trong họ')).toBeNull();
+    cleanup();
+
+    // Đề nghị của người khác không có requesterName
+    session.user = makeUser({ id: 'acc-reviewer' });
+    getRequestSpy.mockResolvedValueOnce({ ...baseReq, id: 'req-sender-2' });
+    renderAt('/update-requests?tab=inbox&id=req-sender-2');
+    const fallbackCard = await screen.findByRole('region', { name: 'Người gửi' });
+    expect(within(fallbackCard).getByText('Thành viên trong họ')).toBeTruthy();
+    cleanup();
+
+    // Đề nghị của chính mình vẫn hiện Bạn dù có requesterName
+    session.user = makeUser({ id: 'acc-self', displayName: 'Nguyễn Minh Quân' });
+    getRequestSpy.mockResolvedValueOnce({
+      ...baseReq,
+      id: 'req-sender-3',
+      requesterId: 'acc-self',
+      requesterName: 'Nguyễn Minh Quân',
+    });
+    renderAt('/update-requests?tab=mine&id=req-sender-3');
+    const selfCard = await screen.findByRole('region', { name: 'Người gửi' });
+    expect(within(selfCard).getByText('Bạn')).toBeTruthy();
+    expect(within(selfCard).queryByText('Nguyễn Minh Quân')).toBeNull();
   });
 });

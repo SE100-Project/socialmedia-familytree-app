@@ -18,6 +18,7 @@ import { useLanguage, useT } from '../../../lib/i18n';
 import { formatFullDateTime } from '../../../lib/i18n/relative-time';
 import { useMe } from '../../../lib/me';
 import { mediaApi } from '../../../lib/media-api';
+import { displayMemberName } from '../../../lib/member-name';
 import {
   updateRequestsApi,
   type ProfileUpdateRequestView,
@@ -150,6 +151,11 @@ export function RequestDetail({
 
   const req: ProfileUpdateRequestView = detailQuery.data;
   const isSelfRequest = Boolean(user && req.requesterId === user.id);
+  const senderLabel = isSelfRequest
+    ? t('Bạn')
+    : req.requesterName
+      ? displayMemberName(t, req.requesterName)
+      : t('Thành viên trong họ');
   const approverRole = getApproverRole(req);
   const title = getRequestTitle(req, profileById, t);
   const proposed = isPlainObject(req.proposed) ? req.proposed : {};
@@ -553,16 +559,14 @@ export function RequestDetail({
             <h2 className="rq-card-title rq-card-title--aside">{t('Người gửi')}</h2>
             <div className="rq-sender-head">
               <Avatar
-                name={isSelfRequest ? (user?.displayName ?? t('Bạn')) : t('Thành viên trong họ')}
-                fallbackText={isSelfRequest ? undefined : 'TV'}
+                name={isSelfRequest ? (user?.displayName ?? senderLabel) : senderLabel}
+                fallbackText={isSelfRequest || req.requesterName ? undefined : 'TV'}
                 size={40}
                 tone={isSelfRequest ? 'hoe' : 'lam'}
                 decorative
               />
               <div>
-                <div className="rq-sender-name">
-                  {isSelfRequest ? t('Bạn') : t('Thành viên trong họ')}
-                </div>
+                <div className="rq-sender-name">{senderLabel}</div>
                 <div className="rq-sender-time">
                   {t('Gửi {time}', { time: formatFullDateTime(lang, req.createdAt) })}
                 </div>
