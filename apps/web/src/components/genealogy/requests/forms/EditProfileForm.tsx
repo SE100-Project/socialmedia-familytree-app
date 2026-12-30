@@ -95,11 +95,12 @@ export function EditProfileForm({
     setConflictDetected(false);
   }, []);
 
+  const pickedProfile = subjectId ? (profileById.get(subjectId) ?? null) : null;
   const currentProfile =
-    loadedProfile && loadedProfile.id === subjectId
+    loadedProfile && loadedProfile.id === subjectId && loadedProfile.status !== 'REMOVED'
       ? loadedProfile
-      : subjectId
-        ? (profileById.get(subjectId) ?? null)
+      : pickedProfile && pickedProfile.status !== 'REMOVED'
+        ? pickedProfile
         : null;
 
   useEffect(() => {
@@ -114,7 +115,7 @@ export function EditProfileForm({
   }, [subjectId, profileById, loadedProfile?.id, hydrateFromProfile]);
 
   useEffect(() => {
-    if (currentProfile && currentProfile.status !== 'REMOVED') {
+    if (currentProfile) {
       onPreviewChange({ kind: 'profile', profile: currentProfile });
     } else {
       onPreviewChange(null);
@@ -303,7 +304,7 @@ export function EditProfileForm({
             return;
           }
           const target = profileById.get(val);
-          if (target) hydrateFromProfile(target);
+          if (target && target.status !== 'REMOVED') hydrateFromProfile(target);
         }}
       />
 

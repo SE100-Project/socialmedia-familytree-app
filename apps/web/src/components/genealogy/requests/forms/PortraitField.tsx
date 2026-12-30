@@ -127,6 +127,7 @@ export function PortraitField({
             className="visually-hidden"
             tabIndex={-1}
             aria-hidden="true"
+            aria-label={t('Chọn ảnh chân dung hồ sơ')}
             disabled={isPrivate}
             onChange={(e) => void handleFileSelect(e)}
           />

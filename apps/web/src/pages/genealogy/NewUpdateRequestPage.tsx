@@ -57,7 +57,9 @@ function ProfilePreviewCard({
   const branchText = profile.branchId
     ? (branchNameById.get(profile.branchId) ?? t('Chi khác'))
     : t('Toàn họ');
-  const birthYear = extractYear(profile.birthDate);
+  const birthYear = profile.personalFields?.birthDate?.isPrivate
+    ? null
+    : extractYear(profile.birthDate);
   const birthText = birthYear ? t('Sinh {date}', { date: birthYear }) : null;
   const metaParts = [genText, branchText, birthText].filter(Boolean);
 

@@ -212,4 +212,28 @@ describe('ProfileDetailDrawer', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Cập nhật hôn nhân' }));
     expect(await screen.findByText('Trang đề nghị')).toBeTruthy();
   });
+
+  it('đóng ngăn kéo khi nhấn chuột xuống lớp phủ và giữ nguyên khi nhấn trong khung', async () => {
+    session.user = {
+      id: 'acc-viewer',
+      profileId: 'prof-viewer',
+      clanId: CLAN_ID,
+      roles: [],
+    };
+    const onClose = vi.fn();
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(makeDetail());
+
+    renderDrawer('prof-target', onClose);
+    const dialog = await screen.findByRole('dialog', { name: 'Nguyễn Quốc Hưng' });
+    const backdrop = dialog.parentElement!;
+
+    fireEvent.mouseDown(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

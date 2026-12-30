@@ -63,7 +63,7 @@
 
 .br-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 24px;
   box-shadow: var(--shadow-sm);
   display: flex;
@@ -130,7 +130,7 @@
   height: 44px;
   margin: -6px -8px 0 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -141,9 +141,11 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.br-more-btn:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .br-more-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 .br-menu-panel {
@@ -171,7 +173,7 @@
   padding: 6px 8px;
   margin: -6px -8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   font-family: inherit;
@@ -180,8 +182,10 @@
   transition: background-color 0.15s ease;
 }
 
-.br-head-btn:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .br-head-btn:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .br-vacant {
@@ -190,7 +194,7 @@
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--warning-soft);
   color: var(--warning);
   font-size: 0.9375rem;
@@ -206,7 +210,7 @@
 /* Khung chờ thẻ chi */
 .br-skeleton-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 24px;
   display: grid;
   gap: 16px;
@@ -247,7 +251,7 @@
 
 .br-skeleton-bar--body {
   height: 44px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   width: 100%;
 }
 
@@ -320,9 +324,16 @@
     border-color 0.15s ease;
 }
 
-.br-candidate:hover:not(:disabled) {
-  background: var(--bg-subtle);
-  border-color: var(--border-strong);
+@media (hover: hover) and (pointer: fine) {
+  .br-candidate:hover:not(:disabled) {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+  }
+}
+
+.br-candidate:active:not(:disabled) {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .br-candidate[aria-checked='true'] {
@@ -377,7 +388,7 @@
 
 .br-error-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 48px 24px;
   display: grid;
   justify-items: center;

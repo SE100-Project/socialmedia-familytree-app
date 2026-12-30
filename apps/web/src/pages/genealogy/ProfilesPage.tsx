@@ -322,19 +322,19 @@ export function ProfilesPage() {
         />
       ) : (
         <section className="mb-card" aria-label={t('Danh sách thành viên')}>
-          <table className="mb-table">
-            <thead>
-              <tr>
-                <th scope="col">{t('Họ và tên')}</th>
-                <th scope="col">{t('Đời')}</th>
-                <th scope="col">{t('Chi')}</th>
-                <th scope="col">{t('Tình trạng')}</th>
-                <th scope="col" className="mb-col-arrow">
+          <table className="mb-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">{t('Họ và tên')}</th>
+                <th scope="col" role="columnheader">{t('Đời')}</th>
+                <th scope="col" role="columnheader">{t('Chi')}</th>
+                <th scope="col" role="columnheader">{t('Tình trạng')}</th>
+                <th scope="col" role="columnheader" className="mb-col-arrow">
                   <span className="visually-hidden">{t('Xem chi tiết')}</span>
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {profiles.map((p) => {
                 const isRemoved = p.status === 'REMOVED';
                 const isDeceased = p.status === 'DECEASED';
@@ -347,10 +347,11 @@ export function ProfilesPage() {
                 return (
                   <tr
                     key={p.id}
+                    role="row"
                     className="mb-table-row"
                     onClick={() => openFocusDrawer(p.id)}
                   >
-                    <td>
+                    <td role="cell">
                       <PersonCell
                         name={p.fullName}
                         subtitle={subtitle || undefined}
@@ -360,13 +361,13 @@ export function ProfilesPage() {
                         onNameClick={() => openFocusDrawer(p.id)}
                       />
                     </td>
-                    <td className="mb-cell-inline">
+                    <td role="cell" className="mb-cell-inline">
                       {p.generation != null
                         ? t('Đời {generation}', { generation: p.generation })
                         : '—'}
                     </td>
-                    <td className="mb-cell-inline">{branchLabel}</td>
-                    <td className="mb-cell-status">
+                    <td role="cell" className="mb-cell-inline">{branchLabel}</td>
+                    <td role="cell" className="mb-cell-status">
                       {p.status === 'ALIVE' ? (
                         <span className="badge badge-success">{t('Còn sống')}</span>
                       ) : p.status === 'DECEASED' ? (
@@ -375,7 +376,7 @@ export function ProfilesPage() {
                         <span className="badge badge-muted">{t('Khuyết danh')}</span>
                       )}
                     </td>
-                    <td className="mb-col-arrow" aria-hidden="true">
+                    <td role="cell" className="mb-col-arrow" aria-hidden="true">
                       <ChevronRight size={18} />
                     </td>
                   </tr>

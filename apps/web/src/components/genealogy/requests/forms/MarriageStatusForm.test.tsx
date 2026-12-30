@@ -132,6 +132,24 @@ describe('MarriageStatusForm', () => {
     });
   });
 
+  it('đổi sang vợ hoặc chồng khác thì xóa ngày ly hôn đã nhập', async () => {
+    setup([marriage('r-ha', 'ha'), marriage('r-nga', 'nga')]);
+    const radios = (await screen.findAllByRole('radio')) as HTMLInputElement[];
+    fireEvent.click(radios[0]);
+    fireEvent.change(dateInput()!, { target: { value: '2020-05-12' } });
+    expect(dateInput()!.value).toBe('2020-05-12');
+    fireEvent.click(radios[1]);
+    expect(dateInput()!.value).toBe('');
+  });
+
+  it('nút gửi tắt khi danh sách hôn nhân đang tải', async () => {
+    setup([marriage('r-ha', 'ha')]);
+    const button = screen.getByRole('button', { name: 'Gửi đề nghị' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    await screen.findByRole('radio');
+    expect(button.disabled).toBe(false);
+  });
+
   it('chặn ngày tương lai, ngày trước ngày cưới và lời nhắn trống', async () => {
     const { create } = setup([marriage('r-ha', 'ha')]);
     await screen.findByRole('radio');

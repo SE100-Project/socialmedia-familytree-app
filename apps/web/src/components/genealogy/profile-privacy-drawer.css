@@ -48,7 +48,7 @@
   height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -61,9 +61,11 @@
     color 0.15s ease;
 }
 
-.pvd-close:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .pvd-close:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 .pvd-body {
@@ -130,14 +132,13 @@
   grid-template-columns: repeat(3, minmax(0, auto));
   gap: 2px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   border: 1px solid var(--border);
   flex-shrink: 0;
 }
 
 .pvd-seg-btn {
-  position: relative;
   height: 36px;
   padding: 0 11px;
   border: 0;
@@ -155,15 +156,11 @@
     color 0.15s ease;
 }
 
-.pvd-seg-btn::after {
-  content: '';
-  position: absolute;
-  inset: -4px 0;
-}
-
-.pvd-seg-btn:hover:not(:disabled):not(.is-active) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .pvd-seg-btn:hover:not(:disabled):not(.is-active) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
 }
 
 .pvd-seg-btn.is-active {
@@ -222,6 +219,13 @@
 
   .pvd-footer > .ui-btn {
     flex: 1 1 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .pvd-seg-btn {
+    min-height: 44px;
+    height: auto;
   }
 }
 

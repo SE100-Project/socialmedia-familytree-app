@@ -199,6 +199,13 @@ describe('RelationshipsPage', () => {
     expect(screen.getByText('Chưa tải hồ sơ')).toBeTruthy();
     expect(screen.getByText('20/11/2018')).toBeTruthy();
     expect(screen.queryByText(unloadedUuid)).toBeNull();
+
+    const table = screen.getByRole('table');
+    expect(table.getAttribute('role')).toBe('table');
+    expect(table.querySelector('thead')?.getAttribute('role')).toBe('rowgroup');
+    expect(table.querySelector('tbody')?.getAttribute('role')).toBe('rowgroup');
+    expect(table.querySelector('thead th')?.getAttribute('role')).toBe('columnheader');
+    expect(table.querySelector('tbody td')?.getAttribute('role')).toBe('cell');
   });
 
   it('tab Quan hệ tự tải tiếp các trang hồ sơ còn lại để hiện đủ tên hai người', async () => {

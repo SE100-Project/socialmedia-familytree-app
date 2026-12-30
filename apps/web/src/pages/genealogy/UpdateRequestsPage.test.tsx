@@ -469,4 +469,43 @@ describe('UpdateRequestsPage — Danh sách, chi tiết và phê duyệt đề n
     expect(within(selfCard).getByText('Bạn')).toBeTruthy();
     expect(within(selfCard).queryByText('Nguyễn Minh Quân')).toBeNull();
   });
+
+  it('bảng so sánh gắn rõ vai trò bảng và nhãn data-label cho hai ô giá trị', async () => {
+    session.user = makeUser({ id: 'acc-member', roles: [] });
+    const req: ProfileUpdateRequestView = {
+      id: 'req-diff-a11y',
+      clanId: CLAN_ID,
+      branchId: BRANCH_ID,
+      requesterId: 'acc-member',
+      type: 'EDIT_PROFILE',
+      subjectId: PROFILE_A.id,
+      before: { fullName: 'Nguyễn Văn An' },
+      proposed: { fullName: 'Nguyễn Minh An' },
+      reason: 'Theo gia phả giấy',
+      status: 'PENDING',
+      createdAt: '2026-03-01T10:00:00.000Z',
+      decision: null,
+      messages: [],
+    };
+    vi.spyOn(genealogyApi, 'listBranches').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(genealogyApi, 'listProfiles').mockResolvedValue({
+      items: [PROFILE_A],
+      nextCursor: null,
+    });
+    vi.spyOn(updateRequestsApi, 'getRequest').mockResolvedValue(req);
+
+    renderAt('/update-requests?tab=mine&id=req-diff-a11y');
+    const table = await screen.findByRole('table', { name: 'Thay đổi đề nghị' });
+    expect(table.getAttribute('role')).toBe('table');
+    expect(within(table).getAllByRole('rowgroup')).toHaveLength(2);
+    expect(within(table).getAllByRole('columnheader')).toHaveLength(3);
+    expect(within(table).getByRole('rowheader', { name: 'Họ và tên' }).getAttribute('role')).toBe(
+      'rowheader',
+    );
+
+    const cells = within(table).getAllByRole('cell');
+    expect(cells).toHaveLength(2);
+    expect(cells[0].getAttribute('data-label')).toBe('Trên cây hiện tại');
+    expect(cells[1].getAttribute('data-label')).toBe('Đề nghị sửa thành');
+  });
 });

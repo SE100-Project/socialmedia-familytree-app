@@ -431,19 +431,19 @@ export function RequestDetail({
           {showDiffTable && (
             <section className="rq-card" aria-label={t('Thay đổi đề nghị')}>
               <h2 className="rq-card-title">{t('Thay đổi đề nghị')}</h2>
-              <table className="rq-diff-table" aria-label={t('Thay đổi đề nghị')}>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('Thông tin')}</th>
-                    <th scope="col">{t('Trên cây hiện tại')}</th>
-                    <th scope="col">{t('Đề nghị sửa thành')}</th>
+              <table className="rq-diff-table" role="table" aria-label={t('Thay đổi đề nghị')}>
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col" role="columnheader">{t('Thông tin')}</th>
+                    <th scope="col" role="columnheader">{t('Trên cây hiện tại')}</th>
+                    <th scope="col" role="columnheader">{t('Đề nghị sửa thành')}</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                   {diffRows.map((row) => (
-                    <tr key={row.field}>
-                      <th scope="row">{row.label}</th>
-                      <td data-label={t('Trên cây hiện tại')}>
+                    <tr key={row.field} role="row">
+                      <th scope="row" role="rowheader">{row.label}</th>
+                      <td role="cell" data-label={t('Trên cây hiện tại')}>
                         {row.field === 'portraitMediaId' ? (
                           <PortraitDiffPreview mediaId={row.beforeMediaId} />
                         ) : row.changed && row.beforeVal !== '—' ? (
@@ -452,7 +452,7 @@ export function RequestDetail({
                           <span className="rq-diff-old--plain">{row.beforeVal}</span>
                         )}
                       </td>
-                      <td data-label={t('Đề nghị sửa thành')}>
+                      <td role="cell" data-label={t('Đề nghị sửa thành')}>
                         {row.field === 'portraitMediaId' ? (
                           row.beforeMediaId && !row.afterMediaId ? (
                             <span className="rq-diff-new">{t('Gỡ ảnh')}</span>

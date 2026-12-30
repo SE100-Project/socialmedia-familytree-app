@@ -78,9 +78,11 @@
   cursor: pointer;
 }
 
-.mb-person-name-btn:hover {
-  color: var(--brand-primary);
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .mb-person-name-btn:hover {
+    color: var(--brand-primary);
+    text-decoration: underline;
+  }
 }
 
 .mb-person-sub {
@@ -137,7 +139,7 @@
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -146,8 +148,10 @@
   cursor: pointer;
 }
 
-.mb-search-clear:hover {
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .mb-search-clear:hover {
+    color: var(--text-primary);
+  }
 }
 
 /* ==========================================================================
@@ -155,7 +159,7 @@
    ========================================================================== */
 .mb-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 24px;
   box-shadow: var(--shadow-sm);
   min-width: 0;
@@ -221,14 +225,20 @@
   transition: background-color 0.15s ease;
 }
 
-.mb-table-row:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .mb-table-row:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .mb-col-arrow {
   width: 40px;
   text-align: right;
   color: var(--text-muted);
+}
+
+.mb-cell-inline {
+  font-variant-numeric: tabular-nums;
 }
 
 .mb-cell-muted {
@@ -251,12 +261,18 @@
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   color: var(--brand-primary);
 }
 
-.mb-icon-link:hover {
-  background: var(--brand-primary-soft);
+@media (hover: hover) and (pointer: fine) {
+  .mb-icon-link:hover {
+    background: var(--brand-primary-soft);
+  }
+}
+
+.mb-icon-link:active {
+  scale: 0.98;
 }
 
 .mb-table-footer {
@@ -357,7 +373,7 @@
 /* Lỗi */
 .mb-error-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 48px 24px;
   display: grid;
   justify-items: center;
@@ -438,9 +454,16 @@
     border-color 0.15s ease;
 }
 
-.mb-gen-item:hover {
-  background: var(--bg-subtle);
-  border-color: var(--brand-mid);
+@media (hover: hover) and (pointer: fine) {
+  .mb-gen-item:hover {
+    background: var(--bg-subtle);
+    border-color: var(--brand-mid);
+  }
+}
+
+.mb-gen-item:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .mb-gen-item--deceased {
@@ -529,7 +552,6 @@
     font-size: 0.8125rem;
     line-height: 1.25rem;
     color: var(--text-secondary);
-    font-variant-numeric: tabular-nums;
   }
 
   .mb-table tbody td.mb-cell-inline + td.mb-cell-inline {

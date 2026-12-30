@@ -135,7 +135,8 @@ export function BranchHeadDialog({ branch, onClose }: BranchHeadDialogProps) {
     optionRefs.current[nextId]?.focus();
   }
 
-  const firstSelectableId = selectableIds[0] ?? null;
+  const focusableId =
+    selectedId && selectableIds.includes(selectedId) ? selectedId : (selectableIds[0] ?? null);
 
   return (
     <Dialog
@@ -205,13 +206,11 @@ export function BranchHeadDialog({ branch, onClose }: BranchHeadDialogProps) {
               const hasNote = isCurrent || !hasAccount;
               const isDisabled = !hasAccount || isCurrent;
               const isSelected = selectedId === p.id;
-              const activeFocusableId =
-                selectedId && selectableIds.includes(selectedId)
-                  ? selectedId
-                  : firstSelectableId;
-              const isFocusable = !isDisabled && p.id === activeFocusableId;
+              const isFocusable = !isDisabled && p.id === focusableId;
 
-              const birthYear = extractYear(p.birthDate);
+              const birthYear = p.personalFields?.birthDate?.isPrivate
+                ? null
+                : extractYear(p.birthDate);
               const subtitle =
                 p.generation != null && birthYear
                   ? t('Đời {generation}, sinh {year}', {

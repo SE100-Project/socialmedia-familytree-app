@@ -25,6 +25,7 @@ vi.mock('@xyflow/react', () => ({
     setCenter: vi.fn(),
     getZoom: () => 1,
   }),
+  useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;

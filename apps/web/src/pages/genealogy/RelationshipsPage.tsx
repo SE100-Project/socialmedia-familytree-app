@@ -57,7 +57,13 @@ export function RelationshipsPage() {
     queryKey: ['profiles', 'relationships-page'],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => genealogyApi.listProfiles({ limit: 100, cursor: pageParam }),
-    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    getNextPageParam: (lastPage, _pages, _lastParam, allParams) => {
+      const next = lastPage.nextCursor;
+      if (!next || allParams.includes(next)) {
+        return undefined;
+      }
+      return next;
+    },
   });
 
   const {
@@ -359,20 +365,20 @@ export function RelationshipsPage() {
           <FeedEmptyState title={t('Chưa có quan hệ phả hệ nào')} />
         ) : (
           <section className="mb-card" aria-label={t('Danh sách quan hệ')}>
-            <table className="mb-table">
-              <thead>
-                <tr>
-                  <th scope="col">{t('Loại')}</th>
-                  <th scope="col">{t('Người thứ nhất')}</th>
-                  <th scope="col">{t('Người thứ hai')}</th>
-                  <th scope="col">{t('Ngày cưới')}</th>
-                  <th scope="col">{t('Tình trạng')}</th>
-                  <th scope="col">
+            <table className="mb-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">{t('Loại')}</th>
+                  <th scope="col" role="columnheader">{t('Người thứ nhất')}</th>
+                  <th scope="col" role="columnheader">{t('Người thứ hai')}</th>
+                  <th scope="col" role="columnheader">{t('Ngày cưới')}</th>
+                  <th scope="col" role="columnheader">{t('Tình trạng')}</th>
+                  <th scope="col" role="columnheader">
                     <span className="visually-hidden">{t('Thao tác')}</span>
                   </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {activeRelationships.map((r) => {
                   const fromProfile = profileById.get(r.fromId);
                   const toProfile = profileById.get(r.toId);
@@ -391,15 +397,15 @@ export function RelationshipsPage() {
                       : null;
 
                   return (
-                    <tr key={r.id}>
-                      <td>
+                    <tr key={r.id} role="row">
+                      <td role="cell">
                         <span
                           className={`badge ${isSpouse ? 'badge-info' : 'badge-brand'}`}
                         >
                           {isSpouse ? t('Vợ chồng') : t('Cha mẹ và con')}
                         </span>
                       </td>
-                      <td>
+                      <td role="cell">
                         {fromProfile ? (
                           <PersonCell
                             name={fromProfile.fullName}
@@ -417,7 +423,7 @@ export function RelationshipsPage() {
                           <span className="mb-cell-muted">{t('Chưa tải hồ sơ')}</span>
                         )}
                       </td>
-                      <td>
+                      <td role="cell">
                         {toProfile ? (
                           <PersonCell
                             name={toProfile.fullName}
@@ -436,6 +442,7 @@ export function RelationshipsPage() {
                         )}
                       </td>
                       <td
+                        role="cell"
                         className={
                           weddingDateText
                             ? 'mb-cell-muted mb-cell-wedding'
@@ -446,6 +453,7 @@ export function RelationshipsPage() {
                         {weddingDateText ?? '—'}
                       </td>
                       <td
+                        role="cell"
                         className={`mb-cell-muted${divorcedText ? '' : ' mb-cell-wedding--empty'}`}
                       >
                         {divorcedText ? (
@@ -457,7 +465,7 @@ export function RelationshipsPage() {
                           '—'
                         )}
                       </td>
-                      <td className="mb-cell-action">
+                      <td role="cell" className="mb-cell-action">
                         {isSpouse && fromProfile && toProfile && !hasHiddenSide && (
                           <Link
                             to={`/update-requests/new?type=marriage&subject=${encodeURIComponent(r.fromId)}&relationship=${encodeURIComponent(r.id)}`}

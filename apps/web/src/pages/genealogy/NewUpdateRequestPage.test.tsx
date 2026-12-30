@@ -387,4 +387,61 @@ describe('NewUpdateRequestPage', () => {
     expect(payload.proposed.profile).not.toHaveProperty('branchId');
     expect(payload.proposed.profile).not.toHaveProperty('generation');
   });
+
+  it('ô chọn tệp ảnh chân dung ẩn khỏi thứ tự Tab và trình đọc màn hình nhưng giữ aria-label', async () => {
+    session.user = makeUser();
+    setupLookups();
+
+    renderAt(`/update-requests/new?type=edit&subject=${PROFILE_A.id}`);
+    await screen.findByLabelText(/Họ và tên/i);
+
+    const fileInput = screen.getByLabelText('Chọn ảnh chân dung hồ sơ');
+    expect(fileInput.getAttribute('type')).toBe('file');
+    expect(fileInput.tabIndex).toBe(-1);
+    expect(fileInput.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('không hiện phần sửa và không gọi API khi mở đề nghị sửa hồ sơ đã ẩn', async () => {
+    const removedProfile: MemberProfile = {
+      ...PROFILE_A,
+      id: '55555555-5555-5555-5555-555555555555',
+      fullName: 'Khuyết danh',
+      status: 'REMOVED',
+    };
+    session.user = makeUser();
+    setupLookups([PROFILE_A, removedProfile]);
+    const createReqSpy = vi.spyOn(updateRequestsApi, 'createRequest');
+
+    renderAt(`/update-requests/new?type=edit&subject=${removedProfile.id}`);
+    await screen.findByPlaceholderText('Gõ tên, đời hoặc chi để tìm...');
+
+    expect(screen.queryByLabelText(/Họ và tên/i)).toBeNull();
+    expect(document.getElementById('edit-fullname')).toBeNull();
+
+    fireEvent.change(document.getElementById('edit-reason')!, {
+      target: { value: 'Thử gửi hồ sơ đã ẩn' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề nghị' }));
+
+    expect(await screen.findByText('Vui lòng chọn hồ sơ cần sửa.')).toBeTruthy();
+    expect(createReqSpy).not.toHaveBeenCalled();
+  });
+
+  it('thẻ hồ sơ bên cạnh chỉ hiện năm sinh khi người đó không ẩn ngày sinh', async () => {
+    const privateProfile = {
+      ...PROFILE_A,
+      personalFields: { birthDate: { isPrivate: true } },
+    } as MemberProfile;
+    session.user = makeUser();
+    setupLookups([privateProfile, PROFILE_CHILD]);
+
+    renderAt(`/update-requests/new?type=edit&subject=${PROFILE_A.id}`);
+    await screen.findByLabelText(/Họ và tên/i);
+    await waitFor(() =>
+      expect(document.querySelector('.rq-profile-summary-meta')?.textContent).toBe(
+        'Đời 3, Chi Trưởng',
+      ),
+    );
+    expect(document.querySelector('.rq-profile-summary-meta')?.textContent).not.toContain('Sinh');
+  });
 });

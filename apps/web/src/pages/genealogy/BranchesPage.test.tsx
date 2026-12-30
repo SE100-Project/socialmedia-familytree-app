@@ -215,6 +215,57 @@ describe('BranchesPage — Chi và Trưởng chi', () => {
     );
   });
 
+  it('giữ ô nhận Tab cho ứng viên chọn được đầu tiên khi ứng viên đang chọn bị lọc mất', async () => {
+    session.user = makeUser(true);
+    setupBaseMocks();
+    const secondEligible: MemberProfile = {
+      id: 'prof-eligible-2',
+      clanId: CLAN_ID,
+      branchId: 'br-2',
+      accountId: 'acc-loc',
+      hasAccount: true,
+      fullName: 'Nguyễn Văn Lộc',
+      gender: 'MALE',
+      bio: null,
+      birthDate: '1991-09-20T00:00:00.000Z',
+      deathDate: null,
+      deathCalendar: null,
+      status: 'ALIVE',
+      generation: 4,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    vi.spyOn(genealogyApi, 'listProfiles').mockResolvedValue({
+      items: [...ALIVE_PROFILES, secondEligible],
+      nextCursor: null,
+    });
+
+    renderBranches();
+    await screen.findByText('Chi Ba');
+
+    fireEvent.click(screen.getByRole('button', { name: /Chỉ định Trưởng chi/i }));
+    await screen.findByRole('dialog', { name: 'Chọn Trưởng chi cho Chi Ba' });
+
+    const phuOption = await screen.findByRole('radio', { name: /Nguyễn Văn Phú/i });
+    const locOption = screen.getByRole('radio', { name: /Nguyễn Văn Lộc/i });
+
+    fireEvent.click(phuOption);
+    expect(phuOption.tabIndex).toBe(0);
+    expect(locOption.tabIndex).toBe(-1);
+
+    const searchInput = screen.getByLabelText('Tìm theo tên hoặc đời');
+    fireEvent.change(searchInput, { target: { value: 'Lộc' } });
+
+    expect(screen.queryByRole('radio', { name: /Nguyễn Văn Phú/i })).toBeNull();
+    const filteredLoc = screen.getByRole('radio', { name: /Nguyễn Văn Lộc/i });
+    expect(filteredLoc.tabIndex).toBe(0);
+    expect(filteredLoc.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.change(searchInput, { target: { value: '' } });
+    expect(screen.getByRole('radio', { name: /Nguyễn Văn Phú/i }).tabIndex).toBe(0);
+    expect(screen.getByRole('radio', { name: /Nguyễn Văn Lộc/i }).tabIndex).toBe(-1);
+  });
+
   it('thôi giao Trưởng chi gửi branchHeadProfileId: null sau khi xác nhận', async () => {
     session.user = makeUser(true);
     setupBaseMocks();

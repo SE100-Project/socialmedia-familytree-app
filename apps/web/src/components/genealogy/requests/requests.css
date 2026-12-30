@@ -54,9 +54,11 @@
   transition: color 0.15s ease;
 }
 
-.rq-back-link:hover {
-  color: var(--brand-primary);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .rq-back-link:hover {
+    color: var(--brand-primary);
+    text-decoration: none;
+  }
 }
 
 /* ==========================================================================
@@ -111,7 +113,7 @@
    ========================================================================== */
 .rq-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 24px;
   box-shadow: var(--shadow-sm);
   min-width: 0;
@@ -164,7 +166,7 @@
   border-bottom: 1px solid var(--border);
   color: inherit;
   text-decoration: none;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   transition: background-color 0.15s ease;
 }
 
@@ -172,9 +174,16 @@
   border-bottom: 0;
 }
 
-.rq-row:hover {
-  background: var(--bg-subtle);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  .rq-row:hover {
+    background: var(--bg-subtle);
+    text-decoration: none;
+  }
+}
+
+.rq-row:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .rq-row-main {
@@ -187,7 +196,7 @@
 .rq-row-icon {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--brand-primary-soft);
   color: var(--brand-primary);
   display: inline-grid;
@@ -271,7 +280,7 @@
 .rq-skeleton-box {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-hover);
   flex-shrink: 0;
   animation: rq-pulse 1.4s ease-in-out infinite;
@@ -324,7 +333,7 @@
 /* Trạng thái lỗi */
 .rq-error-card {
   background: var(--bg-surface);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   padding: 48px 24px;
   display: grid;
   justify-items: center;
@@ -578,14 +587,21 @@
   min-height: 60px;
   padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   cursor: pointer;
 }
 
-.rq-marriage-option:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .rq-marriage-option:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-subtle);
+  }
+}
+
+.rq-marriage-option:not(.is-disabled):active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .rq-marriage-option:has(input:checked) {
@@ -656,7 +672,7 @@
   flex-wrap: wrap;
   gap: 12px;
   padding: 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   color: var(--text-secondary);
 }
@@ -848,7 +864,7 @@
 .rq-reason-box {
   margin-top: 14px;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-page);
   font-size: 0.9375rem;
   line-height: 1.5rem;
@@ -880,10 +896,12 @@
   background: var(--bg-surface);
 }
 
-.rq-btn-danger-outline:hover:not(:disabled) {
-  background: var(--danger-soft);
-  border-color: var(--danger);
-  color: var(--danger);
+@media (hover: hover) and (pointer: fine) {
+  .rq-btn-danger-outline:hover:not(:disabled) {
+    background: var(--danger-soft);
+    border-color: var(--danger);
+    color: var(--danger);
+  }
 }
 
 .rq-escalate-btn {
@@ -893,7 +911,7 @@
 .rq-self-note {
   margin: 0;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-page);
   color: var(--text-secondary);
   font-size: 0.9375rem;
@@ -903,7 +921,7 @@
 .rq-dialog-quote {
   margin: 12px 0 0;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-page);
   color: var(--text-primary);
   font-size: 0.9375rem;
@@ -1015,7 +1033,7 @@
   align-items: flex-start;
   gap: 14px;
   padding: 18px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-surface);
   text-align: left;
@@ -1031,15 +1049,22 @@
   grid-column: 1 / -1;
 }
 
-.rq-type-option:hover {
-  background: var(--bg-subtle);
-  border-color: var(--border-strong);
+@media (hover: hover) and (pointer: fine) {
+  .rq-type-option:hover {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+  }
 }
 
 .rq-type-option[aria-checked='true'] {
   border: 2px solid var(--brand-primary);
   padding: 17px;
   background: var(--brand-primary-soft);
+}
+
+.rq-type-option:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .rq-type-option-icon {
@@ -1092,7 +1117,7 @@
 .rq-mode-btn {
   min-height: 44px;
   padding: 8px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-secondary);
@@ -1107,9 +1132,11 @@
     color 0.15s ease;
 }
 
-.rq-mode-btn:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .rq-mode-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 .rq-mode-btn[aria-pressed='true'] {
@@ -1293,9 +1320,13 @@
   }
 
   .rq-diff-table tbody td[data-label]::before {
-    content: attr(data-label) ': ';
+    content: attr(data-label);
+    display: block;
+    margin-top: 4px;
+    margin-bottom: 2px;
     font-size: 0.8125rem;
-    font-weight: 600;
+    line-height: 1.25rem;
+    font-weight: 500;
     color: var(--text-secondary);
   }
 
@@ -1318,9 +1349,9 @@
 @media (prefers-reduced-motion: reduce) {
   .rq-back-link,
   .rq-row,
+  .rq-thread-input,
   .rq-type-option,
-  .rq-mode-btn,
-  .rq-thread-input {
+  .rq-mode-btn {
     transition: none;
   }
 

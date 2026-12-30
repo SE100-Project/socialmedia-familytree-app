@@ -42,7 +42,7 @@
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -53,9 +53,11 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.pdr-close:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .pdr-close:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 .pdr-body {
@@ -129,7 +131,7 @@
 .pdr-anonymous-note {
   margin: 0;
   padding: 14px 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-page);
   color: var(--text-secondary);
   font-size: 0.9375rem;
@@ -229,7 +231,7 @@
   min-height: 44px;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-family: inherit;
@@ -239,9 +241,16 @@
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.pdr-rel-btn:hover {
-  background: var(--bg-subtle);
-  border-color: var(--brand-mid);
+@media (hover: hover) and (pointer: fine) {
+  .pdr-rel-btn:hover {
+    background: var(--bg-subtle);
+    border-color: var(--brand-mid);
+  }
+}
+
+.pdr-rel-btn:active {
+  scale: none;
+  background: var(--bg-hover);
 }
 
 .pdr-rel-copy {
@@ -285,7 +294,7 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-page);
   font-size: 0.9375rem;
   line-height: 1.5rem;
@@ -326,7 +335,7 @@
   width: 44px;
   height: 48px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-family: inherit;
@@ -337,8 +346,10 @@
   transition: background-color 0.15s ease;
 }
 
-.pdr-more-btn:hover {
-  background: var(--bg-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .pdr-more-btn:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .ui-menu-panel.pdr-menu-up {

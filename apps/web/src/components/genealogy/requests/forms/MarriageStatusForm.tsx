@@ -273,6 +273,7 @@ export function MarriageStatusForm({
                   checked={selected?.relationshipId === marriage.relationshipId}
                   onChange={() => {
                     setPickedId(marriage.relationshipId);
+                    setEndDate('');
                     setMarriageError(undefined);
                     setDateError(undefined);
                     setServerError(null);
@@ -372,7 +373,10 @@ export function MarriageStatusForm({
           type="submit"
           variant="primary"
           isLoading={submitMutation.isPending}
-          disabled={Boolean(subject) && relationshipsQuery.isSuccess && available.length === 0}
+          disabled={
+            Boolean(subject) &&
+            (relationshipsQuery.isLoading || relationshipsQuery.isError || available.length === 0)
+          }
         >
           {t('Gửi đề nghị')}
         </Button>

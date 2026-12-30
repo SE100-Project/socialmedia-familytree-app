@@ -110,6 +110,13 @@ describe('ProfilesPage', () => {
     expect(screen.queryByText(/Tên cũ:/)).toBeNull();
     expect(screen.queryByText(/Tên Nhạy Cảm Cũ/)).toBeNull();
     expect(screen.queryByText(/1975/)).toBeNull();
+
+    const table = screen.getByRole('table');
+    expect(table.getAttribute('role')).toBe('table');
+    expect(table.querySelector('thead')?.getAttribute('role')).toBe('rowgroup');
+    expect(table.querySelector('tbody')?.getAttribute('role')).toBe('rowgroup');
+    expect(table.querySelector('thead th')?.getAttribute('role')).toBe('columnheader');
+    expect(table.querySelector('tbody td')?.getAttribute('role')).toBe('cell');
   });
 
   it('phân trang cursor bằng nút Xem thêm và giữ nguyên limit 50 + AbortSignal', async () => {
