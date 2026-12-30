@@ -6,7 +6,7 @@ Tài liệu mô tả thiết kế module `notifications` (`apps/api/src/notifica
 
 ## 1. Bảng loại thông báo (`NOTIFICATION_TYPES`)
 
-Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp vụ với bảng dữ liệu đích và `AuditLog` (NFR-07). Nội dung (`content`) chỉ chứa mã yêu cầu rút gọn (`#XXXXXXXX`), loại và trạng thái — **tuyệt đối không** đưa SĐT, email, địa chỉ hay lý do từ chối vào `content` hoặc `lastError`.
+Mọi thông báo được lưu nguyên tử trong cùng transaction nghiệp vụ với bảng dữ liệu đích và `AuditLog` (NFR-07). Nội dung (`content`) chỉ chứa loại yêu cầu và trạng thái (giao diện mở đúng trang nhờ `refType` và `refId`) — **tuyệt đối không** đưa SĐT, email, địa chỉ hay lý do từ chối vào `content` hoặc `lastError`.
 
 | `type` | Khi nào phát sinh | Người nhận | `refType` | Gửi Email |
 |---|---|---|---|---|
@@ -68,7 +68,7 @@ Mọi truy vấn đều lọc cứng theo `accountId = user.id` và `channel = I
     {
       "id": "40be3e41-4758-473e-84a8-665ccabeb24f",
       "type": "JOIN_REQUEST_APPROVED",
-      "content": "Yêu cầu gia nhập (#40BE3E41) của bạn đã được phê duyệt.",
+      "content": "Yêu cầu gia nhập của bạn đã được phê duyệt.",
       "refType": "JOIN_REQUEST",
       "refId": "40be3e41-4758-473e-84a8-665ccabeb24f",
       "read": false,
@@ -251,11 +251,7 @@ const approverIds = await this.notifications.resolveApproverIds(tx, {
 await this.notifications.notifyInTx(tx, {
   type: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
   recipientIds: approverIds,
-  content: buildNotificationContent(
-    NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
-    created.id,
-    created.type,
-  ),
+  content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED, created.type),
   refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
   refId: created.id,
   dedupeScope: created.id,

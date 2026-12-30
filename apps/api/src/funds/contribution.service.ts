@@ -533,7 +533,7 @@ export class ContributionService {
     return this.notifications.notifyInTx(tx, {
       type: NOTIFICATION_TYPES[type],
       recipientIds,
-      content: buildNotificationContent(NOTIFICATION_TYPES[type], id),
+      content: buildNotificationContent(NOTIFICATION_TYPES[type]),
       refType: NOTIFICATION_REF_TYPES.CONTRIBUTION_REQUEST,
       refId: id,
       email: type !== 'CONTRIBUTION_CREATED',

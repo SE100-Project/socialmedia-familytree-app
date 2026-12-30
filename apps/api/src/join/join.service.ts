@@ -344,7 +344,7 @@ export class JoinService {
         await this.notifications.notifyInTx(tx, {
           type: NOTIFICATION_TYPES.JOIN_REQUEST_CREATED,
           recipientIds: approverIds,
-          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_CREATED, created.id),
+          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_CREATED),
           refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
           refId: created.id,
           dedupeScope: created.id,
@@ -666,7 +666,7 @@ export class JoinService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED,
         recipientIds: [req.requesterId],
-        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED, requestId),
+        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED),
         refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -793,7 +793,7 @@ export class JoinService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED,
         recipientIds: approverIds,
-        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED, requestId),
+        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED),
         refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -1291,7 +1291,7 @@ export class JoinService {
         await this.notifications.notifyInTx(tx, {
           type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
           recipientIds: [req.requesterId],
-          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED, requestId),
+          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED),
           refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
           refId: requestId,
           dedupeScope: requestId,
