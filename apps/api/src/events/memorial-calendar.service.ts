@@ -65,6 +65,8 @@ export interface UpsertMemorialInput {
   targetYear?: number;
   /** Nếu `true`, bỏ qua bản ghi lịch giỗ đã bị quản lý hủy trước đó */
   skipIfCancelled?: boolean;
+  /** `true` khi gọi từ đồng bộ hàng loạt (`POST /events/memorials/sync`), để B3-17 không tạo hàng loạt thẻ lên bảng tin */
+  isBulkSync?: boolean;
 }
 
 export interface UpsertMemorialResult {
@@ -257,6 +259,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
           actorId: input.actorId,
           reason: input.reason ?? null,
           occurredAt: new Date().toISOString(),
+          ...(input.isBulkSync ? { isBulkSync: true } : {}),
         };
 
         return { action: 'CREATED' as const, event: created, occurrence };
@@ -342,6 +345,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
           actorId: input.actorId,
           reason: input.reason ?? null,
           occurredAt: new Date().toISOString(),
+          ...(input.isBulkSync ? { isBulkSync: true } : {}),
           previous: {
             branchId: existing.branchId,
             scope: existing.branchId ? 'TRONG_CHI' : 'TOAN_HO',
@@ -512,6 +516,7 @@ export class MemorialCalendarService implements OnModuleInit, OnModuleDestroy {
             ? `Đồng bộ lịch giỗ tự động cho năm ${dto.targetYear} (UC-15)`
             : 'Đồng bộ lịch giỗ tự động cho hồ sơ đã mất (UC-15)',
           skipIfCancelled: true,
+          isBulkSync: true,
         });
 
         if (res.action === 'CREATED') createdCount++;

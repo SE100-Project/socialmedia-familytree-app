@@ -54,6 +54,34 @@ export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 export const MENTION_TOKEN_REGEX =
   /@\[[^\]]{1,120}\]\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
 
+export function isSystemGeneratedEmbed(raw: Prisma.JsonValue | null | undefined): boolean {
+  return Boolean(
+    raw &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).systemGenerated === true,
+  );
+}
+
+export function resolveSafeSystemMemorialContent(params: {
+  content: string;
+  embedType?: PostEmbedType | null;
+  embedPayload?: Prisma.JsonValue | null;
+  isProfileRemoved: boolean;
+  isCancelled?: boolean;
+}): string {
+  if (
+    params.embedType === PostEmbedType.MEMORIAL &&
+    isSystemGeneratedEmbed(params.embedPayload) &&
+    params.isProfileRemoved
+  ) {
+    return params.isCancelled
+      ? '[Đã hủy] Lịch giỗ: Ngày giỗ (Khuyết danh)'
+      : 'Lịch giỗ: Ngày giỗ (Khuyết danh)';
+  }
+  return params.content;
+}
+
 export function resolveStoredShareTargetType(
   raw: Record<string, unknown> | null,
 ): ShareTargetTypeDto {
@@ -662,6 +690,16 @@ export class FeedContextService {
       .map((item) => item.url ?? item.thumbnailUrl)
       .filter((url): url is string => Boolean(url));
 
+    // BR-13: Nếu bài lịch giỗ hệ thống gắn với hồ sơ sau này bị xóa mềm (REMOVED),
+    // che luôn nội dung văn bản để không rò rỉ họ tên thật.
+    const safeContent = resolveSafeSystemMemorialContent({
+      content: post.content,
+      embedType: post.embedType,
+      embedPayload: post.embedPayload,
+      isProfileRemoved: hydratedEmbedPayload?.isAnonymous === true,
+      isCancelled: hydratedEmbedPayload?.cancelled === true,
+    });
+
     return {
       id: post.id,
       clanId: post.clanId,
@@ -674,7 +712,7 @@ export class FeedContextService {
       authorId: post.authorId,
       authorName: author.displayName,
       author,
-      content: post.content,
+      content: safeContent,
       embedType: post.embedType ?? PostEmbedType.NORMAL,
       embedPayload: hydratedEmbedPayload,
       media,

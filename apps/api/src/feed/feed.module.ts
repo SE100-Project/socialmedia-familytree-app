@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
+import { EventsModule } from '../events/events.module';
 import { MediaModule } from '../media/media.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -9,6 +10,7 @@ import { CommentsController } from './comments.controller';
 import { FeedContextService } from './feed-context.service';
 import { FeedController } from './feed.controller';
 import { FeedEmbedService } from './feed-embed.service';
+import { FeedEventCardService } from './feed-event-card.service';
 import { FeedMediaService } from './feed-media.service';
 import { FeedMentionService } from './feed-mention.service';
 import { FeedModerationService } from './feed-moderation.service';
@@ -18,12 +20,13 @@ import { PostService } from './post.service';
 import { ReactionService } from './reaction.service';
 
 @Module({
-  imports: [PrismaModule, AuthModule, AuditModule, MediaModule, NotificationsModule],
+  imports: [PrismaModule, AuthModule, AuditModule, MediaModule, NotificationsModule, EventsModule],
   controllers: [FeedController, CommentsController],
   providers: [
     FeedContextService,
     FeedMediaService,
     FeedEmbedService,
+    FeedEventCardService,
     FeedMentionService,
     FeedShareService,
     ReactionService,
@@ -32,6 +35,6 @@ import { ReactionService } from './reaction.service';
     PostService,
     FeedService,
   ],
-  exports: [FeedService],
+  exports: [FeedService, FeedEventCardService],
 })
 export class FeedModule {}

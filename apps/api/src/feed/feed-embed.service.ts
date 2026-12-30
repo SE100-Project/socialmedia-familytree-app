@@ -19,7 +19,9 @@ import {
   DbClient,
   FeedContextService,
   FeedViewerScope,
+  isSystemGeneratedEmbed,
   MentionHydrator,
+  resolveSafeSystemMemorialContent,
   resolveStoredShareTargetType as resolveStoredShareTargetTypeHelper,
   SAFE_AUTHOR_SELECT,
   UUID_REGEX,
@@ -115,6 +117,8 @@ export class FeedEmbedService {
       if (embedType === PostEmbedType.MEMORIAL) {
         const profileId = this.readStoredUuid(raw, 'profileId');
         if (profileId) memorialProfileIds.add(profileId);
+        const linkedEventId = this.readStoredUuid(raw, 'eventId');
+        if (linkedEventId) eventIds.add(linkedEventId);
       } else if (embedType === PostEmbedType.EVENT) {
         const eventId = this.readStoredUuid(raw, 'eventId');
         if (eventId) eventIds.add(eventId);
@@ -222,6 +226,8 @@ export class FeedEmbedService {
               status: true,
               authorId: true,
               content: true,
+              embedType: true,
+              embedPayload: true,
               createdAt: true,
               branch: { select: { name: true } },
               author: { select: SAFE_AUTHOR_SELECT },
@@ -257,26 +263,88 @@ export class FeedEmbedService {
       hydrateMentions(shareQuoteItems, viewer.clanId),
     ]);
 
-    // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết để che tên thật nếu đã REMOVED.
-    const missingEventSourceProfileIds = Array.from(
-      new Set(
-        events
-          .map((e) => e.sourceProfileId)
-          .filter(
-            (id): id is string => typeof id === 'string' && id.length > 0 && !profileMap.has(id),
-          ),
-      ),
+    // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết (và bài chia sẻ trỏ tới
+    // bài lịch giỗ hệ thống) để che tên thật nếu đã REMOVED.
+    const missingSharedMemorialProfileIds: string[] = [];
+    const missingSharedMemorialEventIds: string[] = [];
+    for (const shared of publishedSharedPosts) {
+      if (
+        shared.embedType !== PostEmbedType.MEMORIAL ||
+        !isSystemGeneratedEmbed(shared.embedPayload)
+      ) {
+        continue;
+      }
+      const sharedRaw = this.readStoredEmbedObject(shared.embedPayload);
+      const sharedProfileId = this.readStoredUuid(sharedRaw, 'profileId');
+      if (sharedProfileId && !profileMap.has(sharedProfileId)) {
+        missingSharedMemorialProfileIds.push(sharedProfileId);
+      }
+      const sharedEventId = this.readStoredUuid(sharedRaw, 'eventId');
+      if (sharedEventId && !eventMap.has(sharedEventId)) {
+        missingSharedMemorialEventIds.push(sharedEventId);
+      }
+    }
+
+    const missingEventSourceProfileIds = events
+      .map((e) => e.sourceProfileId)
+      .filter(
+        (id): id is string => typeof id === 'string' && id.length > 0 && !profileMap.has(id),
+      );
+    const missingProfileIds = Array.from(
+      new Set([...missingEventSourceProfileIds, ...missingSharedMemorialProfileIds]),
     );
+    const uniqueMissingSharedEventIds = Array.from(new Set(missingSharedMemorialEventIds));
+
     const eventSourceStatusMap = new Map<string, { fullName: string; status: MemberStatus }>();
     for (const p of profiles) {
       eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
     }
-    if (missingEventSourceProfileIds.length > 0) {
-      const extraProfiles = await this.prisma.memberProfile.findMany({
-        where: { id: { in: missingEventSourceProfileIds }, clanId: viewer.clanId },
+    const eventMetaMap = new Map<
+      string,
+      { branchId: string | null; cancelled: boolean; sourceProfileId: string | null }
+    >();
+    for (const e of events) {
+      eventMetaMap.set(e.id, {
+        branchId: e.branchId,
+        cancelled: e.cancelled,
+        sourceProfileId: e.sourceProfileId,
+      });
+    }
+
+    const [extraProfiles, extraSharedEvents] = await Promise.all([
+      missingProfileIds.length > 0
+        ? this.prisma.memberProfile.findMany({
+            where: { id: { in: missingProfileIds }, clanId: viewer.clanId },
+            select: { id: true, fullName: true, status: true },
+          })
+        : Promise.resolve([]),
+      uniqueMissingSharedEventIds.length > 0
+        ? this.prisma.event.findMany({
+            where: { id: { in: uniqueMissingSharedEventIds }, clanId: viewer.clanId },
+            select: { id: true, branchId: true, cancelled: true, sourceProfileId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    for (const p of extraProfiles) {
+      eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
+    }
+    const extraSharedEventProfileIds: string[] = [];
+    for (const e of extraSharedEvents) {
+      eventMetaMap.set(e.id, {
+        branchId: e.branchId,
+        cancelled: e.cancelled,
+        sourceProfileId: e.sourceProfileId,
+      });
+      if (e.sourceProfileId && !eventSourceStatusMap.has(e.sourceProfileId)) {
+        extraSharedEventProfileIds.push(e.sourceProfileId);
+      }
+    }
+    if (extraSharedEventProfileIds.length > 0) {
+      const moreProfiles = await this.prisma.memberProfile.findMany({
+        where: { id: { in: Array.from(new Set(extraSharedEventProfileIds)) }, clanId: viewer.clanId },
         select: { id: true, fullName: true, status: true },
       });
-      for (const p of extraProfiles) {
+      for (const p of moreProfiles) {
         eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
       }
     }
@@ -294,7 +362,10 @@ export class FeedEmbedService {
 
       switch (parsed.embedType) {
         case PostEmbedType.MEMORIAL: {
+          const isSystemCard = isSystemGeneratedEmbed(post.embedPayload);
           const profileId = this.readStoredUuid(parsed.raw, 'profileId');
+          const linkedEventId = this.readStoredUuid(parsed.raw, 'eventId');
+          const linkedEvent = linkedEventId ? eventMap.get(linkedEventId) : undefined;
           if (!profileId) {
             result.set(post.id, null);
             break;
@@ -303,6 +374,18 @@ export class FeedEmbedService {
           if (!profile) {
             result.set(post.id, {
               profileId,
+              systemGenerated: isSystemCard,
+              ...(linkedEventId
+                ? {
+                    eventId: linkedEventId,
+                    cancelled: Boolean(
+                      linkedEvent?.cancelled && canViewBranch(linkedEvent.branchId),
+                    ),
+                    title: null,
+                    lunarDate: null,
+                    fallbackRule: null,
+                  }
+                : {}),
               available: false,
               isAnonymous: false,
               fullName: null,
@@ -318,6 +401,18 @@ export class FeedEmbedService {
           if (profile.status === MemberStatus.REMOVED) {
             result.set(post.id, {
               profileId: null,
+              systemGenerated: isSystemCard,
+              ...(linkedEventId
+                ? {
+                    eventId: linkedEventId,
+                    cancelled: Boolean(
+                      linkedEvent?.cancelled && canViewBranch(linkedEvent.branchId),
+                    ),
+                    title: null,
+                    lunarDate: null,
+                    fallbackRule: null,
+                  }
+                : {}),
               available: false,
               isAnonymous: true,
               fullName: ANONYMOUS_AUTHOR_NAME,
@@ -330,8 +425,75 @@ export class FeedEmbedService {
             });
             break;
           }
+          if (linkedEventId) {
+            const canSeeLinkedEvent = Boolean(linkedEvent && canViewBranch(linkedEvent.branchId));
+            if (!linkedEvent || !canSeeLinkedEvent || linkedEvent.cancelled) {
+              const showProfileMeta = Boolean(linkedEvent?.cancelled && canSeeLinkedEvent);
+              result.set(post.id, {
+                profileId: showProfileMeta ? profile.id : null,
+                systemGenerated: isSystemCard,
+                eventId: linkedEventId,
+                available: false,
+                cancelled: showProfileMeta,
+                isAnonymous: false,
+                title: showProfileMeta ? linkedEvent!.title : null,
+                lunarDate: null,
+                fallbackRule: null,
+                fullName: showProfileMeta ? profile.fullName : null,
+                status: showProfileMeta ? profile.status : null,
+                generation: showProfileMeta ? (profile.generation ?? null) : null,
+                branchId: showProfileMeta ? (profile.branchId ?? null) : null,
+                branchName: showProfileMeta ? (profile.branch?.name ?? null) : null,
+                deathDate:
+                  showProfileMeta && profile.deathDate
+                    ? profile.deathDate.toISOString().slice(0, 10)
+                    : null,
+                deathCalendar: showProfileMeta ? (profile.deathCalendar ?? null) : null,
+              });
+              break;
+            }
+            const display = resolveEventDisplayFields(
+              {
+                title: linkedEvent.title,
+                description: linkedEvent.description ?? null,
+                sourceProfileId: linkedEvent.sourceProfileId ?? null,
+              },
+              {
+                displayName: profile.fullName,
+                isRemoved: false,
+              },
+            );
+            const effectiveOccurrence = resolveEffectiveEventOccurrence(linkedEvent, todayDateKey);
+            result.set(post.id, {
+              profileId: profile.id,
+              systemGenerated: isSystemCard,
+              eventId: linkedEvent.id,
+              available: true,
+              cancelled: false,
+              isAnonymous: false,
+              title: display.title,
+              fullName: profile.fullName,
+              status: profile.status,
+              generation: profile.generation ?? null,
+              branchId: profile.branchId ?? null,
+              branchName: profile.branch?.name ?? null,
+              deathDate: profile.deathDate ? profile.deathDate.toISOString().slice(0, 10) : null,
+              deathCalendar: profile.deathCalendar ?? null,
+              calendar: linkedEvent.calendar,
+              originalDate: linkedEvent.originalDate,
+              solarDate:
+                effectiveOccurrence?.solarDate ??
+                (linkedEvent.solarDate ? linkedEvent.solarDate.toISOString().slice(0, 10) : null),
+              lunarDate: effectiveOccurrence?.lunarDate ?? null,
+              fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
+              location: linkedEvent.location ?? null,
+              recurringYearly: linkedEvent.recurringYearly,
+            });
+            break;
+          }
           result.set(post.id, {
             profileId: profile.id,
+            systemGenerated: isSystemCard,
             available: true,
             isAnonymous: false,
             fullName: profile.fullName,
@@ -346,6 +508,7 @@ export class FeedEmbedService {
         }
 
         case PostEmbedType.EVENT: {
+          const isSystemCard = isSystemGeneratedEmbed(post.embedPayload);
           const eventId = this.readStoredUuid(parsed.raw, 'eventId');
           if (!eventId) {
             result.set(post.id, null);
@@ -355,6 +518,7 @@ export class FeedEmbedService {
           if (!event || !canViewBranch(event.branchId) || event.cancelled) {
             result.set(post.id, {
               eventId,
+              systemGenerated: isSystemCard,
               available: false,
               cancelled: Boolean(event?.cancelled && canViewBranch(event.branchId)),
               title: null,
@@ -363,6 +527,8 @@ export class FeedEmbedService {
               calendar: null,
               originalDate: null,
               solarDate: null,
+              lunarDate: null,
+              fallbackRule: null,
               recurringYearly: false,
               branchId: null,
               branchName: null,
@@ -388,6 +554,7 @@ export class FeedEmbedService {
           const effectiveOccurrence = resolveEffectiveEventOccurrence(event, todayDateKey);
           result.set(post.id, {
             eventId: event.id,
+            systemGenerated: isSystemCard,
             available: true,
             cancelled: false,
             title: display.title,
@@ -398,6 +565,8 @@ export class FeedEmbedService {
             solarDate:
               effectiveOccurrence?.solarDate ??
               (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
+            lunarDate: effectiveOccurrence?.lunarDate ?? null,
+            fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
             recurringYearly: event.recurringYearly,
             branchId: event.branchId ?? null,
             branchName: event.branch?.name ?? null,
@@ -564,6 +733,8 @@ export class FeedEmbedService {
                 calendar: null,
                 originalDate: null,
                 solarDate: null,
+                lunarDate: null,
+                fallbackRule: null,
                 recurringYearly: false,
                 branchId: null,
                 branchName: null,
@@ -600,6 +771,8 @@ export class FeedEmbedService {
               solarDate:
                 effectiveOccurrence?.solarDate ??
                 (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
+              lunarDate: effectiveOccurrence?.lunarDate ?? null,
+              fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
               recurringYearly: event.recurringYearly,
               branchId: event.branchId ?? null,
               branchName: event.branch?.name ?? null,
@@ -707,12 +880,42 @@ export class FeedEmbedService {
             sharedAvatarUrl,
           );
           const sharedMentionData = sharedPostMentions.get(shared.id);
+          const sharedRawEmbed = this.readStoredEmbedObject(shared.embedPayload);
+          let isSharedMemorialRemoved = false;
+          let isSharedMemorialCancelled = false;
+          if (
+            shared.embedType === PostEmbedType.MEMORIAL &&
+            isSystemGeneratedEmbed(shared.embedPayload)
+          ) {
+            const sharedEventId = this.readStoredUuid(sharedRawEmbed, 'eventId');
+            const sharedEventMeta = sharedEventId ? eventMetaMap.get(sharedEventId) : undefined;
+            const sharedProfileId =
+              this.readStoredUuid(sharedRawEmbed, 'profileId') ??
+              sharedEventMeta?.sourceProfileId ??
+              null;
+            isSharedMemorialRemoved = Boolean(
+              sharedProfileId &&
+              eventSourceStatusMap.get(sharedProfileId)?.status === MemberStatus.REMOVED,
+            );
+            isSharedMemorialCancelled =
+              sharedEventMeta && canViewBranch(sharedEventMeta.branchId)
+                ? sharedEventMeta.cancelled
+                : sharedRawEmbed?.cancelled === true;
+          }
+          const baseSharedContent = sharedMentionData ? sharedMentionData.content : shared.content;
+          const safeSharedContent = resolveSafeSystemMemorialContent({
+            content: baseSharedContent,
+            embedType: shared.embedType,
+            embedPayload: shared.embedPayload,
+            isProfileRemoved: isSharedMemorialRemoved,
+            isCancelled: isSharedMemorialCancelled,
+          });
           result.set(post.id, {
             ...(isExplicitPostShare ? { targetType: 'POST' } : {}),
             targetPostId: shared.id,
             available: true,
             ...(quote ? { quote } : {}),
-            content: sharedMentionData ? sharedMentionData.content : shared.content,
+            content: safeSharedContent,
             category: shared.category,
             categoryLabel: resolveCategoryLabel(shared.category),
             scope: shared.branchId ? 'TRONG_CHI' : 'TOAN_HO',
