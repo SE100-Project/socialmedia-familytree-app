@@ -295,12 +295,12 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
         clanId,
         branchId: null,
         sourceProfileId: null,
-        title: 'Đại hội Dòng họ 2026',
+        title: 'Đại hội Dòng họ 2027',
         description: 'Họp mặt toàn họ thường niên',
         location: 'Từ đường họ Nguyễn',
         calendar: CalendarType.SOLAR,
-        originalDate: '2026-08-15',
-        solarDate: new Date('2026-08-15T00:00:00.000Z'),
+        originalDate: '2027-08-15',
+        solarDate: new Date('2027-08-15T00:00:00.000Z'),
         recurringYearly: false,
         cancelled: false,
         branch: null,
@@ -314,8 +314,8 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
         description: 'Nội bộ Chi Trưởng',
         location: 'Nhà thờ Chi Trưởng',
         calendar: CalendarType.SOLAR,
-        originalDate: '2026-09-20',
-        solarDate: new Date('2026-09-20T00:00:00.000Z'),
+        originalDate: '2027-09-20',
+        solarDate: new Date('2027-09-20T00:00:00.000Z'),
         recurringYearly: false,
         cancelled: false,
         branch: { name: 'Chi Trưởng' },
@@ -606,12 +606,12 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
       branchId: null,
       scope: 'TOAN_HO',
       kind: 'SU_KIEN_THUONG',
-      title: 'Đại hội Dòng họ 2026',
+      title: 'Đại hội Dòng họ 2027',
       description: 'Họp mặt toàn họ thường niên',
       location: 'Từ đường họ Nguyễn',
       calendar: CalendarType.SOLAR,
-      originalDate: '2026-08-15',
-      solarDate: '2026-08-15',
+      originalDate: '2027-08-15',
+      solarDate: '2027-08-15',
       lunarDate: null,
       recurringYearly: false,
       sourceProfileId: null,
@@ -671,7 +671,7 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
     });
     expect(posts).toHaveLength(1);
 
-    // 4) Tạo mới thẻ sự kiện thường (EVENT) khi actorId = null -> fallback về CLAN_HEAD
+    // 4) Tạo mới thẻ sự kiện thường (EVENT) khi actorId = null -> tác giả fallback về CLAN_HEAD, AuditLog.actorId giữ null
     const createdClan = await service.handleClanEvent(buildClanEvent({ actorId: null }));
     expect(createdClan).toEqual({
       action: 'CREATED',
@@ -684,6 +684,7 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
       category: 'KY_NIEM_GIA_DINH',
       embedType: PostEmbedType.EVENT,
     });
+    expect(auditLogs[auditLogs.length - 1].actorId).toBeNull();
 
     // 5) Đảm bảo bài thủ công của thành viên (không có systemGenerated=true) không bị ghi đè
     posts.push({
@@ -731,7 +732,7 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(posts).toHaveLength(1);
     expect(posts[0].id).toBe('post-winner-race');
-    expect(posts[0].content).toContain('Đại hội Dòng họ 2026');
+    expect(posts[0].content).toContain('Đại hội Dòng họ 2027');
   });
 
   it('cập nhật lại đúng thẻ bài khi đổi ngày/địa điểm, thu hẹp phạm vi chi, hoặc hủy sự kiện; không tạo bài mới nếu sự kiện hủy chưa từng có thẻ', async () => {
@@ -773,7 +774,8 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
       embedType: PostEmbedType.MEMORIAL,
     });
     expect(posts).toHaveLength(1);
-    expect(posts[0].content).toContain('01/06/2026');
+    expect(posts[0].content).toContain('04-16');
+    expect(posts[0].content).not.toContain('01/06/2026');
     expect(posts[0].content).toContain('Từ đường mới');
 
     // Hủy lịch giỗ -> cập nhật trạng thái đã hủy trên chính bài đó
@@ -1205,5 +1207,129 @@ describe('FeedEventCardService — B3-17 Phần 1 (Thẻ bảng tin sự kiện 
         profileId: profileDeceasedId,
       },
     });
+  });
+
+  it('[P1][P2][P3] chặn ngập bảng tin khi syncMemorials, cập nhật lần sửa tên thứ 2 cùng eventId, bỏ qua sự kiện một lần đã qua ngày và bài DELETED, đồng bộ hợp đồng FE-1', async () => {
+    const { service, feedService, posts, events, auditLogs } = makeHarness();
+
+    // 1) [P1] Đồng bộ hàng loạt (isBulkSync = true) khi chưa có thẻ -> SKIPPED (không ngập bảng tin)
+    const bulkSkip = await service.handleClanEvent(
+      buildMemorialEvent({
+        eventId: 'memorial:gen:bulk-1',
+        isBulkSync: true,
+      }),
+    );
+    expect(bulkSkip.action).toBe('SKIPPED');
+    expect(posts).toHaveLength(0);
+
+    // 2) [P2] Tạo sự kiện thường một lần đã qua ngày (chưa có thẻ) -> SKIPPED
+    const pastEventId = '33333333-3333-4333-8333-333333333377';
+    events.push({
+      id: pastEventId,
+      clanId,
+      branchId: null,
+      sourceProfileId: null,
+      title: 'Sự kiện cũ 2025',
+      description: 'Đã kết thúc',
+      location: 'Từ đường',
+      calendar: CalendarType.SOLAR,
+      originalDate: '2025-01-15',
+      solarDate: new Date('2025-01-15T00:00:00.000Z'),
+      recurringYearly: false,
+      cancelled: false,
+      branch: null,
+    });
+    const pastSkip = await service.handleClanEvent(
+      buildClanEvent({
+        eventType: EVENT_UPDATED,
+        eventId: 'evt-past-update',
+        entityId: pastEventId,
+        title: 'Sự kiện cũ 2025',
+        originalDate: '2025-01-15',
+        solarDate: '2025-01-15',
+      }),
+    );
+    expect(pastSkip.action).toBe('SKIPPED');
+    expect(posts).toHaveLength(0);
+
+    // 3) [P2] Lịch giỗ lặp hằng năm không ghi cứng năm Dương lịch vào Post.content
+    await service.handleClanEvent(buildMemorialEvent());
+    expect(posts[0].content).not.toContain('31/05/2026');
+    expect(posts[0].content).not.toContain('Dương lịch:');
+
+    // 4) [P2] Sửa tên lần thứ 1 và lần thứ 2 trong cùng năm dùng CÙNG eventId cố định -> vẫn cập nhật đúng
+    const sharedUpdateEventId = `memorial:upd:${memorialEventId}:2027-05-20`;
+    events[0].title = 'Ngày giỗ Cụ Tổ (Sửa lần 1)';
+    const firstEdit = await service.handleClanEvent(
+      buildMemorialEvent({
+        eventType: EVENT_MEMORIAL_UPDATED,
+        eventId: sharedUpdateEventId,
+        title: 'Ngày giỗ Cụ Tổ (Sửa lần 1)',
+      }),
+    );
+    expect(firstEdit.action).toBe('UPDATED');
+    expect(posts[0].content).toContain('Ngày giỗ Cụ Tổ (Sửa lần 1)');
+
+    events[0].title = 'Ngày giỗ Cụ Tổ (Sửa lần 2)';
+    const secondEdit = await service.handleClanEvent(
+      buildMemorialEvent({
+        eventType: EVENT_MEMORIAL_UPDATED,
+        eventId: sharedUpdateEventId,
+        title: 'Ngày giỗ Cụ Tổ (Sửa lần 2)',
+      }),
+    );
+    expect(secondEdit.action).toBe('UPDATED');
+    expect(posts[0].content).toContain('Ngày giỗ Cụ Tổ (Sửa lần 2)');
+
+    // 5) [P2] Đồng bộ hàng loạt VẪN cập nhật thẻ đang tồn tại nếu dữ liệu khác
+    events[0].title = 'Ngày giỗ Cụ Tổ (Từ bulk sync)';
+    const bulkUpdate = await service.handleClanEvent(
+      buildMemorialEvent({
+        eventType: EVENT_MEMORIAL_UPDATED,
+        eventId: 'memorial:upd:bulk-2',
+        isBulkSync: true,
+      }),
+    );
+    expect(bulkUpdate.action).toBe('UPDATED');
+    expect(posts[0].content).toContain('Ngày giỗ Cụ Tổ (Từ bulk sync)');
+
+    // 6) [P2] Hợp đồng FE-1: MEMORIAL & EVENT đều trả systemGenerated, lunarDate, fallbackRule, và title
+    await service.handleClanEvent(
+      buildClanEvent({
+        eventId: 'evt-branch-a-contract',
+        entityId: branchAEventId,
+        scope: 'TRONG_CHI',
+        branchId: branchA,
+      }),
+    );
+    const feed = await feedService.listPosts(memberA, {});
+    const memItem = feed.items.find((i) => i.embedType === PostEmbedType.MEMORIAL)!;
+    const evtItem = feed.items.find((i) => i.embedType === PostEmbedType.EVENT)!;
+    expect(memItem.embedPayload).toMatchObject({
+      systemGenerated: true,
+      eventId: memorialEventId,
+      title: 'Ngày giỗ Cụ Tổ (Từ bulk sync)',
+      fallbackRule: null,
+    });
+    expect(memItem.embedPayload).toHaveProperty('lunarDate');
+    expect(evtItem.embedPayload).toMatchObject({
+      systemGenerated: true,
+      eventId: branchAEventId,
+      fallbackRule: null,
+    });
+    expect(evtItem.embedPayload).toHaveProperty('lunarDate');
+
+    // 7) [P2] Thẻ đã DELETED -> bỏ qua cập nhật và không ghi thêm AuditLog
+    posts[0].status = ContentStatus.DELETED;
+    const auditCountBefore = auditLogs.length;
+    events[0].title = 'Ngày giỗ sau khi đã xóa thẻ';
+    const afterDelete = await service.handleClanEvent(
+      buildMemorialEvent({
+        eventType: EVENT_MEMORIAL_UPDATED,
+        eventId: 'evt-after-soft-delete',
+      }),
+    );
+    expect(afterDelete.action).toBe('SKIPPED');
+    expect(auditLogs).toHaveLength(auditCountBefore);
   });
 });

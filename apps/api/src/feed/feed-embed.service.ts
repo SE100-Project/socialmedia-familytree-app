@@ -362,6 +362,7 @@ export class FeedEmbedService {
 
       switch (parsed.embedType) {
         case PostEmbedType.MEMORIAL: {
+          const isSystemCard = isSystemGeneratedEmbed(post.embedPayload);
           const profileId = this.readStoredUuid(parsed.raw, 'profileId');
           const linkedEventId = this.readStoredUuid(parsed.raw, 'eventId');
           const linkedEvent = linkedEventId ? eventMap.get(linkedEventId) : undefined;
@@ -373,12 +374,16 @@ export class FeedEmbedService {
           if (!profile) {
             result.set(post.id, {
               profileId,
+              systemGenerated: isSystemCard,
               ...(linkedEventId
                 ? {
                     eventId: linkedEventId,
                     cancelled: Boolean(
                       linkedEvent?.cancelled && canViewBranch(linkedEvent.branchId),
                     ),
+                    title: null,
+                    lunarDate: null,
+                    fallbackRule: null,
                   }
                 : {}),
               available: false,
@@ -396,12 +401,16 @@ export class FeedEmbedService {
           if (profile.status === MemberStatus.REMOVED) {
             result.set(post.id, {
               profileId: null,
+              systemGenerated: isSystemCard,
               ...(linkedEventId
                 ? {
                     eventId: linkedEventId,
                     cancelled: Boolean(
                       linkedEvent?.cancelled && canViewBranch(linkedEvent.branchId),
                     ),
+                    title: null,
+                    lunarDate: null,
+                    fallbackRule: null,
                   }
                 : {}),
               available: false,
@@ -422,10 +431,14 @@ export class FeedEmbedService {
               const showProfileMeta = Boolean(linkedEvent?.cancelled && canSeeLinkedEvent);
               result.set(post.id, {
                 profileId: showProfileMeta ? profile.id : null,
+                systemGenerated: isSystemCard,
                 eventId: linkedEventId,
                 available: false,
                 cancelled: showProfileMeta,
                 isAnonymous: false,
+                title: showProfileMeta ? linkedEvent!.title : null,
+                lunarDate: null,
+                fallbackRule: null,
                 fullName: showProfileMeta ? profile.fullName : null,
                 status: showProfileMeta ? profile.status : null,
                 generation: showProfileMeta ? (profile.generation ?? null) : null,
@@ -439,13 +452,26 @@ export class FeedEmbedService {
               });
               break;
             }
+            const display = resolveEventDisplayFields(
+              {
+                title: linkedEvent.title,
+                description: linkedEvent.description ?? null,
+                sourceProfileId: linkedEvent.sourceProfileId ?? null,
+              },
+              {
+                displayName: profile.fullName,
+                isRemoved: false,
+              },
+            );
             const effectiveOccurrence = resolveEffectiveEventOccurrence(linkedEvent, todayDateKey);
             result.set(post.id, {
               profileId: profile.id,
+              systemGenerated: isSystemCard,
               eventId: linkedEvent.id,
               available: true,
               cancelled: false,
               isAnonymous: false,
+              title: display.title,
               fullName: profile.fullName,
               status: profile.status,
               generation: profile.generation ?? null,
@@ -458,6 +484,8 @@ export class FeedEmbedService {
               solarDate:
                 effectiveOccurrence?.solarDate ??
                 (linkedEvent.solarDate ? linkedEvent.solarDate.toISOString().slice(0, 10) : null),
+              lunarDate: effectiveOccurrence?.lunarDate ?? null,
+              fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
               location: linkedEvent.location ?? null,
               recurringYearly: linkedEvent.recurringYearly,
             });
@@ -465,6 +493,7 @@ export class FeedEmbedService {
           }
           result.set(post.id, {
             profileId: profile.id,
+            systemGenerated: isSystemCard,
             available: true,
             isAnonymous: false,
             fullName: profile.fullName,
@@ -479,6 +508,7 @@ export class FeedEmbedService {
         }
 
         case PostEmbedType.EVENT: {
+          const isSystemCard = isSystemGeneratedEmbed(post.embedPayload);
           const eventId = this.readStoredUuid(parsed.raw, 'eventId');
           if (!eventId) {
             result.set(post.id, null);
@@ -488,6 +518,7 @@ export class FeedEmbedService {
           if (!event || !canViewBranch(event.branchId) || event.cancelled) {
             result.set(post.id, {
               eventId,
+              systemGenerated: isSystemCard,
               available: false,
               cancelled: Boolean(event?.cancelled && canViewBranch(event.branchId)),
               title: null,
@@ -496,6 +527,8 @@ export class FeedEmbedService {
               calendar: null,
               originalDate: null,
               solarDate: null,
+              lunarDate: null,
+              fallbackRule: null,
               recurringYearly: false,
               branchId: null,
               branchName: null,
@@ -521,6 +554,7 @@ export class FeedEmbedService {
           const effectiveOccurrence = resolveEffectiveEventOccurrence(event, todayDateKey);
           result.set(post.id, {
             eventId: event.id,
+            systemGenerated: isSystemCard,
             available: true,
             cancelled: false,
             title: display.title,
@@ -531,6 +565,8 @@ export class FeedEmbedService {
             solarDate:
               effectiveOccurrence?.solarDate ??
               (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
+            lunarDate: effectiveOccurrence?.lunarDate ?? null,
+            fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
             recurringYearly: event.recurringYearly,
             branchId: event.branchId ?? null,
             branchName: event.branch?.name ?? null,
@@ -697,6 +733,8 @@ export class FeedEmbedService {
                 calendar: null,
                 originalDate: null,
                 solarDate: null,
+                lunarDate: null,
+                fallbackRule: null,
                 recurringYearly: false,
                 branchId: null,
                 branchName: null,
@@ -733,6 +771,8 @@ export class FeedEmbedService {
               solarDate:
                 effectiveOccurrence?.solarDate ??
                 (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
+              lunarDate: effectiveOccurrence?.lunarDate ?? null,
+              fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
               recurringYearly: event.recurringYearly,
               branchId: event.branchId ?? null,
               branchName: event.branch?.name ?? null,

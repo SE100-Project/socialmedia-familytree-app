@@ -458,13 +458,22 @@ describe('MemorialCalendarService (B2-09 / UC-15)', () => {
     );
 
     // Trưởng chi A sync mặc định chi của mình cho năm 2026 (29/02 -> 28/02)
-    const bhSync = await service.syncMemorialEvents(branchHeadA, { targetYear: 2026 });
-    expect(bhSync.createdCount).toBe(1);
-    expect(bhSync.events[0]).toMatchObject({
-      sourceProfileId: 'prof-feb29',
-      solarDate: '2026-02-28',
-      fallbackRule: 'SOLAR_FEB29_TO_FEB28',
+    const bulkPublished: ClanEventDomainEvent[] = [];
+    const unsubBulk = eventBus.onEvent((ev) => {
+      bulkPublished.push(ev);
     });
+    try {
+      const bhSync = await service.syncMemorialEvents(branchHeadA, { targetYear: 2026 });
+      expect(bhSync.createdCount).toBe(1);
+      expect(bhSync.events[0]).toMatchObject({
+        sourceProfileId: 'prof-feb29',
+        solarDate: '2026-02-28',
+        fallbackRule: 'SOLAR_FEB29_TO_FEB28',
+      });
+      expect(bulkPublished[0]?.isBulkSync).toBe(true);
+    } finally {
+      unsubBulk();
+    }
 
     // Trưởng họ sync toàn họ cho năm 2026: prof-feb29 được SKIPPED, prof-lunar30 tạo mới với 29/12 ÂL (2026-02-16)
     const clanSync = await service.syncMemorialEvents(clanHead, { targetYear: 2026 });

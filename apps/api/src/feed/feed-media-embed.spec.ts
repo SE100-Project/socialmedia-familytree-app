@@ -1427,6 +1427,7 @@ describe('FeedService Multi-Image Posts, Album & Embed Contract (B3-13 / UC-19 m
       // 1) MEMORIAL của hồ sơ REMOVED -> BR-13 Khuyết danh, không lộ họ tên thật, profileId hay bio
       expect(listed.items[0].embedPayload).toEqual({
         profileId: null,
+        systemGenerated: false,
         available: false,
         isAnonymous: true,
         fullName: 'Khuyết danh',

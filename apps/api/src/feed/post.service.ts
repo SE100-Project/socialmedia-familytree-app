@@ -606,7 +606,7 @@ export class PostService {
       if (wantsEditContent) {
         if (isSystemPost) {
           throw new ForbiddenException(
-            'Không thể chỉnh sửa nội dung hoặc chuyên mục của bài viết sự kiện tự động từ hệ thống',
+            'Không thể chỉnh sửa nội dung hoặc chuyên mục của bài viết tự động từ hệ thống',
           );
         }
         if (!isAuthor) {
@@ -620,7 +620,7 @@ export class PostService {
         if (isSystemPost) {
           if (!isScopeManager) {
             throw new ForbiddenException(
-              'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ẩn, xóa hoặc khôi phục bài viết sự kiện của hệ thống',
+              'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền ẩn, xóa hoặc khôi phục bài viết tự động từ hệ thống',
             );
           }
         } else if (dto.status === ContentStatus.DELETED) {

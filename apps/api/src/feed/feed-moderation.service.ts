@@ -206,7 +206,7 @@ export class FeedModerationService {
       if (isSystemPost) {
         if (!isScopeManager) {
           throw new ForbiddenException(
-            'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền xóa bài viết sự kiện của hệ thống',
+            'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền xóa bài viết tự động từ hệ thống',
           );
         }
       } else if (!this.canModeratePost(user, existing.clanId, existing.branchId, existing.authorId)) {

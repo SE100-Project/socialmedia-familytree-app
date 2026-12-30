@@ -26,6 +26,7 @@ import {
 import { formatOriginalDateLabel } from '../events/lunar-calendar';
 import {
   acquireTxAdvisoryLock,
+  getTodayVietnamDateKey,
   isPrismaUniqueError,
   toUtcDateKey,
 } from '../genealogy/genealogy.helpers';
@@ -197,6 +198,14 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
         if (isCancelled) {
           return { action: 'SKIPPED', postId: null, embedType };
         }
+        // Không tạo hàng loạt thẻ lịch giỗ lên trang đầu bảng tin khi đồng bộ backfill (POST /events/memorials/sync)
+        if (event.isBulkSync) {
+          return { action: 'SKIPPED', postId: null, embedType };
+        }
+        // Không tạo bài mới cho sự kiện một lần đã qua ngày (chưa từng có thẻ)
+        if (!dbEvent.recurringYearly && solarDateKey && solarDateKey < getTodayVietnamDateKey()) {
+          return { action: 'SKIPPED', postId: null, embedType };
+        }
 
         const authorId = await this.resolveAuthorId(
           tx,
@@ -228,7 +237,7 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
         });
 
         await this.audit.log({
-          actorId: authorId,
+          actorId: event.actorId ?? null,
           action: 'SYSTEM_EVENT_CARD_CREATED',
           entityType: 'POST',
           entityId: created.id,
@@ -283,9 +292,6 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
     isCancelled: boolean,
   ): Promise<SyncEventCardResult> {
     const prevPayload = this.readEmbedObject(existing.embedPayload);
-    if (prevPayload?.lastSourceEventId === event.eventId) {
-      return { action: 'SKIPPED', postId: existing.id, embedType };
-    }
 
     const sameState =
       existing.branchId === effectiveBranchId &&
@@ -294,11 +300,12 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
       prevPayload?.profileId === nextPayload.profileId &&
       Boolean(prevPayload?.cancelled) === nextPayload.cancelled;
 
-    if (sameState) {
+    // Bỏ qua nếu nội dung/trạng thái không đổi hoặc quản lý đã xóa mềm bài (UC-23/24)
+    if (sameState || existing.status === ContentStatus.DELETED) {
       return { action: 'SKIPPED', postId: existing.id, embedType };
     }
 
-    // Không tự động khôi phục status nếu quản lý đã chủ động ẩn/xóa bài (UC-23/24);
+    // Không tự động khôi phục status nếu quản lý đã chủ động ẩn bài (UC-23/24);
     // vẫn cập nhật branchId/content/embedPayload để phạm vi & trạng thái luôn nhất quán.
     await tx.post.update({
       where: { id: existing.id },
@@ -309,9 +316,8 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
-    const auditActorId = event.actorId ?? existing.authorId;
     await this.audit.log({
-      actorId: auditActorId,
+      actorId: event.actorId ?? null,
       action: isCancelled ? 'SYSTEM_EVENT_CARD_CANCELLED' : 'SYSTEM_EVENT_CARD_UPDATED',
       entityType: 'POST',
       entityId: existing.id,
@@ -495,7 +501,9 @@ export class FeedEventCardService implements OnModuleInit, OnModuleDestroy {
         dateParts.push(event.originalDate);
       }
     }
-    if (event.solarDate) {
+    // Với sự kiện lặp hằng năm, chỉ ghi ngày gốc (originalDate) trong Post.content để tránh lệch năm
+    // so với embedPayload.solarDate được FeedEmbedService tính live theo kỳ kế tiếp.
+    if (!event.recurringYearly && event.solarDate) {
       const [yyyy, mm, dd] = event.solarDate.split('-');
       if (yyyy && mm && dd) {
         const solarDisplay = `${dd}/${mm}/${yyyy}`;
