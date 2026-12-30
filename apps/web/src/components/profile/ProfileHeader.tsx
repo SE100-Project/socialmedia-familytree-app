@@ -42,7 +42,7 @@ export function ProfileHeader({
   const showOwnerControls = isOwnProfile && !viewAsOther;
   const avatarText = detail.isAnonymous ? '?' : getInitials(detail.displayName);
   const avatarTone = isOwnProfile ? 'hoe' : 'lam';
-  const primarySpouse = detail.relations.spouses[0] ?? null;
+  const primarySpouse = detail.relations.spouses.find((s) => !s.isDivorced) ?? null;
 
   const leftSub = [
     detail.generation != null ? t('Đời {generation}', { generation: detail.generation }) : null,

@@ -17,7 +17,7 @@ export type RelativeGroupKey = 'parents' | 'spouses' | 'children';
 
 export interface RelativeCardItem extends ProfileRelationItem {
   group: RelativeGroupKey;
-  roleLabelKey: 'Cha / Mẹ' | 'Vợ / Chồng' | 'Con';
+  roleLabelKey: 'Cha / Mẹ' | 'Vợ / Chồng' | 'Đã ly hôn' | 'Con';
 }
 
 export interface ProfilePhotoItem {
@@ -189,7 +189,7 @@ export function buildRelativeCards(detail: ProfileDetailView): RelativeCardItem[
     ...detail.relations.spouses.map((r) => ({
       ...r,
       group: 'spouses' as const,
-      roleLabelKey: 'Vợ / Chồng' as const,
+      roleLabelKey: r.isDivorced ? ('Đã ly hôn' as const) : ('Vợ / Chồng' as const),
     })),
     ...detail.relations.children.map((r) => ({
       ...r,

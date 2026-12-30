@@ -4,6 +4,7 @@ import {
   FileEdit,
   Flower2,
   Heart,
+  HeartCrack,
   Link2,
   Pencil,
   UserPlus,
@@ -15,9 +16,24 @@ import { translateServerMessage, type Translate } from '../../../lib/i18n/server
 import type { ProfileUpdateRequestView } from '../../../lib/update-requests-api';
 import { FEED_NETWORK_ERROR } from '../../feed/feed-labels';
 
-export type RequestFormType = 'child' | 'spouse' | 'relative' | 'edit' | 'death' | 'hide';
+export type RequestFormType =
+  | 'child'
+  | 'spouse'
+  | 'marriage'
+  | 'relative'
+  | 'edit'
+  | 'death'
+  | 'hide';
 
-const REQUEST_FORM_TYPES = new Set<string>(['child', 'spouse', 'relative', 'edit', 'death', 'hide']);
+const REQUEST_FORM_TYPES = new Set<string>([
+  'child',
+  'spouse',
+  'marriage',
+  'relative',
+  'edit',
+  'death',
+  'hide',
+]);
 
 export function isRequestFormType(value: string | null | undefined): value is RequestFormType {
   return typeof value === 'string' && REQUEST_FORM_TYPES.has(value);
@@ -92,15 +108,38 @@ export function extractYear(value: unknown): string | null {
   return match ? match[1] : null;
 }
 
+/** Dòng phụ dưới tên trong hình xem trước vị trí trên cây: năm sinh và đời. */
+export function formatNodeSubtitle(
+  birthDate: unknown,
+  generation: unknown,
+  t: Translate,
+): string | null {
+  const gen =
+    typeof generation === 'number' && Number.isFinite(generation)
+      ? t('Đời {generation}', { generation })
+      : null;
+  return [extractYear(birthDate), gen].filter(Boolean).join(', ') || null;
+}
+
+export type RelativeOperation =
+  | 'CREATE_PROFILE'
+  | 'CREATE_RELATIONSHIP'
+  | 'UPDATE_RELATIONSHIP'
+  | 'DEACTIVATE_RELATIONSHIP'
+  | 'RECORD_DIVORCE'
+  | 'RESTORE_MARRIAGE';
+
 export function getRelativeOperation(
   proposed: Record<string, unknown> | null | undefined,
-): 'CREATE_PROFILE' | 'CREATE_RELATIONSHIP' | 'UPDATE_RELATIONSHIP' | 'DEACTIVATE_RELATIONSHIP' {
+): RelativeOperation {
   if (!proposed) return 'CREATE_PROFILE';
   if (
     proposed.operation === 'CREATE_PROFILE' ||
     proposed.operation === 'CREATE_RELATIONSHIP' ||
     proposed.operation === 'UPDATE_RELATIONSHIP' ||
-    proposed.operation === 'DEACTIVATE_RELATIONSHIP'
+    proposed.operation === 'DEACTIVATE_RELATIONSHIP' ||
+    proposed.operation === 'RECORD_DIVORCE' ||
+    proposed.operation === 'RESTORE_MARRIAGE'
   ) {
     return proposed.operation;
   }
@@ -126,6 +165,12 @@ export function getRequestTypeMeta(
       }
       if (op === 'CREATE_RELATIONSHIP') {
         return { labelKey: 'Nối quan hệ', icon: Link2 };
+      }
+      if (op === 'RECORD_DIVORCE') {
+        return { labelKey: 'Ghi nhận ly hôn', icon: HeartCrack };
+      }
+      if (op === 'RESTORE_MARRIAGE') {
+        return { labelKey: 'Khôi phục hôn nhân', icon: Heart };
       }
       return { labelKey: 'Cập nhật phả hệ', icon: FileEdit };
     }
@@ -162,6 +207,32 @@ export function getProfileNameSafe(
   return null;
 }
 
+export interface MarriageRequestInfo {
+  operation: 'RECORD_DIVORCE' | 'RESTORE_MARRIAGE';
+  fromId: string | null;
+  toId: string | null;
+  startDate: string | null;
+  endDate: string | null;
+}
+
+/** Đề nghị ghi nhận ly hôn hoặc khôi phục hôn nhân; loại khác trả về null. */
+export function getMarriageRequestInfo(
+  req: Pick<ProfileUpdateRequestView, 'type' | 'proposed' | 'before'>,
+): MarriageRequestInfo | null {
+  if (req.type !== 'ADD_RELATIVE') return null;
+  const operation = getRelativeOperation(req.proposed);
+  if (operation !== 'RECORD_DIVORCE' && operation !== 'RESTORE_MARRIAGE') return null;
+  const before = isPlainObject(req.before) ? req.before : null;
+  const rel = isPlainObject(before?.relationship) ? before.relationship : null;
+  return {
+    operation,
+    fromId: asString(rel?.fromId),
+    toId: asString(rel?.toId),
+    startDate: asString(rel?.startDate),
+    endDate: asString(operation === 'RECORD_DIVORCE' ? req.proposed?.endDate : rel?.endDate),
+  };
+}
+
 export function getRequestTitle(
   req: ProfileUpdateRequestView,
   profileById: Map<string, MemberProfile>,
@@ -184,6 +255,17 @@ export function getRequestTitle(
     const profileObj = isPlainObject(proposed.profile) ? proposed.profile : proposed;
     const newName = asString(profileObj.fullName);
     return newName ? `${typeLabel}: ${newName}` : typeLabel;
+  }
+
+  const marriage = getMarriageRequestInfo(req);
+  if (marriage) {
+    const first = getProfileNameSafe(marriage.fromId ?? req.subjectId, profileById, null, t);
+    const second = getProfileNameSafe(marriage.toId, profileById, null, t);
+    if (first && second) {
+      return `${typeLabel}: ${t('{first} và {second}', { first, second })}`;
+    }
+    const single = first ?? second;
+    return single ? `${typeLabel}: ${single}` : typeLabel;
   }
 
   // 2. Nối quan hệ giữa hai hồ sơ đã có
@@ -274,6 +356,34 @@ export function getDiffRows(
   const before = isPlainObject(req.before) ? req.before : null;
   const proposed = isPlainObject(req.proposed) ? req.proposed : {};
   const { type } = req;
+
+  const marriage = getMarriageRequestInfo(req);
+  if (marriage) {
+    const isDivorce = marriage.operation === 'RECORD_DIVORCE';
+    const married = t('Đang kết hôn');
+    const divorced = t('Đã ly hôn');
+    const endDate = marriage.endDate ? formatIsoDateDMY(marriage.endDate) : null;
+    return [
+      {
+        field: 'maritalStatus',
+        label: t('Tình trạng hôn nhân'),
+        beforeVal: isDivorce ? married : divorced,
+        afterVal: isDivorce ? divorced : married,
+        changed: true,
+      },
+      ...(endDate
+        ? [
+            {
+              field: 'endDate',
+              label: t('Ngày ly hôn'),
+              beforeVal: isDivorce ? '—' : endDate,
+              afterVal: isDivorce ? endDate : '—',
+              changed: true,
+            },
+          ]
+        : []),
+    ];
+  }
 
   if (type === 'REMOVE_PROFILE') {
     return [

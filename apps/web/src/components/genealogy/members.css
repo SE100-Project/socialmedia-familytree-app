@@ -234,6 +234,30 @@
   color: var(--text-secondary);
 }
 
+.mb-cell-marital {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mb-table tbody td.mb-cell-action {
+  width: 60px;
+  padding-block: 6px;
+}
+
+.mb-icon-link {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  color: var(--brand-primary);
+}
+
+.mb-icon-link:hover {
+  background: var(--brand-primary-soft);
+}
+
 .mb-table-footer {
   margin-top: 14px;
   padding-top: 14px;
@@ -522,6 +546,18 @@
     content: attr(data-label) ': ';
     color: var(--text-secondary);
     font-weight: 500;
+  }
+
+  .mb-table tbody tr:has(.mb-cell-action a) {
+    padding-right: 52px;
+  }
+
+  .mb-table tbody td.mb-cell-action {
+    position: absolute;
+    top: 8px;
+    right: 0;
+    width: auto;
+    padding: 0;
   }
 
   .mb-table tbody td.mb-col-arrow {

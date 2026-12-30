@@ -3,6 +3,7 @@ import {
   EyeOff,
   Flower2,
   Heart,
+  HeartCrack,
   Pencil,
   UserPlus,
   type LucideIcon,
@@ -33,6 +34,12 @@ const REQUEST_TYPE_OPTIONS: readonly RequestTypeOption[] = [
     icon: Heart,
     titleKey: 'Thêm vợ hoặc chồng',
     descKey: 'Sau khi kết hôn',
+  },
+  {
+    type: 'marriage',
+    icon: HeartCrack,
+    titleKey: 'Cập nhật hôn nhân',
+    descKey: 'Ghi nhận ly hôn hoặc sửa lại',
   },
   {
     type: 'relative',

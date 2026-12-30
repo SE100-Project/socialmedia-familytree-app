@@ -289,3 +289,57 @@ describe('request-model', () => {
     ).toBe('BRANCH_HEAD');
   });
 });
+
+describe('đề nghị về hôn nhân', () => {
+  const marriageRequest = (
+    proposed: Record<string, unknown>,
+    toId = PROFILE_B_ID,
+    endDate: string | null = null,
+  ) =>
+    ({
+      id: 'req-m',
+      type: 'ADD_RELATIVE',
+      subjectId: PROFILE_A_ID,
+      proposed,
+      before: { relationship: { fromId: PROFILE_A_ID, toId, startDate: null, endDate } },
+    }) as unknown as ProfileUpdateRequestView;
+  const divorce = { operation: 'RECORD_DIVORCE', relationshipId: 'r1' };
+
+  it('ghi nhận ly hôn: tiêu đề và bảng thay đổi', () => {
+    const req = marriageRequest({ ...divorce, endDate: '2003-05-12' });
+    expect(getRequestTitle(req, profileById, tVi)).toBe(
+      'Ghi nhận ly hôn: Nguyễn Minh Đức và Phạm Ngọc Linh',
+    );
+    const rows = getDiffRows(req, profileById, branchNameById, tVi);
+    expect(rows.map((r) => [r.label, r.beforeVal, r.afterVal])).toEqual([
+      ['Tình trạng hôn nhân', 'Đang kết hôn', 'Đã ly hôn'],
+      ['Ngày ly hôn', '—', '12/05/2003'],
+    ]);
+    const withoutDate = marriageRequest({ ...divorce, endDate: null });
+    expect(getDiffRows(withoutDate, profileById, branchNameById, tVi)).toHaveLength(1);
+  });
+
+  it('khôi phục hôn nhân, bản tiếng Anh', () => {
+    const req = marriageRequest(
+      { operation: 'RESTORE_MARRIAGE', relationshipId: 'r1' },
+      PROFILE_B_ID,
+      '2003-05-12T00:00:00.000Z',
+    );
+    const tEn = (text: string, params?: Record<string, string | number>) =>
+      translate('en', text, params);
+    expect(getRequestTitle(req, profileById, tEn)).toBe(
+      'Restore marriage: Nguyễn Minh Đức and Phạm Ngọc Linh',
+    );
+    const rows = getDiffRows(req, profileById, branchNameById, tEn);
+    expect(rows.map((r) => [r.beforeVal, r.afterVal])).toEqual([
+      ['Divorced', 'Married'],
+      ['12/05/2003', '—'],
+    ]);
+  });
+
+  it('hồ sơ đã ẩn chỉ hiện Khuyết danh', () => {
+    expect(getRequestTitle(marriageRequest(divorce, REMOVED_ID), profileById, tVi)).toBe(
+      'Ghi nhận ly hôn: Nguyễn Minh Đức và Khuyết danh',
+    );
+  });
+});

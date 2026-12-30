@@ -7,6 +7,7 @@ import { AddChildForm } from '../../components/genealogy/requests/forms/AddChild
 import { AddRelativeForm } from '../../components/genealogy/requests/forms/AddRelativeForm';
 import { AddSpouseForm } from '../../components/genealogy/requests/forms/AddSpouseForm';
 import { EditProfileForm } from '../../components/genealogy/requests/forms/EditProfileForm';
+import { MarriageStatusForm } from '../../components/genealogy/requests/forms/MarriageStatusForm';
 import { MarkDeceasedForm } from '../../components/genealogy/requests/forms/MarkDeceasedForm';
 import type { RequestPreviewState } from '../../components/genealogy/requests/forms/PersonFields';
 import { RemoveProfileForm } from '../../components/genealogy/requests/forms/RemoveProfileForm';
@@ -26,6 +27,7 @@ import { mediaApi } from '../../lib/media-api';
 const PAGE_TITLES: Record<RequestFormType, string> = {
   child: 'Thêm con vào cây',
   spouse: 'Thêm vợ hoặc chồng',
+  marriage: 'Cập nhật hôn nhân',
   relative: 'Bổ sung người thân',
   edit: 'Đề nghị sửa hồ sơ',
   death: 'Ghi nhận người đã mất',
@@ -151,6 +153,7 @@ export function NewUpdateRequestPage() {
         <section className="rq-card">
           {validType === 'child' && <AddChildForm {...formProps} />}
           {validType === 'spouse' && <AddSpouseForm {...formProps} />}
+          {validType === 'marriage' && <MarriageStatusForm {...formProps} />}
           {validType === 'relative' && <AddRelativeForm {...formProps} />}
           {validType === 'edit' && <EditProfileForm {...formProps} />}
           {validType === 'death' && <MarkDeceasedForm {...formProps} />}
@@ -165,6 +168,7 @@ export function NewUpdateRequestPage() {
                 relation={preview.relation}
                 first={preview.first}
                 second={preview.second}
+                marital={preview.marital}
                 ariaLabel={t('Vị trí trên cây')}
               />
             </section>

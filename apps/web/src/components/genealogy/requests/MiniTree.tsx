@@ -1,4 +1,5 @@
 import { Heart, Plus } from 'lucide-react';
+import { TreeSymbol } from '../../tree/TreeSymbols';
 import { Avatar } from '../../ui';
 import './requests.css';
 
@@ -14,6 +15,8 @@ export interface MiniTreeProps {
   relation: 'PARENT_CHILD' | 'SPOUSE';
   first: MiniTreeNode;
   second: MiniTreeNode;
+  /** Tình trạng hôn nhân sau khi được duyệt; bỏ trống khi nối mới. */
+  marital?: 'married' | 'divorced';
   ariaLabel?: string;
 }
 
@@ -49,7 +52,7 @@ function MiniTreeCard({ node }: { node: MiniTreeNode }) {
   );
 }
 
-export function MiniTree({ relation, first, second, ariaLabel }: MiniTreeProps) {
+export function MiniTree({ relation, first, second, marital, ariaLabel }: MiniTreeProps) {
   const isVertical = relation === 'PARENT_CHILD';
 
   return (
@@ -65,9 +68,13 @@ export function MiniTree({ relation, first, second, ariaLabel }: MiniTreeProps) 
         ) : (
           <span className="rq-minitree-hconn" aria-hidden="true">
             <span className="rq-minitree-hline" />
-            <span className="rq-minitree-heart">
-              <Heart size={13} />
-            </span>
+            {marital ? (
+              <TreeSymbol kind={marital} size={26} />
+            ) : (
+              <span className="rq-minitree-heart">
+                <Heart size={13} />
+              </span>
+            )}
             <span className="rq-minitree-hline" />
           </span>
         )}

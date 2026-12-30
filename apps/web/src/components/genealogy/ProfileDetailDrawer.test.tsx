@@ -191,4 +191,25 @@ describe('ProfileDetailDrawer', () => {
     expect(screen.getByRole('button', { name: /Nguyễn Phúc Thịnh/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Đề nghị sửa' })).toBeNull();
   });
+
+  it('ghi Đã ly hôn ở người thân và có mục Cập nhật hôn nhân trong menu', async () => {
+    const spouse = {
+      id: 'prof-ex',
+      displayName: 'Trịnh Thu Nga',
+      status: 'ALIVE' as const,
+      isAnonymous: false,
+      isDivorced: true,
+      generation: 3,
+      branchName: null,
+    };
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(
+      makeDetail({ relations: { parents: [], spouses: [spouse], children: [] } }),
+    );
+    renderDrawer('prof-target');
+    await screen.findByRole('dialog', { name: 'Nguyễn Quốc Hưng' });
+    expect(screen.getByText('Đã ly hôn, đời 3')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thao tác khác' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cập nhật hôn nhân' }));
+    expect(await screen.findByText('Trang đề nghị')).toBeTruthy();
+  });
 });

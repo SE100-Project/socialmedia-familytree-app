@@ -270,4 +270,46 @@ describe('RelationshipsPage', () => {
     expect(screen.getByText('05/04/2019')).toBeTruthy();
     expect(profileCursors).toEqual([null, 'page-2']);
   });
+
+  it('ghi Đã ly hôn kèm ngày và dẫn tới biểu mẫu đúng cuộc hôn nhân', async () => {
+    const person = (id: string, fullName: string) => ({
+      id,
+      fullName,
+      gender: 'MALE',
+      generation: 3,
+      status: 'ALIVE',
+      branchId: null,
+    });
+    const answers: Record<string, unknown> = {
+      '/api/branches': { items: [], nextCursor: null },
+      '/api/profiles': {
+        items: [person('p1', 'Nguyễn Văn Sơn'), person('p2', 'Trịnh Thu Nga')],
+        nextCursor: null,
+      },
+      '/api/relationships': [
+        {
+          id: 'r1',
+          type: 'SPOUSE',
+          fromId: 'p1',
+          toId: 'p2',
+          startDate: '1998-02-14T00:00:00.000Z',
+          endReason: 'DIVORCED',
+          endDate: '2003-05-12T00:00:00.000Z',
+          active: true,
+        },
+      ],
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const { pathname } = new URL(String(input), 'http://test.local');
+      return new Response(JSON.stringify(answers[pathname] ?? {}), { status: 200 });
+    });
+    renderRelationshipsPage('/relationships?view=relations');
+    expect(await screen.findByText('Đã ly hôn 12/05/2003')).toBeTruthy();
+    const link = await screen.findByRole('link', {
+      name: 'Cập nhật hôn nhân của Nguyễn Văn Sơn và Trịnh Thu Nga',
+    });
+    expect(link.getAttribute('href')).toBe(
+      '/update-requests/new?type=marriage&subject=p1&relationship=r1',
+    );
+  });
 });

@@ -7,7 +7,7 @@ import { Button, FormField } from '../../../ui';
 import { ProfilePicker } from '../../ProfilePicker';
 import {
   extractRequestError,
-  extractYear,
+  formatNodeSubtitle,
   formatRequestErrorDisplay,
   type RequestErrorState,
 } from '../request-model';
@@ -20,17 +20,6 @@ import {
 } from './PersonFields';
 import { PortraitField } from './PortraitField';
 import '../requests.css';
-
-function buildSubtitle(
-  birthDate: string | null | undefined,
-  generation: number | null | undefined,
-  t: (text: string, params?: Record<string, string | number>) => string,
-): string | null {
-  const year = extractYear(birthDate);
-  const gen = generation != null ? t('Đời {generation}', { generation }) : null;
-  const parts = [year, gen].filter(Boolean);
-  return parts.length > 0 ? parts.join(', ') : null;
-}
 
 export function AddChildForm({
   allProfiles,
@@ -98,7 +87,7 @@ export function AddChildForm({
   useEffect(() => {
     const first = {
       name: parentProfile?.fullName ?? t('Cha hoặc mẹ'),
-      subtitle: buildSubtitle(parentProfile?.birthDate, parentProfile?.generation, t),
+      subtitle: formatNodeSubtitle(parentProfile?.birthDate, parentProfile?.generation, t),
       isSelf: Boolean(user?.profileId && parentId === user.profileId),
       isDeceased: parentProfile?.status === 'DECEASED',
     };
@@ -110,12 +99,12 @@ export function AddChildForm({
       mode === 'new'
         ? {
             name: person.fullName.trim() || t('Người mới'),
-            subtitle: buildSubtitle(person.birthDate || null, nextGen, t),
+            subtitle: formatNodeSubtitle(person.birthDate || null, nextGen, t),
             isNew: true,
           }
         : {
             name: existingChildProfile?.fullName ?? t('Người con'),
-            subtitle: buildSubtitle(
+            subtitle: formatNodeSubtitle(
               existingChildProfile?.birthDate,
               existingChildProfile?.generation,
               t,

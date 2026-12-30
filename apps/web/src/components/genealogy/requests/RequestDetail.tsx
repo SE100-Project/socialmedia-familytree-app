@@ -36,6 +36,8 @@ import {
   getDiffRows,
   getLatestMoreInfoMessage,
   getProfileNameSafe,
+  formatNodeSubtitle,
+  getMarriageRequestInfo,
   getRelativeOperation,
   getRequestTitle,
   isPlainObject,
@@ -80,20 +82,6 @@ function buildListHref(tab: RequestListTab, statusFilter: RequestStatusFilter): 
   params.set('tab', tab);
   if (statusFilter) params.set('status', statusFilter);
   return `/update-requests?${params.toString()}`;
-}
-
-function formatNodeSubtitle(
-  birthDate: unknown,
-  generation: unknown,
-  t: (text: string, params?: Record<string, string | number>) => string,
-): string | null {
-  const year = extractYear(birthDate);
-  const gen =
-    typeof generation === 'number' && Number.isFinite(generation)
-      ? t('Đời {generation}', { generation })
-      : null;
-  const parts = [year, gen].filter(Boolean);
-  return parts.length > 0 ? parts.join(', ') : null;
 }
 
 export function RequestDetail({
@@ -216,6 +204,7 @@ export function RequestDetail({
 
   // Xác định cấu trúc cột trái theo loại đề nghị
   const relativeOp = req.type === 'ADD_RELATIVE' ? getRelativeOperation(proposed) : null;
+  const marriage = getMarriageRequestInfo(req);
   const isTreePlacementRequest =
     req.type === 'ADD_CHILD' ||
     req.type === 'ADD_SPOUSE' ||
@@ -223,7 +212,8 @@ export function RequestDetail({
   const isNewPersonRequest =
     ((req.type === 'ADD_CHILD' || req.type === 'ADD_SPOUSE') && isPlainObject(proposed.profile)) ||
     (req.type === 'ADD_RELATIVE' && relativeOp === 'CREATE_PROFILE');
-  const isEditOrRemove = req.type === 'EDIT_PROFILE' || req.type === 'REMOVE_PROFILE';
+  const showDiffTable =
+    req.type === 'EDIT_PROFILE' || req.type === 'REMOVE_PROFILE' || marriage !== null;
   const isMarkDeceased = req.type === 'MARK_DECEASED';
 
   // Xây dữ liệu MiniTree khi thuộc nhóm nối/thêm trên cây
@@ -231,7 +221,28 @@ export function RequestDetail({
     relation: 'PARENT_CHILD' | 'SPOUSE';
     first: MiniTreeNode;
     second: MiniTreeNode;
+    marital?: 'married' | 'divorced';
   } | null = null;
+
+  if (marriage) {
+    const toNode = (id: string | null): MiniTreeNode => {
+      const profile = id ? profileById.get(id) : undefined;
+      return {
+        name: getProfileNameSafe(id, profileById, null, t) ?? t('Thành viên trong họ'),
+        subtitle: formatNodeSubtitle(profile?.birthDate, profile?.generation, t),
+        isSelf: Boolean(user?.profileId && id === user.profileId),
+        isDeceased: profile?.status === 'DECEASED',
+      };
+    };
+    if (marriage.fromId && marriage.toId) {
+      miniTreeData = {
+        relation: 'SPOUSE',
+        first: toNode(marriage.fromId),
+        second: toNode(marriage.toId),
+        marital: marriage.operation === 'RECORD_DIVORCE' ? 'divorced' : 'married',
+      };
+    }
+  }
 
   if (isTreePlacementRequest) {
     if (req.type === 'ADD_CHILD' || req.type === 'ADD_SPOUSE') {
@@ -375,9 +386,10 @@ export function RequestDetail({
                 relation={miniTreeData.relation}
                 first={miniTreeData.first}
                 second={miniTreeData.second}
+                marital={miniTreeData.marital}
                 ariaLabel={t('Vị trí trên cây')}
               />
-              {!isNewPersonRequest && diffRows.length > 0 && (
+              {!isNewPersonRequest && !showDiffTable && diffRows.length > 0 && (
                 <dl className="rq-kv-list rq-kv-list--spaced">
                   {diffRows.map((row) => (
                     <div key={row.field} className="rq-kv-row">
@@ -410,7 +422,7 @@ export function RequestDetail({
             </section>
           )}
 
-          {isEditOrRemove && (
+          {showDiffTable && (
             <section className="rq-card" aria-label={t('Thay đổi đề nghị')}>
               <h2 className="rq-card-title">{t('Thay đổi đề nghị')}</h2>
               <table className="rq-diff-table" aria-label={t('Thay đổi đề nghị')}>
@@ -519,7 +531,7 @@ export function RequestDetail({
 
           {!isTreePlacementRequest &&
             !isNewPersonRequest &&
-            !isEditOrRemove &&
+            !showDiffTable &&
             !isMarkDeceased &&
             diffRows.length > 0 && (
               <section className="rq-card" aria-label={t('Thay đổi đề nghị')}>

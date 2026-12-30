@@ -552,6 +552,115 @@
   flex-shrink: 0;
 }
 
+/* Cập nhật hôn nhân — danh sách vợ hoặc chồng */
+.rq-marriage-set {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rq-marriage-legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rq-marriage-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+
+.rq-marriage-option:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.rq-marriage-option:has(input:checked) {
+  padding: 9px 13px;
+  border: 2px solid var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.rq-marriage-option:has(input:focus-visible) {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.rq-marriage-option.is-disabled {
+  background: var(--bg-subtle);
+  cursor: not-allowed;
+}
+
+.rq-marriage-option input {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--brand-primary);
+}
+
+.rq-marriage-option input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.rq-marriage-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rq-marriage-name {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.rq-marriage-status,
+.rq-marriage-restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.rq-marriage-restore {
+  gap: 8px;
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-primary);
+}
+
+.rq-marriage-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
 /* Ghi nhận đã mất — thẻ "Khi được duyệt" */
 .rq-death-preview {
   background: var(--bg-page);
@@ -912,6 +1021,10 @@
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease;
+}
+
+.rq-type-option:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .rq-type-option:hover {

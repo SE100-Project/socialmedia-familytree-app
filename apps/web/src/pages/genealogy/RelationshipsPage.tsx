@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { CloudOff, Flower2, RefreshCw, UserPlus } from 'lucide-react';
+import { CloudOff, Flower2, Pencil, RefreshCw, UserPlus } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FeedEmptyState } from '../../components/feed/FeedStates';
@@ -11,6 +11,7 @@ import {
   formatRequestErrorDisplay,
 } from '../../components/genealogy/requests/request-model';
 import '../../components/genealogy/members.css';
+import { TREE_SYMBOL_LABELS, TreeSymbol } from '../../components/tree/TreeSymbols';
 import { Button, Tabs, tabPanelProps } from '../../components/ui';
 import {
   fetchAllBranches,
@@ -138,9 +139,9 @@ export function RelationshipsPage() {
   }, [profiles]);
 
   const relationsByProfile = useMemo(() => {
-    const map = new Map<string, { parents: string[]; spouses: string[] }>();
+    const map = new Map<string, { parents: string[]; spouses: string[]; divorced: string[] }>();
     for (const p of profiles) {
-      map.set(p.id, { parents: [], spouses: [] });
+      map.set(p.id, { parents: [], spouses: [], divorced: [] });
     }
     for (const r of activeRelationships) {
       const fromProfile = profileById.get(r.fromId);
@@ -159,8 +160,13 @@ export function RelationshipsPage() {
       if (r.type === 'PARENT_CHILD') {
         if (fromName) map.get(r.toId)?.parents.push(fromName);
       } else {
-        if (toName) map.get(r.fromId)?.spouses.push(toName);
-        if (fromName) map.get(r.toId)?.spouses.push(fromName);
+        const isDivorced =
+          r.endReason === 'DIVORCED' &&
+          fromProfile?.status !== 'REMOVED' &&
+          toProfile?.status !== 'REMOVED';
+        const group = isDivorced ? 'divorced' : 'spouses';
+        if (toName) map.get(r.fromId)?.[group].push(toName);
+        if (fromName) map.get(r.toId)?.[group].push(fromName);
       }
     }
     return map;
@@ -291,7 +297,7 @@ export function RelationshipsPage() {
                             isDeceased={p.status === 'DECEASED'}
                             isSelf={isSelf}
                           />
-                          {rel && (rel.parents.length > 0 || rel.spouses.length > 0) && (
+                          {rel && rel.parents.length + rel.spouses.length + rel.divorced.length > 0 && (
                             <div className="mb-gen-rel-lines">
                               {rel.parents.length > 0 && (
                                 <span>
@@ -301,6 +307,11 @@ export function RelationshipsPage() {
                               {rel.spouses.length > 0 && (
                                 <span>
                                   {t('Vợ chồng với {names}', { names: rel.spouses.join(', ') })}
+                                </span>
+                              )}
+                              {rel.divorced.length > 0 && (
+                                <span>
+                                  {t('Đã ly hôn với {names}', { names: rel.divorced.join(', ') })}
                                 </span>
                               )}
                             </div>
@@ -355,6 +366,10 @@ export function RelationshipsPage() {
                   <th scope="col">{t('Người thứ nhất')}</th>
                   <th scope="col">{t('Người thứ hai')}</th>
                   <th scope="col">{t('Ngày cưới')}</th>
+                  <th scope="col">{t('Tình trạng')}</th>
+                  <th scope="col">
+                    <span className="visually-hidden">{t('Thao tác')}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -366,6 +381,14 @@ export function RelationshipsPage() {
                     profilesQuery.isLoading || (hasMoreProfiles && !isFetchMoreProfilesError);
                   const weddingDateText =
                     isSpouse && r.startDate ? formatIsoDateDMY(r.startDate) : null;
+                  const hasHiddenSide =
+                    fromProfile?.status === 'REMOVED' || toProfile?.status === 'REMOVED';
+                  const divorcedText =
+                    isSpouse && r.endReason === 'DIVORCED' && !hasHiddenSide
+                      ? r.endDate
+                        ? t('Đã ly hôn {date}', { date: formatIsoDateDMY(r.endDate) })
+                        : t(TREE_SYMBOL_LABELS.divorced)
+                      : null;
 
                   return (
                     <tr key={r.id}>
@@ -421,6 +444,33 @@ export function RelationshipsPage() {
                         data-label={weddingDateText ? t('Ngày cưới') : undefined}
                       >
                         {weddingDateText ?? '—'}
+                      </td>
+                      <td
+                        className={`mb-cell-muted${divorcedText ? '' : ' mb-cell-wedding--empty'}`}
+                      >
+                        {divorcedText ? (
+                          <span className="mb-cell-marital">
+                            <TreeSymbol kind="divorced" size={20} />
+                            {divorcedText}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="mb-cell-action">
+                        {isSpouse && fromProfile && toProfile && !hasHiddenSide && (
+                          <Link
+                            to={`/update-requests/new?type=marriage&subject=${encodeURIComponent(r.fromId)}&relationship=${encodeURIComponent(r.id)}`}
+                            className="mb-icon-link"
+                            aria-label={t('Cập nhật hôn nhân của {first} và {second}', {
+                              first: fromProfile.fullName,
+                              second: toProfile.fullName,
+                            })}
+                            title={t('Cập nhật hôn nhân')}
+                          >
+                            <Pencil size={18} aria-hidden="true" />
+                          </Link>
+                        )}
                       </td>
                     </tr>
                   );
