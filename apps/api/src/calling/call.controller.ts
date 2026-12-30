@@ -54,7 +54,7 @@ export class CallController {
       if (turnSecret) {
         const expiry = Math.floor(Date.now() / 1000) + 3600;
         const username = `${expiry}:${ctx.accountId}`;
-        const credential = createHmac('sha1', turnSecret).update(username).digest('base64');
+        const credential = createHmac('sha256', turnSecret).update(username).digest('base64');
         iceServers.push({ urls: turnUrls, username, credential });
       } else if (turnUsername) {
         iceServers.push({ urls: turnUrls, username: turnUsername, credential: turnCredential });
