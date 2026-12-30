@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AccountStatus, MemberStatus, Prisma, RequestStatus, RoleType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -11,6 +12,7 @@ import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { AuditService } from '../audit/audit.service';
 import { ANONYMOUS_MEMBER_NAME, loadMemberNamesByClan } from '../common/member-names';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 import { NotificationService } from '../notifications/notification.service';
 import {
   buildNotificationContent,
@@ -67,6 +69,7 @@ export class InvitationsService {
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationService,
+    @Optional() private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -542,6 +545,8 @@ export class InvitationsService {
             profileId: targetProfile.id,
           },
         });
+
+        await this.conversationSync?.syncAccountAutoRooms(user.id, targetProfile.clanId, tx);
 
         // 7. Hủy các lời mời hoặc yêu cầu xin gia nhập PENDING khác của cùng tài khoản / hồ sơ
         await tx.invitation.updateMany({

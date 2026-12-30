@@ -24,4 +24,22 @@ describe('PresignUploadDto.fileName', () => {
     });
     expect(validateSync(dto).map((error) => error.property)).toEqual(['fileName']);
   });
+
+  it('chấp nhận định dạng tệp tài liệu CHAT_ATTACHMENT và chặn định dạng nguy hiểm', () => {
+    const valid = plainToInstance(PresignUploadDto, {
+      fileName: 'gia-pha.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      sizeBytes: 2048,
+      purpose: 'CHAT_ATTACHMENT',
+    });
+    expect(validateSync(valid)).toEqual([]);
+
+    const dangerous = plainToInstance(PresignUploadDto, {
+      fileName: 'evil.svg',
+      mimeType: 'image/svg+xml',
+      sizeBytes: 100,
+      purpose: 'CHAT_ATTACHMENT',
+    });
+    expect(validateSync(dangerous).map((error) => error.property)).toContain('mimeType');
+  });
 });

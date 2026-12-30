@@ -84,6 +84,7 @@ import {
   ProfileViewerContext,
 } from './profile-privacy.mapper';
 import { RelationshipService } from './relationship.service';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_GENDERS = new Set<string>(Object.values(Gender));
@@ -239,6 +240,8 @@ export class ProfileUpdateRequestService {
     private readonly notifications: NotificationService,
     @Optional()
     private readonly treeRepo?: TreeRepository,
+    @Optional()
+    private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -1066,6 +1069,22 @@ export class ProfileUpdateRequestService {
         decisionReason,
         proxied,
       );
+
+      if (applied.profile?.accountId) {
+        if (applied.profile.status === MemberStatus.REMOVED) {
+          await this.conversationSync?.removeAccountFromAutoRooms(
+            applied.profile.accountId,
+            clanId,
+            tx,
+          );
+        } else {
+          await this.conversationSync?.syncAccountAutoRooms(
+            applied.profile.accountId,
+            clanId,
+            tx,
+          );
+        }
+      }
 
       let decision: ApprovalDecision;
       try {

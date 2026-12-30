@@ -27,6 +27,7 @@ import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
 import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateProfileDto,
@@ -230,6 +231,7 @@ export class ProfileService {
     @Inject(GENEALOGY_DOMAIN_EVENT_BUS)
     private readonly domainEvents?: GenealogyDomainEventPublisher,
     @Optional() private readonly media?: MediaService,
+    @Optional() private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -933,6 +935,17 @@ export class ProfileService {
 
       return { before: existing, after: updated };
     });
+
+    if (
+      after.accountId &&
+      (before.branchId !== after.branchId || before.status !== after.status)
+    ) {
+      if (after.status === MemberStatus.REMOVED) {
+        await this.conversationSync?.removeAccountFromAutoRooms(after.accountId, after.clanId);
+      } else {
+        await this.conversationSync?.syncAccountAutoRooms(after.accountId, after.clanId);
+      }
+    }
 
     this.publishDeathDateChange(before, after, user.id);
     return after;

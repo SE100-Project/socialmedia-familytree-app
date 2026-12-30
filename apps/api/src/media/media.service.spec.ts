@@ -56,6 +56,9 @@ describe('MediaService', () => {
     profileUpdateRequest: {
       count: jest.Mock;
     };
+    conversationMember: {
+      findFirst: jest.Mock;
+    };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   };
@@ -84,6 +87,9 @@ describe('MediaService', () => {
       },
       profileUpdateRequest: {
         count: jest.fn().mockResolvedValue(0),
+      },
+      conversationMember: {
+        findFirst: jest.fn().mockResolvedValue(null),
       },
       $queryRaw: jest.fn().mockResolvedValue([]),
       $transaction: jest.fn(),
@@ -224,12 +230,12 @@ describe('MediaService', () => {
       storage.getObjectBuffer.mockResolvedValue(body);
     };
 
-    const expectRejected = () => {
+    const expectRejected = (expectedKey = 'clans/clan-1/2026-12/media-x.jpg') => {
       expect(prisma.mediaAsset.updateMany).toHaveBeenCalledWith({
         where: { id: 'media-x', status: MediaStatus.PENDING },
         data: { status: MediaStatus.DELETED },
       });
-      expect(storage.deleteObject).toHaveBeenCalledWith('clans/clan-1/2026-12/media-x.jpg');
+      expect(storage.deleteObject).toHaveBeenCalledWith(expectedKey);
       expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
       expect(storage.putObjectBuffer).not.toHaveBeenCalled();
     };
@@ -261,11 +267,82 @@ describe('MediaService', () => {
     });
 
     it('từ chối tệp giả PDF, đánh dấu DELETED', async () => {
-      upload(Buffer.from('khong phai pdf'), { kind: MediaKind.DOCUMENT });
+      upload(Buffer.from('khong phai pdf'), {
+        kind: MediaKind.DOCUMENT,
+        mimeType: 'application/pdf',
+      });
       storage.getObjectRange.mockResolvedValue(Buffer.from('khong'));
 
       await expect(service.completeUpload(makeUser(), 'media-x')).rejects.toThrow(/PDF/);
       expectRejected();
+    });
+
+    it('chấp nhận tệp DOCX hợp lệ (ZIP magic bytes) cho CHAT_ATTACHMENT', async () => {
+      const docxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      upload(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]), {
+        kind: MediaKind.DOCUMENT,
+        mimeType: docxMime,
+        fileName: 'giay-to.docx',
+        storageKey: 'clans/clan-1/2026-12/media-x.docx',
+      });
+      storage.getObjectRange.mockResolvedValue(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+      prisma.mediaAsset.update.mockImplementation(({ data }) =>
+        Promise.resolve({ ...pending(), kind: MediaKind.DOCUMENT, mimeType: docxMime, ...data }),
+      );
+
+      const res = await service.completeUpload(makeUser(), 'media-x', {
+        purpose: 'CHAT_ATTACHMENT',
+      });
+      expect(res.status).toBe(MediaStatus.READY);
+    });
+
+    it('từ chối tệp ZIP/DOCX giả mạo không có chữ ký PK', async () => {
+      const zipMime = 'application/zip';
+      upload(Buffer.from('not-a-zip'), {
+        kind: MediaKind.DOCUMENT,
+        mimeType: zipMime,
+        storageKey: 'clans/clan-1/2026-12/media-x.zip',
+      });
+      storage.getObjectRange.mockResolvedValue(Buffer.from('not-'));
+
+      await expect(
+        service.completeUpload(makeUser(), 'media-x', { purpose: 'CHAT_ATTACHMENT' }),
+      ).rejects.toThrow(BadRequestException);
+      expectRejected('clans/clan-1/2026-12/media-x.zip');
+    });
+
+    it('từ chối tệp TXT chứa byte NUL hoặc UTF-8 lỗi', async () => {
+      upload(Buffer.from([0x61, 0x00, 0x62]), {
+        kind: MediaKind.DOCUMENT,
+        mimeType: 'text/plain',
+        storageKey: 'clans/clan-1/2026-12/media-x.txt',
+      });
+      storage.getObjectRange.mockResolvedValue(Buffer.from([0x61, 0x00, 0x62]));
+
+      await expect(
+        service.completeUpload(makeUser(), 'media-x', { purpose: 'CHAT_ATTACHMENT' }),
+      ).rejects.toThrow(BadRequestException);
+      expectRejected('clans/clan-1/2026-12/media-x.txt');
+    });
+
+    it('chặn tệp thực tế lớn hơn sizeBytes đã ký khi presign (chống bypass giới hạn 10MB của VOUCHER)', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue(
+        pending({
+          kind: MediaKind.DOCUMENT,
+          mimeType: 'application/pdf',
+          sizeBytes: 10 * 1024 * 1024,
+          storageKey: 'clans/clan-1/2026-12/media-x.pdf',
+        }),
+      );
+      storage.headObject.mockResolvedValue({
+        contentLength: 15 * 1024 * 1024,
+        contentType: 'application/pdf',
+      });
+
+      await expect(
+        service.completeUpload(makeUser(), 'media-x', { purpose: 'CHAT_ATTACHMENT' }),
+      ).rejects.toThrow(BadRequestException);
+      expectRejected('clans/clan-1/2026-12/media-x.pdf');
     });
 
     it('kho không lưu được thumbnail thì vẫn giữ ảnh gốc', async () => {
@@ -1168,6 +1245,138 @@ describe('MediaService', () => {
       );
       expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
       expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('CHAT_ATTACHMENT: presign, phân quyền tải và Content-Disposition', () => {
+    it('cho phép presign tệp DOCX/XLSX/TXT/ZIP <= 25MB với purpose CHAT_ATTACHMENT', async () => {
+      prisma.mediaAsset.create.mockImplementation(({ data }) => Promise.resolve(data));
+
+      const res = await service.presignUpload(makeUser(), {
+        fileName: 'bao-cao.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        sizeBytes: 25 * 1024 * 1024,
+        purpose: 'CHAT_ATTACHMENT',
+      });
+
+      expect(res.kind).toBe(MediaKind.DOCUMENT);
+      expect(res.storageKey).toMatch(/\.xlsx$/);
+    });
+
+    it('chặn tệp DOCX với purpose VOUCHER và chặn tài liệu > 10MB với VOUCHER', async () => {
+      await expect(
+        service.presignUpload(makeUser(), {
+          fileName: 'chung-tu.docx',
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          sizeBytes: 1024,
+          purpose: 'VOUCHER',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.presignUpload(makeUser(), {
+          fileName: 'chung-tu.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 10 * 1024 * 1024 + 1,
+          purpose: 'VOUCHER',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('cho thành viên hội thoại tải DOCUMENT kèm Content-Disposition: attachment', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'doc-1',
+        clanId: 'clan-1',
+        uploaderId: 'acc-sender',
+        kind: MediaKind.DOCUMENT,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/doc-1.pdf',
+        thumbnailKey: null,
+        fileName: 'Gia phả.pdf',
+        mimeType: 'application/pdf',
+        financialVouchers: [],
+        attachments: [],
+        conversationAvatar: null,
+        messageAttachments: [
+          {
+            message: {
+              conversationId: 'conv-1',
+              recalledAt: null,
+              deletedByModAt: null,
+            },
+          },
+        ],
+      });
+      prisma.conversationMember.findFirst.mockResolvedValue({ id: 'mem-1' });
+
+      const res = await service.getSignedDownloadUrl(makeUser({ id: 'acc-viewer' }), 'doc-1');
+
+      expect(res.mimeType).toBe('application/pdf');
+      expect(storage.presignGetObject).toHaveBeenCalledWith(
+        expect.objectContaining({
+          key: 'clans/clan-1/2026-12/doc-1.pdf',
+          responseContentDisposition: expect.stringMatching(/^attachment;/),
+        }),
+      );
+    });
+
+    it('chặn người ngoài hội thoại tải tệp đính kèm chat và ẩn tệp của tin đã thu hồi', async () => {
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'doc-2',
+        clanId: 'clan-1',
+        uploaderId: 'acc-sender',
+        kind: MediaKind.DOCUMENT,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/doc-2.zip',
+        thumbnailKey: null,
+        fileName: 'archive.zip',
+        mimeType: 'application/zip',
+        financialVouchers: [],
+        attachments: [],
+        conversationAvatar: null,
+        messageAttachments: [
+          {
+            message: {
+              conversationId: 'conv-1',
+              recalledAt: null,
+              deletedByModAt: null,
+            },
+          },
+        ],
+      });
+      prisma.conversationMember.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.getSignedDownloadUrl(makeUser({ id: 'acc-outsider' }), 'doc-2'),
+      ).rejects.toThrow(ForbiddenException);
+
+      prisma.mediaAsset.findUnique.mockResolvedValue({
+        id: 'doc-3',
+        clanId: 'clan-1',
+        uploaderId: 'acc-sender',
+        kind: MediaKind.DOCUMENT,
+        status: MediaStatus.READY,
+        storageKey: 'clans/clan-1/2026-12/doc-3.pdf',
+        thumbnailKey: null,
+        fileName: 'recalled.pdf',
+        mimeType: 'application/pdf',
+        financialVouchers: [],
+        attachments: [],
+        conversationAvatar: null,
+        messageAttachments: [
+          {
+            message: {
+              conversationId: 'conv-1',
+              recalledAt: new Date(),
+              deletedByModAt: null,
+            },
+          },
+        ],
+      });
+
+      await expect(
+        service.getSignedDownloadUrl(makeUser({ id: 'acc-sender' }), 'doc-3'),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

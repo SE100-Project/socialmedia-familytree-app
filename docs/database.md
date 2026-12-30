@@ -1,8 +1,8 @@
 # Tài liệu Cơ sở dữ liệu — Gia phả dòng họ
 
 **Nguồn chuẩn:** `apps/api/prisma/schema.prisma` + `apps/api/prisma/migrations/` (schema `public`)  
-**Cập nhật lần cuối:** 2026-12-27  
-**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [ADR-0013](./adr/0013-database-timezone-roadmap.md), [db-review.md](./db-review.md), `apps/api/prisma/seed.ts`
+**Cập nhật lần cuối:** 2026-12-30  
+**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [ADR-0013](./adr/0013-database-timezone-roadmap.md), [ADR-0015](./adr/0015-messaging-and-webrtc-calling.md), [db-review.md](./db-review.md), [messaging-and-calling.md](./messaging-and-calling.md), `apps/api/prisma/seed.ts`
 
 ---
 
@@ -25,7 +25,7 @@ Quy ước của schema `public`:
 
 ---
 
-## 2. Các bảng (35 model)
+## 2. Các bảng (41 model)
 
 | Model Prisma                                                           | Khái niệm (Báo cáo CSDL)     | Mục đích                                                                                                                               |
 | ---------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -70,17 +70,24 @@ Quy ước của schema `public`:
 | **Bảo mật phiên (2 bảng — bổ sung ngoài Báo cáo CSDL v1.2)**           |                              |                                                                                                                                        |
 | `RevokedToken`                                                         | —                            | Hash JWT đã đăng xuất (FR-02 / NFR-02)                                                                                                 |
 | `LoginRateLimit`                                                       | —                            | Bộ đếm giới hạn đăng nhập sai chia sẻ giữa các instance (NFR-02)                                                                       |
+| **Nhắn tin & nhật ký cuộc gọi (6 bảng — ADR-0015)**                    |                              |                                                                                                                                        |
+| `Conversation`                                                         | —                            | Hội thoại `DIRECT` (1–1), `CLAN` (toàn họ), `BRANCH` (theo chi), `GROUP` (nhóm tự tạo); cờ `onlyAdminsCanPost`                         |
+| `ConversationMember`                                                   | —                            | Thành viên hội thoại, vai trò (`OWNER`/`ADMIN`/`MEMBER`), con trỏ đã đọc `lastReadAt`/`lastReadMsgId`, tắt thông báo `mutedUntil`     |
+| `Message`                                                              | —                            | Tin nhắn `TEXT`/`SYSTEM`/`CALL_LOG`, `clientMessageId` chống trùng, `replyToId`, `callMeta`, thu hồi/gỡ kiểm duyệt                     |
+| `MessageAttachment`                                                    | —                            | Liên kết tin nhắn với `MediaAsset` (ảnh, video, tệp tài liệu `PDF`/`DOCX`/`XLSX`/`PPTX`/`TXT`/`ZIP`)                                  |
+| `MessageReaction`                                                      | —                            | Cảm xúc trên tin nhắn (tập cố định 👍 ❤️ 😂 😮 😢 🙏)                                                                                 |
+| `UserBlock`                                                            | —                            | Chặn 1–1 trong phạm vi `clanId` (ngăn nhắn DM và gọi 1–1)                                                                              |
 
 Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`.
 
 ---
 
-## 3. Enum (23 enum)
+## 3. Enum (28 enum)
 
 | Enum                  | Giá trị                                                                                      | Ghi chú                                                                       |
 | --------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `AccountStatus`       | `ACTIVE`, `LOCKED`                                                                           | Chưa liên kết hồ sơ không phải trạng thái tài khoản, mà là `profileId = null` |
-| `MediaKind`           | `IMAGE`, `VIDEO`                                                                             | Loại tệp trong `MediaAsset`                                                   |
+| `MediaKind`           | `IMAGE`, `VIDEO`, `DOCUMENT`                                                                 | Loại tệp trong `MediaAsset` (ảnh, video, chứng từ PDF & tệp tài liệu chat)    |
 | `MediaStatus`         | `PENDING`, `READY`, `DELETED`                                                                | Vòng đời tệp tải lên trên Object Storage                                      |
 | `AuthType`            | `LOCAL`, `GOOGLE`                                                                            |                                                                               |
 | `RoleType`            | `CLAN_HEAD`, `BRANCH_HEAD`, `TECH_SUPPORT`                                                   | Không có `MEMBER` (ADR-0002)                                                  |
@@ -102,12 +109,17 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | `VoteChoice`          | `AGREE`, `DISAGREE`, `ABSTAIN`                                                               |                                                                               |
 | `SupportTicketCategory` | `PROFILE_DATA`, `ACCOUNT_LINK`, `SYSTEM_ERROR`, `OTHER`                                    | Phân loại phiếu hỗ trợ kỹ thuật                                               |
 | `SupportTicketStatus` | `PENDING`, `CONFIRMED`, `IN_PROGRESS`, `NEEDS_FURTHER`, `RESOLVED`, `REJECTED`, `CANCELLED`  | Vòng đời phiếu hỗ trợ                                                         |
+| `ConversationType`    | `DIRECT`, `CLAN`, `BRANCH`, `GROUP`                                                          | Loại hội thoại nhắn tin nội bộ dòng họ (ADR-0015)                             |
+| `ConversationMemberRole` | `OWNER`, `ADMIN`, `MEMBER`                                                                | Vai trò thành viên trong hội thoại                                            |
+| `MessageType`         | `TEXT`, `SYSTEM`, `CALL_LOG`                                                                 | Loại tin nhắn (thường, hệ thống, nhật ký cuộc gọi)                            |
+| `CallKind`            | `AUDIO`, `VIDEO`                                                                             | Loại cuộc gọi thoại/video 1–1                                                 |
+| `CallEndReason`       | `COMPLETED`, `MISSED`, `REJECTED`, `CANCELLED`, `BUSY`, `FAILED`                             | Lý do kết thúc cuộc gọi 1–1                                                   |
 
 ---
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 26 migration trên schema `public`
+### 4.1. Toàn bộ 27 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -137,6 +149,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 24 | `20261227160000_media_storage_purge` | Thêm `MediaAsset.storagePurgedAt` để xóa lại tệp còn sót trên kho lưu trữ; index `(status, createdAt)` và `(status, storagePurgedAt, updatedAt)` |
 | 25 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
 | 26 | `20261229190000_add_post_system_event_unique_idx` | Partial unique expression index `Post_clanId_system_embed_eventId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'eventId'))` cho bài hệ thống `EVENT`/`MEMORIAL` (B3-17 Phần 1) |
+| 27 | `20261230150000_add_messaging` | Thêm 5 enum và 6 bảng nhắn tin & nhật ký cuộc gọi (`Conversation`, `ConversationMember`, `Message`, `MessageAttachment`, `MessageReaction`, `UserBlock`) theo ADR-0015 |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
