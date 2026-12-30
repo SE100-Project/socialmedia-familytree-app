@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   feedApi,
   type FeedMentionCandidate,
@@ -55,10 +55,12 @@ export function useMentionPicker({
     query: string;
   } | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
     if (!activeRange) {
       setDebouncedQuery('');
+      setActiveIndex(0);
       return;
     }
     const timer = window.setTimeout(() => {
@@ -81,6 +83,13 @@ export function useMentionPicker({
     staleTime: 30_000,
   });
 
+  const candidates = activeRange ? (candidatesQuery.data ?? []) : [];
+  const isOpen = Boolean(enabled && activeRange && (candidates.length > 0 || candidatesQuery.isLoading));
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [candidates.length, debouncedQuery]);
+
   const handleCursorChange = useCallback(
     (nextText: string, cursorPos: number | null) => {
       if (!enabled || cursorPos == null) {
@@ -99,19 +108,48 @@ export function useMentionPicker({
       const next = `${value.slice(0, activeRange.start)}${token}${value.slice(activeRange.end)}`;
       onChange(next);
       setActiveRange(null);
+      setActiveIndex(0);
     },
     [activeRange, onChange, value],
   );
 
-  const close = useCallback(() => setActiveRange(null), []);
+  const close = useCallback(() => {
+    setActiveRange(null);
+    setActiveIndex(0);
+  }, []);
 
-  const candidates = activeRange ? (candidatesQuery.data ?? []) : [];
+  const handleKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (!isOpen) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+        return;
+      }
+      if (candidates.length === 0) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev + 1) % candidates.length);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev - 1 + candidates.length) % candidates.length);
+      } else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        selectCandidate(candidates[activeIndex] ?? candidates[0]);
+      }
+    },
+    [isOpen, candidates, activeIndex, close, selectCandidate],
+  );
 
   return {
-    isOpen: Boolean(enabled && activeRange && (candidates.length > 0 || candidatesQuery.isLoading)),
+    isOpen,
     candidates,
+    activeIndex,
+    setActiveIndex,
     isLoading: candidatesQuery.isLoading,
     handleCursorChange,
+    handleKeyDown,
     selectCandidate,
     close,
   };

@@ -824,13 +824,20 @@
   min-width: 160px;
 }
 
+.rpt-eng-bars-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .rpt-eng-bars {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(12, minmax(22px, 1fr));
   gap: 8px;
   align-items: end;
   height: 180px;
   padding-top: 12px;
+  min-width: 320px;
 }
 
 .rpt-eng-bar-col {
@@ -861,13 +868,19 @@
 
 .rpt-eng-bar-fill {
   width: 100%;
-  background: var(--primary);
+  background: var(--brand-fill);
   border-radius: var(--radius-sm);
 }
 
 .rpt-eng-bar-label {
   font-size: 0.75rem;
   color: var(--text-secondary);
+}
+
+@media (max-width: 480px) {
+  .rpt-eng-bars {
+    gap: 4px;
+  }
 }
 
 .rpt-eng-note {

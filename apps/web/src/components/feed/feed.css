@@ -2069,11 +2069,21 @@
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 150ms var(--ease-out);
 }
 
-.fd-post-menu-btn:hover {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+.fd-post-menu-btn:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fd-post-menu-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
 }
 
 .fd-modal-desc {
@@ -2084,7 +2094,7 @@
 }
 
 .fd-mention {
-  color: var(--primary);
+  color: var(--brand-primary);
   font-weight: 600;
   text-decoration: none;
 }
@@ -2106,7 +2116,7 @@
   max-height: 220px;
   overflow-y: auto;
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
   padding: 4px;
@@ -2133,10 +2143,23 @@
   text-align: left;
   cursor: pointer;
   font-family: inherit;
+  transition:
+    background-color 150ms ease,
+    transform 150ms var(--ease-out);
 }
 
-.fd-mention-item:hover {
+.fd-mention-item.is-active {
   background: var(--bg-subtle);
+}
+
+.fd-mention-item:active {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fd-mention-item:hover {
+    background: var(--bg-subtle);
+  }
 }
 
 .fd-mention-name {
@@ -2158,4 +2181,29 @@
 
 .fd-cmt-edit-form {
   margin-top: 6px;
+}
+
+@media (pointer: coarse) {
+  .fd-post-menu-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .fd-mention-item {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-post-menu-btn,
+  .fd-mention-item {
+    transition: none;
+  }
+
+  .fd-post-menu-btn:active,
+  .fd-mention-item:active {
+    transform: none;
+  }
 }

@@ -141,38 +141,46 @@ export function EngagementReport({ clanHead, managedBranchIds }: EngagementRepor
       ) : report ? (
         <>
           <div className="rpt-kpi-grid">
-            <div className="rpt-card rpt-kpi">
-              <div className="rpt-kpi-label">
-                <FileText size={16} aria-hidden="true" />
-                <span>{t('Bài viết')}</span>
-              </div>
-              <div className="rpt-kpi-val">{report.totals.postCount.toLocaleString('vi-VN')}</div>
-            </div>
-            <div className="rpt-card rpt-kpi">
-              <div className="rpt-kpi-label">
-                <MessageCircle size={16} aria-hidden="true" />
-                <span>{t('Bình luận')}</span>
-              </div>
-              <div className="rpt-kpi-val">
-                {report.totals.commentCount.toLocaleString('vi-VN')}
+            <div className="rpt-kpi-card">
+              <div className="rpt-kpi-left">
+                <div className="rpt-kpi-label">
+                  <FileText size={16} aria-hidden="true" />
+                  <span>{t('Bài viết')}</span>
+                </div>
+                <div className="rpt-kpi-value">{report.totals.postCount.toLocaleString('vi-VN')}</div>
               </div>
             </div>
-            <div className="rpt-card rpt-kpi">
-              <div className="rpt-kpi-label">
-                <Heart size={16} aria-hidden="true" />
-                <span>{t('Cảm xúc')}</span>
-              </div>
-              <div className="rpt-kpi-val">
-                {report.totals.reactionCount.toLocaleString('vi-VN')}
+            <div className="rpt-kpi-card">
+              <div className="rpt-kpi-left">
+                <div className="rpt-kpi-label">
+                  <MessageCircle size={16} aria-hidden="true" />
+                  <span>{t('Bình luận')}</span>
+                </div>
+                <div className="rpt-kpi-value">
+                  {report.totals.commentCount.toLocaleString('vi-VN')}
+                </div>
               </div>
             </div>
-            <div className="rpt-card rpt-kpi">
-              <div className="rpt-kpi-label">
-                <Sparkles size={16} aria-hidden="true" />
-                <span>{t('Tổng tương tác')}</span>
+            <div className="rpt-kpi-card">
+              <div className="rpt-kpi-left">
+                <div className="rpt-kpi-label">
+                  <Heart size={16} aria-hidden="true" />
+                  <span>{t('Cảm xúc')}</span>
+                </div>
+                <div className="rpt-kpi-value">
+                  {report.totals.reactionCount.toLocaleString('vi-VN')}
+                </div>
               </div>
-              <div className="rpt-kpi-val">
-                {report.totals.totalInteractions.toLocaleString('vi-VN')}
+            </div>
+            <div className="rpt-kpi-card">
+              <div className="rpt-kpi-left">
+                <div className="rpt-kpi-label">
+                  <Sparkles size={16} aria-hidden="true" />
+                  <span>{t('Tổng tương tác')}</span>
+                </div>
+                <div className="rpt-kpi-value">
+                  {report.totals.totalInteractions.toLocaleString('vi-VN')}
+                </div>
               </div>
             </div>
           </div>
@@ -188,25 +196,42 @@ export function EngagementReport({ clanHead, managedBranchIds }: EngagementRepor
               </h2>
             </div>
 
-            <div className="rpt-eng-bars" role="list">
-              {report.months.map((pt) => {
-                const totalActivity = pt.postCount + pt.totalInteractions;
-                const heightPct = totalActivity > 0 ? Math.max(6, Math.round((totalActivity / maxBarValue) * 100)) : 0;
-                return (
-                  <div
-                    key={pt.month}
-                    className="rpt-eng-bar-col"
-                    role="listitem"
-                    title={`${pt.label}: ${pt.postCount} bài, ${pt.commentCount} bình luận, ${pt.reactionCount} cảm xúc`}
-                  >
-                    <span className="rpt-eng-bar-count">{totalActivity}</span>
-                    <div className="rpt-eng-bar-track">
-                      <div className="rpt-eng-bar-fill" style={{ height: `${heightPct}%` }} />
+            <div className="rpt-eng-bars-scroll">
+              <div className="rpt-eng-bars" role="list">
+                {report.months.map((pt) => {
+                  const totalActivity = pt.postCount + pt.totalInteractions;
+                  const heightPct =
+                    totalActivity > 0 ? Math.max(6, Math.round((totalActivity / maxBarValue) * 100)) : 0;
+                  const barLabel = t(
+                    '{month}: {posts} bài viết, {comments} bình luận, {reactions} cảm xúc',
+                    {
+                      month: pt.label,
+                      posts: pt.postCount,
+                      comments: pt.commentCount,
+                      reactions: pt.reactionCount,
+                    },
+                  );
+                  return (
+                    <div
+                      key={pt.month}
+                      className="rpt-eng-bar-col"
+                      role="listitem"
+                      aria-label={barLabel}
+                      title={barLabel}
+                    >
+                      <span className="rpt-eng-bar-count" aria-hidden="true">
+                        {totalActivity}
+                      </span>
+                      <div className="rpt-eng-bar-track" aria-hidden="true">
+                        <div className="rpt-eng-bar-fill" style={{ height: `${heightPct}%` }} />
+                      </div>
+                      <span className="rpt-eng-bar-label" aria-hidden="true">
+                        {pt.label.slice(0, 2)}
+                      </span>
                     </div>
-                    <span className="rpt-eng-bar-label">{pt.label.slice(0, 2)}</span>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </section>
 
@@ -215,25 +240,25 @@ export function EngagementReport({ clanHead, managedBranchIds }: EngagementRepor
             {report.byCategory.length === 0 ? (
               <p className="text-muted">{t('Chưa có bài viết nào trong kỳ đã chọn.')}</p>
             ) : (
-              <div className="table-wrap">
-                <table className="data-table">
+              <div className="rpt-table-wrap">
+                <table className="rpt-tbl">
                   <thead>
                     <tr>
                       <th>{t('Chuyên mục')}</th>
-                      <th>{t('Bài viết')}</th>
-                      <th>{t('Bình luận')}</th>
-                      <th>{t('Cảm xúc')}</th>
-                      <th>{t('Tổng tương tác')}</th>
+                      <th className="rpt-num">{t('Bài viết')}</th>
+                      <th className="rpt-num">{t('Bình luận')}</th>
+                      <th className="rpt-num">{t('Cảm xúc')}</th>
+                      <th className="rpt-num">{t('Tổng tương tác')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {report.byCategory.map((row) => (
                       <tr key={row.category}>
                         <td>{row.categoryLabel}</td>
-                        <td>{row.postCount.toLocaleString('vi-VN')}</td>
-                        <td>{row.commentCount.toLocaleString('vi-VN')}</td>
-                        <td>{row.reactionCount.toLocaleString('vi-VN')}</td>
-                        <td>{row.totalInteractions.toLocaleString('vi-VN')}</td>
+                        <td className="rpt-num">{row.postCount.toLocaleString('vi-VN')}</td>
+                        <td className="rpt-num">{row.commentCount.toLocaleString('vi-VN')}</td>
+                        <td className="rpt-num">{row.reactionCount.toLocaleString('vi-VN')}</td>
+                        <td className="rpt-num">{row.totalInteractions.toLocaleString('vi-VN')}</td>
                       </tr>
                     ))}
                   </tbody>

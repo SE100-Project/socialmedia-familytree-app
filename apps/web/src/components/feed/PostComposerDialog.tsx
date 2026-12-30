@@ -53,6 +53,7 @@ export function PostComposerDialog({
   const scopeId = useId();
   const categoryId = useId();
   const contentId = useId();
+  const mentionListId = useId();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
@@ -187,6 +188,15 @@ export function PostComposerDialog({
               className="fd-compose-textarea"
               value={composer.content}
               disabled={composer.isSubmitting}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={mentionPicker.isOpen}
+              aria-controls={mentionPicker.isOpen ? mentionListId : undefined}
+              aria-activedescendant={
+                mentionPicker.isOpen && mentionPicker.candidates[mentionPicker.activeIndex]
+                  ? `${mentionListId}-opt-${mentionPicker.activeIndex}`
+                  : undefined
+              }
               onChange={(e) => {
                 composer.setContent(e.target.value);
                 mentionPicker.handleCursorChange(e.target.value, e.target.selectionStart);
@@ -194,43 +204,48 @@ export function PostComposerDialog({
               onClick={(e) =>
                 mentionPicker.handleCursorChange(e.currentTarget.value, e.currentTarget.selectionStart)
               }
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && mentionPicker.isOpen) {
-                  e.stopPropagation();
-                  mentionPicker.close();
-                }
-              }}
+              onKeyDown={mentionPicker.handleKeyDown}
             />
             {mentionPicker.isOpen && (
-              <div className="fd-mention-menu" role="listbox" aria-label={t('Gợi ý nhắc tên')}>
+              <div
+                id={mentionListId}
+                className="fd-mention-menu"
+                role="listbox"
+                aria-label={t('Gợi ý nhắc tên')}
+              >
                 {mentionPicker.isLoading && mentionPicker.candidates.length === 0 ? (
                   <div className="fd-mention-empty">{t('Đang tìm thành viên…')}</div>
                 ) : (
-                  mentionPicker.candidates.map((candidate) => (
-                    <button
-                      key={candidate.profileId}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      className="fd-mention-item"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => mentionPicker.selectCandidate(candidate)}
-                    >
-                      <span className="fd-mention-name">{candidate.fullName}</span>
-                      {(candidate.branchName || candidate.generation != null) && (
-                        <span className="fd-mention-meta">
-                          {[
-                            candidate.generation != null
-                              ? t('Đời {generation}', { generation: candidate.generation })
-                              : null,
-                            candidate.branchName,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      )}
-                    </button>
-                  ))
+                  mentionPicker.candidates.map((candidate, idx) => {
+                    const isActive = idx === mentionPicker.activeIndex;
+                    return (
+                      <button
+                        key={candidate.profileId}
+                        id={`${mentionListId}-opt-${idx}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isActive}
+                        className={`fd-mention-item${isActive ? ' is-active' : ''}`}
+                        onMouseEnter={() => mentionPicker.setActiveIndex(idx)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => mentionPicker.selectCandidate(candidate)}
+                      >
+                        <span className="fd-mention-name">{candidate.fullName}</span>
+                        {(candidate.branchName || candidate.generation != null) && (
+                          <span className="fd-mention-meta">
+                            {[
+                              candidate.generation != null
+                                ? t('Đời {generation}', { generation: candidate.generation })
+                                : null,
+                              candidate.branchName,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
                 )}
               </div>
             )}

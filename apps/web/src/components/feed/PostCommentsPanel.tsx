@@ -5,7 +5,7 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError } from '../../lib/api';
 import {
@@ -681,6 +681,7 @@ export function PostCommentsPanel({
     },
   });
 
+  const commentMentionListId = useId();
   const commentMentionPicker = useMentionPicker({
     value: draft,
     onChange: setDraft,
@@ -711,6 +712,16 @@ export function PostCommentsPanel({
         className="fd-cmt-input"
         placeholder={t('Viết bình luận')}
         aria-label={t('Viết bình luận')}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={commentMentionPicker.isOpen}
+        aria-controls={commentMentionPicker.isOpen ? commentMentionListId : undefined}
+        aria-activedescendant={
+          commentMentionPicker.isOpen &&
+          commentMentionPicker.candidates[commentMentionPicker.activeIndex]
+            ? `${commentMentionListId}-opt-${commentMentionPicker.activeIndex}`
+            : undefined
+        }
         value={draft}
         onChange={(e) => {
           setDraft(e.target.value);
@@ -722,17 +733,13 @@ export function PostCommentsPanel({
             e.currentTarget.selectionStart,
           )
         }
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && commentMentionPicker.isOpen) {
-            e.stopPropagation();
-            commentMentionPicker.close();
-          }
-        }}
+        onKeyDown={commentMentionPicker.handleKeyDown}
         readOnly={addCommentMutation.isPending}
         aria-busy={addCommentMutation.isPending || undefined}
       />
       {commentMentionPicker.isOpen && (
         <div
+          id={commentMentionListId}
           className="fd-mention-menu fd-mention-menu--up"
           role="listbox"
           aria-label={t('Gợi ý nhắc tên')}
@@ -740,31 +747,36 @@ export function PostCommentsPanel({
           {commentMentionPicker.isLoading && commentMentionPicker.candidates.length === 0 ? (
             <div className="fd-mention-empty">{t('Đang tìm thành viên…')}</div>
           ) : (
-            commentMentionPicker.candidates.map((candidate) => (
-              <button
-                key={candidate.profileId}
-                type="button"
-                role="option"
-                aria-selected={false}
-                className="fd-mention-item"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => commentMentionPicker.selectCandidate(candidate)}
-              >
-                <span className="fd-mention-name">{candidate.fullName}</span>
-                {(candidate.branchName || candidate.generation != null) && (
-                  <span className="fd-mention-meta">
-                    {[
-                      candidate.generation != null
-                        ? t('Đời {generation}', { generation: candidate.generation })
-                        : null,
-                      candidate.branchName,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                )}
-              </button>
-            ))
+            commentMentionPicker.candidates.map((candidate, idx) => {
+              const isActive = idx === commentMentionPicker.activeIndex;
+              return (
+                <button
+                  key={candidate.profileId}
+                  id={`${commentMentionListId}-opt-${idx}`}
+                  type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  className={`fd-mention-item${isActive ? ' is-active' : ''}`}
+                  onMouseEnter={() => commentMentionPicker.setActiveIndex(idx)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => commentMentionPicker.selectCandidate(candidate)}
+                >
+                  <span className="fd-mention-name">{candidate.fullName}</span>
+                  {(candidate.branchName || candidate.generation != null) && (
+                    <span className="fd-mention-meta">
+                      {[
+                        candidate.generation != null
+                          ? t('Đời {generation}', { generation: candidate.generation })
+                          : null,
+                        candidate.branchName,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
       )}
