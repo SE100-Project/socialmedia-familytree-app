@@ -88,17 +88,129 @@ describe('ReportsPage (Giai đoạn 5C)', () => {
     expect(contribSpy).not.toHaveBeenCalled();
   });
 
-  it('ẩn tab Nhân khẩu (?tab=demographics về Tài chính) và hiển thị tab Tương tác (UC-38) kèm ghi chú BR-11', async () => {
+  it('hiển thị tab Nhân khẩu (UC-36) kèm xuất CSV và tab Tương tác (UC-38) kèm ghi chú BR-11', async () => {
     session.user = clanHead;
     vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
-    vi.spyOn(genealogyApi, 'listBranches').mockResolvedValue({ items: [], nextCursor: null });
-    vi.spyOn(reportsApi, 'getFinancialReport').mockResolvedValue({
-      from: '2026-01-01',
-      to: '2026-12-31',
-      generatedAt: '2026-12-28T10:00:00.000Z',
-      currency: 'VND',
-      funds: [],
+    vi.spyOn(genealogyApi, 'listBranches').mockResolvedValue({
+      items: [{ id: 'br-1', name: 'Chi Trưởng' } as never],
+      nextCursor: null,
     });
+    const demoSpy = vi.spyOn(reportsApi, 'getDemographicReport').mockResolvedValue({
+      clanId: 'clan-1',
+      scope: 'CLAN',
+      scopeLabel: 'Toàn họ',
+      branchId: null,
+      branchName: null,
+      managedBranchIds: [],
+      statusFilter: 'ALL',
+      year: 2026,
+      yearDefaulted: false,
+      scopeTotals: { totalOfficial: 40, aliveCount: 30, deceasedCount: 10, removedCount: 2 },
+      summary: {
+        totalProfiles: 40,
+        aliveCount: 30,
+        deceasedCount: 10,
+        removedCount: 2,
+        linkedAccountCount: 18,
+        unlinkedProfileCount: 22,
+        branchCount: 3,
+        maxGeneration: 5,
+        unknownGenerationCount: 0,
+      },
+      byGender: [
+        { gender: 'MALE', label: 'Nam', count: 22, aliveCount: 16, deceasedCount: 6, percentage: 55 },
+        { gender: 'FEMALE', label: 'Nữ', count: 18, aliveCount: 14, deceasedCount: 4, percentage: 45 },
+      ],
+      byGeneration: [
+        {
+          generation: 1,
+          label: 'Đời 1',
+          count: 2,
+          maleCount: 1,
+          femaleCount: 1,
+          otherCount: 0,
+          aliveCount: 0,
+          deceasedCount: 2,
+        },
+      ],
+      byBranch: [
+        {
+          branchId: 'br-1',
+          branchName: 'Chi Trưởng',
+          count: 20,
+          maleCount: 11,
+          femaleCount: 9,
+          otherCount: 0,
+          aliveCount: 15,
+          deceasedCount: 5,
+          linkedAccountCount: 10,
+          unlinkedProfileCount: 10,
+        },
+      ],
+      changes: {
+        year: 2026,
+        yearDefaulted: false,
+        birthCount: 1,
+        hiddenBirthCount: 0,
+        marriageCount: 1,
+        deathCount: 0,
+        missingBirthDateCount: 3,
+        missingMarriageDateCount: 1,
+        missingDeathDateCount: 0,
+        birthsTruncated: false,
+        marriagesTruncated: false,
+        byMonth: Array.from({ length: 12 }, (_, idx) => ({
+          month: `2026-${String(idx + 1).padStart(2, '0')}`,
+          label: `${String(idx + 1).padStart(2, '0')}/2026`,
+          birthCount: idx === 4 ? 1 : 0,
+          marriageCount: idx === 7 ? 1 : 0,
+        })),
+        births: [
+          {
+            profileId: 'p-baby',
+            fullName: 'Nguyễn Minh An',
+            gender: 'MALE',
+            birthDate: '2026-05-12',
+            generation: 5,
+            branchId: 'br-1',
+            branchName: 'Chi Trưởng',
+            status: 'ALIVE',
+            hasAccount: false,
+          },
+        ],
+        marriages: [
+          {
+            relationshipId: 'rel-1',
+            marriageDate: '2026-08-20',
+            spouseA: {
+              profileId: 'p-a',
+              fullName: 'Nguyễn Hoàng',
+              gender: 'MALE',
+              generation: 4,
+              branchId: 'br-1',
+              branchName: 'Chi Trưởng',
+              status: 'ALIVE',
+              isAnonymous: false,
+            },
+            spouseB: {
+              profileId: 'p-b',
+              fullName: 'Trần Lan',
+              gender: 'FEMALE',
+              generation: 4,
+              branchId: null,
+              branchName: null,
+              status: 'ALIVE',
+              isAnonymous: false,
+            },
+          },
+        ],
+      },
+      countingRule: 'Chỉ đếm hồ sơ chính thức (ALIVE/DECEASED), tách riêng REMOVED theo BR-13.',
+      generatedAt: '2026-12-30T10:00:00.000Z',
+    });
+    const demoExportSpy = vi
+      .spyOn(reportsApi, 'exportDemographicCsv')
+      .mockResolvedValue({ fileName: 'bao-cao-nhan-khau-2026.csv' });
     vi.spyOn(reportsApi, 'getEngagementReport').mockResolvedValue({
       clanId: 'clan-1',
       scope: 'ALL',
@@ -131,14 +243,20 @@ describe('ReportsPage (Giai đoạn 5C)', () => {
     });
 
     const first = renderPage('/reports?tab=demographics');
-    expect(screen.queryByRole('tab', { name: 'Nhân khẩu' })).toBeNull();
-    expect(screen.getByRole('tab', { name: 'Tương tác' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Tài chính' }).getAttribute('aria-selected')).toBe(
+    expect(screen.getByRole('tab', { name: 'Nhân khẩu' }).getAttribute('aria-selected')).toBe(
       'true',
     );
+    expect(await screen.findByText('Nguyễn Minh An')).toBeTruthy();
+    expect(screen.getByText('Nguyễn Hoàng')).toBeTruthy();
+    expect(screen.getByText('Trần Lan')).toBeTruthy();
+    expect(screen.getByText(/tách riêng: 2/)).toBeTruthy();
+    expect(demoSpy).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất CSV' }));
     await waitFor(() => {
-      expect(screen.getByTestId('location-probe').textContent).toBe('/reports?tab=financial');
+      expect(demoExportSpy).toHaveBeenCalled();
     });
+    expect(screen.getByTestId('location-probe').textContent).toBe('/reports?tab=demographics');
     first.unmount();
 
     renderPage('/reports?tab=engagement');

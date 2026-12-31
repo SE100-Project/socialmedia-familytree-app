@@ -42,8 +42,24 @@ export function FundsPage() {
   const rawTab = searchParams.get('tab');
   const rawScope = searchParams.get('scope');
   const fundIdParam = searchParams.get('fundId') ?? '';
+  const contributeCampaignParam = searchParams.get('contribute');
   const selectedContributionId = searchParams.get('contributionId');
   const selectedTransactionId = searchParams.get('transactionId');
+
+  // Mở sẵn hộp thoại đóng góp khi đi từ thẻ gây quỹ trên Bảng tin (?contribute=<campaignId>)
+  useEffect(() => {
+    if (!contributeCampaignParam) return;
+    setContribDefaultCampaignId(contributeCampaignParam);
+    setContribModalOpen(true);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('contribute');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [contributeCampaignParam, setSearchParams]);
 
   // Điều hướng chuẩn hóa cho thành viên không có quyền quản lý (A3)
   useEffect(() => {

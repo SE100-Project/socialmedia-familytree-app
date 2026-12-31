@@ -1390,6 +1390,113 @@
   overflow-wrap: anywhere;
 }
 
+.fd-embed-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fd-embed-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+}
+
+.fd-embed-status.is-open {
+  background: var(--bg-surface);
+  color: var(--success);
+}
+
+.fd-embed-status.is-closed {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.fd-embed-status.is-neutral {
+  background: var(--bg-surface);
+  color: var(--brand-primary);
+}
+
+.fd-embed-progress {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.fd-embed-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-embed-progress-raised {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.fd-embed-progress-target,
+.fd-embed-progress-meta {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-embed-progress-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.fd-embed-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--success-fill);
+}
+
+.fd-embed-honors {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.fd-embed-honors svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brand-accent);
+}
+
+.fd-embed-loc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fd-embed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 /* ==========================================================================
    Bình luận (PostCommentsPanel & PostDialog)
    ========================================================================== */

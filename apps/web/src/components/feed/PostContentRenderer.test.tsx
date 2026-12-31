@@ -188,4 +188,95 @@ describe('PostContentRenderer (F2-14 & hợp đồng mở rộng F1-20)', () => 
     render(<PostContentRenderer post={post} onOpenLightbox={() => {}} />);
     expect(screen.getByAltText('Ảnh 1 trong bài viết của Nguyễn Văn An')).toBeTruthy();
   });
+
+  it('hiển thị thẻ gây quỹ F1-20 với tiến độ, vinh danh, CTA Đóng góp ngay khi đang mở và ẩn khi đã đóng', () => {
+    const openPost = makeBasePost({
+      embedType: 'FUNDRAISING',
+      embedPayload: {
+        campaignId: 'camp-open',
+        fundId: 'fund-1',
+        available: true,
+        isClosed: false,
+        name: 'Tu bổ nhà thờ họ 2026',
+        fundName: 'Quỹ Từ đường',
+        targetAmount: 10000000,
+        raisedAmount: 6000000,
+        contributionCount: 5,
+        honoredContributors: ['Nguyễn A', 'Nguyễn B', 'Nguyễn C', 'Nguyễn D'],
+      },
+    });
+
+    const { rerender } = render(
+      <PostContentRenderer post={openPost} onOpenLightbox={() => {}} />,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByText('Đang mở')).toBeTruthy();
+    const progress = screen.getByRole('progressbar');
+    expect(progress.getAttribute('aria-valuenow')).toBe('60');
+    expect(screen.getByText(/5 lượt đóng góp/)).toBeTruthy();
+    expect(screen.getByText(/Nguyễn A, Nguyễn B, Nguyễn C và 1 người khác/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Đóng góp ngay' }).getAttribute('href')).toBe(
+      '/funds?contribute=camp-open',
+    );
+    expect(screen.getByRole('link', { name: 'Xem sổ quỹ' }).getAttribute('href')).toBe(
+      '/funds?fundId=fund-1',
+    );
+
+    rerender(
+      <PostContentRenderer
+        post={{
+          ...openPost,
+          embedPayload: { ...openPost.embedPayload!, isClosed: true },
+        }}
+        onOpenLightbox={() => {}}
+      />,
+    );
+    expect(screen.getByText('Đã đóng')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Đóng góp ngay' })).toBeNull();
+  });
+
+  it('hiển thị thẻ giỗ F1-20 kèm ngày âm/dương, nút xem lịch giỗ và che Khuyết danh khi BR-13', () => {
+    const memorialPost = makeBasePost({
+      embedType: 'MEMORIAL',
+      embedPayload: {
+        profileId: 'prof-1',
+        eventId: 'ev-mem-1',
+        available: true,
+        isAnonymous: false,
+        title: 'Giỗ cụ Nguyễn Phúc Khang',
+        fullName: 'Nguyễn Phúc Khang',
+        generation: 1,
+        branchName: 'Chi Trưởng',
+        solarDate: '2026-04-10',
+        lunarDate: '23/02',
+        location: 'Nhà thờ họ',
+      },
+    });
+
+    const { rerender } = render(
+      <PostContentRenderer post={memorialPost} onOpenLightbox={() => {}} />,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByText('Giỗ cụ Nguyễn Phúc Khang')).toBeTruthy();
+    expect(screen.getByText(/Âm lịch 23\/02/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Xem chi tiết lịch giỗ' }).getAttribute('href')).toBe(
+      '/calendar/events/ev-mem-1',
+    );
+    expect(screen.getByRole('link', { name: 'Xem hồ sơ' }).getAttribute('href')).toBe(
+      '/profile/prof-1',
+    );
+
+    rerender(
+      <PostContentRenderer
+        post={makeBasePost({
+          embedType: 'MEMORIAL',
+          embedPayload: { available: false, isAnonymous: true },
+        })}
+        onOpenLightbox={() => {}}
+      />,
+    );
+    expect(screen.getByText('Khuyết danh')).toBeTruthy();
+  });
 });

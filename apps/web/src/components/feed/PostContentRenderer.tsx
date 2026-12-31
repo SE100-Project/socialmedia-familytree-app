@@ -12,6 +12,8 @@ import './feed.css';
 
 export const FEED_MEDIA_STALE_TIME_MS = 20 * 60 * 1000;
 
+import { EventEmbedCard, FundraisingEmbedCard, MemorialEmbedCard } from './FeedEmbedCards';
+
 export interface LightboxItem {
   mediaKey?: string;
   url: string;
@@ -388,9 +390,9 @@ function DefaultEmbedCard({
 
 export const DEFAULT_POST_EMBED_RENDERERS: PostEmbedRendererRegistry = {
   NORMAL: () => null,
-  MEMORIAL: (post) => <DefaultEmbedCard embedType="MEMORIAL" post={post} />,
-  EVENT: (post) => <DefaultEmbedCard embedType="EVENT" post={post} />,
-  FUNDRAISING: (post) => <DefaultEmbedCard embedType="FUNDRAISING" post={post} />,
+  MEMORIAL: (post) => <MemorialEmbedCard post={post} />,
+  EVENT: (post) => <EventEmbedCard post={post} />,
+  FUNDRAISING: (post) => <FundraisingEmbedCard post={post} />,
   SHARE: (post) => <DefaultEmbedCard embedType="SHARE" post={post} />,
 };
 
