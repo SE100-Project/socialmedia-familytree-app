@@ -41,6 +41,7 @@ export function MessagesPage() {
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [openingDirectId, setOpeningDirectId] = useState<string | null>(null);
   const [typingByUser, setTypingByUser] = useState<Record<string, string>>({});
   const typingTimersRef = useRef<Record<string, number>>({});
 
@@ -370,6 +371,23 @@ export function MessagesPage() {
     }
   }
 
+  async function handleStartDirectFromSearch(accountId: string): Promise<boolean> {
+    if (openingDirectId) return false;
+    setOpeningDirectId(accountId);
+    try {
+      const conv = await messagingApi.openDirectConversation({ targetAccountId: accountId });
+      setActiveConv(conv);
+      void loadConversations();
+      navigate(`/messages/${conv.id}`);
+      return true;
+    } catch (err) {
+      show('error', (err as Error).message || t('Không mở được cuộc trò chuyện'));
+      return false;
+    } finally {
+      setOpeningDirectId(null);
+    }
+  }
+
   if (!loadingMe && !canUseChat) {
     return <Navigate to={isPureTechSupport(user) ? '/tech' : '/'} replace />;
   }
@@ -384,10 +402,12 @@ export function MessagesPage() {
         loading={loadingList}
         onSelect={(id) => navigate(`/messages/${id}`)}
         onOpenNew={() => setNewDialogOpen(true)}
+        onStartDirect={handleStartDirectFromSearch}
+        openingDirectId={openingDirectId}
       />
 
       {activeConv ? (
-        <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+        <div className="msg-panel-host">
           <ChatPanel
             key={activeConv.id}
             conversation={activeConv}

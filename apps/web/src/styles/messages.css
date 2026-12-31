@@ -9,7 +9,7 @@
   max-width: none;
 }
 
-@media (max-width: 959px) {
+@media (max-width: 960px) {
   .app-shell.is-chat-thread .mobile-bar {
     display: none;
   }
@@ -18,7 +18,8 @@
 .msg-layout {
   display: grid;
   grid-template-columns: 340px minmax(0, 1fr);
-  height: calc(100vh - 64px);
+  height: calc(100vh - var(--topbar-height, 64px));
+  height: calc(100dvh - var(--topbar-height, 64px));
   background: var(--bg-page);
   border-top: 1px solid var(--border);
   overflow: hidden;
@@ -123,6 +124,15 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.msg-list-section-label {
+  padding: 8px 12px 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
 }
 
 .msg-conv-item {
@@ -251,7 +261,18 @@
 }
 
 /* Cột phải: khung hội thoại */
+.msg-panel-host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+}
+
 .msg-main {
+  flex: 1;
+  height: 100%;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -273,6 +294,7 @@
 }
 
 .msg-panel-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -352,6 +374,7 @@
 
 .msg-thread-wrap {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 16px;
   display: flex;
@@ -665,9 +688,10 @@
 
 /* Composer */
 .msg-composer {
+  flex-shrink: 0;
   background: var(--bg-surface);
   border-top: 1px solid var(--border);
-  padding: 10px 16px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -944,14 +968,16 @@
 }
 
 /* Mobile split view */
-@media (max-width: 959px) {
+@media (max-width: 960px) {
   .msg-layout {
     grid-template-columns: 1fr;
     height: calc(100vh - 56px - 64px);
+    height: calc(100dvh - 56px - 64px);
   }
 
   .msg-layout.has-active-thread {
     height: calc(100vh - 56px);
+    height: calc(100dvh - 56px);
   }
 
   .msg-layout.has-active-thread .msg-sidebar {

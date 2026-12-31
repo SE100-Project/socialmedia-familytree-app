@@ -286,4 +286,76 @@ describe('MessagesPage', () => {
     fireEvent.click(buttons[0]!);
     expect(await screen.findByRole('dialog', { name: 'Tin nhắn mới' })).toBeTruthy();
   });
+
+  it('tìm trực tiếp thành viên ở cột trái (lọc trùng 1-1 đã có) và mở cuộc trò chuyện ngay', async () => {
+    const searchSpy = vi.spyOn(messagingApi, 'searchChatMembers').mockResolvedValue({
+      items: [
+        {
+          accountId: 'acc-2',
+          fullName: 'Nguyễn B',
+          avatarUrl: null,
+          generation: 3,
+          branchName: 'Chi Nhất',
+        },
+        {
+          accountId: 'acc-3',
+          fullName: 'Nguyễn C',
+          avatarUrl: null,
+          generation: 4,
+          branchName: 'Chi Hai',
+        },
+      ],
+    });
+    const openDirectSpy = vi.spyOn(messagingApi, 'openDirectConversation').mockResolvedValue({
+      ...sampleDetail,
+      id: 'conv-3',
+      name: 'Nguyễn C',
+      peer: {
+        accountId: 'acc-3',
+        fullName: 'Nguyễn C',
+        avatarUrl: null,
+        generation: 4,
+        branchName: 'Chi Hai',
+        isOnline: false,
+      },
+    });
+    vi.spyOn(messagingApi, 'getConversationDetail').mockResolvedValueOnce({
+      ...sampleDetail,
+      id: 'conv-3',
+      name: 'Nguyễn C',
+      peer: {
+        accountId: 'acc-3',
+        fullName: 'Nguyễn C',
+        avatarUrl: null,
+        generation: 4,
+        branchName: 'Chi Hai',
+        isOnline: false,
+      },
+    });
+    vi.spyOn(messagingApi, 'listMessages').mockResolvedValueOnce({
+      items: [],
+      nextCursor: null,
+      prevCursor: null,
+    });
+
+    renderPage('/messages');
+    await screen.findByText('Nguyễn B');
+
+    const searchInput = screen.getByPlaceholderText('Tìm hội thoại hoặc thành viên...');
+    fireEvent.change(searchInput, { target: { value: 'Nguyễn' } });
+
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledWith('Nguyễn', 10);
+    });
+    expect(await screen.findByText('Thành viên')).toBeTruthy();
+    expect(screen.getByText('Hội thoại')).toBeTruthy();
+    expect(screen.getAllByText('Nguyễn B')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Nguyễn C/i }));
+
+    await waitFor(() => {
+      expect(openDirectSpy).toHaveBeenCalledWith({ targetAccountId: 'acc-3' });
+    });
+    expect(await screen.findByRole('heading', { name: 'Nguyễn C' })).toBeTruthy();
+  });
 });
