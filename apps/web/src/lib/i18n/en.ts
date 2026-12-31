@@ -667,6 +667,7 @@ export const en: Record<string, string> = {
     'Video exceeds the 100MB limit. Please choose a smaller video.',
   'Chỉ hỗ trợ ảnh (JPEG, PNG, WebP) hoặc video (MP4, WebM).':
     'Only images (JPEG, PNG, WebP) or videos (MP4, WebM) are supported.',
+  'Không chọn chuyên mục': 'No category',
   'Kỷ niệm gia đình': 'Family memories',
   'Khuyến học, thành tích': 'Study and achievements',
   'Báo hỷ': 'Weddings',

@@ -12,6 +12,7 @@ export type PostScopeDto = (typeof POST_SCOPES)[number];
  *   - GOC_HOAI_NIEM: Góc hoài niệm
  */
 export const POST_CATEGORIES = [
+  'KHONG_CHUYEN_MUC',
   'BAO_HY',
   'TIN_BUON',
   'KY_NIEM_GIA_DINH',
@@ -23,6 +24,7 @@ export type PostCategoryDto = (typeof POST_CATEGORIES)[number];
 export const DEFAULT_POST_CATEGORY: PostCategoryDto = 'KY_NIEM_GIA_DINH';
 
 export const POST_CATEGORY_LABELS: Record<PostCategoryDto, string> = {
+  KHONG_CHUYEN_MUC: 'Không chuyên mục',
   BAO_HY: 'Báo hỷ',
   TIN_BUON: 'Tin buồn',
   KY_NIEM_GIA_DINH: 'Kỷ niệm gia đình',
@@ -31,6 +33,11 @@ export const POST_CATEGORY_LABELS: Record<PostCategoryDto, string> = {
 };
 
 const CATEGORY_ALIAS_MAP: Record<string, PostCategoryDto> = {
+  khong_chuyen_muc: 'KHONG_CHUYEN_MUC',
+  'không chuyên mục': 'KHONG_CHUYEN_MUC',
+  'không chọn chuyên mục': 'KHONG_CHUYEN_MUC',
+  'tự do': 'KHONG_CHUYEN_MUC',
+  tu_do: 'KHONG_CHUYEN_MUC',
   bao_hy: 'BAO_HY',
   'báo hỷ': 'BAO_HY',
   'báo hỉ': 'BAO_HY',

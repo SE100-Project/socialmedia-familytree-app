@@ -73,6 +73,7 @@ export function getPostCategoryDisplayLabel(
   categoryLabel: string | null | undefined,
   t: Translate,
 ): string | null {
+  if (category?.trim().toUpperCase() === 'KHONG_CHUYEN_MUC') return null;
   const resolved = resolvePostCategoryLabel(category, categoryLabel);
   const key = normalizeCategoryDisplayKey(resolved);
   if (!key) return null;

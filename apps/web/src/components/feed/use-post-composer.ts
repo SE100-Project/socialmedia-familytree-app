@@ -60,7 +60,7 @@ export function usePostComposer(
 
   const [content, setContent] = useState('');
   const [scope, setScope] = useState<FeedPostScope>('TOAN_HO');
-  const [category, setCategory] = useState<FeedPostCategory>('KY_NIEM_GIA_DINH');
+  const [category, setCategory] = useState<FeedPostCategory>('KHONG_CHUYEN_MUC');
   const [media, setMedia] = useState<ComposerMediaDraft[]>([]);
   const [mediaNotices, setMediaNotices] = useState<ComposerNoticeItem[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -310,7 +310,7 @@ export function usePostComposer(
         }
       }
       setContent('');
-      setCategory('KY_NIEM_GIA_DINH');
+      setCategory('KHONG_CHUYEN_MUC');
       setMedia([]);
       setMediaNotices([]);
       setSubmitError(null);

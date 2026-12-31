@@ -705,8 +705,24 @@ describe('FeedService & FeedController (B3-04 & B3-05 / UC-19, UC-20, UC-21)', (
   // ───────────────────────── DTO & Controller ─────────────────────────
 
   describe('CreatePostDto, ListPostsQueryDto & FeedController', () => {
-    it('chấp nhận cả 5 chuyên mục (mã hoặc tên tiếng Việt) và từ chối giá trị không hợp lệ', async () => {
-      expect(POST_CATEGORIES).toHaveLength(5);
+    it('chấp nhận cả 6 chuyên mục (gồm Không chuyên mục, mã hoặc tên tiếng Việt) và từ chối giá trị không hợp lệ', async () => {
+      expect(POST_CATEGORIES).toHaveLength(6);
+
+      const freeformFromCode = plainToInstance(CreatePostDto, {
+        content: 'Bài viết tự do',
+        scope: 'TOAN_HO',
+        category: 'KHONG_CHUYEN_MUC',
+      });
+      expect(await validate(freeformFromCode)).toHaveLength(0);
+      expect(freeformFromCode.category).toBe('KHONG_CHUYEN_MUC');
+
+      const freeformFromVietnamese = plainToInstance(CreatePostDto, {
+        content: 'Bài viết tự do',
+        scope: 'TOAN_HO',
+        category: 'Không chọn chuyên mục',
+      });
+      expect(await validate(freeformFromVietnamese)).toHaveLength(0);
+      expect(freeformFromVietnamese.category).toBe('KHONG_CHUYEN_MUC');
 
       const fromVietnamese = plainToInstance(CreatePostDto, {
         content: '  Tin vui gia tộc  ',
