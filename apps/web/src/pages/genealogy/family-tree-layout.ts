@@ -6,8 +6,8 @@ import {
 import type { MaritalSymbolKind } from '../../components/tree/TreeSymbols';
 import type { TreeFamilyUnit, TreeMember } from '../../lib/tree-api';
 
-export const MEMBER_WIDTH = 116;
-export const MEMBER_HEIGHT = 124;
+export const MEMBER_WIDTH = 128;
+export const MEMBER_HEIGHT = 144;
 export const SPOUSE_GAP = 36;
 export const SIBLING_GAP = 36;
 export const RANK_GAP = 60;
@@ -18,7 +18,7 @@ export const COMPACT_SPOUSE_GAP = 32;
 export const COMPACT_SIBLING_GAP = 32;
 export const COMPACT_RANK_GAP = 48;
 
-export const AVATAR_CENTER_Y = 30;
+export const AVATAR_CENTER_Y = 40;
 export const SYMBOL_RADIUS = 12;
 
 export type TreeLayoutDirection = 'TB' | 'LR';

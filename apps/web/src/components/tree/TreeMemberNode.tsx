@@ -112,7 +112,7 @@ export function TreeMemberCard({
               <Avatar
                 src={showPortrait ? (member.portraitUrl ?? null) : null}
                 name={displayName}
-                size={36}
+                size={56}
                 className="tr-avatar"
                 decorative
               />
