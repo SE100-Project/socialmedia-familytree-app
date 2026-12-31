@@ -36,6 +36,7 @@ import {
   PostAuthorDto,
   PostCategoryDto,
   PostMediaItemDto,
+  PostTagViewDto,
   PostViewDto,
   REACTION_KINDS,
   ReactionKindDto,
@@ -53,6 +54,34 @@ export const MASKED_COMMENT_AUTHOR_NAME = 'Đã ẩn';
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MENTION_TOKEN_REGEX =
   /@\[[^\]]{1,120}\]\(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+
+export function isSystemGeneratedEmbed(raw: Prisma.JsonValue | null | undefined): boolean {
+  return Boolean(
+    raw &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).systemGenerated === true,
+  );
+}
+
+export function resolveSafeSystemMemorialContent(params: {
+  content: string;
+  embedType?: PostEmbedType | null;
+  embedPayload?: Prisma.JsonValue | null;
+  isProfileRemoved: boolean;
+  isCancelled?: boolean;
+}): string {
+  if (
+    params.embedType === PostEmbedType.MEMORIAL &&
+    isSystemGeneratedEmbed(params.embedPayload) &&
+    params.isProfileRemoved
+  ) {
+    return params.isCancelled
+      ? '[Đã hủy] Lịch giỗ: Ngày giỗ (Khuyết danh)'
+      : 'Lịch giỗ: Ngày giỗ (Khuyết danh)';
+  }
+  return params.content;
+}
 
 export function resolveStoredShareTargetType(
   raw: Record<string, unknown> | null,
@@ -242,6 +271,12 @@ export interface SinglePostHydrationDeps {
     viewer: FeedViewerScope,
   ) => Promise<Map<string, number>>;
   hydrateMentionsAndMaskContent: MentionHydrator;
+  hydrateApprovedTagsForPosts?: (
+    postIds: readonly string[],
+    user: AuthUser,
+    viewer: FeedViewerContext,
+    avatarCache?: Map<string, Promise<string | null>>,
+  ) => Promise<Map<string, PostTagViewDto[]> | undefined>;
 }
 
 export type SinglePostHydrationOptions =
@@ -249,6 +284,7 @@ export type SinglePostHydrationOptions =
   | {
       includeReactions?: boolean;
       includeShareCount?: boolean;
+      includeTags?: boolean;
       resolvedMentions?: ResolvedMentionDto[];
     };
 
@@ -656,11 +692,22 @@ export class FeedContextService {
     hydratedEmbedPayload: Record<string, unknown> | null = null,
     shareCount = 0,
     mentions?: ResolvedMentionDto[],
+    tags?: PostTagViewDto[],
   ): PostViewDto {
     const author = this.mapSafeAuthor(post.authorId, post.author, authorAvatarUrl);
     const images = media
       .map((item) => item.url ?? item.thumbnailUrl)
       .filter((url): url is string => Boolean(url));
+
+    // BR-13: Nếu bài lịch giỗ hệ thống gắn với hồ sơ sau này bị xóa mềm (REMOVED),
+    // che luôn nội dung văn bản để không rò rỉ họ tên thật.
+    const safeContent = resolveSafeSystemMemorialContent({
+      content: post.content,
+      embedType: post.embedType,
+      embedPayload: post.embedPayload,
+      isProfileRemoved: hydratedEmbedPayload?.isAnonymous === true,
+      isCancelled: hydratedEmbedPayload?.cancelled === true,
+    });
 
     return {
       id: post.id,
@@ -674,7 +721,7 @@ export class FeedContextService {
       authorId: post.authorId,
       authorName: author.displayName,
       author,
-      content: post.content,
+      content: safeContent,
       embedType: post.embedType ?? PostEmbedType.NORMAL,
       embedPayload: hydratedEmbedPayload,
       media,
@@ -689,6 +736,7 @@ export class FeedContextService {
       commentCount: post._count?.comments ?? 0,
       shareCount,
       ...(mentions !== undefined ? { mentions } : {}),
+      ...(tags !== undefined ? { tags } : {}),
     };
   }
 
@@ -765,10 +813,11 @@ export class FeedContextService {
   ): Promise<PostViewDto> {
     const normalized =
       typeof options === 'boolean'
-        ? { includeReactions: options, includeShareCount: options }
+        ? { includeReactions: options, includeShareCount: options, includeTags: true }
         : {
             includeReactions: options.includeReactions ?? true,
             includeShareCount: options.includeShareCount ?? true,
+            includeTags: options.includeTags ?? true,
             resolvedMentions: options.resolvedMentions,
           };
 
@@ -780,19 +829,29 @@ export class FeedContextService {
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     };
-    const [avatarUrl, hydratedEmbeds, reactionSummaries, shareCounts, mentionHydration, media] =
-      await Promise.all([
-        this.resolveAuthorAvatarUrl(post.author, avatarViewer, avatarCache),
-        deps.hydrateEmbedPayloads([post], viewer, avatarCache, avatarViewer),
-        normalized.includeReactions
-          ? deps.aggregateReactionsForPosts([post.id], user.id)
-          : Promise.resolve(new Map<string, ReactionSummary>()),
-        normalized.includeShareCount
-          ? deps.aggregateShareCountsForPosts([post.id], viewer)
-          : Promise.resolve(new Map<string, number>()),
-        deps.hydrateMentionsAndMaskContent([post], viewer.clanId),
-        deps.mapMediaList(post.attachments, mediaUrlCache),
-      ]);
+    const [
+      avatarUrl,
+      hydratedEmbeds,
+      reactionSummaries,
+      shareCounts,
+      mentionHydration,
+      media,
+      approvedTags,
+    ] = await Promise.all([
+      this.resolveAuthorAvatarUrl(post.author, avatarViewer, avatarCache),
+      deps.hydrateEmbedPayloads([post], viewer, avatarCache, avatarViewer),
+      normalized.includeReactions
+        ? deps.aggregateReactionsForPosts([post.id], user.id)
+        : Promise.resolve(new Map<string, ReactionSummary>()),
+      normalized.includeShareCount
+        ? deps.aggregateShareCountsForPosts([post.id], viewer)
+        : Promise.resolve(new Map<string, number>()),
+      deps.hydrateMentionsAndMaskContent([post], viewer.clanId),
+      deps.mapMediaList(post.attachments, mediaUrlCache),
+      normalized.includeTags && deps.hydrateApprovedTagsForPosts
+        ? deps.hydrateApprovedTagsForPosts([post.id], user, viewer, avatarCache)
+        : Promise.resolve(undefined),
+    ]);
 
     const mentionData = mentionHydration.get(post.id);
     const mentions =
@@ -808,6 +867,7 @@ export class FeedContextService {
       hydratedEmbeds.get(post.id) ?? null,
       shareCounts.get(post.id) ?? 0,
       mentions,
+      approvedTags?.get(post.id),
     );
   }
 }

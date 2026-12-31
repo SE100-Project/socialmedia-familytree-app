@@ -1,4 +1,4 @@
-// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 35 model trên schema public.
+// Lược đồ dữ liệu — NGUỒN CHUẨN của CSDL (ADR-0002), 36 model trên schema public.
 // Quy ước: tên model/field tiếng Anh, chú thích tiếng Việt; ánh xạ khái niệm với Báo cáo CSDL xem docs/database.md.
 // Partial/expression index và trigger không mô tả được ở đây: xem apps/api/prisma/migrations/.
 
@@ -76,6 +76,11 @@ enum RelationType {
   SPOUSE
 }
 
+/// Lý do hôn nhân kết thúc khi quan hệ vẫn được giữ trên cây. Góa suy ra từ MemberStatus.
+enum RelationshipEndReason {
+  DIVORCED
+}
+
 enum VisibilityScope {
   PRIVATE
   BRANCH
@@ -124,6 +129,12 @@ enum PostEmbedType {
   SHARE
 }
 
+enum PostTagStatus {
+  PENDING
+  APPROVED
+  REMOVED
+}
+
 enum NotificationChannel {
   IN_APP
   EMAIL
@@ -137,6 +148,39 @@ enum FundScope {
 enum TransactionType {
   INCOME
   EXPENSE
+}
+
+enum ConversationType {
+  DIRECT
+  CLAN
+  BRANCH
+  GROUP
+}
+
+enum ConversationMemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum MessageType {
+  TEXT
+  SYSTEM
+  CALL_LOG
+}
+
+enum CallKind {
+  AUDIO
+  VIDEO
+}
+
+enum CallEndReason {
+  COMPLETED
+  MISSED
+  REJECTED
+  CANCELLED
+  BUSY
+  FAILED
 }
 
 // ───────── NHÓM 1: TÀI KHOẢN, DÒNG HỌ VÀ PHẢ HỆ (8 BẢNG) ─────────
@@ -162,6 +206,8 @@ model Clan {
   joinRequests        JoinRequest[]
   mediaAssets         MediaAsset[]
   supportTickets SupportTicket[]
+  conversations       Conversation[]
+  userBlocks          UserBlock[]
 }
 
 /// 3.2 Bảng chi
@@ -179,6 +225,7 @@ model Branch {
   electionVotes ElectionVote[]
   joinRequests  JoinRequest[]
   supportTickets SupportTicket[]
+  conversation  Conversation?
 
   @@unique([clanId, name])
 }
@@ -222,6 +269,7 @@ model MemberProfile {
   candidateVotes         ElectionVote[]      @relation("CandidateProfile")
   joinRequestsAsRelative JoinRequest[]       @relation("JoinRequestRelative")
   supportTickets         SupportTicket[]
+  postTags               PostTag[]
 
   @@index([clanId, fullName])
   @@index([branchId])
@@ -270,6 +318,15 @@ model Account {
   confirmedTickets      SupportTicket[]        @relation("SupportTicketConfirmer")
   assignedTickets       SupportTicket[]        @relation("SupportTicketAssignee")
   supportTicketEntries  SupportTicketEntry[]
+  createdConversations  Conversation[]         @relation("ConversationCreator")
+  conversationMemberships ConversationMember[]
+  sentMessages          Message[]              @relation("MessageSender")
+  moderatedMessages     Message[]              @relation("MessageModerator")
+  messageReactions      MessageReaction[]
+  blocksSent            UserBlock[]            @relation("UserBlocksSent")
+  blocksReceived        UserBlock[]            @relation("UserBlocksReceived")
+  createdPostTags       PostTag[]              @relation("PostTagCreator")
+  removedPostTags       PostTag[]              @relation("PostTagRemover")
 }
 
 /// Bảo mật xác thực TOTP (Google Authenticator) - Bảng bảo mật riêng biệt
@@ -327,6 +384,9 @@ model Relationship {
   fromId    String
   toId      String
   startDate DateTime?    @db.Date
+  /// Chỉ dùng cho SPOUSE; null = hôn nhân đang hiệu lực (ADR-0014)
+  endReason RelationshipEndReason?
+  endDate   DateTime?              @db.Date
   active    Boolean      @default(true)
 
   from MemberProfile @relation("RelFrom", fields: [fromId], references: [id])
@@ -503,12 +563,49 @@ model Post {
   comments    Comment[]
   reactions   Reaction[]
   attachments Attachment[]
+  tags        PostTag[]
 
   @@index([clanId, status, pinned, createdAt, id])
   @@index([authorId])
   // Partial expression index "Post_clanId_share_targetPostId_published_idx" trên
   // ("clanId", ("embedPayload"->>'targetPostId')) WHERE embedType='SHARE' AND status='PUBLISHED':
   // xem apps/api/prisma/migrations/20261227150000_add_post_share_target_index/migration.sql.
+  // Partial unique expression index "Post_clanId_system_embed_eventId_key" trên
+  // ("clanId", "embedType", ("embedPayload"->>'eventId')) cho bài thẻ hệ thống (systemGenerated = true):
+  // xem apps/api/prisma/migrations/20261229190000_add_post_system_event_unique_idx/migration.sql.
+  // Partial unique expression index "Post_clanId_system_embed_campaignId_key" trên
+  // ("clanId", "embedType", ("embedPayload"->>'campaignId')) cho thẻ đợt huy động hệ thống (systemGenerated = true):
+  // xem apps/api/prisma/migrations/20261229193000_add_post_system_campaign_unique_idx/migration.sql.
+}
+
+/// B3-18: Gắn thẻ thành viên trong bài viết hoặc ảnh đính kèm (có xác nhận / từ chối / gỡ thẻ hiệu lực ngay)
+model PostTag {
+  id              String        @id @default(uuid())
+  postId          String
+  postMediaId     String?
+  taggedProfileId String
+  taggedById      String
+  removedById     String?
+  status          PostTagStatus @default(PENDING)
+  respondedAt     DateTime?
+  removedAt       DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  post          Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postMedia     Attachment?   @relation(fields: [postMediaId], references: [id], onDelete: Cascade)
+  taggedProfile MemberProfile @relation(fields: [taggedProfileId], references: [id], onDelete: Restrict)
+  taggedBy      Account       @relation("PostTagCreator", fields: [taggedById], references: [id], onDelete: Restrict)
+  removedBy     Account?      @relation("PostTagRemover", fields: [removedById], references: [id], onDelete: SetNull)
+
+  @@index([postId, status])
+  @@index([postMediaId])
+  @@index([taggedProfileId, status, createdAt])
+  @@index([taggedById])
+  @@index([removedById])
+  // Partial unique indexes "PostTag_post_profile_active_key" và "PostTag_media_profile_active_key"
+  // chống trùng thẻ đang hiệu lực (status <> 'REMOVED'):
+  // xem apps/api/prisma/migrations/20261229200000_add_post_tags/migration.sql.
 }
 
 /// 3.16 Bảng tep_dinh_kem
@@ -530,6 +627,7 @@ model Attachment {
   contributionRequest ContributionRequest? @relation(fields: [contributionRequestId], references: [id])
   fundTransaction     FundTransaction?     @relation(fields: [fundTransactionId], references: [id])
   mediaAsset          MediaAsset?          @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  tags                PostTag[]
 
   @@index([mediaAssetId])
   @@index([postId, sortOrder, createdAt])
@@ -563,6 +661,8 @@ model MediaAsset {
   profilePortrait MemberProfile? @relation("ProfilePortrait")
   attachments     Attachment[]
   financialVouchers FinancialVoucher[]
+  conversationAvatar Conversation?       @relation("ConversationAvatar")
+  messageAttachments MessageAttachment[]
 
   @@index([clanId, createdAt])
   @@index([uploaderId, status])
@@ -965,4 +1065,131 @@ model LoginRateLimit {
 
   @@index([windowEndsAt])
   @@index([blockedUntil])
+}
+
+// ───────── NHẮN TIN & NHẬT KÝ CUỘC GỌI (ADR-0015) ─────────
+
+model Conversation {
+  id                String           @id @default(uuid())
+  clanId            String
+  type              ConversationType
+  /// Khóa duy nhất cho phòng 1-1: "<clanId>:<minAccountId>:<maxAccountId>"
+  directKey         String?          @unique
+  /// Khóa duy nhất cho phòng toàn họ (bằng clanId khi type = CLAN)
+  clanRoomKey       String?          @unique
+  /// Khóa duy nhất cho phòng chi (bằng branchId khi type = BRANCH)
+  branchId          String?          @unique
+  name              String?
+  avatarMediaId     String?          @unique
+  createdById       String?
+  onlyAdminsCanPost Boolean          @default(false)
+  lastMessageId     String?
+  lastMessageAt     DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  archivedAt        DateTime?
+
+  clan        Clan                 @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  branch      Branch?              @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  avatarMedia MediaAsset?          @relation("ConversationAvatar", fields: [avatarMediaId], references: [id], onDelete: SetNull)
+  createdBy   Account?             @relation("ConversationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  members     ConversationMember[]
+  messages    Message[]
+
+  @@index([clanId, lastMessageAt(sort: Desc)])
+  @@index([clanId, type])
+}
+
+model ConversationMember {
+  id             String                 @id @default(uuid())
+  conversationId String
+  accountId      String
+  role           ConversationMemberRole @default(MEMBER)
+  /// Con trỏ đã đọc để tính unreadCount và hiển thị avatar "Đã xem"
+  lastReadAt     DateTime?
+  lastReadMsgId  String?
+  mutedUntil     DateTime?
+  joinedAt       DateTime               @default(now())
+  leftAt         DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  account      Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, accountId])
+  @@index([accountId, leftAt])
+  @@index([conversationId, leftAt])
+}
+
+model Message {
+  id                 String      @id @default(uuid())
+  conversationId     String
+  senderId           String?
+  type               MessageType @default(TEXT)
+  /// Khóa chống trùng khi client gửi lại lúc mạng chập chờn
+  clientMessageId    String?
+  content            String?
+  replyToId          String?
+  /// Metadata có cấu trúc cho type = CALL_LOG: { callId, kind, status, durationSec, callerId, calleeId }
+  callMeta           Json?
+  recalledAt         DateTime?
+  deletedByModAt     DateTime?
+  deletedByAccountId String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  conversation Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       Account?            @relation("MessageSender", fields: [senderId], references: [id], onDelete: SetNull)
+  deletedBy    Account?            @relation("MessageModerator", fields: [deletedByAccountId], references: [id], onDelete: SetNull)
+  replyTo      Message?            @relation("MessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies      Message[]           @relation("MessageReply")
+  attachments  MessageAttachment[]
+  reactions    MessageReaction[]
+
+  @@unique([conversationId, senderId, clientMessageId])
+  @@index([conversationId, createdAt(sort: Desc), id(sort: Desc)])
+}
+
+model MessageAttachment {
+  id           String   @id @default(uuid())
+  messageId    String
+  mediaAssetId String
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  message    Message    @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  mediaAsset MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
+
+  @@unique([messageId, mediaAssetId])
+  @@index([mediaAssetId])
+}
+
+model MessageReaction {
+  id        String   @id @default(uuid())
+  messageId String
+  accountId String
+  /// Tập cố định: 👍 ❤️ 😂 😮 😢 🙏 (validate ở DTO)
+  emoji     String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, accountId, emoji])
+  @@index([messageId])
+}
+
+model UserBlock {
+  id        String   @id @default(uuid())
+  clanId    String
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+
+  clan    Clan    @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  blocker Account @relation("UserBlocksSent", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked Account @relation("UserBlocksReceived", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
+  @@index([clanId])
 }

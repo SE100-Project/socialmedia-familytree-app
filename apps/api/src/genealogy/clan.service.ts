@@ -26,6 +26,7 @@ import {
 } from './genealogy.helpers';
 import { ProfileService } from './profile.service';
 import { RelationshipService } from './relationship.service';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 
 const MAX_INTERMEDIATES = 20;
 const SETUP_CODE_MISSING =
@@ -61,6 +62,7 @@ export class ClanService {
     private readonly relationshipService: RelationshipService,
     @Optional() private readonly config?: ConfigService,
     @Optional() private readonly rateLimit?: LoginRateLimitService,
+    @Optional() private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -298,6 +300,9 @@ export class ClanService {
           branchId: null,
         },
       });
+
+      await this.conversationSync?.ensureClanRoom(clan.id, tx);
+      await this.conversationSync?.syncAccountAutoRooms(user.id, clan.id, tx);
 
       await this.audit.log({
         actorId: user.id,

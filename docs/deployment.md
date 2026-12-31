@@ -24,6 +24,8 @@ Bí mật chỉ đặt trên Render, không ghi vào kho mã. Danh sách đầy 
 | `TRUST_PROXY`                                                                                   | Mọi người dùng bị tính chung một địa chỉ IP: vài người nhập sai mật khẩu là cả nhóm bị chặn 15 phút |
 | `GOOGLE_CLIENT_ID`                                                                              | Đăng nhập Google trả `503`. Web cần thêm `VITE_GOOGLE_CLIENT_ID` trên Vercel                        |
 | `STORAGE_*`                                                                                     | Không tải được ảnh, video, chứng từ                                                                 |
+| `VITE_WS_URL` *(trên Vercel, trỏ về URL Render API)*                                            | Kết nối realtime Socket.IO `/chat` dùng chung origin web nếu để trống (Vercel rewrite không proxy WebSocket bền vững) |
+| `REDIS_URL`, `TURN_URLS`, `TURN_USERNAME`, `TURN_SECRET` *(tùy chọn)*                           | Mặc định chạy 1 instance bộ nhớ và STUN miễn phí; chỉ cần khi scale nhiều tiến trình hoặc gọi xuyên NAT/4G khắt khe |
 
 - **Email:** gói miễn phí của Render chặn cổng SMTP 25, 465, 587 nên phải dùng Resend. `EMAIL_FROM` phải thuộc tên miền đã xác minh trên Resend. Nếu chỉ có `RESEND_API_KEY` thì chỉ gửi được mã đăng ký tới email của chủ tài khoản Resend.
 - **Đổi `TOTP_ENCRYPTION_KEY`** làm mọi Google Authenticator đã liên kết mất hiệu lực. **Đổi `JWT_ACCESS_SECRET`** đăng xuất tất cả mọi người.

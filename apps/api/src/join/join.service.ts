@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   AccountStatus,
@@ -37,6 +38,7 @@ import {
   NOTIFICATION_TYPES,
 } from '../notifications/notification.types';
 import { TreeRepository } from '../tree/tree.repository';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 import {
   ApproveJoinRequestDto,
   CreateJoinRequestDto,
@@ -95,6 +97,7 @@ export class JoinService {
     private readonly relationshipService: RelationshipService,
     private readonly treeRepo: TreeRepository,
     private readonly notifications: NotificationService,
+    @Optional() private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -344,7 +347,7 @@ export class JoinService {
         await this.notifications.notifyInTx(tx, {
           type: NOTIFICATION_TYPES.JOIN_REQUEST_CREATED,
           recipientIds: approverIds,
-          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_CREATED, created.id),
+          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_CREATED),
           refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
           refId: created.id,
           dedupeScope: created.id,
@@ -666,7 +669,7 @@ export class JoinService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED,
         recipientIds: [req.requesterId],
-        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED, requestId),
+        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED),
         refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -793,7 +796,7 @@ export class JoinService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED,
         recipientIds: approverIds,
-        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED, requestId),
+        content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED),
         refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -1234,6 +1237,8 @@ export class JoinService {
           },
         });
 
+        await this.conversationSync?.syncAccountAutoRooms(req.requesterId, clanId, tx);
+
         // 5b. Đồng bộ UC-05 <-> UC-06: tự động hủy các lời mời PENDING của tài khoản vừa liên kết hoặc hồ sơ vừa có chủ
         await tx.invitation.updateMany({
           where: {
@@ -1291,7 +1296,7 @@ export class JoinService {
         await this.notifications.notifyInTx(tx, {
           type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
           recipientIds: [req.requesterId],
-          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED, requestId),
+          content: buildNotificationContent(NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED),
           refType: NOTIFICATION_REF_TYPES.JOIN_REQUEST,
           refId: requestId,
           dedupeScope: requestId,

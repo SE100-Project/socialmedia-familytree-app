@@ -99,6 +99,7 @@ export const MAX_POST_MEDIA_ITEMS = 10;
 export const MAX_POST_VIDEOS = 1;
 export const MAX_COMMENT_DEPTH = 2;
 export const MAX_MENTIONS_PER_CONTENT = 20;
+export const MAX_TAGS_PER_POST = 20;
 export const MAX_MODERATION_REASON_LENGTH = 500;
 
 export function normalizeOptionalReason(value: unknown): unknown {

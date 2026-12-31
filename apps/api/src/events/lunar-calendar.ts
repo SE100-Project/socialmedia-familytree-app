@@ -344,6 +344,46 @@ export function convertLunarToSolar(
 }
 
 /**
+ * Ngày mất có sớm hơn ngày sinh (luôn là dương lịch) hay không. Ngày mất âm lịch được đổi sang dương trước khi so.
+ * Hồ sơ không lưu tháng nhuận, nên năm có tháng nhuận trùng số thì lấy ngày muộn hơn để không chặn nhầm.
+ */
+export function isDeathBeforeBirth(
+  birthDate: Date,
+  deathDate: Date,
+  deathCalendar: CalendarType | null,
+): boolean {
+  const birthKey = toUtcDateKey(birthDate);
+  const deathKey = toUtcDateKey(deathDate);
+  if (deathCalendar !== CalendarType.LUNAR) return deathKey < birthKey;
+
+  const [year, month, day] = deathKey.split('-').map(Number);
+  const isLeapMonth = getLunarMonthMetadata(month, year, true) !== null;
+  const meta = getLunarMonthMetadata(month, year, isLeapMonth);
+  const solarKey =
+    meta && convertLunarToSolar(Math.min(day, meta.daysInMonth), month, year, isLeapMonth);
+  return solarKey ? solarKey < birthKey : false;
+}
+
+/**
+ * Ngày mất có nằm sau ngày hiện tại theo giờ Việt Nam hay không.
+ * Với ngày âm lịch: quy đổi theo tháng thường (ngày dương sớm nhất có thể) để tránh chặn nhầm năm có tháng nhuận.
+ */
+export function isDeathDateInFuture(
+  deathDate: Date,
+  deathCalendar: CalendarType | null,
+  now: Date = new Date(),
+): boolean {
+  const todayKey = getTodayVietnamDateKey(now);
+  const deathKey = toUtcDateKey(deathDate);
+  if (deathCalendar !== CalendarType.LUNAR) return deathKey > todayKey;
+
+  const [year, month, day] = deathKey.split('-').map(Number);
+  const meta = getLunarMonthMetadata(month, year, false);
+  const solarKey = meta && convertLunarToSolar(Math.min(day, meta.daysInMonth), month, year, false);
+  return solarKey ? solarKey > todayKey : false;
+}
+
+/**
  * Kiểm tra xem năm Dương lịch có phải năm nhuận hay không.
  */
 export function isSolarLeapYear(year: number): boolean {

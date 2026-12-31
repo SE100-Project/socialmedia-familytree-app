@@ -125,10 +125,17 @@ export class StorageClient {
     });
   }
 
-  async presignGetObject(params: { key: string; expiresInSeconds: number }): Promise<string> {
+  async presignGetObject(params: {
+    key: string;
+    expiresInSeconds: number;
+    responseContentDisposition?: string;
+  }): Promise<string> {
     const cmd = new GetObjectCommand({
       Bucket: this.bucket,
       Key: params.key,
+      ...(params.responseContentDisposition
+        ? { ResponseContentDisposition: params.responseContentDisposition }
+        : {}),
     });
     return getSignedUrl(this.requirePublic(), cmd, {
       expiresIn: params.expiresInSeconds,

@@ -1,8 +1,8 @@
 # Tài liệu Cơ sở dữ liệu — Gia phả dòng họ
 
 **Nguồn chuẩn:** `apps/api/prisma/schema.prisma` + `apps/api/prisma/migrations/` (schema `public`)  
-**Cập nhật lần cuối:** 2026-12-27  
-**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [ADR-0013](./adr/0013-database-timezone-roadmap.md), [db-review.md](./db-review.md), `apps/api/prisma/seed.ts`
+**Cập nhật lần cuối:** 2026-12-30  
+**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [ADR-0013](./adr/0013-database-timezone-roadmap.md), [ADR-0014](./adr/0014-divorce-status.md), [ADR-0015](./adr/0015-messaging-and-webrtc-calling.md), [db-review.md](./db-review.md), [messaging-and-calling.md](./messaging-and-calling.md), `apps/api/prisma/seed.ts`
 
 ---
 
@@ -25,7 +25,7 @@ Quy ước của schema `public`:
 
 ---
 
-## 2. Các bảng (35 model)
+## 2. Các bảng (42 model)
 
 | Model Prisma                                                           | Khái niệm (Báo cáo CSDL)     | Mục đích                                                                                                                               |
 | ---------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -37,7 +37,7 @@ Quy ước của schema `public`:
 | `TotpCredential`                                                       | `xac_thuc_totp`              | Bí mật TOTP (Google Authenticator) mã hóa AES-256-GCM, chống replay bằng `lastTimeStep`                                                |
 | `AccountProfileLink`                                                   | `tai_khoan_ho_so`            | Liên kết tài khoản ↔ hồ sơ theo dòng họ                                                                                                |
 | `RoleAssignment`                                                       | `vai_tro_phan_quyen`         | Vai trò quản trị (`CLAN_HEAD`, `BRANCH_HEAD`, `TECH_SUPPORT`) theo phạm vi và thời gian hiệu lực                                       |
-| `Relationship`                                                         | `quan_he_pha_he`             | Cạnh của cây: `PARENT_CHILD` (from = cha/mẹ, to = con) hoặc `SPOUSE`                                                                   |
+| `Relationship`                                                         | `quan_he_pha_he`             | Cạnh của cây: `PARENT_CHILD` (from = cha/mẹ, to = con) hoặc `SPOUSE`; có `endReason`, `endDate` để ghi nhận ly hôn trong khi vẫn giữ `active = true` ([ADR-0014](./adr/0014-divorce-status.md)) |
 | `PrivacySetting`                                                       | `cau_hinh_rieng_tu`          | Phạm vi hiển thị SĐT và địa chỉ của chủ hồ sơ                                                                                          |
 | **Gia nhập, phê duyệt, kiểm toán (6 bảng)**                            |                              |                                                                                                                                        |
 | `JoinRequest`                                                          | `yeu_cau_gia_nhap`           | Yêu cầu xin gia nhập bằng mã gia phả / mã tài khoản người thân (`targetClanId`, `targetBranchId`, `targetProfileId`)                   |
@@ -46,8 +46,9 @@ Quy ước của schema `public`:
 | `RequestMessage`                                                       | `trao_doi_yeu_cau`           | Trao đổi/bổ sung minh chứng cho yêu cầu cập nhật                                                                                       |
 | `ApprovalDecision`                                                     | `quyet_dinh_duyet`           | Quyết định duyệt/từ chối (gia nhập, cập nhật phả hệ, đóng góp) — **chỉ-thêm**                                                          |
 | `AuditLog`                                                             | `nhat_ky_thay_doi`           | Nhật ký kiểm toán trước/sau — **chỉ-thêm**                                                                                             |
-| **Bảng tin, media, sự kiện, thông báo (8 bảng)**                       |                              |                                                                                                                                        |
+| **Bảng tin, media, sự kiện, thông báo (9 bảng)**                       |                              |                                                                                                                                        |
 | `Post`                                                                 | `bai_viet`                   | Bài viết toàn họ (`branchId = null`) hoặc trong chi                                                                                    |
+| `PostTag`                                                              | —                            | Gắn thẻ thành viên trên bài viết hoặc ảnh đính kèm, có luồng xác nhận/gỡ thẻ (B3-18)                                                   |
 | `Attachment`                                                           | `tep_dinh_kem`               | Tệp đính kèm bài viết / yêu cầu đóng góp / giao dịch quỹ; liên kết tùy chọn `mediaAssetId` → `MediaAsset`                              |
 | `MediaAsset`                                                           | —                            | Kho tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) kiểm soát quyền theo dòng họ; dùng cho avatar, chân dung, đính kèm          |
 | `Comment`                                                              | `binh_luan`                  | Bình luận bài viết                                                                                                                     |
@@ -70,17 +71,24 @@ Quy ước của schema `public`:
 | **Bảo mật phiên (2 bảng — bổ sung ngoài Báo cáo CSDL v1.2)**           |                              |                                                                                                                                        |
 | `RevokedToken`                                                         | —                            | Hash JWT đã đăng xuất (FR-02 / NFR-02)                                                                                                 |
 | `LoginRateLimit`                                                       | —                            | Bộ đếm giới hạn đăng nhập sai chia sẻ giữa các instance (NFR-02)                                                                       |
+| **Nhắn tin & nhật ký cuộc gọi (6 bảng — ADR-0015)**                    |                              |                                                                                                                                        |
+| `Conversation`                                                         | —                            | Hội thoại `DIRECT` (1–1), `CLAN` (toàn họ), `BRANCH` (theo chi), `GROUP` (nhóm tự tạo); cờ `onlyAdminsCanPost`                         |
+| `ConversationMember`                                                   | —                            | Thành viên hội thoại, vai trò (`OWNER`/`ADMIN`/`MEMBER`), con trỏ đã đọc `lastReadAt`/`lastReadMsgId`, tắt thông báo `mutedUntil`     |
+| `Message`                                                              | —                            | Tin nhắn `TEXT`/`SYSTEM`/`CALL_LOG`, `clientMessageId` chống trùng, `replyToId`, `callMeta`, thu hồi/gỡ kiểm duyệt                     |
+| `MessageAttachment`                                                    | —                            | Liên kết tin nhắn với `MediaAsset` (ảnh, video, tệp tài liệu `PDF`/`DOCX`/`XLSX`/`PPTX`/`TXT`/`ZIP`)                                  |
+| `MessageReaction`                                                      | —                            | Cảm xúc trên tin nhắn (tập cố định 👍 ❤️ 😂 😮 😢 🙏)                                                                                 |
+| `UserBlock`                                                            | —                            | Chặn 1–1 trong phạm vi `clanId` (ngăn nhắn DM và gọi 1–1)                                                                              |
 
 Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`.
 
 ---
 
-## 3. Enum (23 enum)
+## 3. Enum (30 enum)
 
 | Enum                  | Giá trị                                                                                      | Ghi chú                                                                       |
 | --------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `AccountStatus`       | `ACTIVE`, `LOCKED`                                                                           | Chưa liên kết hồ sơ không phải trạng thái tài khoản, mà là `profileId = null` |
-| `MediaKind`           | `IMAGE`, `VIDEO`                                                                             | Loại tệp trong `MediaAsset`                                                   |
+| `MediaKind`           | `IMAGE`, `VIDEO`, `DOCUMENT`                                                                 | Loại tệp trong `MediaAsset` (ảnh, video, chứng từ PDF & tệp tài liệu chat)    |
 | `MediaStatus`         | `PENDING`, `READY`, `DELETED`                                                                | Vòng đời tệp tải lên trên Object Storage                                      |
 | `AuthType`            | `LOCAL`, `GOOGLE`                                                                            |                                                                               |
 | `RoleType`            | `CLAN_HEAD`, `BRANCH_HEAD`, `TECH_SUPPORT`                                                   | Không có `MEMBER` (ADR-0002)                                                  |
@@ -88,6 +96,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | `MemberStatus`        | `ALIVE`, `DECEASED`, `REMOVED`                                                               | `REMOVED` = xóa mềm, hiển thị "Khuyết danh" (BR-13)                           |
 | `CalendarType`        | `SOLAR`, `LUNAR`                                                                             |                                                                               |
 | `RelationType`        | `PARENT_CHILD`, `SPOUSE`                                                                     | Cha/mẹ phân biệt qua `gender` của hồ sơ                                       |
+| `RelationshipEndReason` | `DIVORCED`                                                                                 | Lý do hôn nhân kết thúc khi quan hệ `SPOUSE` vẫn giữ `active = true` trên cây ([ADR-0014](./adr/0014-divorce-status.md)) |
 | `VisibilityScope`     | `PRIVATE`, `BRANCH`, `CLAN`                                                                  | Mặc định `BRANCH`                                                             |
 | `RequestStatus`       | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`                                               | Dùng chung cho gia nhập, lời mời, cập nhật phả hệ, đóng góp                   |
 | `JoinRequestKind`     | `BY_ACCOUNT_CODE`, `BY_CLAN_CODE`                                                            |                                                                               |
@@ -95,6 +104,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | `ProfileRequestType`  | `ADD_CHILD`, `ADD_SPOUSE`, `MARK_DECEASED`, `EDIT_PROFILE`, `ADD_RELATIVE`, `REMOVE_PROFILE` |                                                                               |
 | `ContentStatus`       | `PUBLISHED`, `HIDDEN`, `DELETED`                                                             | Bài viết và bình luận                                                         |
 | `PostEmbedType`       | `NORMAL`, `MEMORIAL`, `EVENT`, `FUNDRAISING`, `SHARE`                                        | Loại nhúng/thẻ bài viết                                                       |
+| `PostTagStatus`       | `PENDING`, `APPROVED`, `REMOVED`                                                             | Trạng thái gắn thẻ thành viên trên bài viết/ảnh (B3-18)                       |
 | `NotificationChannel` | `IN_APP`, `EMAIL`                                                                            |                                                                               |
 | `FundScope`           | `CLAN`, `BRANCH`                                                                             |                                                                               |
 | `TransactionType`     | `INCOME`, `EXPENSE`                                                                          |                                                                               |
@@ -102,12 +112,17 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | `VoteChoice`          | `AGREE`, `DISAGREE`, `ABSTAIN`                                                               |                                                                               |
 | `SupportTicketCategory` | `PROFILE_DATA`, `ACCOUNT_LINK`, `SYSTEM_ERROR`, `OTHER`                                    | Phân loại phiếu hỗ trợ kỹ thuật                                               |
 | `SupportTicketStatus` | `PENDING`, `CONFIRMED`, `IN_PROGRESS`, `NEEDS_FURTHER`, `RESOLVED`, `REJECTED`, `CANCELLED`  | Vòng đời phiếu hỗ trợ                                                         |
+| `ConversationType`    | `DIRECT`, `CLAN`, `BRANCH`, `GROUP`                                                          | Loại hội thoại nhắn tin nội bộ dòng họ (ADR-0015)                             |
+| `ConversationMemberRole` | `OWNER`, `ADMIN`, `MEMBER`                                                                | Vai trò thành viên trong hội thoại                                            |
+| `MessageType`         | `TEXT`, `SYSTEM`, `CALL_LOG`                                                                 | Loại tin nhắn (thường, hệ thống, nhật ký cuộc gọi)                            |
+| `CallKind`            | `AUDIO`, `VIDEO`                                                                             | Loại cuộc gọi thoại/video 1–1                                                 |
+| `CallEndReason`       | `COMPLETED`, `MISSED`, `REJECTED`, `CANCELLED`, `BUSY`, `FAILED`                             | Lý do kết thúc cuộc gọi 1–1                                                   |
 
 ---
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 22 migration trên schema `public`
+### 4.1. Toàn bộ 30 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -136,6 +151,11 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 23 | `20261227150000_add_post_share_target_index` | Partial expression index `Post_clanId_share_targetPostId_published_idx` trên `Post("clanId", ("embedPayload"->>'targetPostId'))` cho bài chia sẻ `PUBLISHED` (PR 3B) |
 | 24 | `20261227160000_media_storage_purge` | Thêm `MediaAsset.storagePurgedAt` để xóa lại tệp còn sót trên kho lưu trữ; index `(status, createdAt)` và `(status, storagePurgedAt, updatedAt)` |
 | 25 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
+| 26 | `20261229190000_add_post_system_event_unique_idx` | Partial unique expression index `Post_clanId_system_embed_eventId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'eventId'))` cho bài hệ thống `EVENT`/`MEMORIAL` (B3-17 Phần 1) |
+| 27 | `20261229193000_add_post_system_campaign_unique_idx` | Partial unique expression index `Post_clanId_system_embed_campaignId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'campaignId'))` cho thẻ đợt huy động hệ thống `FUNDRAISING` (B3-17 Phần 2) |
+| 28 | `20261229200000_add_post_tags` | Enum `PostTagStatus` (`PENDING`, `APPROVED`, `REMOVED`), bảng `PostTag` (`postId`, `postMediaId`, `taggedProfileId`, `taggedById`, `removedById`, `status`, `respondedAt`, `removedAt`), 5 FK index và 2 partial unique index chống trùng thẻ hiệu lực (B3-18) |
+| 29 | `20261230090000_relationship_end_reason` | Thêm enum `RelationshipEndReason`, cột `Relationship.endReason`, `Relationship.endDate` và 3 ràng buộc CHECK cho trạng thái ly hôn ([ADR-0014](./adr/0014-divorce-status.md)) |
+| 30 | `20261230150000_add_messaging` | Thêm 5 enum và 6 bảng nhắn tin & nhật ký cuộc gọi (`Conversation`, `ConversationMember`, `Message`, `MessageAttachment`, `MessageReaction`, `UserBlock`) theo ADR-0015 |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -163,7 +183,13 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `chk_contribution_amount_positive` | `ContributionRequest` | Số tiền phải dương | `20261225110000_contribution_and_voucher_media` |
 | `trg_support_ticket_entry_append_only` | `SupportTicketEntry` | Chặn sửa/xóa diễn biến phiếu hỗ trợ | `20261225120000_support_tickets` |
 | `Post_clanId_share_targetPostId_published_idx` | `Post` | Partial expression index trên `("clanId", ("embedPayload"->>'targetPostId')) WHERE status = 'PUBLISHED' AND "embedType" = 'SHARE' AND "embedPayload"->>'targetPostId' IS NOT NULL` tối ưu đếm lượt chia sẻ bài viết | `20261227150000_add_post_share_target_index` |
+| `Post_clanId_system_embed_eventId_key` | `Post` | Partial unique expression index trên `("clanId", "embedType", ("embedPayload"->>'eventId')) WHERE "embedType" IN ('EVENT', 'MEMORIAL') AND ("embedPayload"->>'systemGenerated') = 'true' AND ("embedPayload"->>'eventId') IS NOT NULL` đảm bảo mỗi nguồn sự kiện/lịch giỗ chỉ có 1 bài hệ thống | `20261229190000_add_post_system_event_unique_idx` |
+| `Post_clanId_system_embed_campaignId_key` | `Post` | Partial unique expression index trên `("clanId", "embedType", ("embedPayload"->>'campaignId')) WHERE "embedType" = 'FUNDRAISING' AND ("embedPayload"->>'systemGenerated') = 'true' AND ("embedPayload"->>'campaignId') IS NOT NULL` đảm bảo mỗi đợt huy động chỉ có 1 thẻ hệ thống | `20261229193000_add_post_system_campaign_unique_idx` |
 | `trg_audit_log_set_scope` | `AuditLog` | Tính `clanIds`, `branchIds` lúc ghi (hàm `fn_audit_log_scope`), ghi đè giá trị tự gán | `20261227170000_audit_log_scope` |
+| `PostTag_post_profile_active_key`, `PostTag_media_profile_active_key` | `PostTag` | Partial unique index chống trùng thẻ đang hiệu lực (`status <> 'REMOVED'`) trên cùng bài viết (`postMediaId IS NULL`) hoặc cùng ảnh (`postMediaId IS NOT NULL`), vẫn cho phép tác giả gắn lại nếu đã gỡ nhầm | `20261229200000_add_post_tags` |
+| `chk_relationship_end_reason_spouse` | `Relationship` | Chỉ quan hệ `SPOUSE` mới có `endReason` (`"endReason" IS NULL OR "type" = 'SPOUSE'`) | `20261230090000_relationship_end_reason` |
+| `chk_relationship_end_date_reason` | `Relationship` | Chỉ có `endDate` khi đã có `endReason` (`"endDate" IS NULL OR "endReason" IS NOT NULL`) | `20261230090000_relationship_end_reason` |
+| `chk_relationship_end_date_order` | `Relationship` | Ngày kết thúc hôn nhân không được trước ngày kết hôn (`"endDate" IS NULL OR "startDate" IS NULL OR "endDate" >= "startDate"`) | `20261230090000_relationship_end_reason` |
 
 **Phạm vi xem nhật ký (UC-40):** `clanIds`, `branchIds` được chốt tại lúc ghi. Nơi ghi nhật ký không cần truyền, nhưng phải ghi **sau** khi đã lưu dữ liệu liên quan trong cùng transaction. Thêm `entityType` mới thì phải có `clanId`/`branchId` trong `before`/`after`, hoặc thêm một nhánh vào `fn_audit_log_scope` bằng migration mới; nếu không, Trưởng họ và Trưởng chi sẽ không thấy dòng đó.
 
@@ -202,7 +228,7 @@ Các quy tắc **chưa** có ở DB (thực hiện ở tầng service khi làm u
 | Nội dung                                                                   | Báo cáo CSDL v1.2                             | Prisma (chuẩn)                                                                                                      |
 | -------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Khóa chính / tên                                                           | BIGINT, snake_case tiếng Việt                 | UUID, tên tiếng Anh                                                                                                 |
-| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 35 model, 23 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`...; không có bảng riêng cho từng trường riêng tư) |
+| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 36 model, 25 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`, `PostTag`...; không có bảng riêng cho từng trường riêng tư) |
 | `dong_ho.trang_thai`, `ho_so_goc_id`                                       | có                                            | không có (dòng họ tồn tại = đã khởi tạo)                                                                            |
 | Ảnh đại diện / ảnh chân dung                                               | cột đường dẫn trực tiếp                       | tách sang bảng `MediaAsset` (`Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId`)   |
 | Thông tin tự khai trên `Account`                                           | không có                                      | thêm `displayName`, `gender`, `birthDate` phục vụ đăng ký & đối chiếu khi duyệt gia nhập                            |

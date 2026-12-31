@@ -13,12 +13,14 @@ import {
   MemberStatus,
   NotificationChannel,
   PrismaClient,
+  RelationType,
   RoleType,
 } from '@prisma/client';
 import { AuditModule } from '../audit/audit.module';
 import { HttpExceptionFilter } from '../common/http-exception.filter';
 import { EventsModule } from '../events/events.module';
 import { MailTransport } from '../notifications/mail.transport';
+import { NotificationService } from '../notifications/notification.service';
 import { NOTIFICATION_REF_TYPES, NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -52,6 +54,31 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: res.status, body: await res.json() };
+  }
+
+  /** Vai trò, hồ sơ và quan hệ của dòng họ, để so trước và sau một thao tác */
+  async function snapshotClan(clanId: string) {
+    const [roles, profiles, relationships] = await Promise.all([
+      prisma.roleAssignment.findMany({ where: { clanId }, orderBy: { id: 'asc' } }),
+      prisma.memberProfile.findMany({
+        where: { clanId },
+        orderBy: { id: 'asc' },
+        select: { id: true, status: true, generation: true, deathDate: true },
+      }),
+      prisma.relationship.findMany({ where: { from: { clanId } }, orderBy: { id: 'asc' } }),
+    ]);
+    return { roles, profiles, relationships };
+  }
+
+  /** Cho bước cuối của transaction chuyển quyền hỏng một lần, sau khi thông báo đã được ghi */
+  function failOnceAfterNotifying() {
+    const notifications = app.get(NotificationService, { strict: false });
+    const original = notifications.notifyInTx.bind(notifications);
+    return jest.spyOn(notifications, 'notifyInTx').mockImplementationOnce(async (tx, input) => {
+      const { created } = await original(tx, input);
+      expect(created).toBeGreaterThan(0);
+      throw new Error('Lỗi giả lập trước khi commit');
+    });
   }
 
   let seq = 0;
@@ -326,6 +353,19 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
       ).status,
     ).toBe(409);
 
+    // T09-9: chi của dòng họ khác -> 400, kể cả khi số chi hợp lệ đã quá nửa; vai trò không đổi
+    const otherClan = await createClanFixture({ branchCount: 1, activeHeadBranches: [0] });
+    const beforeForeignBranch = await snapshotClan(f4.clan.id);
+    expect(
+      (
+        await call(f4.tech.token, 'POST', `/clans/${f4.clan.id}/transfer-clan-head`, {
+          successorProfileId: f4.successorProfile.id,
+          agreedBranchIds: [...f4.branches.slice(0, 3), otherClan.branches[0]],
+        })
+      ).status,
+    ).toBe(400);
+    expect(await snapshotClan(f4.clan.id)).toEqual(beforeForeignBranch);
+
     // T09-4 & T09-12: 3/4 thành công, có AuditLog và thông báo cho kế nhiệm + Trưởng chi
     const ok = await call(f4.tech.token, 'POST', `/clans/${f4.clan.id}/transfer-clan-head`, {
       successorProfileId: f4.successorProfile.id,
@@ -335,6 +375,14 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
     expect(ok.status).toBe(200);
     expect(ok.body.mode).toBe('BRANCH_HEAD_CONSENSUS');
     expect(ok.body.agreedBranchIds).toHaveLength(3);
+    const transferAudit = await prisma.auditLog.findFirstOrThrow({
+      where: { entityId: ok.body.newClanHeadRoleId, action: 'TRANSFER_CLAN_HEAD' },
+    });
+    expect(transferAudit).toMatchObject({
+      actorId: f4.tech.acc.id,
+      reason: 'Biên bản đồng thuận 3/4 chi',
+      after: { denominator: 4, agreedBranchIds: f4.branches.slice(0, 3) },
+    });
 
     const notifs = await prisma.notification.findMany({
       where: {
@@ -377,6 +425,14 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
       activeHeadBranches: [0, 1],
       clanHeadIsDeceased: true,
     });
+    await prisma.relationship.create({
+      data: {
+        type: RelationType.PARENT_CHILD,
+        fromId: f.oldHeadProfile.id,
+        toId: f.successorProfile.id,
+      },
+    });
+    const before = await snapshotClan(f.clan.id);
     const [r1, r2] = await Promise.all([
       call(f.tech.token, 'POST', `/clans/${f.clan.id}/transfer-clan-head`, {
         successorProfileId: f.branchHeads[0].profile.id,
@@ -397,6 +453,9 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
       where: { clanId: f.clan.id, type: RoleType.CLAN_HEAD, validTo: null },
     });
     expect(activeHeads).toHaveLength(1);
+    const after = await snapshotClan(f.clan.id);
+    expect(after.profiles).toEqual(before.profiles);
+    expect(after.relationships).toEqual(before.relationships);
   });
 
   it('T09-11, T09-13, T09-14: luồng UC-14 ghi nhận qua đời Trưởng họ (duyệt bởi Trưởng chi, chặn Trưởng chi duy nhất tự tạo, lọc thông báo ACTIVE)', async () => {
@@ -620,6 +679,13 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
     expect(okDeadFallback.status).toBe(200);
     expect(okDeadFallback.body.oldClanHeadMarkedDeceased).toBe(false);
     expect(deathEvents.length).toBe(eventsBeforeDead);
+    const fallbackAudit = await prisma.auditLog.findFirstOrThrow({
+      where: { entityId: okDeadFallback.body.newClanHeadRoleId, action: 'TRANSFER_CLAN_HEAD' },
+    });
+    expect(fallbackAudit).toMatchObject({
+      reason: 'Biên bản họp họ không có chi',
+      after: { mode: 'NO_ACTIVE_BRANCH_HEADS_FALLBACK' },
+    });
 
     // Dòng họ chỉ có 1 Trưởng chi nhưng tài khoản bị LOCKED -> mẫu số = 0, không bị bế tắc với UC-14
     const fLockedBh = await createClanFixture({
@@ -654,6 +720,66 @@ describePg('Kế nhiệm Trưởng họ & điều kiện tiên quyết UC-14 tr�
     expect(okLockedFallback.status).toBe(200);
     expect(okLockedFallback.body.mode).toBe('NO_ACTIVE_BRANCH_HEADS_FALLBACK');
     expect(okLockedFallback.body.oldClanHeadMarkedDeceased).toBe(true);
+  });
+
+  it('T09-12 & T09-17: lỗi trước khi commit thì hoàn tác hết, làm lại thì ghi nhận qua đời và có lịch giỗ', async () => {
+    const consensus = await createClanFixture({
+      branchCount: 1,
+      activeHeadBranches: [0],
+      clanHeadIsDeceased: true,
+    });
+    const fallback = await createClanFixture({ branchCount: 1, activeHeadBranches: [] });
+    const cases = [
+      { f: consensus, body: { agreedBranchIds: consensus.branches } },
+      {
+        f: fallback,
+        body: {
+          fallbackNoBranchHeads: true,
+          evidenceNote: 'Biên bản họp họ',
+          deathDate: '2025-12-01',
+          deathCalendar: CalendarType.SOLAR,
+        },
+      },
+    ];
+    const eventsBefore = deathEvents.length;
+
+    for (const { f, body } of cases) {
+      const recipients = [f.successor, ...f.branchHeads].map(({ acc }) => acc.id);
+      const url = `/clans/${f.clan.id}/transfer-clan-head`;
+      const payload = { successorProfileId: f.successorProfile.id, ...body };
+      const before = await snapshotClan(f.clan.id);
+
+      const spy = failOnceAfterNotifying();
+      try {
+        expect((await call(f.tech.token, 'POST', url, payload)).status).toBe(500);
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await snapshotClan(f.clan.id)).toEqual(before);
+      expect(await prisma.notification.count({ where: { accountId: { in: recipients } } })).toBe(0);
+      expect(await prisma.auditLog.count({ where: { actorId: f.tech.acc.id } })).toBe(0);
+      expect(deathEvents.length).toBe(eventsBefore);
+      const oldHeadStatus = async () =>
+        (await prisma.account.findUniqueOrThrow({ where: { id: f.oldHead.acc.id } })).status;
+      expect(await oldHeadStatus()).toBe(f.oldHead.acc.status);
+
+      expect((await call(f.tech.token, 'POST', url, payload)).status).toBe(200);
+      expect(await oldHeadStatus()).toBe(AccountStatus.LOCKED);
+    }
+
+    expect(deathEvents.length).toBe(eventsBefore + 1);
+    expect(
+      await prisma.memberProfile.findUniqueOrThrow({ where: { id: fallback.oldHeadProfile.id } }),
+    ).toMatchObject({ status: MemberStatus.DECEASED });
+
+    // Lịch giỗ được tạo sau khi transaction commit nên phải chờ
+    const memorials = () =>
+      prisma.event.count({ where: { sourceProfileId: fallback.oldHeadProfile.id } });
+    for (let i = 0; i < 50 && (await memorials()) === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(await memorials()).toBe(1);
   });
 
   it('PR #67 review: hộp duyệt Trưởng họ giữ yêu cầu báo mất toàn họ, chấp nhận hồ sơ REMOVED có deathDate, và chặn họ chưa từng có Trưởng họ', async () => {

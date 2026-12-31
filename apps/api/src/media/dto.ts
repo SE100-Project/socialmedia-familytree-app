@@ -13,7 +13,15 @@ import {
 
 export const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const ALLOWED_VIDEO_MIMES = ['video/mp4', 'video/webm'] as const;
-export const ALLOWED_DOCUMENT_MIMES = ['application/pdf'] as const;
+export const ALLOWED_VOUCHER_DOCUMENT_MIMES = ['application/pdf'] as const;
+export const ALLOWED_DOCUMENT_MIMES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'text/plain',
+  'application/zip',
+] as const;
 export const ALLOWED_MEDIA_MIMES = [
   ...ALLOWED_IMAGE_MIMES,
   ...ALLOWED_VIDEO_MIMES,
@@ -21,11 +29,18 @@ export const ALLOWED_MEDIA_MIMES = [
 ] as const;
 
 export type AllowedMediaMime = (typeof ALLOWED_MEDIA_MIMES)[number];
-export const MEDIA_PURPOSES = ['AVATAR', 'PORTRAIT', 'POST_MEDIA', 'VOUCHER'] as const;
+export const MEDIA_PURPOSES = [
+  'AVATAR',
+  'PORTRAIT',
+  'POST_MEDIA',
+  'VOUCHER',
+  'CHAT_ATTACHMENT',
+] as const;
 export type MediaPurpose = (typeof MEDIA_PURPOSES)[number];
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
-export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MB (chứng từ VOUCHER)
+export const MAX_CHAT_DOCUMENT_BYTES = 25 * 1024 * 1024; // 25 MB (tệp tài liệu chat)
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
 
 /**
@@ -53,16 +68,19 @@ export class PresignUploadDto {
   @ApiProperty({
     enum: ALLOWED_MEDIA_MIMES,
     example: 'image/jpeg',
-    description: 'Định dạng MIME; application/pdf chỉ dùng với purpose VOUCHER',
+    description:
+      'Định dạng MIME; application/pdf dùng cho VOUCHER hoặc CHAT_ATTACHMENT; DOCX/XLSX/PPTX/TXT/ZIP chỉ dùng với purpose CHAT_ATTACHMENT',
   })
   @IsIn(ALLOWED_MEDIA_MIMES, {
-    message: 'Định dạng tệp không được hỗ trợ (chỉ chấp nhận JPEG, PNG, WebP, MP4, WebM, PDF)',
+    message:
+      'Định dạng tệp không được hỗ trợ (chỉ chấp nhận JPEG, PNG, WebP, MP4, WebM, PDF, DOCX, XLSX, PPTX, TXT, ZIP)',
   })
   mimeType: AllowedMediaMime;
 
   @ApiProperty({
     example: 512000,
-    description: 'Kích thước tệp tính theo byte (ảnh tối đa 5MB, PDF tối đa 10MB, video tối đa 100MB)',
+    description:
+      'Kích thước tệp tính theo byte (ảnh tối đa 5MB, PDF chứng từ tối đa 10MB, tệp chat tối đa 25MB, video tối đa 100MB)',
   })
   @IsInt({ message: 'Kích thước tệp phải là số nguyên' })
   @Min(1, { message: 'Kích thước tệp phải lớn hơn 0' })
@@ -76,7 +94,7 @@ export class PresignUploadDto {
   })
   @IsOptional()
   @IsIn(MEDIA_PURPOSES, {
-    message: 'purpose phải là AVATAR, PORTRAIT, POST_MEDIA hoặc VOUCHER',
+    message: 'purpose phải là AVATAR, PORTRAIT, POST_MEDIA, VOUCHER hoặc CHAT_ATTACHMENT',
   })
   purpose?: MediaPurpose;
 }

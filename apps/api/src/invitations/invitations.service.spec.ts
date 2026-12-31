@@ -854,4 +854,81 @@ describe('InvitationsService Integration Test (UC-06: Mời gia nhập & liên k
       expect(afterCancel).toBe(beforeCancel);
     });
   });
+
+  describe('Hiển thị senderName và bảo vệ PII người gửi trong danh sách lời mời', () => {
+    it('listMyInvitations và listInvitations trả đúng senderName, Khuyết danh khi không có hồ sơ và không lộ SĐT/email người gửi', async () => {
+      const linkedSenderAcc = await makeTestAccount('SL');
+      const unlinkedSenderAcc = await makeTestAccount('SU');
+      const invitee = await makeTestAccount('SN');
+
+      const linkedSenderName = `Nguyễn Người Gửi ${suffix}`;
+      const linkedSenderProfileId = await makeProfile(linkedSenderName, branchTruongId);
+      await prisma.accountProfileLink.create({
+        data: {
+          accountId: linkedSenderAcc.id,
+          clanId,
+          profileId: linkedSenderProfileId,
+        },
+      });
+
+      const linkedSender: AuthUser = {
+        ...linkedSenderAcc,
+        profileId: linkedSenderProfileId,
+        clanId,
+        profileLinks: [{ clanId, profileId: linkedSenderProfileId }],
+        roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+      };
+      const unlinkedSender: AuthUser = {
+        ...unlinkedSenderAcc,
+        roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+      };
+
+      const targetProf1 = await makeProfile(`UC06 Đích Tên Người Gửi 1 ${suffix}`, branchTruongId);
+      const targetProf2 = await makeProfile(`UC06 Đích Tên Người Gửi 2 ${suffix}`, branchTruongId);
+
+      const invLinked = await service.createInvitation(linkedSender, {
+        targetAccountCode: invitee.accountCode!,
+        targetProfileId: targetProf1,
+      });
+      const invUnlinked = await service.createInvitation(unlinkedSender, {
+        targetAccountCode: invitee.accountCode!,
+        targetProfileId: targetProf2,
+      });
+      createdInvitationIds.push(invLinked.data.id, invUnlinked.data.id);
+
+      const myList = await service.listMyInvitations(invitee, {
+        status: RequestStatus.PENDING,
+      });
+      const myLinked = myList.items.find((i) => i.id === invLinked.data.id);
+      const myUnlinked = myList.items.find((i) => i.id === invUnlinked.data.id);
+
+      expect(myLinked?.senderName).toBe(linkedSenderName);
+      expect(myUnlinked?.senderName).toBe('Khuyết danh');
+
+      const myJson = JSON.stringify(myList);
+      expect(myJson).not.toContain(linkedSenderAcc.phone!);
+      expect(myJson).not.toContain(linkedSenderAcc.email!);
+      expect(myJson).not.toContain(unlinkedSenderAcc.phone!);
+      expect(myJson).not.toContain(unlinkedSenderAcc.email!);
+
+      const managedList = await service.listInvitations(clanHeadUser, {
+        status: RequestStatus.PENDING,
+        limit: 100,
+      });
+      const managedLinked = managedList.items.find((i) => i.id === invLinked.data.id);
+      const managedUnlinked = managedList.items.find((i) => i.id === invUnlinked.data.id);
+
+      expect(managedLinked?.senderName).toBe(linkedSenderName);
+      expect(managedUnlinked?.senderName).toBe('Khuyết danh');
+
+      const managedJson = JSON.stringify([managedLinked, managedUnlinked]);
+      expect(managedJson).not.toContain(linkedSenderAcc.phone!);
+      expect(managedJson).not.toContain(linkedSenderAcc.email!);
+      expect(managedJson).not.toContain(unlinkedSenderAcc.phone!);
+      expect(managedJson).not.toContain(unlinkedSenderAcc.email!);
+
+      await service.cancelInvitation(clanHeadUser, invLinked.data.id);
+      await service.cancelInvitation(clanHeadUser, invUnlinked.data.id);
+    });
+  });
 });

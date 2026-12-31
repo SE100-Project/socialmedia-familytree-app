@@ -28,7 +28,10 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { ClanHeadApprovalProxy } from '../auth/clan-head-proxy';
 import { PolicyService } from '../auth/policy.service';
+import { ANONYMOUS_MEMBER_NAME, loadMemberNames } from '../common/member-names';
+import { isValidPersonName, PERSON_NAME_INVALID_MESSAGE } from '../common/person-name';
 import { PaginatedResult } from '../common/pagination.dto';
+import { isDeathBeforeBirth, isDeathDateInFuture } from '../events/lunar-calendar';
 import { NotificationService } from '../notifications/notification.service';
 import {
   buildNotificationContent,
@@ -46,7 +49,6 @@ import {
 import {
   acquireProfileLifecycleLocks,
   acquireTxAdvisoryLock,
-  assertDateNotFutureVietnam,
   AUDIT_ENTITY_TYPES,
   isPrismaUniqueError,
   mapPlacementRelationToEdge,
@@ -83,6 +85,7 @@ import {
   ProfileViewerContext,
 } from './profile-privacy.mapper';
 import { RelationshipService } from './relationship.service';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_GENDERS = new Set<string>(Object.values(Gender));
@@ -99,7 +102,12 @@ const EXCLUSIVE_PROFILE_MUTATION_REQUEST_TYPES: ProfileRequestType[] = [
 ];
 
 export type RelativeOperation =
-  'CREATE_PROFILE' | 'CREATE_RELATIONSHIP' | 'UPDATE_RELATIONSHIP' | 'DEACTIVATE_RELATIONSHIP';
+  | 'CREATE_PROFILE'
+  | 'CREATE_RELATIONSHIP'
+  | 'UPDATE_RELATIONSHIP'
+  | 'DEACTIVATE_RELATIONSHIP'
+  | 'RECORD_DIVORCE'
+  | 'RESTORE_MARRIAGE';
 
 export interface ProfileUpdateRequestRouting {
   clanId: string;
@@ -126,6 +134,8 @@ export interface ProfileUpdateRequestDetail extends ProfileUpdateRequest {
     }
   >;
   routing: ProfileUpdateRequestRouting;
+  /** Có ở danh sách và chi tiết; kết quả tạo mới không kèm. */
+  requesterName?: string;
 }
 
 export interface ApproveProfileUpdateResult {
@@ -236,6 +246,8 @@ export class ProfileUpdateRequestService {
     private readonly notifications: NotificationService,
     @Optional()
     private readonly treeRepo?: TreeRepository,
+    @Optional()
+    private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -378,11 +390,7 @@ export class ProfileUpdateRequestService {
     await this.notifications.notifyInTx(tx, {
       type: NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
       recipientIds: approverIds,
-      content: buildNotificationContent(
-        NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED,
-        created.id,
-        created.type,
-      ),
+      content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED, created.type),
       refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
       refId: created.id,
       dedupeScope: created.id,
@@ -690,10 +698,21 @@ export class ProfileUpdateRequestService {
     const sliced = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (sliced[sliced.length - 1]?.id ?? null) : null;
     const sanitized = await this.sanitizeRequestsBeforeForViewer(this.prisma, clanId, user, sliced);
-    const routings = await this.buildStoredRoutings(user, clanId, proxy, sanitized);
+    const [routings, names] = await Promise.all([
+      this.buildStoredRoutings(user, clanId, proxy, sanitized),
+      loadMemberNames(
+        this.prisma,
+        clanId,
+        sanitized.map((req) => req.requesterId),
+      ),
+    ]);
 
     return {
-      items: sanitized.map((req, index) => ({ ...req, routing: routings[index] })),
+      items: sanitized.map((req, index) => ({
+        ...req,
+        routing: routings[index],
+        requesterName: names.get(req.requesterId) ?? ANONYMOUS_MEMBER_NAME,
+      })),
       nextCursor,
     };
   }
@@ -725,8 +744,15 @@ export class ProfileUpdateRequestService {
     const [sanitized] = await this.sanitizeRequestsBeforeForViewer(this.prisma, clanId, user, [
       req,
     ]);
-    const [routing] = await this.buildStoredRoutings(user, clanId, proxy, [sanitized]);
-    return { ...sanitized, routing };
+    const [[routing], names] = await Promise.all([
+      this.buildStoredRoutings(user, clanId, proxy, [sanitized]),
+      loadMemberNames(this.prisma, clanId, [sanitized.requesterId]),
+    ]);
+    return {
+      ...sanitized,
+      routing,
+      requesterName: names.get(sanitized.requesterId) ?? ANONYMOUS_MEMBER_NAME,
+    };
   }
 
   /**
@@ -965,11 +991,7 @@ export class ProfileUpdateRequestService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
         recipientIds: approverIds,
-        content: buildNotificationContent(
-          NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED,
-          requestId,
-          req.type,
-        ),
+        content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED, req.type),
         refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -1005,6 +1027,7 @@ export class ProfileUpdateRequestService {
     const clanId = resolveMemberClanId(this.policy, approver);
     const decisionReason = dto.reason?.trim() || 'Chấp thuận yêu cầu cập nhật phả hệ';
     let postCommitDeathEvent: MemberDeceasedEvent | null = null;
+    let postCommitRoomSync: { accountId: string; removed: boolean } | null = null;
 
     const result = await this.prisma.$transaction(async (tx) => {
       await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
@@ -1053,6 +1076,13 @@ export class ProfileUpdateRequestService {
         decisionReason,
         proxied,
       );
+
+      if (applied.profile?.accountId) {
+        postCommitRoomSync = {
+          accountId: applied.profile.accountId,
+          removed: applied.profile.status === MemberStatus.REMOVED,
+        };
+      }
 
       let decision: ApprovalDecision;
       try {
@@ -1119,11 +1149,7 @@ export class ProfileUpdateRequestService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED,
         recipientIds: [req.requesterId],
-        content: buildNotificationContent(
-          NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED,
-          requestId,
-          req.type,
-        ),
+        content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED, req.type),
         refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -1146,6 +1172,16 @@ export class ProfileUpdateRequestService {
     // B2-08: Chỉ phát sự kiện nghiệp vụ cho lịch giỗ (UC-15 / B2-09) SAU KHI giao dịch DB commit thành công.
     if (postCommitDeathEvent) {
       this.domainEvents?.publishMemberDeceased(postCommitDeathEvent);
+    }
+
+    // Đồng bộ phòng chat & thao tác Socket.IO chỉ chạy sau khi giao dịch DB đã commit.
+    if (postCommitRoomSync) {
+      const syncTarget: { accountId: string; removed: boolean } = postCommitRoomSync;
+      if (syncTarget.removed) {
+        await this.conversationSync?.removeAccountFromAutoRooms(syncTarget.accountId, clanId);
+      } else {
+        await this.conversationSync?.syncAccountAutoRooms(syncTarget.accountId, clanId);
+      }
     }
 
     return result;
@@ -1246,11 +1282,7 @@ export class ProfileUpdateRequestService {
       await this.notifications.notifyInTx(tx, {
         type: NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED,
         recipientIds: [req.requesterId],
-        content: buildNotificationContent(
-          NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED,
-          requestId,
-          req.type,
-        ),
+        content: buildNotificationContent(NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED, req.type),
         refType: NOTIFICATION_REF_TYPES.PROFILE_UPDATE_REQUEST,
         refId: requestId,
         dedupeScope: requestId,
@@ -1401,7 +1433,6 @@ export class ProfileUpdateRequestService {
       parsedDeath = null;
     } else {
       parsedDeath = parseStrictIsoDate(normalized.deathDate, 'Ngày mất');
-      assertDateNotFutureVietnam(parsedDeath, 'Ngày mất');
     }
     const effectiveBirth = parsedBirth !== undefined ? parsedBirth : subject.birthDate;
     const effectiveDeath =
@@ -1553,9 +1584,7 @@ export class ProfileUpdateRequestService {
       throw new BadRequestException('Vui lòng cung cấp ngày mất hợp lệ (ISO 8601)');
     }
     const deathDate = parseStrictIsoDate(raw.deathDate, 'Ngày mất');
-    assertDateNotFutureVietnam(deathDate, 'Ngày mất');
     const normalizedDeathDate = toUtcDateKey(deathDate);
-    this.validateProfileDatesAndStatus(MemberStatus.DECEASED, subject.birthDate, deathDate);
 
     let deathCalendar: CalendarType = CalendarType.SOLAR;
     if (raw.deathCalendar !== undefined && raw.deathCalendar !== null) {
@@ -1564,6 +1593,12 @@ export class ProfileUpdateRequestService {
       }
       deathCalendar = raw.deathCalendar as CalendarType;
     }
+    this.validateProfileDatesAndStatus(
+      MemberStatus.DECEASED,
+      subject.birthDate,
+      deathDate,
+      deathCalendar,
+    );
 
     let burialPlace: string | null | undefined;
     if (raw.burialPlace !== undefined) {
@@ -1836,7 +1871,7 @@ export class ProfileUpdateRequestService {
       };
     }
 
-    // UPDATE_RELATIONSHIP or DEACTIVATE_RELATIONSHIP
+    // UPDATE_RELATIONSHIP, DEACTIVATE_RELATIONSHIP, RECORD_DIVORCE, or RESTORE_MARRIAGE
     const relationshipId = this.readRequiredUuid(raw.relationshipId, 'proposed.relationshipId');
     const existingRel = await tx.relationship.findUnique({
       where: { id: relationshipId },
@@ -1859,10 +1894,6 @@ export class ProfileUpdateRequestService {
       );
     }
 
-    if (!existingRel.active) {
-      throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
-    }
-
     let resolvedSubjectId = existingRel.fromId;
     if (subjectId !== undefined) {
       const normalizedSubjectId = this.readRequiredUuid(subjectId, 'subjectId');
@@ -1880,8 +1911,59 @@ export class ProfileUpdateRequestService {
       fromId: existingRel.fromId,
       toId: existingRel.toId,
       startDate: existingRel.startDate ? existingRel.startDate.toISOString() : null,
+      endReason: existingRel.endReason ?? null,
+      endDate: existingRel.endDate ? existingRel.endDate.toISOString() : null,
       active: existingRel.active,
     };
+
+    const commonRelResult = {
+      subjectId: resolvedSubjectId,
+      before: { relationship: beforeRel },
+      affectedBranchIds: [existingRel.from.branchId, existingRel.to.branchId],
+      dedupKey: `rel_id:${clanId}:${existingRel.id}`,
+      duplicateCheck: { relationshipId: existingRel.id },
+    };
+
+    if (operation === 'RECORD_DIVORCE') {
+      let parsedEndDate: Date | null = null;
+      let normalizedEndDate: string | null = null;
+      if (raw.endDate !== undefined && raw.endDate !== null) {
+        if (typeof raw.endDate !== 'string' || raw.endDate.trim().length === 0) {
+          throw new BadRequestException('Ngày ly hôn phải đúng định dạng ISO 8601 (YYYY-MM-DD)');
+        }
+        parsedEndDate = parseStrictIsoDate(raw.endDate, 'Ngày ly hôn');
+        normalizedEndDate = toUtcDateKey(parsedEndDate);
+      }
+      this.relationshipService.assertCanRecordDivorce(existingRel, parsedEndDate, [
+        existingRel.from,
+        existingRel.to,
+      ]);
+
+      return {
+        ...commonRelResult,
+        proposed: {
+          operation: 'RECORD_DIVORCE',
+          relationshipId: existingRel.id,
+          endDate: normalizedEndDate,
+        },
+      };
+    }
+
+    if (operation === 'RESTORE_MARRIAGE') {
+      this.relationshipService.assertCanRestoreMarriage(existingRel);
+
+      return {
+        ...commonRelResult,
+        proposed: {
+          operation: 'RESTORE_MARRIAGE',
+          relationshipId: existingRel.id,
+        },
+      };
+    }
+
+    if (!existingRel.active) {
+      throw new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó');
+    }
 
     if (operation === 'UPDATE_RELATIONSHIP') {
       if (raw.startDate === undefined) {
@@ -1893,31 +1975,29 @@ export class ProfileUpdateRequestService {
         raw.startDate === null
           ? null
           : (this.readOptionalIsoString(raw.startDate, 'Ngày bắt đầu') ?? null);
+      const parsedNextStartDate =
+        nextStartDate === null ? null : (parseOptionalDate(nextStartDate, 'Ngày bắt đầu') ?? null);
+      this.relationshipService.assertStartDateNotAfterEndDate(
+        parsedNextStartDate,
+        existingRel.endDate,
+      );
 
       return {
-        subjectId: resolvedSubjectId,
-        before: { relationship: beforeRel },
+        ...commonRelResult,
         proposed: {
           operation: 'UPDATE_RELATIONSHIP',
           relationshipId: existingRel.id,
           startDate: nextStartDate,
         },
-        affectedBranchIds: [existingRel.from.branchId, existingRel.to.branchId],
-        dedupKey: `rel_id:${clanId}:${existingRel.id}`,
-        duplicateCheck: { relationshipId: existingRel.id },
       };
     }
 
     return {
-      subjectId: resolvedSubjectId,
-      before: { relationship: beforeRel },
+      ...commonRelResult,
       proposed: {
         operation: 'DEACTIVATE_RELATIONSHIP',
         relationshipId: existingRel.id,
       },
-      affectedBranchIds: [existingRel.from.branchId, existingRel.to.branchId],
-      dedupKey: `rel_id:${clanId}:${existingRel.id}`,
-      duplicateCheck: { relationshipId: existingRel.id },
     };
   }
 
@@ -2349,6 +2429,29 @@ export class ProfileUpdateRequestService {
           existingRel.from.branchId,
           existingRel.to.branchId,
         ]);
+
+        if (operation === 'RECORD_DIVORCE') {
+          const parsedEndDate =
+            typeof proposed.endDate === 'string'
+              ? parseStrictIsoDate(proposed.endDate, 'Ngày ly hôn')
+              : null;
+          const divorcedRel = await this.relationshipService.applyRecordDivorceInTx(tx, {
+            clanId: req.clanId,
+            relationshipId,
+            actorId: approver.id,
+            endDate: parsedEndDate,
+          });
+          return { applied: { relationship: divorcedRel } };
+        }
+
+        if (operation === 'RESTORE_MARRIAGE') {
+          const restoredRel = await this.relationshipService.applyRestoreMarriageInTx(tx, {
+            clanId: req.clanId,
+            relationshipId,
+            actorId: approver.id,
+          });
+          return { applied: { relationship: restoredRel } };
+        }
 
         if (operation === 'UPDATE_RELATIONSHIP') {
           const parsedStartDate =
@@ -2877,12 +2980,14 @@ export class ProfileUpdateRequestService {
         raw.operation === 'CREATE_PROFILE' ||
         raw.operation === 'CREATE_RELATIONSHIP' ||
         raw.operation === 'UPDATE_RELATIONSHIP' ||
-        raw.operation === 'DEACTIVATE_RELATIONSHIP'
+        raw.operation === 'DEACTIVATE_RELATIONSHIP' ||
+        raw.operation === 'RECORD_DIVORCE' ||
+        raw.operation === 'RESTORE_MARRIAGE'
       ) {
         return raw.operation;
       }
       throw new BadRequestException(
-        'operation phải là CREATE_PROFILE, CREATE_RELATIONSHIP, UPDATE_RELATIONSHIP hoặc DEACTIVATE_RELATIONSHIP',
+        'operation phải là CREATE_PROFILE, CREATE_RELATIONSHIP, UPDATE_RELATIONSHIP, DEACTIVATE_RELATIONSHIP, RECORD_DIVORCE hoặc RESTORE_MARRIAGE',
       );
     }
 
@@ -2902,6 +3007,9 @@ export class ProfileUpdateRequestService {
     const fullName = raw.fullName.trim();
     if (fullName.length > 120) {
       throw new BadRequestException('Họ tên thành viên không được vượt quá 120 ký tự');
+    }
+    if (!isValidPersonName(fullName)) {
+      throw new BadRequestException(PERSON_NAME_INVALID_MESSAGE);
     }
 
     if (typeof raw.gender !== 'string' || !VALID_GENDERS.has(raw.gender)) {
@@ -2985,6 +3093,9 @@ export class ProfileUpdateRequestService {
       }
       if (raw.fullName.trim().length > 120) {
         throw new BadRequestException('Họ tên thành viên không được vượt quá 120 ký tự');
+      }
+      if (!isValidPersonName(raw.fullName)) {
+        throw new BadRequestException(PERSON_NAME_INVALID_MESSAGE);
       }
       result.fullName = raw.fullName.trim();
       hasMutationField = true;
@@ -3200,6 +3311,16 @@ export class ProfileUpdateRequestService {
           }
         }
       }
+      const beforeRel = beforeObj.relationship;
+      if (beforeRel && typeof beforeRel === 'object' && !Array.isArray(beforeRel)) {
+        const relObj = beforeRel as Record<string, unknown>;
+        for (const idKey of ['fromId', 'toId'] as const) {
+          const endpointId = relObj[idKey];
+          if (typeof endpointId === 'string' && endpointId.length > 0) {
+            collectedProfileIds.add(endpointId);
+          }
+        }
+      }
     }
 
     const subjectIds = Array.from(collectedProfileIds);
@@ -3331,6 +3452,23 @@ export class ProfileUpdateRequestService {
               [key]: sanitizeSnapshotObject(nestedObj, nestedId),
             };
           }
+        }
+      }
+
+      const relSnapshot = nextBefore.relationship;
+      if (relSnapshot && typeof relSnapshot === 'object' && !Array.isArray(relSnapshot)) {
+        const relObj = relSnapshot as Record<string, unknown>;
+        const hasRemovedEndpoint = (['fromId', 'toId'] as const).some((idKey) => {
+          const endpointId = relObj[idKey];
+          if (typeof endpointId !== 'string' || endpointId.length === 0) return false;
+          const endpoint = subjectMap.get(endpointId);
+          return !endpoint || endpoint.status === MemberStatus.REMOVED;
+        });
+        if (hasRemovedEndpoint && ('endReason' in relObj || 'endDate' in relObj)) {
+          const maskedRel: Record<string, unknown> = { ...relObj };
+          if ('endReason' in maskedRel) maskedRel.endReason = null;
+          if ('endDate' in maskedRel) maskedRel.endDate = null;
+          nextBefore = { ...nextBefore, relationship: maskedRel };
         }
       }
 
@@ -3519,7 +3657,10 @@ export class ProfileUpdateRequestService {
     if (status === MemberStatus.ALIVE && deathCalendar !== null) {
       throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có loại lịch ngày mất');
     }
-    if (birthDate && deathDate && toUtcDateKey(deathDate) < toUtcDateKey(birthDate)) {
+    if (deathDate && isDeathDateInFuture(deathDate, deathCalendar)) {
+      throw new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại');
+    }
+    if (birthDate && deathDate && isDeathBeforeBirth(birthDate, deathDate, deathCalendar)) {
       throw new BadRequestException('Ngày mất không được nhỏ hơn ngày sinh');
     }
   }

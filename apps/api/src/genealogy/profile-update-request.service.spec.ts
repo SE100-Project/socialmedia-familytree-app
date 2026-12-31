@@ -18,6 +18,7 @@ import {
   ProfileRequestType,
   ProfileUpdateRequest,
   Relationship,
+  RelationshipEndReason,
   RelationType,
   RequestMessage,
   RequestStatus,
@@ -181,6 +182,9 @@ function createInMemoryHarness() {
           .filter((p) => {
             if (where?.id?.in && !where.id.in.includes(p.id)) return false;
             if (where?.clanId && p.clanId !== where.clanId) return false;
+            if (where?.accountId?.in && (!p.accountId || !where.accountId.in.includes(p.accountId))) {
+              return false;
+            }
             if (where?.generation?.not === null && p.generation === null) return false;
             return true;
           })
@@ -250,6 +254,25 @@ function createInMemoryHarness() {
               (!where.profileId || l.profileId === where.profileId) &&
               (!where.clanId || l.clanId === where.clanId),
           ) ?? null,
+      ),
+      findMany: jest.fn(async ({ where }: any) =>
+        store.links
+          .filter((l) => {
+            if (where?.clanId && l.clanId !== where.clanId) return false;
+            if (where?.accountId?.in && !where.accountId.in.includes(l.accountId)) return false;
+            return true;
+          })
+          .flatMap((l) => {
+            const profile = store.profiles.find((p) => p.id === l.profileId);
+            if (!profile) return [];
+            return [
+              {
+                accountId: l.accountId,
+                clanId: l.clanId,
+                profile: { fullName: profile.fullName, status: profile.status },
+              },
+            ];
+          }),
       ),
     },
     roleAssignment: {
@@ -348,6 +371,8 @@ function createInMemoryHarness() {
           fromId: data.fromId,
           toId: data.toId,
           startDate: data.startDate ?? null,
+          endReason: data.endReason ?? null,
+          endDate: data.endDate ?? null,
           active: data.active ?? true,
         };
         store.relationships.push(row);
@@ -378,7 +403,8 @@ function createInMemoryHarness() {
           const r = store.relationships[i];
           if (
             (!where.id || r.id === where.id) &&
-            (where.active === undefined || r.active === where.active)
+            (where.active === undefined || r.active === where.active) &&
+            (where.endReason === undefined || r.endReason === where.endReason)
           ) {
             store.relationships[i] = { ...r, ...data };
             count++;
@@ -804,7 +830,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       type: ProfileRequestType.EDIT_PROFILE,
       subjectId: profileA.id,
       proposed: {
-        fullName: 'Thành Viên Chi A (Đã sửa)',
+        fullName: 'Thành Viên Chi A Mới',
         bio: 'Cập nhật tiểu sử',
         expectedUpdatedAt: profileA.updatedAt.toISOString(),
       },
@@ -854,9 +880,9 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     expect(approved.request.status).toBe(RequestStatus.APPROVED);
     expect(approved.decision.approved).toBe(true);
     expect(approved.decision.approverId).toBe(branchHeadA.id);
-    expect(approved.applied.profile?.fullName).toBe('Thành Viên Chi A (Đã sửa)');
+    expect(approved.applied.profile?.fullName).toBe('Thành Viên Chi A Mới');
     expect(store.profiles.find((p) => p.id === profileA.id)?.fullName).toBe(
-      'Thành Viên Chi A (Đã sửa)',
+      'Thành Viên Chi A Mới',
     );
     expect(store.auditLogs.some((a) => a.action === 'APPROVE_PROFILE_UPDATE_REQUEST')).toBe(true);
     expect(store.auditLogs.some((a) => a.action === 'UPDATE_PROFILE')).toBe(true);
@@ -2140,6 +2166,125 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     expect(dbAfter.bio).toBe('Tiểu sử nội bộ Chi A');
   });
 
+  it('trả đúng requesterName ở listRequests và getRequestById, ưu tiên liên kết, ẩn danh khi REMOVED/mất liên kết và chỉ nạp tên một lần', async () => {
+    const { service, store, prisma, profileService } = harness;
+
+    // 1. memberA có cả MemberProfile.accountId ("Thành Viên Chi A") lẫn AccountProfileLink -> ưu tiên tên liên kết
+    const linkedProfileA = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA,
+      fullName: 'Tên Liên Kết Ưu Tiên A',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    store.links.push({
+      id: randomUUID(),
+      accountId: memberA.id,
+      clanId,
+      profileId: linkedProfileA.id,
+      linkedAt: new Date(),
+    });
+
+    // 2. Người gửi có hồ sơ sẽ chuyển sang REMOVED -> phải là "Khuyết danh"
+    const removedAccId = randomUUID();
+    const removedProfile = await profileService.createUnlinkedProfile({
+      clanId,
+      branchId: branchA,
+      accountId: removedAccId,
+      fullName: 'Người Gửi Đã Xóa Mềm',
+      gender: Gender.MALE,
+      generation: 4,
+    });
+    store.links.push({
+      id: randomUUID(),
+      accountId: removedAccId,
+      clanId,
+      profileId: removedProfile.id,
+      linkedAt: new Date(),
+    });
+    const removedUser: AuthUser = {
+      id: removedAccId,
+      profileId: removedProfile.id,
+      clanId,
+      profileLinks: [{ clanId, profileId: removedProfile.id }],
+      roles: [],
+    };
+
+    // 3. Người gửi không còn liên kết hồ sơ trong DB -> phải là "Khuyết danh"
+    const unlinkedAccId = randomUUID();
+    const unlinkedUser: AuthUser = {
+      id: unlinkedAccId,
+      profileId: randomUUID(),
+      clanId,
+      profileLinks: [{ clanId, profileId: randomUUID() }],
+      roles: [],
+    };
+
+    const reqA = await service.createRequest(memberA, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Hồ Sơ Con Một', gender: Gender.MALE, branchId: branchA },
+      },
+      reason: 'Đề nghị của A',
+    });
+    expect(reqA.requesterName).toBeUndefined();
+
+    const reqB = await service.createRequest(memberB, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Hồ Sơ Con Hai', gender: Gender.FEMALE, branchId: branchB },
+      },
+      reason: 'Đề nghị của B',
+    });
+    const reqRemoved = await service.createRequest(removedUser, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Hồ Sơ Con Ba', gender: Gender.MALE, branchId: branchA },
+      },
+      reason: 'Đề nghị của người sắp xóa mềm',
+    });
+    const reqUnlinked = await service.createRequest(unlinkedUser, {
+      type: ProfileRequestType.ADD_RELATIVE,
+      proposed: {
+        operation: 'CREATE_PROFILE',
+        profile: { fullName: 'Hồ Sơ Con Bốn', gender: Gender.FEMALE, branchId: branchA },
+      },
+      reason: 'Đề nghị của người mất liên kết',
+    });
+
+    // Đánh dấu hồ sơ của removedUser là REMOVED sau khi đã gửi đề nghị
+    const removedIdx = store.profiles.findIndex((p) => p.id === removedProfile.id);
+    store.profiles[removedIdx] = { ...store.profiles[removedIdx], status: MemberStatus.REMOVED };
+
+    // Danh sách nhiều đề nghị chỉ gọi accountProfileLink.findMany đúng 1 lần
+    prisma.accountProfileLink.findMany.mockClear();
+    const listed = await service.listRequests(clanHead, { scope: 'inbox' });
+    expect(prisma.accountProfileLink.findMany).toHaveBeenCalledTimes(1);
+
+    const byId = new Map(listed.items.map((item) => [item.id, item]));
+    expect(byId.get(reqA.id)?.requesterName).toBe('Tên Liên Kết Ưu Tiên A');
+    expect(byId.get(reqB.id)?.requesterName).toBe('Thành Viên Chi B');
+    expect(byId.get(reqRemoved.id)?.requesterName).toBe('Khuyết danh');
+    expect(byId.get(reqUnlinked.id)?.requesterName).toBe('Khuyết danh');
+
+    // Chi tiết đề nghị (getRequestById) trả đúng requesterName cho từng trường hợp
+    expect((await service.getRequestById(clanHead, reqA.id)).requesterName).toBe(
+      'Tên Liên Kết Ưu Tiên A',
+    );
+    expect((await service.getRequestById(clanHead, reqB.id)).requesterName).toBe(
+      'Thành Viên Chi B',
+    );
+    expect((await service.getRequestById(clanHead, reqRemoved.id)).requesterName).toBe(
+      'Khuyết danh',
+    );
+    expect((await service.getRequestById(clanHead, reqUnlinked.id)).requesterName).toBe(
+      'Khuyết danh',
+    );
+  });
+
   it('UC-12/UC-13: listRequests & getRequestById lọc lại req.before theo PrivacySetting hiện hành của người xem và ẩn danh khi hồ sơ đã REMOVED', async () => {
     const { store, service, profileService } = createInMemoryHarness();
     const branchA = {
@@ -2225,7 +2370,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     const ownerReq = await service.createRequest(ownerUser, {
       type: ProfileRequestType.EDIT_PROFILE,
       subjectId: ownerProfile.id,
-      proposed: { fullName: 'Nguyễn Văn Riêng Tư (Đính chính)' },
+      proposed: { fullName: 'Nguyễn Văn Riêng Tư Đính Chính' },
       reason: 'Đính chính tên trên gia phả',
     });
     expect(ownerReq.branchId).toBe(branchA.id);
@@ -2415,7 +2560,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
       reason: 'Sửa tên hiển thị',
       proposed: {
         expectedUpdatedAt: store.profiles[targetIdx].updatedAt.toISOString(),
-        fullName: 'Thành Viên Chi A (Đã sửa)',
+        fullName: 'Thành Viên Chi A Mới',
         portraitMediaId: null,
       },
     });
@@ -2429,7 +2574,7 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
     // Trưởng họ duyệt -> ảnh chân dung cũ vẫn được bảo toàn nguyên vẹn
     await service.approveRequest(clanHead, req.id, { reason: 'Duyệt sửa tên' });
     const afterApprove = store.profiles.find((p) => p.id === profileA.id)!;
-    expect(afterApprove.fullName).toBe('Thành Viên Chi A (Đã sửa)');
+    expect(afterApprove.fullName).toBe('Thành Viên Chi A Mới');
     expect(afterApprove.portraitMediaId).toBe(existingPortraitId);
 
     // 3. Snapshot lồng nhau (before.subject trong ADD_CHILD) cũng phải che portraitMediaId khi avatarScope = PRIVATE
@@ -2571,5 +2716,595 @@ describe('ProfileUpdateRequestService (B2-07: UC-10, UC-12, UC-13)', () => {
         email: false,
       }),
     );
+  });
+
+  it('UC-14: đề nghị ghi nhận qua đời với ngày mất âm lịch 2025-12-15 cho người sinh 2026-01-10 thì tạo được, với lịch dương thì bị từ chối', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-06-01T00:00:00.000Z'));
+    try {
+      const { service, profileService } = harness;
+      const target = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Nguyễn Văn Sinh Đầu Năm 2026',
+        gender: Gender.MALE,
+        birthDate: '2026-01-10',
+        generation: 4,
+      });
+
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: target.id,
+          deathDate: '2025-12-15',
+          deathCalendar: CalendarType.SOLAR,
+          reason: 'Thử ghi nhận ngày mất dương lịch nhỏ hơn ngày sinh',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const lunarReq = await service.createDeathRecordRequest(memberA, {
+        profileId: target.id,
+        deathDate: '2025-12-15',
+        deathCalendar: CalendarType.LUNAR,
+        reason: 'Ghi nhận qua đời theo ngày âm lịch cuối năm',
+      });
+      expect(lunarReq.type).toBe(ProfileRequestType.MARK_DECEASED);
+      expect(lunarReq.status).toBe(RequestStatus.PENDING);
+      expect((lunarReq.proposed as Record<string, unknown>).deathDate).toBe('2025-12-15');
+      expect((lunarReq.proposed as Record<string, unknown>).deathCalendar).toBe(CalendarType.LUNAR);
+
+      const approved = await service.approveRequest(branchHeadA, lunarReq.id, {
+        reason: 'Xác nhận ngày mất âm lịch hợp lệ',
+      });
+      expect(approved.applied.profile?.status).toBe(MemberStatus.DECEASED);
+      expect(approved.applied.profile?.deathCalendar).toBe(CalendarType.LUNAR);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('chặn họ và tên chứa số hoặc ký tự đặc biệt khi tạo và sửa hồ sơ', async () => {
+    const { service } = harness;
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_CHILD,
+        subjectId: profileA.id,
+        proposed: { profile: { fullName: '1233', gender: Gender.MALE } },
+        reason: 'Thử đặt tên bằng số',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.createRequest(memberA, {
+        type: ProfileRequestType.EDIT_PROFILE,
+        subjectId: profileA.id,
+        proposed: { fullName: 'Nguyễn @An!' },
+        reason: 'Thử đặt tên chứa ký tự đặc biệt',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('UC-14: chặn đề nghị ghi nhận qua đời với ngày mất âm lịch quy đổi dương lịch ở tương lai', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-30T05:00:00.000Z'));
+    try {
+      const { service, profileService } = harness;
+      const target = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Nguyễn Văn Âm Tương Lai',
+        gender: Gender.MALE,
+        birthDate: '1980-01-01',
+        generation: 4,
+      });
+
+      await expect(
+        service.createDeathRecordRequest(memberA, {
+          profileId: target.id,
+          // 15/12/2026 âm lịch = 2027-01-22 dương lịch (> 2026-12-30)
+          deathDate: '2026-12-15',
+          deathCalendar: CalendarType.LUNAR,
+          reason: 'Thử gửi ngày mất âm lịch quy đổi sang tương lai',
+        }),
+      ).rejects.toThrow(new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại'));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  describe('UC-10 / UC-12 / UC-13 (ADR-0014): Ghi nhận ly hôn & khôi phục hôn nhân', () => {
+    it('gửi và duyệt RECORD_DIVORCE (có ngày & không ngày), giữ active = true, khôi phục RESTORE_MARRIAGE và ghi đủ AuditLog before/after', async () => {
+      const { service, profileService, relationshipService, store } = harness;
+
+      const spouseA = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Vợ Thành Viên A',
+        gender: Gender.FEMALE,
+        generation: 4,
+      });
+      const spouseRel = await relationshipService.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: profileA.id,
+        toId: spouseA.id,
+        startDate: '2018-06-01',
+      });
+
+      // 1. Gửi đề nghị ghi nhận ly hôn CÓ ngày -> khi PENDING chưa thay đổi quan hệ
+      const divorceReq = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        subjectId: profileA.id,
+        proposed: {
+          operation: 'RECORD_DIVORCE',
+          relationshipId: spouseRel.id,
+          endDate: '2023-09-15',
+        },
+        reason: 'Ghi nhận ly hôn có ngày cụ thể',
+      });
+      expect(divorceReq.status).toBe(RequestStatus.PENDING);
+      expect(divorceReq.branchId).toBe(branchA);
+      expect(divorceReq.proposed).toEqual({
+        operation: 'RECORD_DIVORCE',
+        relationshipId: spouseRel.id,
+        endDate: '2023-09-15',
+      });
+      expect((divorceReq.before as { relationship: Record<string, unknown> }).relationship).toMatchObject({
+        id: spouseRel.id,
+        endReason: null,
+        endDate: null,
+        active: true,
+      });
+      expect(store.relationships.find((r) => r.id === spouseRel.id)?.endReason).toBeNull();
+
+      // Người gửi không tự duyệt được (BR-12)
+      await expect(service.approveRequest(memberA, divorceReq.id, {})).rejects.toThrow(
+        BadRequestException,
+      );
+
+      // Chặn đề nghị trùng trên cùng quan hệ khi đang PENDING
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'RECORD_DIVORCE',
+            relationshipId: spouseRel.id,
+          },
+          reason: 'Gửi trùng ly hôn',
+        }),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'DEACTIVATE_RELATIONSHIP',
+            relationshipId: spouseRel.id,
+          },
+          reason: 'Gửi trùng gỡ quan hệ',
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      // Trưởng chi A duyệt -> active vẫn true, endReason = DIVORCED, endDate = 2023-09-15
+      const approvedDivorce = await service.approveRequest(branchHeadA, divorceReq.id, {
+        reason: 'Xác nhận ly hôn',
+      });
+      expect(approvedDivorce.applied.relationship?.active).toBe(true);
+      expect(approvedDivorce.applied.relationship?.endReason).toBe(RelationshipEndReason.DIVORCED);
+      expect(approvedDivorce.applied.relationship?.endDate?.toISOString().slice(0, 10)).toBe(
+        '2023-09-15',
+      );
+
+      // Kiểm tra nhật ký RECORD_DIVORCE có đủ before/after (endReason, endDate)
+      const divorceAudit = store.auditLogs.find(
+        (a) => a.action === 'RECORD_DIVORCE' && a.entityId === spouseRel.id,
+      );
+      expect(divorceAudit).toBeDefined();
+      expect(divorceAudit?.before).toMatchObject({
+        id: spouseRel.id,
+        endReason: null,
+        endDate: null,
+        active: true,
+      });
+      expect(divorceAudit?.after).toMatchObject({
+        id: spouseRel.id,
+        endReason: RelationshipEndReason.DIVORCED,
+        active: true,
+      });
+      expect((divorceAudit?.after as Record<string, unknown>).endDate).toBe(
+        '2023-09-15T00:00:00.000Z',
+      );
+
+      // Không thể tạo lại quan hệ SPOUSE khi đã ly hôn -> 409 đúng câu hướng dẫn khôi phục hôn nhân
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_SPOUSE,
+          subjectId: profileA.id,
+          proposed: { targetProfileId: spouseA.id },
+          reason: 'Thử tạo lại cạnh vợ chồng đã ly hôn',
+        }),
+      ).rejects.toThrow(
+        new ConflictException(
+          'Hai người đã ly hôn. Nếu tái hôn, hãy gửi đề nghị khôi phục hôn nhân.',
+        ),
+      );
+
+      // UPDATE_RELATIONSHIP với startDate sau endDate -> 400
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'UPDATE_RELATIONSHIP',
+            relationshipId: spouseRel.id,
+            startDate: '2024-01-01',
+          },
+          reason: 'Đặt ngày kết hôn sau ngày ly hôn',
+        }),
+      ).rejects.toThrow(new BadRequestException('Ngày kết hôn không được sau ngày ly hôn'));
+
+      // UPDATE_RELATIONSHIP hợp lệ (startDate <= endDate) ghi nhật ký có đủ endReason/endDate trong before
+      const updateStartReq = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'UPDATE_RELATIONSHIP',
+          relationshipId: spouseRel.id,
+          startDate: '2017-01-01',
+        },
+        reason: 'Sửa ngày kết hôn hợp lệ',
+      });
+      await service.approveRequest(branchHeadA, updateStartReq.id, {});
+      const updateAudit = store.auditLogs.find(
+        (a) => a.action === 'UPDATE_RELATIONSHIP' && a.entityId === spouseRel.id,
+      );
+      expect(updateAudit?.before).toMatchObject({
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate: '2023-09-15T00:00:00.000Z',
+      });
+
+      // 2. Gửi và duyệt RESTORE_MARRIAGE -> đặt endReason & endDate về null
+      const restoreReq = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'RESTORE_MARRIAGE',
+          relationshipId: spouseRel.id,
+        },
+        reason: 'Hai người tái hôn',
+      });
+      expect(restoreReq.proposed).toEqual({
+        operation: 'RESTORE_MARRIAGE',
+        relationshipId: spouseRel.id,
+      });
+      expect((restoreReq.before as { relationship: Record<string, unknown> }).relationship).toMatchObject({
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate: '2023-09-15T00:00:00.000Z',
+      });
+
+      const approvedRestore = await service.approveRequest(branchHeadA, restoreReq.id, {
+        reason: 'Xác nhận tái hôn',
+      });
+      expect(approvedRestore.applied.relationship?.active).toBe(true);
+      expect(approvedRestore.applied.relationship?.endReason).toBeNull();
+      expect(approvedRestore.applied.relationship?.endDate).toBeNull();
+
+      const restoreAudit = store.auditLogs.find(
+        (a) => a.action === 'RESTORE_MARRIAGE' && a.entityId === spouseRel.id,
+      );
+      expect(restoreAudit?.before).toMatchObject({
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate: '2023-09-15T00:00:00.000Z',
+      });
+      expect(restoreAudit?.after).toMatchObject({
+        endReason: null,
+        endDate: null,
+        active: true,
+      });
+
+      // 3. Gửi và duyệt RECORD_DIVORCE KHÔNG ngày (endDate bỏ trống -> null)
+      const divorceNoDateReq = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'RECORD_DIVORCE',
+          relationshipId: spouseRel.id,
+        },
+        reason: 'Ghi nhận ly hôn không rõ ngày',
+      });
+      expect(divorceNoDateReq.proposed).toEqual({
+        operation: 'RECORD_DIVORCE',
+        relationshipId: spouseRel.id,
+        endDate: null,
+      });
+      const approvedNoDate = await service.approveRequest(branchHeadA, divorceNoDateReq.id, {});
+      expect(approvedNoDate.applied.relationship?.active).toBe(true);
+      expect(approvedNoDate.applied.relationship?.endReason).toBe(RelationshipEndReason.DIVORCED);
+      expect(approvedNoDate.applied.relationship?.endDate).toBeNull();
+
+      // DEACTIVATE_RELATIONSHIP ghi đủ endReason/endDate trong before
+      const deactivateReq = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'DEACTIVATE_RELATIONSHIP',
+          relationshipId: spouseRel.id,
+        },
+        reason: 'Gỡ quan hệ để kiểm tra audit before',
+      });
+      await service.approveRequest(branchHeadA, deactivateReq.id, {});
+      const deactivateAudit = store.auditLogs.find(
+        (a) => a.action === 'DEACTIVATE_RELATIONSHIP' && a.entityId === spouseRel.id,
+      );
+      expect(deactivateAudit?.before).toMatchObject({
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate: null,
+        active: true,
+      });
+    });
+
+    it('kiểm tra đủ 5 lỗi ở mục 2, ngày tương lai, operation không hợp lệ, phạm vi Trưởng chi và trạng thái đổi giữa lúc gửi và lúc duyệt', async () => {
+      const { service, profileService, relationshipService, prisma, store } = harness;
+
+      const spouseA = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Vợ A Chi A',
+        gender: Gender.FEMALE,
+        generation: 4,
+      });
+      const spouseB = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchB,
+        fullName: 'Chồng B Chi B',
+        gender: Gender.MALE,
+        generation: 4,
+      });
+
+      const parentChildRel = await relationshipService.createRelationship(clanHead, {
+        type: RelationType.PARENT_CHILD,
+        fromId: ancestorProfile.id,
+        toId: profileA.id,
+      });
+      const spouseRelA = await relationshipService.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: profileA.id,
+        toId: spouseA.id,
+        startDate: '2020-05-10',
+      });
+      const spouseRelB = await relationshipService.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: profileB.id,
+        toId: spouseB.id,
+      });
+
+      // Lỗi 1: Không phải SPOUSE -> 400
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'RECORD_DIVORCE',
+            relationshipId: parentChildRel.id,
+          },
+          reason: 'Thử ly hôn trên quan hệ cha con',
+        }),
+      ).rejects.toThrow(new BadRequestException('Chỉ ghi nhận ly hôn cho quan hệ vợ chồng'));
+
+      // Lỗi 4: endDate sớm hơn startDate -> 400
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'RECORD_DIVORCE',
+            relationshipId: spouseRelA.id,
+            endDate: '2019-12-31',
+          },
+          reason: 'Ngày ly hôn trước ngày kết hôn',
+        }),
+      ).rejects.toThrow(new BadRequestException('Ngày ly hôn không được trước ngày kết hôn'));
+
+      // Ngày tương lai -> 400
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'RECORD_DIVORCE',
+            relationshipId: spouseRelA.id,
+            endDate: '2099-01-01',
+          },
+          reason: 'Ngày ly hôn tương lai',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Lỗi 5: Chưa ly hôn mà gửi RESTORE_MARRIAGE -> 409
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'RESTORE_MARRIAGE',
+            relationshipId: spouseRelA.id,
+          },
+          reason: 'Thử khôi phục hôn nhân đang hiệu lực',
+        }),
+      ).rejects.toThrow(new ConflictException('Hai người đang có quan hệ hôn nhân'));
+
+      // operation không hợp lệ -> 400 liệt kê đủ 6 giá trị
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'UNKNOWN_OP',
+            relationshipId: spouseRelA.id,
+          },
+          reason: 'Thử operation không hợp lệ',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'operation phải là CREATE_PROFILE, CREATE_RELATIONSHIP, UPDATE_RELATIONSHIP, DEACTIVATE_RELATIONSHIP, RECORD_DIVORCE hoặc RESTORE_MARRIAGE',
+        ),
+      );
+
+      // Trưởng chi A không được duyệt đề nghị ly hôn ở Chi B (ngoài phạm vi) -> 403
+      const branchBReq = await service.createRequest(memberB, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'RECORD_DIVORCE',
+          relationshipId: spouseRelB.id,
+        },
+        reason: 'Ly hôn ở Chi B',
+      });
+      await expect(service.approveRequest(branchHeadA, branchBReq.id, {})).rejects.toThrow(
+        ForbiddenException,
+      );
+      await service.cancelRequest(memberB, branchBReq.id);
+
+      // Trạng thái đổi giữa lúc gửi và lúc duyệt (1): đã bị ghi nhận ly hôn trước khi duyệt -> 409 & rollback về PENDING
+      const pendingDivorce = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'RECORD_DIVORCE',
+          relationshipId: spouseRelA.id,
+          endDate: '2024-01-01',
+        },
+        reason: 'Đề nghị ly hôn',
+      });
+      await prisma.$transaction((tx: any) =>
+        relationshipService.applyRecordDivorceInTx(tx, {
+          clanId,
+          relationshipId: spouseRelA.id,
+          actorId: clanHead.id,
+          endDate: new Date('2024-01-01T00:00:00.000Z'),
+        }),
+      );
+      await expect(service.approveRequest(branchHeadA, pendingDivorce.id, {})).rejects.toThrow(
+        new ConflictException('Quan hệ này đã được ghi nhận ly hôn'),
+      );
+      expect(store.updateRequests.find((r) => r.id === pendingDivorce.id)?.status).toBe(
+        RequestStatus.PENDING,
+      );
+      await service.cancelRequest(memberA, pendingDivorce.id);
+
+      // Lỗi 3: Đã ly hôn rồi mà gửi RECORD_DIVORCE nữa -> 409
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'RECORD_DIVORCE',
+            relationshipId: spouseRelA.id,
+          },
+          reason: 'Ghi nhận ly hôn lần hai',
+        }),
+      ).rejects.toThrow(new ConflictException('Quan hệ này đã được ghi nhận ly hôn'));
+
+      // Trạng thái đổi giữa lúc gửi và lúc duyệt (2): RESTORE_MARRIAGE nhưng trước khi duyệt đã bị khôi phục -> 409 & rollback
+      const pendingRestore = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'RESTORE_MARRIAGE',
+          relationshipId: spouseRelA.id,
+        },
+        reason: 'Đề nghị khôi phục',
+      });
+      await prisma.$transaction((tx: any) =>
+        relationshipService.applyRestoreMarriageInTx(tx, {
+          clanId,
+          relationshipId: spouseRelA.id,
+          actorId: clanHead.id,
+        }),
+      );
+      await expect(service.approveRequest(branchHeadA, pendingRestore.id, {})).rejects.toThrow(
+        new ConflictException('Hai người đang có quan hệ hôn nhân'),
+      );
+      expect(store.updateRequests.find((r) => r.id === pendingRestore.id)?.status).toBe(
+        RequestStatus.PENDING,
+      );
+      await service.cancelRequest(memberA, pendingRestore.id);
+
+      // Lỗi 2: active = false -> 400 (cả lúc gửi lẫn khi trạng thái đổi sang active = false giữa lúc gửi và duyệt)
+      const pendingBeforeDeactivate = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        proposed: {
+          operation: 'RECORD_DIVORCE',
+          relationshipId: spouseRelA.id,
+        },
+        reason: 'Đề nghị ly hôn trước khi quan hệ bị gỡ',
+      });
+      await relationshipService.deactivateRelationship(clanHead, spouseRelA.id);
+      await expect(
+        service.approveRequest(branchHeadA, pendingBeforeDeactivate.id, {}),
+      ).rejects.toThrow(new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó'));
+      await service.cancelRequest(memberA, pendingBeforeDeactivate.id);
+
+      await expect(
+        service.createRequest(memberA, {
+          type: ProfileRequestType.ADD_RELATIVE,
+          proposed: {
+            operation: 'RECORD_DIVORCE',
+            relationshipId: spouseRelA.id,
+          },
+          reason: 'Thử ly hôn quan hệ đã gỡ',
+        }),
+      ).rejects.toThrow(new BadRequestException('Quan hệ phả hệ đã được kết thúc trước đó'));
+    });
+
+    it('che BR-13 trong before.relationship (endReason/endDate) khi một trong hai hồ sơ đã chuyển sang REMOVED', async () => {
+      const { service, profileService, relationshipService, store } = harness;
+
+      const spouseMasked = await profileService.createUnlinkedProfile({
+        clanId,
+        branchId: branchA,
+        fullName: 'Người phối ngẫu cần ẩn',
+        gender: Gender.FEMALE,
+        generation: 4,
+      });
+      const spouseRel = await relationshipService.createRelationship(clanHead, {
+        type: RelationType.SPOUSE,
+        fromId: profileA.id,
+        toId: spouseMasked.id,
+        startDate: '2016-01-01',
+      });
+      await harness.prisma.$transaction((tx: any) =>
+        relationshipService.applyRecordDivorceInTx(tx, {
+          clanId,
+          relationshipId: spouseRel.id,
+          actorId: clanHead.id,
+          endDate: new Date('2021-07-15T00:00:00.000Z'),
+        }),
+      );
+
+      const restoreReq = await service.createRequest(memberA, {
+        type: ProfileRequestType.ADD_RELATIVE,
+        subjectId: profileA.id,
+        proposed: {
+          operation: 'RESTORE_MARRIAGE',
+          relationshipId: spouseRel.id,
+        },
+        reason: 'Đề nghị khôi phục hôn nhân',
+      });
+
+      // Trước khi xóa mềm: lịch sử giữ nguyên endReason/endDate
+      const beforeMask = await service.getRequestById(clanHead, restoreReq.id);
+      expect(
+        (beforeMask.before as { relationship: Record<string, unknown> }).relationship,
+      ).toMatchObject({
+        endReason: RelationshipEndReason.DIVORCED,
+        endDate: '2021-07-15T00:00:00.000Z',
+      });
+
+      // Sau khi một đầu chuyển sang REMOVED: listRequests & getRequestById đều che về null
+      const storedSpouse = store.profiles.find((p) => p.id === spouseMasked.id)!;
+      storedSpouse.status = MemberStatus.REMOVED;
+
+      const detailAfterMask = await service.getRequestById(clanHead, restoreReq.id);
+      expect(
+        (detailAfterMask.before as { relationship: Record<string, unknown> }).relationship,
+      ).toMatchObject({
+        endReason: null,
+        endDate: null,
+      });
+
+      const listAfterMask = await service.listRequests(clanHead, {
+        type: ProfileRequestType.ADD_RELATIVE,
+      });
+      const listed = listAfterMask.items.find((r) => r.id === restoreReq.id)!;
+      expect(
+        (listed.before as { relationship: Record<string, unknown> }).relationship,
+      ).toMatchObject({
+        endReason: null,
+        endDate: null,
+      });
+    });
   });
 });

@@ -33,6 +33,7 @@ export const NOTIFICATION_TYPES = {
   POST_REACTED: 'POST_REACTED',
   COMMENT_REACTED: 'COMMENT_REACTED',
   POST_MENTIONED: 'POST_MENTIONED',
+  POST_TAGGED: 'POST_TAGGED',
   POST_SHARED: 'POST_SHARED',
   CLAN_HEAD_TRANSFERRED: 'CLAN_HEAD_TRANSFERRED',
 } as const;
@@ -78,6 +79,7 @@ export type FeedGroupedNotificationType =
   | typeof NOTIFICATION_TYPES.POST_REACTED
   | typeof NOTIFICATION_TYPES.COMMENT_REACTED
   | typeof NOTIFICATION_TYPES.POST_MENTIONED
+  | typeof NOTIFICATION_TYPES.POST_TAGGED
   | typeof NOTIFICATION_TYPES.POST_SHARED;
 
 /**
@@ -100,6 +102,8 @@ export function buildFeedNotificationContent(
       return `Có ${count} người đã bày tỏ cảm xúc về bình luận của bạn.`;
     case NOTIFICATION_TYPES.POST_MENTIONED:
       return `Có ${count} người đã nhắc đến bạn trong một bài viết.`;
+    case NOTIFICATION_TYPES.POST_TAGGED:
+      return 'Bạn đã được gắn thẻ trong một bài viết, đang chờ xác nhận.';
     case NOTIFICATION_TYPES.POST_SHARED:
       return `Có ${count} người đã chia sẻ bài viết của bạn.`;
   }
@@ -115,72 +119,63 @@ const PROFILE_REQUEST_TYPE_LABELS: Record<ProfileRequestType, string> = {
 };
 
 /**
- * Rút gọn mã UUID của yêu cầu thành 8 ký tự đầu in hoa để hiển thị an toàn trong nội dung thông báo.
- */
-export function formatShortRefId(refId: string): string {
-  return refId.trim().slice(0, 8).toUpperCase();
-}
-
-/**
  * Tạo nội dung thông báo ngắn gọn theo FR-48:
- * chỉ chứa mã yêu cầu rút gọn, loại yêu cầu và trạng thái;
+ * chỉ chứa loại yêu cầu và trạng thái;
  * tuyệt đối không đưa SĐT, email, địa chỉ hay lý do từ chối vào nội dung.
  */
 export function buildNotificationContent(
   type: NotificationType,
-  refId: string,
   profileRequestType?: ProfileRequestType,
 ): string {
-  const shortCode = formatShortRefId(refId);
   const profileLabel = profileRequestType
     ? (PROFILE_REQUEST_TYPE_LABELS[profileRequestType] ?? 'cập nhật phả hệ')
     : 'cập nhật phả hệ';
 
   switch (type) {
     case NOTIFICATION_TYPES.JOIN_REQUEST_CREATED:
-      return `Có yêu cầu gia nhập mới (#${shortCode}) đang chờ duyệt.`;
+      return 'Có yêu cầu gia nhập mới đang chờ duyệt.';
     case NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED:
-      return `Yêu cầu gia nhập (#${shortCode}) của bạn đã được phê duyệt.`;
+      return 'Yêu cầu gia nhập của bạn đã được phê duyệt.';
     case NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED:
-      return `Yêu cầu gia nhập (#${shortCode}) của bạn đã bị từ chối.`;
+      return 'Yêu cầu gia nhập của bạn đã bị từ chối.';
     case NOTIFICATION_TYPES.JOIN_REQUEST_ESCALATED:
-      return `Yêu cầu gia nhập (#${shortCode}) đã được chuyển cấp lên Trưởng họ chờ duyệt.`;
+      return 'Yêu cầu gia nhập đã được chuyển cấp lên Trưởng họ chờ duyệt.';
     case NOTIFICATION_TYPES.INVITATION_RECEIVED:
-      return `Bạn có lời mời gia nhập dòng họ (#${shortCode}) đang chờ xác nhận.`;
+      return 'Bạn có lời mời gia nhập dòng họ đang chờ xác nhận.';
     case NOTIFICATION_TYPES.INVITATION_ACCEPTED:
-      return `Lời mời gia nhập (#${shortCode}) đã được chấp nhận.`;
+      return 'Lời mời gia nhập đã được chấp nhận.';
     case NOTIFICATION_TYPES.INVITATION_DECLINED:
-      return `Lời mời gia nhập (#${shortCode}) đã bị từ chối.`;
+      return 'Lời mời gia nhập đã bị từ chối.';
     case NOTIFICATION_TYPES.PROFILE_REQUEST_CREATED:
-      return `Có yêu cầu phả hệ (${profileLabel}) (#${shortCode}) đang chờ duyệt.`;
+      return `Có yêu cầu phả hệ (${profileLabel}) đang chờ duyệt.`;
     case NOTIFICATION_TYPES.PROFILE_REQUEST_ESCALATED:
-      return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) đã được chuyển cấp lên Trưởng họ chờ duyệt.`;
+      return `Yêu cầu phả hệ (${profileLabel}) đã được chuyển cấp lên Trưởng họ chờ duyệt.`;
     case NOTIFICATION_TYPES.PROFILE_REQUEST_APPROVED:
-      return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã được phê duyệt.`;
+      return `Yêu cầu phả hệ (${profileLabel}) của bạn đã được phê duyệt.`;
     case NOTIFICATION_TYPES.PROFILE_REQUEST_REJECTED:
-      return `Yêu cầu phả hệ (${profileLabel}) (#${shortCode}) của bạn đã bị từ chối.`;
+      return `Yêu cầu phả hệ (${profileLabel}) của bạn đã bị từ chối.`;
     case NOTIFICATION_TYPES.SUPPORT_TICKET_CREATED:
-      return `Có phiếu hỗ trợ mới (#${shortCode}) đang chờ xác nhận.`;
+      return 'Có phiếu hỗ trợ mới đang chờ xác nhận.';
     case NOTIFICATION_TYPES.SUPPORT_TICKET_CONFIRMED:
-      return `Phiếu hỗ trợ (#${shortCode}) đã được xác nhận, đang chờ kỹ thuật viên tiếp nhận.`;
+      return 'Phiếu hỗ trợ đã được xác nhận, đang chờ kỹ thuật viên tiếp nhận.';
     case NOTIFICATION_TYPES.SUPPORT_TICKET_NEEDS_FURTHER:
-      return `Phiếu hỗ trợ (#${shortCode}) của bạn cần xử lý thêm.`;
+      return 'Phiếu hỗ trợ của bạn cần xử lý thêm.';
     case NOTIFICATION_TYPES.SUPPORT_TICKET_SUPPLEMENTED:
-      return `Phiếu hỗ trợ (#${shortCode}) đã có thông tin bổ sung.`;
+      return 'Phiếu hỗ trợ đã có thông tin bổ sung.';
     case NOTIFICATION_TYPES.SUPPORT_TICKET_RESOLVED:
-      return `Phiếu hỗ trợ (#${shortCode}) của bạn đã được xử lý.`;
+      return 'Phiếu hỗ trợ của bạn đã được xử lý.';
     case NOTIFICATION_TYPES.SUPPORT_TICKET_REJECTED:
-      return `Phiếu hỗ trợ (#${shortCode}) của bạn đã bị từ chối.`;
+      return 'Phiếu hỗ trợ của bạn đã bị từ chối.';
     case NOTIFICATION_TYPES.CONTRIBUTION_CREATED:
-      return `Có yêu cầu ghi nhận đóng góp mới (#${shortCode}) đang chờ đối chiếu.`;
+      return 'Có yêu cầu ghi nhận đóng góp mới đang chờ đối chiếu.';
     case NOTIFICATION_TYPES.CONTRIBUTION_APPROVED:
-      return `Yêu cầu ghi nhận đóng góp (#${shortCode}) của bạn đã được xác nhận.`;
+      return 'Yêu cầu ghi nhận đóng góp của bạn đã được xác nhận.';
     case NOTIFICATION_TYPES.CONTRIBUTION_REJECTED:
-      return `Yêu cầu ghi nhận đóng góp (#${shortCode}) của bạn đã bị từ chối.`;
+      return 'Yêu cầu ghi nhận đóng góp của bạn đã bị từ chối.';
     case NOTIFICATION_TYPES.CLAN_HEAD_TRANSFERRED:
-      return `Quyền Trưởng họ đã được chuyển giao (#${shortCode}).`;
+      return 'Quyền Trưởng họ đã được chuyển giao.';
     default:
-      return `Bạn có thông báo mới (#${shortCode}).`;
+      return 'Bạn có thông báo mới.';
   }
 }
 
