@@ -572,11 +572,22 @@ describe('MessagesPage', () => {
     });
 
     renderPage('/messages/conv-1');
-    expect(await screen.findByText(/Đời 3 · Chi Nhất/)).toBeTruthy();
+    const lineageMatches = await screen.findAllByText(/Đời 3 · Chi Nhất/);
+    expect(lineageMatches.some((el) => el.classList.contains('msg-sender-lineage'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Thông tin hội thoại' }));
     expect(await screen.findByText('Ảnh & Tệp đã gửi')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: /Tệp \(1\)/i }));
     expect(screen.getAllByText('gia-pha-2026.pdf').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('hiển thị Đời · Chi cho hội thoại 1-1 ở danh sách cột trái, tiêu đề và ngăn thông tin', async () => {
+    renderPage('/messages/conv-1');
+
+    expect(await screen.findByText('Đời 3 · Chi Nhất')).toBeTruthy();
+    expect(screen.getByText(/Đang hoạt động · Đời 3 · Chi Nhất/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thông tin hội thoại' }));
+    expect((await screen.findAllByText('Đời 3 · Chi Nhất')).length).toBeGreaterThanOrEqual(2);
   });
 });

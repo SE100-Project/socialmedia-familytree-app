@@ -141,6 +141,18 @@ export function GroupInfoDrawer({
     }
   }
 
+  const peerLineage =
+    conversation.type === 'DIRECT' && conversation.peer
+      ? [
+          conversation.peer.generation != null
+            ? t('Đời {generation}', { generation: conversation.peer.generation })
+            : null,
+          conversation.peer.branchName,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+
   return (
     <aside className="msg-drawer" aria-label={t('Thông tin hội thoại')}>
       <div className="msg-drawer-head">
@@ -162,7 +174,7 @@ export function GroupInfoDrawer({
           />
           <strong>{conversation.name}</strong>
           <span className="msg-panel-sub">
-            {t('{count} thành viên', { count: conversation.memberCount })}
+            {peerLineage || t('{count} thành viên', { count: conversation.memberCount })}
           </span>
         </div>
 

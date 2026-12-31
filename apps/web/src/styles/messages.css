@@ -224,6 +224,15 @@
   flex-shrink: 0;
 }
 
+.msg-conv-lineage {
+  font-size: 0.75rem;
+  line-height: 1.2;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .msg-conv-bottom {
   display: flex;
   align-items: center;

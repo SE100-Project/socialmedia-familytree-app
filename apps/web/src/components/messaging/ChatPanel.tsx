@@ -281,11 +281,23 @@ export function ChatPanel({
           ? false
           : Boolean(conversation.peer.isOnline)
       : false;
+  const peerLineage =
+    conversation.type === 'DIRECT' && conversation.peer
+      ? [
+          conversation.peer.generation != null
+            ? t('Đời {generation}', { generation: conversation.peer.generation })
+            : null,
+          conversation.peer.branchName,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+  const statusLabel = isPeerOnline ? t('Đang hoạt động') : t('Ngoại tuyến');
   const subtitle =
     conversation.type === 'DIRECT'
-      ? isPeerOnline
-        ? t('Đang hoạt động')
-        : t('Ngoại tuyến')
+      ? peerLineage
+        ? `${statusLabel} · ${peerLineage}`
+        : statusLabel
       : t('{count} thành viên', { count: conversation.memberCount });
 
   const canModerate = conversation.myRole === 'OWNER' || conversation.myRole === 'ADMIN';
