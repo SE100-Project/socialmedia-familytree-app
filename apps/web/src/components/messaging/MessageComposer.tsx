@@ -1,5 +1,13 @@
 import { Paperclip, Send, X } from 'lucide-react';
-import { useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
 import { useT } from '../../lib/i18n';
 import {
   CHAT_ATTACHMENT_ACCEPT,
@@ -35,10 +43,24 @@ export function MessageComposer({
   const t = useT();
   const { show } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dragDepthRef = useRef(0);
   const [content, setContent] = useState('');
   const [attachments, setAttachments] = useState<MediaAssetView[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    if (!content) {
+      el.style.height = '';
+      return;
+    }
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [content]);
 
   if (blockStatus?.isBlocked) {
     return (
@@ -65,9 +87,7 @@ export function MessageComposer({
     );
   }
 
-  async function handleFilesSelected(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
+  async function uploadFiles(files: File[]) {
     if (files.length === 0) return;
 
     const remaining = MAX_ATTACHMENTS - attachments.length;
@@ -87,6 +107,62 @@ export function MessageComposer({
     } finally {
       setUploading(false);
     }
+  }
+
+  async function handleFilesSelected(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    await uploadFiles(files);
+  }
+
+  function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const data = e.clipboardData;
+    if (!data) return;
+    const directFiles = Array.from(data.files ?? []);
+    const itemFiles =
+      directFiles.length > 0
+        ? directFiles
+        : Array.from(data.items ?? [])
+            .filter((item) => item.kind === 'file')
+            .map((item) => item.getAsFile())
+            .filter((f): f is File => Boolean(f));
+    if (itemFiles.length === 0) return;
+    e.preventDefault();
+    void uploadFiles(itemFiles);
+  }
+
+  function hasDraggedFiles(e: DragEvent<HTMLDivElement>): boolean {
+    const types = e.dataTransfer?.types;
+    return Boolean(types && Array.from(types).includes('Files'));
+  }
+
+  function handleDragEnter(e: DragEvent<HTMLDivElement>) {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragging(true);
+  }
+
+  function handleDragOver(e: DragEvent<HTMLDivElement>) {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleDragLeave(e: DragEvent<HTMLDivElement>) {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragging(false);
+  }
+
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length > 0) void uploadFiles(files);
   }
 
   async function handleSubmit() {
@@ -118,7 +194,18 @@ export function MessageComposer({
   const canSend = (Boolean(content.trim()) || attachments.length > 0) && !uploading && !sending;
 
   return (
-    <div className="msg-composer">
+    <div
+      className={`msg-composer${isDragging ? ' is-dragging' : ''}`}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {isDragging && (
+        <div className="msg-drop-hint" role="status">
+          {t('Thả ảnh hoặc tệp vào đây để đính kèm')}
+        </div>
+      )}
       {replyTo && (
         <div className="msg-composer-banner">
           <span>
@@ -175,6 +262,7 @@ export function MessageComposer({
         </button>
 
         <textarea
+          ref={textareaRef}
           className="msg-composer-input"
           rows={1}
           value={content}
@@ -185,6 +273,7 @@ export function MessageComposer({
             if (e.target.value.trim()) onTypingStart();
             else onTypingStop();
           }}
+          onPaste={handlePaste}
           onKeyDown={handleKeyDown}
         />
 

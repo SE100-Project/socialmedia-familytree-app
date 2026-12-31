@@ -3703,6 +3703,11 @@ export const en: Record<string, string> = {
   'Tin nhắn đã được thu hồi': 'Message unsent',
   'Tin nhắn đã bị quản trị viên gỡ': 'Message removed by admin',
   'Mất kết nối tạm thời, vui lòng thử lại': 'Connection lost briefly, please try again',
+  'Đang kết nối lại máy chủ tin nhắn...': 'Reconnecting to messaging server...',
+  'Xem ảnh {name}': 'View photo {name}',
+  '{count} tin nhắn mới': '{count} new messages',
+  'Cuộn xuống cuối': 'Scroll to bottom',
+  'Thả ảnh hoặc tệp vào đây để đính kèm': 'Drop photos or files here to attach',
   'Nhắn tin': 'Message',
 
   // Gọi thoại & Video 1–1 (M2B)

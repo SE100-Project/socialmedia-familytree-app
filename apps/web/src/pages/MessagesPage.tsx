@@ -418,6 +418,7 @@ export function MessagesPage() {
             loadingOlder={loadingOlder}
             onlineIds={onlineIds}
             offlineIds={offlineIds}
+            connected={chat.connected}
             typingNames={Object.values(typingByUser)}
             onBackMobile={() => navigate('/messages')}
             onToggleSearch={() => {

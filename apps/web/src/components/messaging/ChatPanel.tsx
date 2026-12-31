@@ -1,4 +1,5 @@
 import {
+  ArrowDown,
   ArrowLeft,
   Download,
   FileText,
@@ -12,7 +13,7 @@ import {
   Trash2,
   Video,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../../lib/i18n';
 import {
   CHAT_REACTION_EMOJIS,
@@ -22,8 +23,13 @@ import {
 } from '../../lib/messaging-api';
 import { getInitials } from '../../lib/text';
 import type { CallKind } from '../../lib/use-webrtc-call';
+import { PhotoViewer } from '../feed/PhotoViewer';
+import type { LightboxItem } from '../feed/PostContentRenderer';
 import { Avatar, Button } from '../ui';
 import { MessageComposer } from './MessageComposer';
+
+const GROUP_WINDOW_MS = 5 * 60 * 1000;
+const NEAR_BOTTOM_PX = 120;
 
 export interface ChatPanelProps {
   conversation: ConversationDetail;
@@ -34,6 +40,7 @@ export interface ChatPanelProps {
   loadingOlder: boolean;
   onlineIds: ReadonlySet<string>;
   offlineIds?: ReadonlySet<string>;
+  connected?: boolean;
   typingNames: string[];
   onBackMobile: () => void;
   onToggleSearch: () => void;
@@ -75,6 +82,16 @@ function formatCallLogDuration(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function isSameMessageGroup(a: MessageView | undefined, b: MessageView | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.type !== 'TEXT' || b.type !== 'TEXT') return false;
+  if (a.recalledAt || a.deletedByModAt || b.recalledAt || b.deletedByModAt) return false;
+  if (a.senderId !== b.senderId) return false;
+  if (dayKey(a.createdAt) !== dayKey(b.createdAt)) return false;
+  const diff = Math.abs(new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return diff <= GROUP_WINDOW_MS;
+}
+
 export function ChatPanel({
   conversation,
   myAccountId,
@@ -84,6 +101,7 @@ export function ChatPanel({
   loadingOlder,
   onlineIds,
   offlineIds,
+  connected = true,
   typingNames,
   onBackMobile,
   onToggleSearch,
@@ -103,16 +121,89 @@ export function ChatPanel({
   const t = useT();
   const [replyTo, setReplyTo] = useState<MessageView | null>(null);
   const [emojiPickerFor, setEmojiPickerFor] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [showDisconnectedBanner, setShowDisconnectedBanner] = useState(false);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [unseenBelowCount, setUnseenBelowCount] = useState(0);
+  const threadRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const lastMsgIdRef = useRef<string | null>(null);
+  const isNearBottomRef = useRef(true);
 
   useEffect(() => {
-    const latestId = messages[messages.length - 1]?.id ?? null;
-    if (latestId && latestId !== lastMsgIdRef.current) {
-      endRef.current?.scrollIntoView?.({ behavior: 'auto' });
+    if (connected) {
+      setShowDisconnectedBanner(false);
+      return;
     }
+    const timer = window.setTimeout(() => {
+      setShowDisconnectedBanner(true);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [connected]);
+
+  useEffect(() => {
+    const latest = messages[messages.length - 1];
+    const latestId = latest?.id ?? null;
+    if (!latestId || latestId === lastMsgIdRef.current) return;
+
+    const prevLastId = lastMsgIdRef.current;
     lastMsgIdRef.current = latestId;
+
+    const isInitial = prevLastId === null;
+    const isFromMe = latest?.senderId === myAccountId;
+    if (isInitial || isFromMe || isNearBottomRef.current) {
+      endRef.current?.scrollIntoView?.({ behavior: 'auto' });
+      isNearBottomRef.current = true;
+      setShowJumpToBottom(false);
+      setUnseenBelowCount(0);
+    } else {
+      setShowJumpToBottom(true);
+      setUnseenBelowCount((prev) => prev + 1);
+    }
+  }, [messages, myAccountId]);
+
+  const { chatImages, imageIndexById } = useMemo(() => {
+    const list: { id: string; item: LightboxItem }[] = [];
+    const indexMap = new Map<string, number>();
+    for (const msg of messages) {
+      if (msg.recalledAt || msg.deletedByModAt) continue;
+      for (const att of msg.attachments) {
+        if (att.kind !== 'IMAGE') continue;
+        indexMap.set(att.id, list.length);
+        list.push({
+          id: att.id,
+          item: {
+            mediaKey: att.id,
+            url: att.url,
+            thumbUrl: att.thumbnailUrl ?? undefined,
+            caption: att.fileName,
+          },
+        });
+      }
+    }
+    return { chatImages: list, imageIndexById: indexMap };
   }, [messages]);
+
+  function handleThreadScroll() {
+    const el = threadRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distance < NEAR_BOTTOM_PX;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setShowJumpToBottom(false);
+      setUnseenBelowCount(0);
+    } else {
+      setShowJumpToBottom(true);
+    }
+  }
+
+  function handleJumpToBottom() {
+    endRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    setUnseenBelowCount(0);
+  }
 
   const title = conversation.name ?? conversation.peer?.fullName ?? t('Thành viên');
   const isPeerOnline =
@@ -218,7 +309,13 @@ export function ChatPanel({
         </div>
       </header>
 
-      <div className="msg-thread-wrap">
+      {showDisconnectedBanner && (
+        <div className="msg-conn-banner" role="status" aria-live="polite">
+          {t('Đang kết nối lại máy chủ tin nhắn...')}
+        </div>
+      )}
+
+      <div className="msg-thread-wrap" ref={threadRef} onScroll={handleThreadScroll}>
         {hasOlder && (
           <div className="msg-load-more">
             <Button size="sm" variant="secondary" disabled={loadingOlder} onClick={onLoadOlder}>
@@ -239,10 +336,23 @@ export function ChatPanel({
 
         {messages.map((msg, idx) => {
           const prev = messages[idx - 1];
+          const next = messages[idx + 1];
           const showDate = !prev || dayKey(prev.createdAt) !== dayKey(msg.createdAt);
           const isMine = msg.senderId === myAccountId;
           const isHidden = Boolean(msg.recalledAt || msg.deletedByModAt);
           const canDelete = msg.type === 'TEXT' && !isHidden && (isMine || canModerate);
+          const groupedWithPrev = isSameMessageGroup(prev, msg);
+          const groupedWithNext = isSameMessageGroup(msg, next);
+          const isGroupStart = !groupedWithPrev;
+          const isGroupEnd = !groupedWithNext;
+          const groupClass =
+            isGroupStart && isGroupEnd
+              ? ''
+              : isGroupStart
+                ? ' is-group-start'
+                : isGroupEnd
+                  ? ' is-group-end'
+                  : ' is-group-mid';
 
           if (msg.type === 'CALL_LOG') {
             const meta = (msg.callMeta ?? {}) as {
@@ -301,25 +411,33 @@ export function ChatPanel({
           }
 
           return (
-            <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div
+              key={msg.id}
+              className={`msg-thread-item${groupedWithPrev ? ' is-grouped-prev' : ''}`}
+            >
               {showDate && (
                 <div className="msg-date-divider">{formatDateDivider(msg.createdAt)}</div>
               )}
 
-              <div className={`msg-row ${isMine ? 'is-mine' : 'is-other'}`}>
-                {!isMine && (
-                  <Avatar
-                    src={msg.senderAvatarUrl}
-                    name={msg.senderName ?? t('Thành viên')}
-                    fallbackText={getInitials(msg.senderName ?? '?')}
-                    size={30}
-                    tone="lam"
-                    decorative
-                  />
-                )}
+              <div
+                className={`msg-row ${isMine ? 'is-mine' : 'is-other'}${groupClass}${emojiPickerFor === msg.id ? ' has-picker-open' : ''}`}
+              >
+                {!isMine &&
+                  (isGroupEnd ? (
+                    <Avatar
+                      src={msg.senderAvatarUrl}
+                      name={msg.senderName ?? t('Thành viên')}
+                      fallbackText={getInitials(msg.senderName ?? '?')}
+                      size={30}
+                      tone="lam"
+                      decorative
+                    />
+                  ) : (
+                    <span className="msg-avatar-spacer" aria-hidden="true" />
+                  ))}
 
                 <div className="msg-bubble-col">
-                  {!isMine && conversation.type !== 'DIRECT' && (
+                  {!isMine && conversation.type !== 'DIRECT' && isGroupStart && (
                     <span className="msg-sender-name">
                       {msg.senderName ?? t('Thành viên')}
                     </span>
@@ -344,12 +462,14 @@ export function ChatPanel({
                     <div className="msg-att-grid">
                       {msg.attachments.map((att) => {
                         if (att.kind === 'IMAGE') {
+                          const imgIdx = imageIndexById.get(att.id) ?? 0;
                           return (
-                            <a
+                            <button
                               key={att.id}
-                              href={att.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                              type="button"
+                              className="msg-att-img-btn"
+                              aria-label={t('Xem ảnh {name}', { name: att.fileName })}
+                              onClick={() => setLightboxIndex(imgIdx)}
                             >
                               <img
                                 src={att.thumbnailUrl ?? att.url}
@@ -357,7 +477,7 @@ export function ChatPanel({
                                 className="msg-att-img"
                                 loading="lazy"
                               />
-                            </a>
+                            </button>
                           );
                         }
                         if (att.kind === 'VIDEO') {
@@ -409,8 +529,8 @@ export function ChatPanel({
                     </div>
                   )}
 
-                  <div className="msg-meta-row">
-                    <span>{formatMsgTime(msg.createdAt)}</span>
+                  <div className={`msg-meta-row${isGroupEnd ? '' : ' is-compact'}`}>
+                    {isGroupEnd && <span>{formatMsgTime(msg.createdAt)}</span>}
                     {!isHidden && msg.type === 'TEXT' && (
                       <div className="msg-actions-bar">
                         <button
@@ -475,6 +595,21 @@ export function ChatPanel({
         <div ref={endRef} />
       </div>
 
+      {showJumpToBottom && (
+        <button
+          type="button"
+          className="msg-jump-bottom-btn"
+          onClick={handleJumpToBottom}
+        >
+          <ArrowDown size={15} aria-hidden="true" />
+          <span>
+            {unseenBelowCount > 0
+              ? t('{count} tin nhắn mới', { count: unseenBelowCount })
+              : t('Cuộn xuống cuối')}
+          </span>
+        </button>
+      )}
+
       {typingNames.length > 0 && (
         <div className="msg-typing-note" aria-live="polite">
           {t('{names} đang gõ...', { names: typingNames.join(', ') })}
@@ -490,6 +625,15 @@ export function ChatPanel({
         onSend={onSend}
         onTypingStart={onTypingStart}
         onTypingStop={onTypingStop}
+      />
+
+      <PhotoViewer
+        isOpen={lightboxIndex !== null}
+        items={chatImages.map((entry) => entry.item)}
+        index={lightboxIndex ?? 0}
+        fallbackTitle={title}
+        onChangeIndex={setLightboxIndex}
+        onClose={() => setLightboxIndex(null)}
       />
     </section>
   );

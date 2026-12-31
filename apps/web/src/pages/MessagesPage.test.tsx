@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
+import { mediaApi } from '../lib/media-api';
 import { messagingApi, type ConversationDetail, type ConversationSummary, type MessageView } from '../lib/messaging-api';
 import { MessagesPage } from './MessagesPage';
 
@@ -357,5 +358,103 @@ describe('MessagesPage', () => {
       expect(openDirectSpy).toHaveBeenCalledWith({ targetAccountId: 'acc-3' });
     });
     expect(await screen.findByRole('heading', { name: 'Nguyễn C' })).toBeTruthy();
+  });
+
+  it('mở lightbox PhotoViewer khi bấm vào ảnh đính kèm trong chat', async () => {
+    vi.spyOn(messagingApi, 'listMessages').mockResolvedValueOnce({
+      items: [
+        {
+          ...sampleMessage,
+          id: 'img-msg-1',
+          content: null,
+          attachments: [
+            {
+              id: 'img-att-1',
+              mediaAssetId: 'm-img-1',
+              kind: 'IMAGE',
+              fileName: 'anh-gio-to.jpg',
+              mimeType: 'image/jpeg',
+              sizeBytes: 4096,
+              width: 800,
+              height: 600,
+              durationSec: null,
+              url: 'https://example.com/anh-gio-to.jpg',
+              thumbnailUrl: 'https://example.com/anh-gio-to-thumb.jpg',
+              sortOrder: 0,
+            },
+          ],
+        },
+      ],
+      nextCursor: null,
+      prevCursor: null,
+    });
+
+    renderPage('/messages/conv-1');
+
+    const imgBtn = await screen.findByRole('button', { name: 'Xem ảnh anh-gio-to.jpg' });
+    fireEvent.click(imgBtn);
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('dán ảnh trực tiếp vào ô nhập tin nhắn để tải tệp đính kèm', async () => {
+    const uploadSpy = vi.spyOn(mediaApi, 'uploadChatAttachment').mockResolvedValueOnce({
+      id: 'asset-paste-1',
+      fileName: 'clipboard.png',
+      mimeType: 'image/png',
+      sizeBytes: 1024,
+      url: 'https://example.com/clipboard.png',
+      kind: 'IMAGE',
+      status: 'READY',
+    } as never);
+
+    renderPage('/messages/conv-1');
+    const input = await screen.findByLabelText('Nội dung tin nhắn');
+    const file = new File(['abc'], 'clipboard.png', { type: 'image/png' });
+
+    fireEvent.paste(input, {
+      clipboardData: {
+        files: [file],
+        items: [],
+      },
+    });
+
+    await waitFor(() => {
+      expect(uploadSpy).toHaveBeenCalledWith(file);
+    });
+    expect(await screen.findByText('clipboard.png')).toBeTruthy();
+  });
+
+  it('gom cụm các tin nhắn liên tiếp của cùng một người gửi trong 5 phút', async () => {
+    vi.spyOn(messagingApi, 'listMessages').mockResolvedValueOnce({
+      items: [
+        {
+          ...sampleMessage,
+          id: 'g-1',
+          senderId: 'acc-2',
+          content: 'Tin đầu cụm',
+          attachments: [],
+          createdAt: '2026-12-30T08:00:00.000Z',
+        },
+        {
+          ...sampleMessage,
+          id: 'g-2',
+          senderId: 'acc-2',
+          content: 'Tin cuối cụm',
+          attachments: [],
+          createdAt: '2026-12-30T08:02:00.000Z',
+        },
+      ],
+      nextCursor: null,
+      prevCursor: null,
+    });
+
+    renderPage('/messages/conv-1');
+    const firstBubble = await screen.findByText('Tin đầu cụm');
+    const lastBubble = await screen.findByText('Tin cuối cụm');
+
+    expect(firstBubble.closest('.msg-row')?.className).toContain('is-group-start');
+    expect(lastBubble.closest('.msg-row')?.className).toContain('is-group-end');
+    expect(screen.getAllByText(/15:02|08:02/)).toHaveLength(1);
+    expect(screen.queryByText(/15:00|08:00/)).toBeNull();
   });
 });
