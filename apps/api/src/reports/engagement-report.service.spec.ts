@@ -10,6 +10,7 @@ import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContributionReportService } from './contribution-report.service';
+import { DemographicReportService } from './demographic-report.service';
 import { EngagementReportQueryDto } from './engagement-report.dto';
 import { EngagementReportService } from './engagement-report.service';
 import { FinancialReportService } from './financial-report.service';
@@ -186,6 +187,7 @@ describe('EngagementReportService — B3-10 (UC-38): Thống kê tương tác th
     const controller = new ReportsController(
       {} as FinancialReportService,
       {} as ContributionReportService,
+      {} as DemographicReportService,
       service,
     );
     return { controller, service, prisma };
