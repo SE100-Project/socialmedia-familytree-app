@@ -199,6 +199,17 @@ export function ConversationList({
             : t('Bắt đầu cuộc trò chuyện');
           const roomTag =
             conv.type === 'CLAN' ? t('Toàn họ') : conv.type === 'BRANCH' ? t('Chi') : null;
+          const peerLineage =
+            conv.type === 'DIRECT' && conv.peer
+              ? [
+                  conv.peer.generation != null
+                    ? t('Đời {generation}', { generation: conv.peer.generation })
+                    : null,
+                  conv.peer.branchName,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : '';
 
           return (
             <button
@@ -229,6 +240,7 @@ export function ConversationList({
                     {formatShortTime(conv.lastMessageAt ?? conv.createdAt)}
                   </span>
                 </div>
+                {peerLineage && <div className="msg-conv-lineage">{peerLineage}</div>}
                 <div className="msg-conv-bottom">
                   {(() => {
                     const draftText = activeId !== conv.id ? drafts?.[conv.id]?.trim() : '';
