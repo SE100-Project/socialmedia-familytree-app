@@ -120,17 +120,9 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
 
   it('serializes concurrent createClan calls and enforces case-insensitive branch uniqueness on PostgreSQL', async () => {
     const founder1 = await createTestAccount('fnd001');
-    const founder2 = await createTestAccount('fnd002');
 
     const user1: AuthUser = {
       id: founder1.id,
-      profileId: null,
-      clanId: null,
-      profileLinks: [],
-      roles: [],
-    };
-    const user2: AuthUser = {
-      id: founder2.id,
       profileId: null,
       clanId: null,
       profileLinks: [],
@@ -144,7 +136,7 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
         ancestor: { fullName: 'Cụ Tổ PG', gender: Gender.MALE },
         creator: { fullName: 'Trưởng Họ 1', gender: Gender.MALE, generation: 3 },
       }),
-      clanService.createClan(user2, {
+      clanService.createClan(user1, {
         name: 'Dòng họ Postgres Hai',
         clanCode: 'CLAN-PG-2',
         ancestor: { fullName: 'Cụ Tổ PG 2', gender: Gender.MALE },

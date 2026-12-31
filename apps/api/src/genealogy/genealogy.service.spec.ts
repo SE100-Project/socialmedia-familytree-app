@@ -741,14 +741,14 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         }),
       );
 
-      // Gọi lần hai bởi cùng tài khoản hoặc tài khoản trống khác đều thất bại
-      await expect(
-        service.createClan(unlinkedUser('acc-second'), {
-          name: 'Dòng họ Thứ Hai',
-          ancestor: { fullName: 'Tổ 2', gender: Gender.MALE },
-          creator: { fullName: 'Người 2', gender: Gender.MALE },
-        }),
-      ).rejects.toThrow(ConflictException);
+      // Tài khoản trống khác có thể khởi tạo dòng họ độc lập, còn tài khoản đã gắn dòng họ thì bị từ chối
+      const second = await service.createClan(unlinkedUser('acc-second'), {
+        name: 'Dòng họ Thứ Hai',
+        ancestor: { fullName: 'Tổ 2', gender: Gender.MALE },
+        creator: { fullName: 'Người 2', gender: Gender.MALE },
+      });
+      expect(second.clan.id).not.toBe(result.clan.id);
+      expect(second.role).toBe(RoleType.CLAN_HEAD);
 
       const clanHeadAsAuth = memberUser('acc-founder', result.clan.id, result.creatorProfile.id, [
         { type: RoleType.CLAN_HEAD, clanId: result.clan.id, branchId: null },
@@ -1015,9 +1015,11 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
         creator: { fullName: 'Trưởng Họ', gender: Gender.MALE },
       });
 
-      await expect(service.getInitStatus(unlinkedUser('acc-other'))).resolves.toMatchObject({
+      await expect(service.getInitStatus(unlinkedUser('acc-other'))).resolves.toEqual({
         initialized: true,
-        canInitialize: false,
+        canInitialize: true,
+        requiresSetupCode: false,
+        reason: null,
       });
       await expect(
         service.getInitStatus(
@@ -1032,9 +1034,9 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
     });
   });
 
-  describe('CLAN_SETUP_CODE fail-closed (PR 2A / P0-1)', () => {
+  describe('CLAN_SETUP_CODE tùy chọn', () => {
     it.each(['production', 'staging', 'PRODUCTION', '', '   ', undefined])(
-      'NODE_ENV=%p chưa đặt CLAN_SETUP_CODE thì khóa khởi tạo dòng họ',
+      'NODE_ENV=%p chưa đặt CLAN_SETUP_CODE vẫn cho khởi tạo dòng họ mới',
       async (nodeEnv) => {
         const previous = process.env.NODE_ENV;
         if (nodeEnv === undefined) {
@@ -1043,20 +1045,19 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
           process.env.NODE_ENV = nodeEnv;
         }
         try {
-          const user = unlinkedUser('acc-fail-closed');
+          const user = unlinkedUser(`acc-no-code-${nodeEnv ?? 'undef'}`);
           await expect(service.getInitStatus(user)).resolves.toEqual({
             initialized: false,
-            canInitialize: false,
+            canInitialize: true,
             requiresSetupCode: false,
-            reason: expect.stringContaining('chưa đặt mã khởi tạo'),
+            reason: null,
           });
-          await expect(
-            service.createClan(user, {
-              name: 'Dòng họ Mở',
-              ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
-              creator: { fullName: 'Người Lạ', gender: Gender.MALE },
-            }),
-          ).rejects.toThrow(ForbiddenException);
+          const created = await service.createClan(user, {
+            name: 'Dòng họ Mở',
+            ancestor: { fullName: 'Cụ Tổ', gender: Gender.MALE },
+            creator: { fullName: 'Người Tạo', gender: Gender.MALE },
+          });
+          expect(created.role).toBe(RoleType.CLAN_HEAD);
         } finally {
           if (previous === undefined) {
             delete process.env.NODE_ENV;
@@ -1762,14 +1763,15 @@ describe('GenealogyService (B2-01, B2-02, B2-04)', () => {
       expect(reactivated.startDate?.toISOString().slice(0, 10)).toBe('2000-01-01');
     });
 
-    it('serializes concurrent createClan calls via advisory lock so only one succeeds', async () => {
+    it('serializes concurrent createClan calls from the same account via advisory lock so only one succeeds', async () => {
+      const sameUser = unlinkedUser('acc-race-same');
       const results = await Promise.allSettled([
-        service.createClan(unlinkedUser('acc-race-1'), {
+        service.createClan(sameUser, {
           name: 'Dòng họ Thứ Nhất',
           ancestor: { fullName: 'Tổ 1', gender: Gender.MALE },
           creator: { fullName: 'Trưởng 1', gender: Gender.MALE },
         }),
-        service.createClan(unlinkedUser('acc-race-2'), {
+        service.createClan(sameUser, {
           name: 'Dòng họ Thứ Hai',
           ancestor: { fullName: 'Tổ 2', gender: Gender.MALE },
           creator: { fullName: 'Trưởng 2', gender: Gender.MALE },
