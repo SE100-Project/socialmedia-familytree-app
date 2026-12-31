@@ -2795,21 +2795,14 @@ async function executeMockApi<T>(
     const linked = Boolean(user.profileId || user.clanId);
     return {
       initialized: Boolean(db.clan),
-      canInitialize: !db.clan && !linked,
+      canInitialize: !linked,
       requiresSetupCode: false,
-      reason: linked
-        ? 'Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm'
-        : db.clan
-          ? 'Hệ thống đã có dữ liệu dòng họ. Vui lòng gửi yêu cầu xin gia nhập gia phả.'
-          : null,
+      reason: linked ? 'Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm' : null,
     } as T;
   }
 
   if (pathname === '/clans' && method === 'POST') {
     const body = parseBody<CreateClanPayload>(init);
-    if (db.clan) {
-      throw new ApiError('Hệ thống đã khởi tạo dòng họ, không thể khởi tạo lại', 409);
-    }
     if (user.profileId || user.clanId) {
       throw new ApiError('Tài khoản của bạn đã liên kết với một hồ sơ dòng họ', 409);
     }

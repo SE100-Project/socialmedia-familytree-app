@@ -15,7 +15,6 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { LoginRateLimitService } from '../auth/login-rate-limit.service';
 import { PolicyService } from '../auth/policy.service';
-import { isDevOrTestEnv } from '../common/runtime-env';
 import { PrismaService } from '../prisma/prisma.service';
 import { ClanStatsDto, CreateClanDto, CreatorRelationToAncestor } from './dto';
 import {
@@ -29,8 +28,6 @@ import { RelationshipService } from './relationship.service';
 import { ConversationSyncService } from '../messaging/conversation-sync.service';
 
 const MAX_INTERMEDIATES = 20;
-const SETUP_CODE_MISSING =
-  'Máy chủ chưa đặt mã khởi tạo dòng họ. Vui lòng liên hệ người quản trị máy chủ.';
 
 export interface InitClanResult {
   clan: Clan;
@@ -72,13 +69,13 @@ export class ClanService {
   async getInitStatus(user: AuthUser): Promise<ClanInitStatus> {
     const existingClanCount = await this.prisma.clan.count();
     const initialized = existingClanCount > 0;
-    const requiresSetupCode = !initialized && this.setupCode() !== null;
+    const requiresSetupCode = this.setupCode() !== null;
 
     if (this.policy.isTechSupport(user)) {
       return {
         initialized,
         canInitialize: false,
-        requiresSetupCode,
+        requiresSetupCode: false,
         reason: 'Tài khoản kỹ thuật viên không được phép khởi tạo dòng họ',
       };
     }
@@ -87,31 +84,13 @@ export class ClanService {
       return {
         initialized,
         canInitialize: false,
-        requiresSetupCode,
+        requiresSetupCode: false,
         reason: 'Tài khoản đã gắn với một dòng họ, không thể khởi tạo thêm',
       };
     }
 
-    if (initialized) {
-      return {
-        initialized: true,
-        canInitialize: false,
-        requiresSetupCode,
-        reason: 'Hệ thống đã có dữ liệu dòng họ. Vui lòng gửi yêu cầu xin gia nhập gia phả.',
-      };
-    }
-
-    if (this.isSetupCodeMissing()) {
-      return {
-        initialized: false,
-        canInitialize: false,
-        requiresSetupCode,
-        reason: SETUP_CODE_MISSING,
-      };
-    }
-
     return {
-      initialized: false,
+      initialized,
       canInitialize: true,
       requiresSetupCode,
       reason: null,
@@ -119,7 +98,7 @@ export class ClanService {
   }
 
   /**
-   * UC-07 (`B2-01`): Khởi tạo dòng họ đầu tiên khi hệ thống còn trống.
+   * UC-07 (`B2-01`): Khởi tạo một dòng họ mới cho tài khoản chưa gắn với dòng họ nào.
    * Tạo trong một transaction duy nhất: Clan, hồ sơ tổ tiên, hồ sơ người tạo, liên kết tài khoản, vai trò CLAN_HEAD và audit.
    */
   async createClan(user: AuthUser, dto: CreateClanDto): Promise<InitClanResult> {
@@ -165,12 +144,7 @@ export class ClanService {
     const clanCode = dto.clanCode?.trim().toUpperCase() || this.generateClanCode(clanName);
 
     return this.prisma.$transaction(async (tx) => {
-      await acquireTxAdvisoryLock(tx, 'clan_singleton', 'init_clan');
-
-      const existingClanCount = await tx.clan.count();
-      if (existingClanCount > 0) {
-        throw new ConflictException('Hệ thống đã có dòng họ, không thể khởi tạo dòng họ thứ hai');
-      }
+      await acquireTxAdvisoryLock(tx, 'clan_init_account', user.id);
 
       const [existingOwnedProfile, existingLink] = await Promise.all([
         tx.memberProfile.findUnique({ where: { accountId: user.id } }),
@@ -399,22 +373,12 @@ export class ClanService {
   }
 
   /**
-   * Fail-closed: mọi môi trường ngoài `development`/`test` (kể cả khi chưa đặt `NODE_ENV`
-   * hoặc đặt giá trị khác như `staging`) đều bắt buộc có `CLAN_SETUP_CODE`, tránh mở quyền
-   * khởi tạo dòng họ khi quên cấu hình biến môi trường.
-   */
-  private isSetupCodeMissing(): boolean {
-    return !isDevOrTestEnv() && this.setupCode() === null;
-  }
-
-  /**
-   * UC-07: người khởi tạo trở thành Trưởng họ, nên phải có mã do người quản trị máy chủ cấp.
-   * Không có mã thì ai đăng ký trước cũng chiếm được quyền Trưởng họ khi hệ thống còn trống.
+   * UC-07: nếu máy chủ cấu hình `CLAN_SETUP_CODE`, yêu cầu nhập đúng mã mới cho khởi tạo dòng họ.
+   * Khi chưa đặt biến này, tài khoản chưa gắn với dòng họ nào có thể tự tạo dòng họ mới.
    */
   private async assertSetupCode(accountId: string, provided?: string): Promise<void> {
     const expected = this.setupCode();
     if (!expected) {
-      if (this.isSetupCodeMissing()) throw new ForbiddenException(SETUP_CODE_MISSING);
       return;
     }
 

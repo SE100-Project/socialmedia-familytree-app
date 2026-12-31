@@ -489,6 +489,11 @@ describePg('Khôi phục mật khẩu, phiên đăng nhập và mã khởi tạo
     expect(JSON.stringify(await prisma.auditLog.findMany())).not.toContain(SETUP_CODE);
     expect((await call('GET', '/clans/init-status', undefined, outsider)).body).toMatchObject({
       initialized: true,
+      canInitialize: true,
+      requiresSetupCode: true,
+    });
+    expect((await call('GET', '/clans/init-status', undefined, founder)).body).toMatchObject({
+      initialized: true,
       canInitialize: false,
       requiresSetupCode: false,
     });

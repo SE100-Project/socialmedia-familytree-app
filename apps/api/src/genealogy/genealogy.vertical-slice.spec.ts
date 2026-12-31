@@ -1163,7 +1163,7 @@ describe('B2-06 Vertical Slice: Khởi tạo dòng họ → Chi → Yêu cầu c
     };
     expect(await clansController.getInitStatus(outsiderAccount)).toMatchObject({
       initialized: true,
-      canInitialize: false,
+      canInitialize: true,
     });
 
     const clanHead: AuthUser = {
