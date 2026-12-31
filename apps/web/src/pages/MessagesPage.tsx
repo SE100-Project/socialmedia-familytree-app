@@ -1,7 +1,7 @@
 import { MessageCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { ChatPanel } from '../components/messaging/ChatPanel';
+import { ChatPanel, type ChatMessageItem } from '../components/messaging/ChatPanel';
 import { ConversationList } from '../components/messaging/ConversationList';
 import { GroupInfoDrawer } from '../components/messaging/GroupInfoDrawer';
 import { MessageSearchPanel } from '../components/messaging/MessageSearchPanel';
@@ -19,6 +19,22 @@ import { useChatSocket } from '../lib/use-chat-socket';
 import { useCall } from '../lib/use-webrtc-call';
 import '../styles/messages.css';
 
+const DRAFTS_STORAGE_KEY = 'giapha:msg-drafts';
+
+function loadSavedDrafts(): Record<string, string> {
+  try {
+    const raw = window.sessionStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, string>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
 export function MessagesPage() {
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
@@ -34,13 +50,15 @@ export function MessagesPage() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [activeConv, setActiveConv] = useState<ConversationDetail | null>(null);
-  const [messages, setMessages] = useState<MessageView[]>([]);
+  const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, string>>(loadSavedDrafts);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [openingDirectId, setOpeningDirectId] = useState<string | null>(null);
   const [typingByUser, setTypingByUser] = useState<Record<string, string>>({});
   const typingTimersRef = useRef<Record<string, number>>({});
 
@@ -165,9 +183,26 @@ export function MessagesPage() {
       });
 
       if (msg.conversationId === conversationId) {
-        setMessages((prev) =>
-          prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
-        );
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) {
+            return prev.filter(
+              (m) =>
+                m.id === msg.id ||
+                !(m.deliveryStatus && m.clientMessageId && msg.clientMessageId && m.clientMessageId === msg.clientMessageId),
+            );
+          }
+          if (msg.clientMessageId) {
+            const optIdx = prev.findIndex(
+              (m) => m.clientMessageId === msg.clientMessageId,
+            );
+            if (optIdx >= 0) {
+              const next = [...prev];
+              next[optIdx] = msg;
+              return next;
+            }
+          }
+          return [...prev, msg];
+        });
         if (msg.senderId !== myAccountId) {
           markReadWs(conversationId, msg.id);
         }
@@ -294,6 +329,79 @@ export function MessagesPage() {
     }
   }
 
+  const handleDraftChange = useCallback((convId: string, value: string) => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      if (value.trim()) next[convId] = value;
+      else delete next[convId];
+      try {
+        window.sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Bỏ qua lỗi bộ nhớ phiên
+      }
+      return next;
+    });
+  }, []);
+
+  async function dispatchSend(
+    targetConvId: string,
+    optimisticId: string,
+    sendPayload: {
+      content?: string;
+      replyToId?: string;
+      mediaAssetIds?: string[];
+      clientMessageId: string;
+    },
+  ) {
+    try {
+      const ack = await sendMessageWs({
+        conversationId: targetConvId,
+        ...sendPayload,
+      });
+      if (!ack.ok) {
+        show('error', ack.message || t('Không gửi được tin nhắn'));
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === optimisticId ? { ...m, deliveryStatus: 'failed' } : m,
+          ),
+        );
+        return;
+      }
+      setMessages((prev) => {
+        const alreadyHasReal = prev.some((m) => m.id === ack.message.id);
+        if (alreadyHasReal) {
+          return prev.filter(
+            (m) =>
+              m.id !== optimisticId &&
+              !(
+                m.id !== ack.message.id &&
+                m.clientMessageId &&
+                m.clientMessageId === ack.message.clientMessageId
+              ),
+          );
+        }
+        const idx = prev.findIndex(
+          (m) =>
+            m.id === optimisticId ||
+            Boolean(m.clientMessageId && m.clientMessageId === ack.message.clientMessageId),
+        );
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = ack.message;
+          return next;
+        }
+        return [...prev, ack.message];
+      });
+    } catch (err) {
+      show('error', (err as Error).message || t('Không gửi được tin nhắn'));
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === optimisticId ? { ...m, deliveryStatus: 'failed' } : m,
+        ),
+      );
+    }
+  }
+
   async function handleSend(payload: {
     content?: string;
     replyToId?: string;
@@ -304,25 +412,59 @@ export function MessagesPage() {
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : `cid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const optimisticId = `optimistic-${clientMessageId}`;
+    const replyTarget = payload.replyToId
+      ? messages.find((m) => m.id === payload.replyToId)
+      : undefined;
 
-    try {
-      const ack = await sendMessageWs({
-        conversationId,
+    const optimisticMsg: ChatMessageItem = {
+      id: optimisticId,
+      conversationId,
+      senderId: myAccountId,
+      senderName: user?.displayName ?? null,
+      senderAvatarUrl: user?.avatarUrl ?? user?.portraitUrl ?? null,
+      type: 'TEXT',
+      clientMessageId,
+      content: payload.content ?? null,
+      replyTo: replyTarget
+        ? {
+            id: replyTarget.id,
+            senderId: replyTarget.senderId,
+            senderName: replyTarget.senderName,
+            content: replyTarget.content,
+            recalled: Boolean(replyTarget.recalledAt || replyTarget.deletedByModAt),
+          }
+        : null,
+      callMeta: null,
+      attachments: [],
+      reactions: [],
+      recalledAt: null,
+      deletedByModAt: null,
+      createdAt: new Date().toISOString(),
+      deliveryStatus: 'sending',
+      retryPayload: {
         ...payload,
         clientMessageId,
-      });
-      if (!ack.ok) {
-        show('error', ack.message || t('Không gửi được tin nhắn'));
-        return false;
-      }
-      setMessages((prev) =>
-        prev.some((m) => m.id === ack.message.id) ? prev : [...prev, ack.message],
-      );
-      return true;
-    } catch (err) {
-      show('error', (err as Error).message || t('Không gửi được tin nhắn'));
-      return false;
-    }
+      },
+    };
+
+    setMessages((prev) => [...prev, optimisticMsg]);
+    handleDraftChange(conversationId, '');
+    void dispatchSend(conversationId, optimisticId, {
+      ...payload,
+      clientMessageId,
+    });
+    return true;
+  }
+
+  function handleRetryMessage(failedMsg: ChatMessageItem) {
+    if (!failedMsg.retryPayload || !conversationId) return;
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === failedMsg.id ? { ...m, deliveryStatus: 'sending' } : m,
+      ),
+    );
+    void dispatchSend(conversationId, failedMsg.id, failedMsg.retryPayload);
   }
 
   async function handleReact(messageId: string, emoji: string) {
@@ -370,6 +512,23 @@ export function MessagesPage() {
     }
   }
 
+  async function handleStartDirectFromSearch(accountId: string): Promise<boolean> {
+    if (openingDirectId) return false;
+    setOpeningDirectId(accountId);
+    try {
+      const conv = await messagingApi.openDirectConversation({ targetAccountId: accountId });
+      setActiveConv(conv);
+      void loadConversations();
+      navigate(`/messages/${conv.id}`);
+      return true;
+    } catch (err) {
+      show('error', (err as Error).message || t('Không mở được cuộc trò chuyện'));
+      return false;
+    } finally {
+      setOpeningDirectId(null);
+    }
+  }
+
   if (!loadingMe && !canUseChat) {
     return <Navigate to={isPureTechSupport(user) ? '/tech' : '/'} replace />;
   }
@@ -381,13 +540,16 @@ export function MessagesPage() {
         activeId={conversationId ?? null}
         onlineIds={onlineIds}
         offlineIds={offlineIds}
+        drafts={drafts}
         loading={loadingList}
         onSelect={(id) => navigate(`/messages/${id}`)}
         onOpenNew={() => setNewDialogOpen(true)}
+        onStartDirect={handleStartDirectFromSearch}
+        openingDirectId={openingDirectId}
       />
 
       {activeConv ? (
-        <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+        <div className="msg-panel-host">
           <ChatPanel
             key={activeConv.id}
             conversation={activeConv}
@@ -398,6 +560,9 @@ export function MessagesPage() {
             loadingOlder={loadingOlder}
             onlineIds={onlineIds}
             offlineIds={offlineIds}
+            connected={chat.connected}
+            draft={drafts[activeConv.id] ?? ''}
+            onDraftChange={(val) => handleDraftChange(activeConv.id, val)}
             typingNames={Object.values(typingByUser)}
             onBackMobile={() => navigate('/messages')}
             onToggleSearch={() => {
@@ -412,6 +577,7 @@ export function MessagesPage() {
             infoOpen={infoOpen}
             onLoadOlder={() => void handleLoadOlder()}
             onSend={handleSend}
+            onRetryMessage={handleRetryMessage}
             onReact={(id, emoji) => void handleReact(id, emoji)}
             onRecall={(id) => void handleRecall(id)}
             onUnblock={() => void handleUnblock()}
@@ -444,6 +610,7 @@ export function MessagesPage() {
             <GroupInfoDrawer
               conversation={activeConv}
               myAccountId={myAccountId}
+              messages={messages}
               onUpdated={(updated) => {
                 setActiveConv(updated);
                 setConversationMutedUntil(updated.id, updated.mutedUntil);

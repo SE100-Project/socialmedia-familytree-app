@@ -1,7 +1,11 @@
 import { MessageSquarePlus, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useT } from '../../lib/i18n';
-import type { ConversationSummary } from '../../lib/messaging-api';
+import {
+  messagingApi,
+  type ChatMemberView,
+  type ConversationSummary,
+} from '../../lib/messaging-api';
 import { getInitials } from '../../lib/text';
 import { Avatar, Button } from '../ui';
 
@@ -12,9 +16,12 @@ export interface ConversationListProps {
   activeId: string | null;
   onlineIds: ReadonlySet<string>;
   offlineIds?: ReadonlySet<string>;
+  drafts?: Record<string, string>;
   loading: boolean;
   onSelect: (id: string) => void;
   onOpenNew: () => void;
+  onStartDirect?: (accountId: string) => boolean | void | Promise<boolean | void>;
+  openingDirectId?: string | null;
 }
 
 function formatShortTime(iso: string | null): string {
@@ -37,16 +44,52 @@ export function ConversationList({
   activeId,
   onlineIds,
   offlineIds,
+  drafts,
   loading,
   onSelect,
   onOpenNew,
+  onStartDirect,
+  openingDirectId,
 }: ConversationListProps) {
   const t = useT();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterTab>('all');
+  const [memberResults, setMemberResults] = useState<ChatMemberView[]>([]);
+  const [searchingMembers, setSearchingMembers] = useState(false);
+
+  const trimmedQuery = query.trim();
+
+  useEffect(() => {
+    if (!trimmedQuery || filter !== 'all' || !onStartDirect) {
+      setMemberResults([]);
+      setSearchingMembers(false);
+      return;
+    }
+
+    let active = true;
+    setSearchingMembers(true);
+    const timer = window.setTimeout(() => {
+      void messagingApi
+        .searchChatMembers(trimmedQuery, 10)
+        .then((res) => {
+          if (active) setMemberResults(res.items);
+        })
+        .catch(() => {
+          if (active) setMemberResults([]);
+        })
+        .finally(() => {
+          if (active) setSearchingMembers(false);
+        });
+    }, 200);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [trimmedQuery, filter, onStartDirect]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = trimmedQuery.toLowerCase();
     return conversations.filter((conv) => {
       if (filter === 'unread' && conv.unreadCount <= 0) return false;
       if (filter === 'groups' && conv.type === 'DIRECT') return false;
@@ -57,7 +100,19 @@ export function ConversationList({
       }
       return true;
     });
-  }, [conversations, query, filter]);
+  }, [conversations, trimmedQuery, filter]);
+
+  const suggestedMembers = useMemo(() => {
+    if (!trimmedQuery || filter !== 'all' || !onStartDirect) return [];
+    const existingDirectPeerIds = new Set(
+      filtered
+        .filter((conv) => conv.type === 'DIRECT' && conv.peer?.accountId)
+        .map((conv) => conv.peer!.accountId),
+    );
+    return memberResults.filter((m) => !existingDirectPeerIds.has(m.accountId));
+  }, [trimmedQuery, filter, onStartDirect, filtered, memberResults]);
+
+  const showMemberSuggestions = suggestedMembers.length > 0;
 
   return (
     <aside className="msg-sidebar" aria-label={t('Danh sách hội thoại')}>
@@ -75,8 +130,8 @@ export function ConversationList({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={t('Tìm hội thoại...')}
-          aria-label={t('Tìm hội thoại')}
+          placeholder={t('Tìm hội thoại hoặc thành viên...')}
+          aria-label={t('Tìm hội thoại hoặc thành viên')}
         />
       </div>
 
@@ -114,8 +169,20 @@ export function ConversationList({
         {loading && conversations.length === 0 && (
           <div className="msg-empty-pane">{t('Đang tải hội thoại...')}</div>
         )}
-        {!loading && filtered.length === 0 && (
+        {!loading && !trimmedQuery && filtered.length === 0 && (
           <div className="msg-empty-pane">{t('Chưa có hội thoại nào phù hợp.')}</div>
+        )}
+        {!loading &&
+          Boolean(trimmedQuery) &&
+          !searchingMembers &&
+          filtered.length === 0 &&
+          !showMemberSuggestions && (
+            <div className="msg-empty-pane">
+              {t('Không tìm thấy hội thoại hoặc thành viên phù hợp.')}
+            </div>
+          )}
+        {showMemberSuggestions && filtered.length > 0 && (
+          <div className="msg-list-section-label">{t('Hội thoại')}</div>
         )}
         {filtered.map((conv) => {
           const title = conv.name ?? conv.peer?.fullName ?? t('Thành viên');
@@ -163,11 +230,23 @@ export function ConversationList({
                   </span>
                 </div>
                 <div className="msg-conv-bottom">
-                  <span
-                    className={`msg-conv-preview${conv.unreadCount > 0 ? ' is-unread' : ''}`}
-                  >
-                    {preview}
-                  </span>
+                  {(() => {
+                    const draftText = activeId !== conv.id ? drafts?.[conv.id]?.trim() : '';
+                    if (draftText) {
+                      return (
+                        <span className="msg-conv-preview">
+                          <span className="msg-draft-tag">{t('Bản nháp')}:</span> {draftText}
+                        </span>
+                      );
+                    }
+                    return (
+                      <span
+                        className={`msg-conv-preview${conv.unreadCount > 0 ? ' is-unread' : ''}`}
+                      >
+                        {preview}
+                      </span>
+                    );
+                  })()}
                   {conv.unreadCount > 0 && (
                     <span className="msg-unread-pill" aria-label={t('{count} tin chưa đọc', { count: conv.unreadCount })}>
                       {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
@@ -178,6 +257,58 @@ export function ConversationList({
             </button>
           );
         })}
+        {Boolean(trimmedQuery) && searchingMembers && filtered.length === 0 && (
+          <div className="msg-empty-pane">{t('Đang tìm thành viên...')}</div>
+        )}
+        {showMemberSuggestions && onStartDirect && (
+          <>
+            <div className="msg-list-section-label">{t('Thành viên dòng họ')}</div>
+            {suggestedMembers.map((member) => {
+              const subtitle =
+                [
+                  member.generation != null
+                    ? t('Đời {generation}', { generation: member.generation })
+                    : null,
+                  member.branchName,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || t('Nhắn tin trực tiếp');
+
+              return (
+                <button
+                  key={member.accountId}
+                  type="button"
+                  className="msg-conv-item"
+                  disabled={openingDirectId === member.accountId}
+                  onClick={() => {
+                    void Promise.resolve(onStartDirect(member.accountId)).then((opened) => {
+                      if (opened !== false) setQuery('');
+                    });
+                  }}
+                >
+                  <div className="msg-avatar-box">
+                    <Avatar
+                      src={member.avatarUrl}
+                      name={member.fullName}
+                      fallbackText={getInitials(member.fullName)}
+                      size={44}
+                      tone="lam"
+                      decorative
+                    />
+                  </div>
+                  <div className="msg-conv-meta">
+                    <div className="msg-conv-top">
+                      <span className="msg-conv-name">{member.fullName}</span>
+                    </div>
+                    <div className="msg-conv-bottom">
+                      <span className="msg-conv-preview">{subtitle}</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </>
+        )}
       </div>
     </aside>
   );
