@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { getTodayVietnamDateKey } from '../../../../lib/date';
+import { isDeathBeforeBirth } from '../../../../lib/death-date';
 import type { CalendarType } from '../../../../lib/genealogy-api';
 import { useT } from '../../../../lib/i18n';
 import { updateRequestsApi } from '../../../../lib/update-requests-api';
@@ -95,7 +96,7 @@ export function MarkDeceasedForm({
       focusTarget ??= () => deathDateRef.current?.focus();
     } else if (
       validSelected?.birthDate &&
-      deathDate < validSelected.birthDate.slice(0, 10)
+      isDeathBeforeBirth(validSelected.birthDate, deathDate, deathCalendar)
     ) {
       nextDateError = 'Ngày mất không được nhỏ hơn ngày sinh.';
       focusTarget ??= () => deathDateRef.current?.focus();

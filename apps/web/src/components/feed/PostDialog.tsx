@@ -13,6 +13,7 @@ export interface PostDialogProps {
   isOwn: boolean;
   isSaved: boolean;
   reactionPending: boolean;
+  canModerate?: boolean;
   embedRenderers?: PostEmbedRendererRegistry;
   meAccountId?: string | null;
   meAvatarUrl?: string | null;
@@ -21,6 +22,12 @@ export interface PostDialogProps {
   onToggleSave: () => void;
   onOpenPhoto: (items: LightboxItem[], index: number) => void;
   onCommentAdded: () => void;
+  onPinToggle?: () => void;
+  onOfficialToggle?: () => void;
+  onEdit?: () => void;
+  onHide?: () => void;
+  onDelete?: () => void;
+  onShare?: () => void;
   onMediaLoaded?: (key: string) => void;
   onMediaError?: (key: string) => void;
 }
@@ -31,6 +38,7 @@ export function PostDialog({
   isOwn,
   isSaved,
   reactionPending,
+  canModerate = false,
   embedRenderers,
   meAccountId,
   meAvatarUrl,
@@ -39,6 +47,12 @@ export function PostDialog({
   onToggleSave,
   onOpenPhoto,
   onCommentAdded,
+  onPinToggle,
+  onOfficialToggle,
+  onEdit,
+  onHide,
+  onDelete,
+  onShare,
   onMediaLoaded,
   onMediaError,
 }: PostDialogProps) {
@@ -66,17 +80,25 @@ export function PostDialog({
             isOwn={isOwn}
             isSaved={isSaved}
             reactionPending={reactionPending}
+            canModerate={canModerate}
             embedRenderers={embedRenderers}
             onReact={onReact}
             onOpenComments={focusCommentInput}
             onToggleSave={onToggleSave}
             onOpenPhoto={onOpenPhoto}
+            onPinToggle={onPinToggle}
+            onOfficialToggle={onOfficialToggle}
+            onEdit={onEdit}
+            onHide={onHide}
+            onDelete={onDelete}
+            onShare={onShare}
             onMediaLoaded={onMediaLoaded}
             onMediaError={onMediaError}
           />
           <PostCommentsPanel
             postId={post.id}
             postStatus={post.status}
+            canModerate={canModerate}
             composerSlot={composerSlot}
             composerInputRef={commentInputRef}
             meAccountId={meAccountId}

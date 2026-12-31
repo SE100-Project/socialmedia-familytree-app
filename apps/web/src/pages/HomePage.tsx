@@ -3,13 +3,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { ClanOverviewCard } from '../components/feed/ClanOverviewCard';
 import { ComposerCard } from '../components/feed/ComposerCard';
 import {
+  canModerateFeedPost,
   formatFeedError,
   getCategoryOptionLabel,
   getScopeOptionLabel,
+  isSystemGeneratedPost,
   matchesPostCategory,
 } from '../components/feed/feed-labels';
 import { FeedEmptyState, FeedErrorState, FeedSkeleton } from '../components/feed/FeedStates';
 import { PhotoViewer } from '../components/feed/PhotoViewer';
+import {
+  EditPostDialog,
+  ModeratePostDialog,
+  SharePostDialog,
+  type ModeratePostAction,
+} from '../components/feed/PostActionDialogs';
 import { PostCard } from '../components/feed/PostCard';
 import { PostComposerDialog } from '../components/feed/PostComposerDialog';
 import type { LightboxItem, PostEmbedRendererRegistry } from '../components/feed/PostContentRenderer';
@@ -64,13 +72,33 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
     items: LightboxItem[];
     index: number;
   } | null>(null);
+  const [editingPost, setEditingPost] = useState<FeedPostView | null>(null);
+  const [moderatingPost, setModeratingPost] = useState<{
+    post: FeedPostView;
+    action: ModeratePostAction;
+    requireReason: boolean;
+  } | null>(null);
+  const [sharingPost, setSharingPost] = useState<FeedPostView | null>(null);
 
   const { feedQuery, loadedPosts, posts, requestMediaRefresh, markMediaLoaded } = useFeedPosts({
     scope: scopeFilter,
     category: categoryFilter,
   });
 
-  const { reactToPost, isReactingPost, incrementCommentCount } = usePostActions();
+  const {
+    reactToPost,
+    isReactingPost,
+    incrementCommentCount,
+    pinPost,
+    editPost,
+    isEditingPost,
+    hidePost,
+    isHidingPost,
+    deletePost,
+    isDeletingPost,
+    sharePost,
+    isSharingPost,
+  } = usePostActions();
   const { isSaved, toggleSave } = useSavedPosts();
 
   const composer = usePostComposer({
@@ -227,29 +255,67 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
             )
           ) : (
             <>
-              {posts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  isOwn={isOwnPost(post)}
-                  isSaved={isSaved(post.id)}
-                  reactionPending={isReactingPost(post.id)}
-                  embedRenderers={embedRenderers}
-                  onReact={(kind) => reactToPost(post.id, kind)}
-                  onOpenComments={() => setActiveDialogPost({ postId: post.id, fallback: post })}
-                  onToggleSave={() => toggleSave(post.id)}
-                  onOpenPhoto={(items, index) =>
-                    setActivePhoto({
-                      postId: post.id,
-                      fallbackPost: post,
-                      items,
-                      index,
-                    })
-                  }
-                  onMediaLoaded={markMediaLoaded}
-                  onMediaError={requestMediaRefresh}
-                />
-              ))}
+              {posts.map((post) => {
+                const own = isOwnPost(post);
+                const canMod = canModerateFeedPost(user, post);
+                const isSystemPost = isSystemGeneratedPost(post);
+                const canDeletePost = isSystemPost ? canMod : own || canMod;
+                return (
+                  <PostCard
+                    key={post.id}
+                    post={post}
+                    isOwn={own}
+                    isSaved={isSaved(post.id)}
+                    reactionPending={isReactingPost(post.id)}
+                    canModerate={canMod}
+                    embedRenderers={embedRenderers}
+                    onReact={(kind) => reactToPost(post.id, kind)}
+                    onOpenComments={() => setActiveDialogPost({ postId: post.id, fallback: post })}
+                    onToggleSave={() => toggleSave(post.id)}
+                    onOpenPhoto={(items, index) =>
+                      setActivePhoto({
+                        postId: post.id,
+                        fallbackPost: post,
+                        items,
+                        index,
+                      })
+                    }
+                    onPinToggle={
+                      canMod
+                        ? () => void pinPost({ postId: post.id, pinned: !post.pinned }).catch(() => {})
+                        : undefined
+                    }
+                    onOfficialToggle={
+                      canMod
+                        ? () =>
+                            void pinPost({ postId: post.id, official: !post.official }).catch(
+                              () => {},
+                            )
+                        : undefined
+                    }
+                    onEdit={own && !isSystemPost ? () => setEditingPost(post) : undefined}
+                    onHide={
+                      canMod
+                        ? () =>
+                            setModeratingPost({ post, action: 'hide', requireReason: true })
+                        : undefined
+                    }
+                    onDelete={
+                      canDeletePost
+                        ? () =>
+                            setModeratingPost({
+                              post,
+                              action: 'delete',
+                              requireReason: isSystemPost || (!own && canMod),
+                            })
+                        : undefined
+                    }
+                    onShare={() => setSharingPost(post)}
+                    onMediaLoaded={markMediaLoaded}
+                    onMediaError={requestMediaRefresh}
+                  />
+                );
+              })}
 
               {feedQuery.hasNextPage && (
                 <div ref={setLoadMoreSentinel} className="fd-load-more">
@@ -294,6 +360,7 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
         isOwn={dialogPost ? isOwnPost(dialogPost) : false}
         isSaved={dialogPost ? isSaved(dialogPost.id) : false}
         reactionPending={dialogPost ? isReactingPost(dialogPost.id) : false}
+        canModerate={dialogPost ? canModerateFeedPost(user, dialogPost) : false}
         embedRenderers={embedRenderers}
         meAccountId={user?.id ?? null}
         meAvatarUrl={avatarUrl}
@@ -316,8 +383,95 @@ export function HomePage({ embedRenderers }: { embedRenderers?: PostEmbedRendere
         onCommentAdded={() => {
           if (dialogPost) incrementCommentCount(dialogPost.id);
         }}
+        onPinToggle={
+          dialogPost && canModerateFeedPost(user, dialogPost)
+            ? () =>
+                void pinPost({ postId: dialogPost.id, pinned: !dialogPost.pinned }).catch(() => {})
+            : undefined
+        }
+        onOfficialToggle={
+          dialogPost && canModerateFeedPost(user, dialogPost)
+            ? () =>
+                void pinPost({ postId: dialogPost.id, official: !dialogPost.official }).catch(
+                  () => {},
+                )
+            : undefined
+        }
+        onEdit={
+          dialogPost && isOwnPost(dialogPost) && !isSystemGeneratedPost(dialogPost)
+            ? () => setEditingPost(dialogPost)
+            : undefined
+        }
+        onHide={
+          dialogPost && canModerateFeedPost(user, dialogPost)
+            ? () =>
+                setModeratingPost({ post: dialogPost, action: 'hide', requireReason: true })
+            : undefined
+        }
+        onDelete={
+          dialogPost &&
+          (isSystemGeneratedPost(dialogPost)
+            ? canModerateFeedPost(user, dialogPost)
+            : isOwnPost(dialogPost) || canModerateFeedPost(user, dialogPost))
+            ? () =>
+                setModeratingPost({
+                  post: dialogPost,
+                  action: 'delete',
+                  requireReason:
+                    isSystemGeneratedPost(dialogPost) ||
+                    (!isOwnPost(dialogPost) && canModerateFeedPost(user, dialogPost)),
+                })
+            : undefined
+        }
+        onShare={dialogPost ? () => setSharingPost(dialogPost) : undefined}
         onMediaLoaded={markMediaLoaded}
         onMediaError={requestMediaRefresh}
+      />
+
+      <EditPostDialog
+        post={editingPost}
+        isSubmitting={isEditingPost}
+        onClose={() => setEditingPost(null)}
+        onSubmit={({ content, category }) => {
+          if (!editingPost) return;
+          void editPost({ postId: editingPost.id, content, category })
+            .then(() => setEditingPost(null))
+            .catch(() => {});
+        }}
+      />
+
+      <ModeratePostDialog
+        target={moderatingPost}
+        isSubmitting={isHidingPost || isDeletingPost}
+        onClose={() => setModeratingPost(null)}
+        onConfirm={(reason) => {
+          if (!moderatingPost) return;
+          const op =
+            moderatingPost.action === 'hide'
+              ? hidePost({ postId: moderatingPost.post.id, reason })
+              : deletePost({ postId: moderatingPost.post.id, reason });
+          void op
+            .then(() => {
+              if (activeDialogPost?.postId === moderatingPost.post.id) {
+                setActiveDialogPost(null);
+              }
+              setModeratingPost(null);
+            })
+            .catch(() => {});
+        }}
+      />
+
+      <SharePostDialog
+        post={sharingPost}
+        branchName={myProfile?.branchName}
+        isSubmitting={isSharingPost}
+        onClose={() => setSharingPost(null)}
+        onSubmit={({ message, scope, branchId }) => {
+          if (!sharingPost) return;
+          void sharePost({ postId: sharingPost.id, message, scope, branchId })
+            .then(() => setSharingPost(null))
+            .catch(() => {});
+        }}
       />
 
       <PhotoViewer

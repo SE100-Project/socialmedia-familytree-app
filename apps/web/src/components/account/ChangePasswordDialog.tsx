@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { ApiError, replaceToken } from '../../lib/api';
+import { ApiError } from '../../lib/api';
 import { authApi } from '../../lib/auth-api';
 import { validatePassword } from '../../lib/authValidation';
 import { useT } from '../../lib/i18n';
@@ -60,7 +60,6 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
         oldPassword: values.oldPassword,
         newPassword: values.newPassword,
       });
-      replaceToken(result.accessToken);
       toast.show('success', translateServerMessage(t, result.message));
       onClose();
     } catch (err) {

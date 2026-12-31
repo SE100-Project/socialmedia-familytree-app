@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { App } from '../App';
 import { authApi } from '../lib/auth-api';
-import { ApiError, getToken, onAuthChange, setToken } from '../lib/api';
+import { ApiError, getToken, onAuthChange, replaceToken, setToken } from '../lib/api';
 
 const session = vi.hoisted(() => ({
   user: null as null | { status: string; profileId: null; roles: { type: string }[] },
@@ -268,10 +268,12 @@ it('đổi mật khẩu xong dùng token mới cho phiên hiện tại và khôn
   setToken('token-cu');
   const changes: boolean[] = [];
   const unsubscribe = onAuthChange(({ sameAccount }) => changes.push(sameAccount));
-  vi.spyOn(authApi, 'changePassword').mockResolvedValue({
-    success: true,
-    message: 'Đã đăng xuất thiết bị khác.',
-    accessToken: 'token-moi',
+  vi.spyOn(authApi, 'changePassword').mockImplementation(async () => {
+    replaceToken('token-moi');
+    return {
+      success: true,
+      message: 'Đã đăng xuất thiết bị khác.',
+    };
   });
   await openPage('/account');
   openPasswordDialog();

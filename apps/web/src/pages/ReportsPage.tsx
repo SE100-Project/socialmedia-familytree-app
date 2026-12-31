@@ -7,6 +7,7 @@ import {
   ContributionReport,
   type SelectedContributor,
 } from '../components/reports/ContributionReport';
+import { EngagementReport } from '../components/reports/EngagementReport';
 import { FinancialReport } from '../components/reports/FinancialReport';
 import {
   ReportDateErrorBanner,
@@ -26,7 +27,7 @@ import {
 } from '../lib/reports-api';
 import '../components/reports/reports.css';
 
-type ReportsTab = 'financial' | 'contributions';
+type ReportsTab = 'financial' | 'contributions' | 'engagement';
 
 const ITEMS_PAGE_LIMIT = 20;
 
@@ -41,11 +42,16 @@ export function ReportsPage() {
   const canViewReports = clanHead || managedBranchIds.length > 0;
 
   const rawTab = searchParams.get('tab');
-  const activeTab: ReportsTab = rawTab === 'contributions' ? 'contributions' : 'financial';
+  const activeTab: ReportsTab =
+    rawTab === 'contributions'
+      ? 'contributions'
+      : rawTab === 'engagement'
+        ? 'engagement'
+        : 'financial';
 
-  // Các tab đang ẩn (?tab=demographics|engagement) chuyển về Tài chính
+  // Các tab đang ẩn (?tab=demographics) chuyển về Tài chính
   useEffect(() => {
-    if (rawTab && rawTab !== 'financial' && rawTab !== 'contributions') {
+    if (rawTab && rawTab !== 'financial' && rawTab !== 'contributions' && rawTab !== 'engagement') {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -218,9 +224,12 @@ export function ReportsPage() {
     [campaignsQuery.data?.items],
   );
 
-  const dateError = validateReportDateRange(activeFrom, activeTo, {
-    required: activeTab === 'financial',
-  });
+  const dateError =
+    activeTab === 'engagement'
+      ? null
+      : validateReportDateRange(activeFrom, activeTo, {
+          required: activeTab === 'financial',
+        });
 
   const financialFilter = useMemo(
     () => ({
@@ -327,6 +336,7 @@ export function ReportsPage() {
     () => [
       { id: 'financial', label: t('Tài chính') },
       { id: 'contributions', label: t('Đóng góp') },
+      { id: 'engagement', label: t('Tương tác') },
     ],
     [t],
   );
@@ -342,7 +352,7 @@ export function ReportsPage() {
         <header className="rpt-head">
           <div className="rpt-head-top">
             <h1 className="rpt-title">{t('Báo cáo')}</h1>
-            {canViewReports && (
+            {canViewReports && activeTab !== 'engagement' && (
               <Button
                 type="button"
                 variant="primary"
@@ -384,29 +394,31 @@ export function ReportsPage() {
                 />
               </div>
 
-              <ReportFilters
-                funds={managedFunds}
-                selectedFundId={fundIdParam}
-                onChangeFundId={handleFundChange}
-                showCampaignFilter={activeTab === 'contributions'}
-                campaigns={managedCampaigns}
-                selectedCampaignId={campaignId}
-                onChangeCampaignId={handleCampaignChange}
-                from={activeFrom}
-                to={activeTo}
-                allowAllTime={activeTab === 'contributions'}
-                dateError={dateError}
-                onApplyPreset={handleApplyPreset}
-                onClearPeriod={handleClearPeriod}
-                onChangeFrom={handleChangeFrom}
-                onChangeTo={handleChangeTo}
-                exporting={exporting}
-                exportLabel={exportLabel}
-                onExport={() => void handleExport()}
-              />
+              {activeTab !== 'engagement' && (
+                <ReportFilters
+                  funds={managedFunds}
+                  selectedFundId={fundIdParam}
+                  onChangeFundId={handleFundChange}
+                  showCampaignFilter={activeTab === 'contributions'}
+                  campaigns={managedCampaigns}
+                  selectedCampaignId={campaignId}
+                  onChangeCampaignId={handleCampaignChange}
+                  from={activeFrom}
+                  to={activeTo}
+                  allowAllTime={activeTab === 'contributions'}
+                  dateError={dateError}
+                  onApplyPreset={handleApplyPreset}
+                  onClearPeriod={handleClearPeriod}
+                  onChangeFrom={handleChangeFrom}
+                  onChangeTo={handleChangeTo}
+                  exporting={exporting}
+                  exportLabel={exportLabel}
+                  onExport={() => void handleExport()}
+                />
+              )}
             </div>
 
-            <ReportDateErrorBanner error={dateError} />
+            {activeTab !== 'engagement' && <ReportDateErrorBanner error={dateError} />}
 
             {activeTab === 'financial' && !dateError && (
               <div {...tabPanelProps('reports', 'financial')}>
@@ -441,6 +453,12 @@ export function ReportsPage() {
                   onSelectContributor={setSelectedContributor}
                   onCopyId={(val, label) => void handleCopyId(val, label)}
                 />
+              </div>
+            )}
+
+            {activeTab === 'engagement' && (
+              <div {...tabPanelProps('reports', 'engagement')}>
+                <EngagementReport clanHead={clanHead} managedBranchIds={managedBranchIds} />
               </div>
             )}
           </>

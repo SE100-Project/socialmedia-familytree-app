@@ -226,6 +226,11 @@ export function isNavItemActive(
       location.pathname.startsWith(itemPath === '/' ? '/' : `${itemPath}/`);
 
   if (!pathMatched) return false;
+  if (item.to === '/funds') {
+    if (location.pathname !== '/funds') return false;
+    const actualTab = new URLSearchParams(location.search).get('tab');
+    return !actualTab;
+  }
   if (!itemQuery) return true;
 
   const actual = new URLSearchParams(location.search);

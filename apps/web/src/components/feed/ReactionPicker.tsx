@@ -1,9 +1,12 @@
 import { Heart } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FeedReactionKind } from '../../lib/feed-api';
 import { useT } from '../../lib/i18n';
 import { REACTION_META, REACTION_ORDER } from './feed-labels';
 import './feed.css';
+
+const HOVER_OPEN_DELAY_MS = 160;
+const HOVER_CLOSE_DELAY_MS = 220;
 
 export interface ReactionPickerProps {
   myReaction: FeedReactionKind | null;
@@ -25,6 +28,21 @@ export function ReactionPicker({
   const t = useT();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const clearHoverTimers = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearHoverTimers, [clearHoverTimers]);
 
   const activeMeta = myReaction ? REACTION_META[myReaction] : null;
   const TriggerIcon = activeMeta ? activeMeta.icon : Heart;
@@ -33,8 +51,25 @@ export function ReactionPicker({
   return (
     <div
       className="fd-rx-wrap"
+      onPointerEnter={(e) => {
+        if (disabled || e.pointerType === 'touch') return;
+        clearHoverTimers();
+        openTimerRef.current = window.setTimeout(() => {
+          openTimerRef.current = null;
+          setOpen(true);
+        }, HOVER_OPEN_DELAY_MS);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'touch') return;
+        clearHoverTimers();
+        closeTimerRef.current = window.setTimeout(() => {
+          closeTimerRef.current = null;
+          setOpen(false);
+        }, HOVER_CLOSE_DELAY_MS);
+      }}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) {
+          clearHoverTimers();
           setOpen(false);
         }
       }}
@@ -42,6 +77,7 @@ export function ReactionPicker({
         if (e.key === 'Escape' && open) {
           e.stopPropagation();
           e.nativeEvent.stopPropagation();
+          clearHoverTimers();
           setOpen(false);
           triggerRef.current?.focus();
         }
@@ -51,9 +87,13 @@ export function ReactionPicker({
         ref={triggerRef}
         type="button"
         className={`${compact ? 'fd-cmt-action' : 'fd-action-btn'}${myReaction ? ' is-active' : ''}`}
+        data-reaction={myReaction ?? undefined}
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          clearHoverTimers();
+          setOpen((prev) => !prev);
+        }}
       >
         <TriggerIcon
           size={iconSize}
@@ -80,8 +120,10 @@ export function ReactionPicker({
                 key={kind}
                 type="button"
                 className="fd-rx-option"
+                data-reaction={kind}
                 aria-pressed={myReaction === kind}
                 onClick={() => {
+                  clearHoverTimers();
                   setOpen(false);
                   triggerRef.current?.focus();
                   onSelect(myReaction === kind ? null : kind);

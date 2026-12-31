@@ -5,7 +5,7 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError } from '../../lib/api';
 import {
@@ -20,7 +20,9 @@ import { formatFullDateTime, formatRelativeSentence } from '../../lib/i18n/relat
 import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { Avatar, Button, useToast } from '../ui';
 import { FEED_NETWORK_ERROR } from './feed-labels';
+import { renderTextWithMentions } from './PostContentRenderer';
 import { ReactionPicker } from './ReactionPicker';
+import { extractMentionedProfileIds, useMentionPicker } from './use-mention-picker';
 import './feed.css';
 
 const MAX_REPLY_DEPTH = 2;
@@ -91,6 +93,7 @@ function CommentItemRow({
   listQueryKey,
   depth,
   canInteract,
+  canModerate = false,
   meAccountId,
   onCommentAdded,
   onScrollToComment,
@@ -100,6 +103,7 @@ function CommentItemRow({
   listQueryKey: readonly unknown[];
   depth: number;
   canInteract: boolean;
+  canModerate?: boolean;
   meAccountId?: string | null;
   onCommentAdded: () => void;
   onScrollToComment: (commentId: string) => void;
@@ -111,6 +115,10 @@ function CommentItemRow({
   const [showReplies, setShowReplies] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyDraft, setReplyDraft] = useState('');
+  const [editOpen, setEditOpen] = useState(false);
+  const [editDraft, setEditDraft] = useState(comment.content);
+  const [hideOpen, setHideOpen] = useState(false);
+  const [hideReason, setHideReason] = useState('');
   const replyInputRef = useRef<HTMLInputElement>(null);
 
   const effectiveDepth = comment.depth ?? depth;
@@ -137,7 +145,8 @@ function CommentItemRow({
   const replies = useMemo(() => mergeCommentPages(repliesQuery.data), [repliesQuery.data]);
 
   const replyMutation = useMutation({
-    mutationFn: (content: string) => feedApi.createComment(postId, content, comment.id),
+    mutationFn: (content: string) =>
+      feedApi.createComment(postId, content, comment.id, extractMentionedProfileIds(content)),
     onSuccess: (created) => {
       setShowReplies(true);
       const currentReplies = queryClient.getQueryData<
@@ -259,6 +268,39 @@ function CommentItemRow({
     },
   });
 
+  const updateCommentMutation = useMutation({
+    mutationFn: (payload: { content?: string; status?: 'HIDDEN'; reason?: string }) =>
+      feedApi.updateComment(comment.id, payload),
+    onSuccess: (updated, vars) => {
+      queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>>(
+        listQueryKey,
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: old.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) =>
+                item.id === updated.id ? { ...item, ...updated } : item,
+              ),
+            })),
+          };
+        },
+      );
+      if (vars.status === 'HIDDEN') {
+        setHideOpen(false);
+        setHideReason('');
+        toast.show('success', t('Đã ẩn bình luận'));
+      } else {
+        setEditOpen(false);
+        toast.show('success', t('Đã cập nhật bình luận'));
+      }
+    },
+    onError: (err) => {
+      toast.show('error', translateServerMessage(t, formatCommentError(err)));
+    },
+  });
+
   function onSubmitReply(e: FormEvent) {
     e.preventDefault();
     const trimmed = replyDraft.trim();
@@ -266,9 +308,25 @@ function CommentItemRow({
     replyMutation.mutate(trimmed);
   }
 
+  function onSubmitEdit(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = editDraft.trim();
+    if (!trimmed || updateCommentMutation.isPending) return;
+    updateCommentMutation.mutate({ content: trimmed });
+  }
+
+  function onSubmitHide(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = hideReason.trim();
+    if (!trimmed || updateCommentMutation.isPending) return;
+    updateCommentMutation.mutate({ status: 'HIDDEN', reason: trimmed });
+  }
+
   const myReaction = comment.myReaction ?? null;
   const reactionCount = comment.reactionCount ?? 0;
   const isOwnComment = Boolean(!isDeleted && meAccountId && comment.authorId === meAccountId);
+  const canEditComment = isOwnComment && canInteract && !isHidden && !isDeleted;
+  const canHideComment = canModerate && !isOwnComment && canInteract && !isHidden && !isDeleted;
 
   return (
     <div
@@ -289,13 +347,46 @@ function CommentItemRow({
             <div className="fd-cmt-author">
               {isDeleted ? t('Thành viên dòng họ') : comment.authorName}
             </div>
-            <div className={isDeleted || isHidden ? 'fd-cmt-deleted' : 'fd-cmt-text'}>
-              {isDeleted
-                ? t('Bình luận này đã bị xóa.')
-                : isHidden
-                  ? comment.content || t('Bình luận đã bị ẩn.')
-                  : comment.content}
-            </div>
+            {editOpen ? (
+              <form className="fd-cmt-form fd-cmt-edit-form" onSubmit={onSubmitEdit}>
+                <input
+                  type="text"
+                  className="fd-cmt-input"
+                  aria-label={t('Chỉnh sửa bình luận')}
+                  value={editDraft}
+                  onChange={(e) => setEditDraft(e.target.value)}
+                  readOnly={updateCommentMutation.isPending}
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  isLoading={updateCommentMutation.isPending}
+                  disabled={!editDraft.trim() || updateCommentMutation.isPending}
+                >
+                  {t('Lưu')}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={updateCommentMutation.isPending}
+                  onClick={() => {
+                    setEditDraft(comment.content);
+                    setEditOpen(false);
+                  }}
+                >
+                  {t('Hủy')}
+                </Button>
+              </form>
+            ) : (
+              <div className={isDeleted || isHidden ? 'fd-cmt-deleted' : 'fd-cmt-text'}>
+                {isDeleted
+                  ? t('Bình luận này đã bị xóa.')
+                  : isHidden
+                    ? comment.content || t('Bình luận đã bị ẩn.')
+                    : renderTextWithMentions(comment.content)}
+              </div>
+            )}
           </div>
 
           <div className="fd-cmt-meta">
@@ -329,6 +420,30 @@ function CommentItemRow({
               </button>
             )}
 
+            {canEditComment && !editOpen && (
+              <button
+                type="button"
+                className="fd-cmt-action"
+                onClick={() => {
+                  setEditDraft(comment.content);
+                  setEditOpen(true);
+                }}
+              >
+                {t('Sửa')}
+              </button>
+            )}
+
+            {canHideComment && (
+              <button
+                type="button"
+                className="fd-cmt-action"
+                aria-expanded={hideOpen}
+                onClick={() => setHideOpen((prev) => !prev)}
+              >
+                {t('Ẩn')}
+              </button>
+            )}
+
             {replyCount > 0 && (
               <button
                 type="button"
@@ -354,6 +469,29 @@ function CommentItemRow({
               </button>
             )}
           </div>
+
+          {hideOpen && canHideComment && (
+            <form className="fd-cmt-form fd-cmt-reply-form" onSubmit={onSubmitHide}>
+              <input
+                type="text"
+                className="fd-cmt-input"
+                placeholder={t('Nhập lý do ẩn bình luận (bắt buộc)…')}
+                aria-label={t('Lý do ẩn bình luận')}
+                value={hideReason}
+                onChange={(e) => setHideReason(e.target.value)}
+                readOnly={updateCommentMutation.isPending}
+              />
+              <Button
+                type="submit"
+                size="sm"
+                variant="danger"
+                isLoading={updateCommentMutation.isPending}
+                disabled={!hideReason.trim() || updateCommentMutation.isPending}
+              >
+                {t('Xác nhận ẩn')}
+              </Button>
+            </form>
+          )}
 
           {replyOpen && canReply && (
             <form className="fd-cmt-form fd-cmt-reply-form" onSubmit={onSubmitReply}>
@@ -409,6 +547,7 @@ function CommentItemRow({
                   listQueryKey={repliesQueryKey}
                   depth={effectiveDepth + 1}
                   canInteract={canInteract}
+                  canModerate={canModerate}
                   meAccountId={meAccountId}
                   onCommentAdded={onCommentAdded}
                   onScrollToComment={onScrollToComment}
@@ -438,6 +577,7 @@ function CommentItemRow({
 export interface PostCommentsPanelProps {
   postId: string;
   postStatus?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+  canModerate?: boolean;
   onCommentAdded: () => void;
   composerSlot?: HTMLElement | null;
   composerInputRef?: RefObject<HTMLInputElement | null>;
@@ -449,6 +589,7 @@ export interface PostCommentsPanelProps {
 export function PostCommentsPanel({
   postId,
   postStatus = 'PUBLISHED',
+  canModerate = false,
   onCommentAdded,
   composerSlot,
   composerInputRef,
@@ -471,11 +612,9 @@ export function PostCommentsPanel({
     if (!scrollTargetId) return;
     const root = sectionRef.current;
     if (!root) return;
-    const escapedId =
-      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-        ? CSS.escape(scrollTargetId)
-        : scrollTargetId.replace(/"/g, '\\"');
-    const target = root.querySelector<HTMLElement>(`[data-comment-id="${escapedId}"]`);
+    const target = Array.from(root.querySelectorAll<HTMLElement>('[data-comment-id]')).find(
+      (el) => el.dataset.commentId === scrollTargetId,
+    );
     if (target) {
       if (typeof target.scrollIntoView === 'function') {
         target.scrollIntoView({ block: 'nearest' });
@@ -498,7 +637,8 @@ export function PostCommentsPanel({
   const comments = useMemo(() => mergeCommentPages(commentsQuery.data), [commentsQuery.data]);
 
   const addCommentMutation = useMutation({
-    mutationFn: (content: string) => feedApi.createComment(postId, content),
+    mutationFn: (content: string) =>
+      feedApi.createComment(postId, content, undefined, extractMentionedProfileIds(content)),
     onSuccess: (created: FeedCommentView) => {
       const current = queryClient.getQueryData<
         InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>
@@ -541,15 +681,24 @@ export function PostCommentsPanel({
     },
   });
 
+  const commentMentionListId = useId();
+  const commentMentionPicker = useMentionPicker({
+    value: draft,
+    onChange: setDraft,
+    postId,
+    enabled: canInteract && !addCommentMutation.isPending,
+  });
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     const trimmed = draft.trim();
     if (!trimmed || !canInteract || addCommentMutation.isPending) return;
+    commentMentionPicker.close();
     addCommentMutation.mutate(trimmed);
   }
 
   const composerElement = canInteract ? (
-    <form className="fd-cmt-form" onSubmit={onSubmit}>
+    <form className="fd-cmt-form fd-mention-wrap" onSubmit={onSubmit}>
       <Avatar
         src={meAvatarUrl ?? null}
         name={meName ?? undefined}
@@ -563,11 +712,74 @@ export function PostCommentsPanel({
         className="fd-cmt-input"
         placeholder={t('Viết bình luận')}
         aria-label={t('Viết bình luận')}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={commentMentionPicker.isOpen}
+        aria-controls={commentMentionPicker.isOpen ? commentMentionListId : undefined}
+        aria-activedescendant={
+          commentMentionPicker.isOpen &&
+          commentMentionPicker.candidates[commentMentionPicker.activeIndex]
+            ? `${commentMentionListId}-opt-${commentMentionPicker.activeIndex}`
+            : undefined
+        }
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          commentMentionPicker.handleCursorChange(e.target.value, e.target.selectionStart);
+        }}
+        onClick={(e) =>
+          commentMentionPicker.handleCursorChange(
+            e.currentTarget.value,
+            e.currentTarget.selectionStart,
+          )
+        }
+        onKeyDown={commentMentionPicker.handleKeyDown}
         readOnly={addCommentMutation.isPending}
         aria-busy={addCommentMutation.isPending || undefined}
       />
+      {commentMentionPicker.isOpen && (
+        <div
+          id={commentMentionListId}
+          className="fd-mention-menu fd-mention-menu--up"
+          role="listbox"
+          aria-label={t('Gợi ý nhắc tên')}
+        >
+          {commentMentionPicker.isLoading && commentMentionPicker.candidates.length === 0 ? (
+            <div className="fd-mention-empty">{t('Đang tìm thành viên…')}</div>
+          ) : (
+            commentMentionPicker.candidates.map((candidate, idx) => {
+              const isActive = idx === commentMentionPicker.activeIndex;
+              return (
+                <button
+                  key={candidate.profileId}
+                  id={`${commentMentionListId}-opt-${idx}`}
+                  type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  className={`fd-mention-item${isActive ? ' is-active' : ''}`}
+                  onMouseEnter={() => commentMentionPicker.setActiveIndex(idx)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => commentMentionPicker.selectCandidate(candidate)}
+                >
+                  <span className="fd-mention-name">{candidate.fullName}</span>
+                  {(candidate.branchName || candidate.generation != null) && (
+                    <span className="fd-mention-meta">
+                      {[
+                        candidate.generation != null
+                          ? t('Đời {generation}', { generation: candidate.generation })
+                          : null,
+                        candidate.branchName,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
       <Button
         type="submit"
         size="md"
@@ -613,6 +825,7 @@ export function PostCommentsPanel({
               listQueryKey={topLevelQueryKey}
               depth={0}
               canInteract={canInteract}
+              canModerate={canModerate}
               meAccountId={meAccountId}
               onCommentAdded={onCommentAdded}
               onScrollToComment={setScrollTargetId}

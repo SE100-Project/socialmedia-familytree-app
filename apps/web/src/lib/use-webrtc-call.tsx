@@ -63,7 +63,7 @@ function formatEndReasonToast(reason: string, t: (s: string) => string): string 
 
 export function CallProvider({ children }: { children: ReactNode }) {
   const { user } = useMe();
-  const { onSocketEvent, emitSocketEvent } = useChatSocket();
+  const { connected, onSocketEvent, emitSocketEvent } = useChatSocket();
   const { show } = useToast();
   const t = useT();
 
@@ -88,6 +88,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const startingRef = useRef(false);
   const acceptingRef = useRef(false);
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
+  const prevConnectedRef = useRef<boolean>(connected);
 
   callIdRef.current = callId;
   kindRef.current = kind;
@@ -125,6 +126,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   // Dọn tài nguyên media/PC khi CallProvider unmount
   useEffect(() => () => cleanup(), [cleanup]);
+
+  // Khi socket nối lại sau rớt mạng ngắn, chủ động gửi call:resume kèm callId đang gọi
+  useEffect(() => {
+    const wasConnected = prevConnectedRef.current;
+    prevConnectedRef.current = connected;
+    if (!wasConnected && connected && callIdRef.current && statusRef.current !== 'IDLE') {
+      void emitSocketEvent('call:resume', { callId: callIdRef.current });
+    }
+  }, [connected, emitSocketEvent]);
 
   // Dọn cuộc gọi khi đăng xuất hoặc đổi tài khoản
   useEffect(() => {

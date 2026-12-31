@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReactionPicker } from './ReactionPicker';
 
@@ -60,5 +60,37 @@ describe('ReactionPicker', () => {
 
     expect(screen.queryByRole('group', { name: 'Chọn cảm xúc' })).toBeNull();
     expect(document.activeElement).toBe(outsideBtn);
+  });
+
+  it('rê chuột vào nút mở bảng cảm xúc không cần ấn và tự đóng khi rời chuột', () => {
+    vi.useFakeTimers();
+    try {
+      render(<ReactionPicker myReaction={null} onSelect={vi.fn()} />);
+
+      const trigger = screen.getByRole('button', { name: 'Cảm xúc' });
+      const wrap = trigger.parentElement!;
+      fireEvent.pointerEnter(wrap, { pointerType: 'mouse' });
+      expect(screen.queryByRole('group', { name: 'Chọn cảm xúc' })).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(screen.getByRole('group', { name: 'Chọn cảm xúc' })).toBeTruthy();
+
+      fireEvent.pointerLeave(wrap, { pointerType: 'mouse' });
+      act(() => {
+        vi.advanceTimersByTime(220);
+      });
+      expect(screen.queryByRole('group', { name: 'Chọn cảm xúc' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gắn data-reaction tương ứng trên nút khi đã chọn cảm xúc', () => {
+    render(<ReactionPicker myReaction="LOVE" onSelect={vi.fn()} />);
+    const trigger = screen.getByRole('button', { name: 'Yêu thích' });
+    expect(trigger.getAttribute('data-reaction')).toBe('LOVE');
+    expect(trigger.className).toContain('is-active');
   });
 });

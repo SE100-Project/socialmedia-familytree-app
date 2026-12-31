@@ -79,6 +79,48 @@ export interface ContributionReportItem {
   amount: number;
 }
 
+export type EngagementScope = 'ALL' | 'TOAN_HO' | 'TRONG_CHI';
+
+export interface EngagementReportQuery {
+  year?: number;
+  fromMonth?: string;
+  toMonth?: string;
+  scope?: EngagementScope;
+  branchId?: string;
+}
+
+export interface EngagementTotals {
+  postCount: number;
+  commentCount: number;
+  reactionCount: number;
+  totalInteractions: number;
+}
+
+export interface EngagementMonthPoint extends EngagementTotals {
+  month: string;
+  label: string;
+}
+
+export interface EngagementCategorySummary extends EngagementTotals {
+  category: string;
+  categoryLabel: string;
+}
+
+export interface EngagementReportResponse {
+  clanId: string;
+  scope: EngagementScope;
+  branchId: string | null;
+  branchName: string | null;
+  fromMonth: string;
+  toMonth: string;
+  totals: EngagementTotals;
+  months: EngagementMonthPoint[];
+  byCategory: EngagementCategorySummary[];
+  countingRule: string;
+  note: string;
+  generatedAt: string;
+}
+
 export const REPORT_QUERY_KEYS = {
   all: ['reports'] as const,
   financial: (query: FinancialReportQuery) =>
@@ -105,6 +147,16 @@ export const REPORT_QUERY_KEYS = {
       query.from ?? '',
       query.to ?? '',
       query.limit ?? 20,
+    ] as const,
+  engagement: (query: EngagementReportQuery) =>
+    [
+      'reports',
+      'engagement',
+      query.year ?? '',
+      query.fromMonth ?? '',
+      query.toMonth ?? '',
+      query.scope ?? 'ALL',
+      query.branchId ?? '',
     ] as const,
 };
 
@@ -364,6 +416,23 @@ export const reportsApi = {
     return downloadReportCsv(
       `/reports/contributions/export?${search.toString()}`,
       'bao-cao-dong-gop.csv',
+    );
+  },
+
+  getEngagementReport(
+    query: EngagementReportQuery = {},
+    signal?: AbortSignal,
+  ): Promise<EngagementReportResponse> {
+    const qs = new URLSearchParams();
+    if (query.year !== undefined) qs.set('year', String(query.year));
+    if (query.fromMonth) qs.set('fromMonth', query.fromMonth);
+    if (query.toMonth) qs.set('toMonth', query.toMonth);
+    if (query.scope) qs.set('scope', query.scope);
+    if (query.branchId) qs.set('branchId', query.branchId);
+    const queryString = qs.toString();
+    return api<EngagementReportResponse>(
+      `/reports/engagement${queryString ? `?${queryString}` : ''}`,
+      { signal },
     );
   },
 };

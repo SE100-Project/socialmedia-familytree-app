@@ -97,26 +97,30 @@ export function PhotoViewer({
       className="fd-viewer-backdrop"
     >
       <div className="fd-viewer-stage" data-surface="chrome">
-        <div className="fd-viewer-topbar">
-          <div className="fd-viewer-heading">
-            <h2 id={titleId} className="fd-viewer-title">
-              {headingText}
-            </h2>
-            {hasMultiple && (
-              <span className="fd-viewer-counter">
-                {t('Ảnh {current} trên {total}', {
-                  current: safeIndex + 1,
-                  total,
-                })}
-              </span>
-            )}
-          </div>
+        <h2 id={titleId} className="fd-viewer-sr-title">
+          {headingText}
+        </h2>
 
-          <button type="button" className="fd-viewer-close" onClick={onClose}>
-            <X size={16} aria-hidden="true" />
-            <span>{t('Đóng')}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          className="fd-viewer-close"
+          aria-label={t('Đóng')}
+          onClick={onClose}
+        >
+          <X size={20} aria-hidden="true" />
+        </button>
+
+        {hasMultiple && (
+          <span
+            className="fd-viewer-counter"
+            aria-label={t('Ảnh {current} trên {total}', {
+              current: safeIndex + 1,
+              total,
+            })}
+          >
+            {`${safeIndex + 1} / ${total}`}
+          </span>
+        )}
 
         <div className="fd-viewer-canvas">
           <img

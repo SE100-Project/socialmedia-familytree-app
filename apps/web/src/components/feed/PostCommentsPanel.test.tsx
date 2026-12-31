@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '../ui';
 import { feedApi, type FeedCommentView } from '../../lib/feed-api';
 import { applyOptimisticReaction, PostCommentsPanel } from './PostCommentsPanel';
@@ -11,9 +12,11 @@ function renderWithProviders(ui: React.ReactElement) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>{ui}</ToastProvider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <ToastProvider>{ui}</ToastProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -95,7 +98,7 @@ describe('PostCommentsPanel (F2-15)', () => {
     fireEvent.change(replyInput, { target: { value: 'Cảm ơn bác!' } });
     fireEvent.submit(replyInput.closest('form')!);
 
-    await waitFor(() => expect(createSpy).toHaveBeenCalledWith('p-1', 'Cảm ơn bác!', 'c-1'));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledWith('p-1', 'Cảm ơn bác!', 'c-1', []));
     expect(listSpy).toHaveBeenCalled();
   });
 
@@ -124,5 +127,41 @@ describe('PostCommentsPanel (F2-15)', () => {
 
     await waitFor(() => expect(screen.getByText('Mất quyền tương tác')).toBeTruthy());
     expect(screen.getByText('1')).toBeTruthy();
+  });
+
+  it('cho phép tác giả sửa bình luận và hiển thị liên kết nhắc tên @[Họ Tên](profileId)', async () => {
+    const profileId = '11111111-2222-3333-4444-555555555555';
+    vi.spyOn(feedApi, 'listComments').mockResolvedValue({
+      items: [
+        {
+          ...rootComment,
+          content: `Chào @[Trần Văn A](${profileId}) nhé!`,
+          replyCount: 0,
+        },
+      ],
+      nextCursor: null,
+    });
+    const updateSpy = vi.spyOn(feedApi, 'updateComment').mockResolvedValue({
+      ...rootComment,
+      content: 'Nội dung đã chỉnh sửa',
+      replyCount: 0,
+    });
+
+    renderWithProviders(
+      <PostCommentsPanel postId="p-1" meAccountId="u-1" onCommentAdded={() => {}} />,
+    );
+
+    const mentionLink = await screen.findByRole('link', { name: '@Trần Văn A' });
+    expect(mentionLink.getAttribute('href')).toBe(`/profile/${profileId}`);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }));
+    const editInput = screen.getByLabelText('Chỉnh sửa bình luận');
+    fireEvent.change(editInput, { target: { value: 'Nội dung đã chỉnh sửa' } });
+    fireEvent.submit(editInput.closest('form')!);
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith('c-1', { content: 'Nội dung đã chỉnh sửa' }),
+    );
+    await waitFor(() => expect(screen.getByText('Nội dung đã chỉnh sửa')).toBeTruthy());
   });
 });

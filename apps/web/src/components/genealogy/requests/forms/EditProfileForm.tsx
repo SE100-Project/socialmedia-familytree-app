@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../../../../lib/api';
+import { isValidPersonName, PERSON_NAME_INVALID_ERROR } from '../../../../lib/authValidation';
 import { getTodayVietnamDateKey } from '../../../../lib/date';
+import { isDeathBeforeBirth } from '../../../../lib/death-date';
 import {
   genealogyApi,
   type CalendarType,
@@ -240,6 +242,9 @@ export function EditProfileForm({
       } else if (trimmedName.length > 120) {
         nextNameError = 'Họ và tên không được vượt quá 120 ký tự.';
         focusTarget ??= () => fullNameRef.current?.focus();
+      } else if (!isValidPersonName(trimmedName)) {
+        nextNameError = PERSON_NAME_INVALID_ERROR;
+        focusTarget ??= () => fullNameRef.current?.focus();
       }
 
       if (generation.trim()) {
@@ -254,7 +259,7 @@ export function EditProfileForm({
         currentProfile.status === 'DECEASED' &&
         birthDate &&
         deathDate &&
-        deathDate < birthDate
+        isDeathBeforeBirth(birthDate, deathDate, deathCalendar)
       ) {
         nextDeathError = 'Ngày mất không được nhỏ hơn ngày sinh.';
         focusTarget ??= () => deathDateRef.current?.focus();

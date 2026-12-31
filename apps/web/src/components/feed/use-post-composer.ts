@@ -18,6 +18,7 @@ import {
 import { useToast } from '../ui';
 import { invalidateFeedCaches } from './feed-cache';
 import { formatFeedError } from './feed-labels';
+import { extractMentionedProfileIds } from './use-mention-picker';
 
 export const MAX_COMPOSER_MEDIA_ITEMS = 10;
 export const MAX_COMPOSER_VIDEOS = 1;
@@ -289,10 +290,13 @@ export function usePostComposer(
           sortOrder: idx,
           ...(item.caption.trim() ? { caption: item.caption.trim() } : {}),
         }));
+      const trimmedContent = content.trim();
+      const mentionedProfileIds = extractMentionedProfileIds(trimmedContent);
       return feedApi.createPost({
-        content: content.trim(),
+        content: trimmedContent,
         scope,
         category,
+        ...(mentionedProfileIds.length > 0 ? { mentionedProfileIds } : {}),
         ...(readyMedia.length > 0 ? { mediaItems: readyMedia } : {}),
       });
     },

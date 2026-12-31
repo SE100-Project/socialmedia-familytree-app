@@ -18,6 +18,7 @@ import { translateServerMessage } from '../../lib/i18n/server-messages';
 import { Avatar, Button, Dialog, FormField } from '../ui';
 import { getCategoryOptionLabel, getScopeOptionLabel } from './feed-labels';
 import { formatDurationBadge } from './PostContentRenderer';
+import { useMentionPicker } from './use-mention-picker';
 import {
   MAX_COMPOSER_CAPTION_LENGTH,
   MAX_COMPOSER_MEDIA_ITEMS,
@@ -52,9 +53,17 @@ export function PostComposerDialog({
   const scopeId = useId();
   const categoryId = useId();
   const contentId = useId();
+  const mentionListId = useId();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
+
+  const mentionPicker = useMentionPicker({
+    value: composer.content,
+    onChange: composer.setContent,
+    scope: composer.scope,
+    enabled: isOpen && !composer.isSubmitting,
+  });
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -172,14 +181,75 @@ export function PostComposerDialog({
         </div>
 
         <FormField label={t('Nội dung')} htmlFor={contentId}>
-          <textarea
-            id={contentId}
-            ref={textareaRef}
-            className="fd-compose-textarea"
-            value={composer.content}
-            disabled={composer.isSubmitting}
-            onChange={(e) => composer.setContent(e.target.value)}
-          />
+          <div className="fd-mention-wrap">
+            <textarea
+              id={contentId}
+              ref={textareaRef}
+              className="fd-compose-textarea"
+              value={composer.content}
+              disabled={composer.isSubmitting}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={mentionPicker.isOpen}
+              aria-controls={mentionPicker.isOpen ? mentionListId : undefined}
+              aria-activedescendant={
+                mentionPicker.isOpen && mentionPicker.candidates[mentionPicker.activeIndex]
+                  ? `${mentionListId}-opt-${mentionPicker.activeIndex}`
+                  : undefined
+              }
+              onChange={(e) => {
+                composer.setContent(e.target.value);
+                mentionPicker.handleCursorChange(e.target.value, e.target.selectionStart);
+              }}
+              onClick={(e) =>
+                mentionPicker.handleCursorChange(e.currentTarget.value, e.currentTarget.selectionStart)
+              }
+              onKeyDown={mentionPicker.handleKeyDown}
+            />
+            {mentionPicker.isOpen && (
+              <div
+                id={mentionListId}
+                className="fd-mention-menu"
+                role="listbox"
+                aria-label={t('Gợi ý nhắc tên')}
+              >
+                {mentionPicker.isLoading && mentionPicker.candidates.length === 0 ? (
+                  <div className="fd-mention-empty">{t('Đang tìm thành viên…')}</div>
+                ) : (
+                  mentionPicker.candidates.map((candidate, idx) => {
+                    const isActive = idx === mentionPicker.activeIndex;
+                    return (
+                      <button
+                        key={candidate.profileId}
+                        id={`${mentionListId}-opt-${idx}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isActive}
+                        className={`fd-mention-item${isActive ? ' is-active' : ''}`}
+                        onMouseEnter={() => mentionPicker.setActiveIndex(idx)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => mentionPicker.selectCandidate(candidate)}
+                      >
+                        <span className="fd-mention-name">{candidate.fullName}</span>
+                        {(candidate.branchName || candidate.generation != null) && (
+                          <span className="fd-mention-meta">
+                            {[
+                              candidate.generation != null
+                                ? t('Đời {generation}', { generation: candidate.generation })
+                                : null,
+                              candidate.branchName,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
         </FormField>
 
         {mediaNoticeText && (

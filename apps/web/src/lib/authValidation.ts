@@ -51,6 +51,14 @@ export function validateEmailOptional(value: string): string | null {
   return null;
 }
 
+export const PERSON_NAME_REGEX = /^[\p{L}\p{M} ]+$/u;
+export const PERSON_NAME_INVALID_ERROR = 'Họ và tên chỉ được chứa chữ cái và khoảng trắng.';
+
+export function isValidPersonName(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && PERSON_NAME_REGEX.test(trimmed);
+}
+
 export function validateDisplayName(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -61,6 +69,9 @@ export function validateDisplayName(value: string): string | null {
   }
   if (trimmed.length > 120) {
     return 'Họ và tên không được vượt quá 120 ký tự.';
+  }
+  if (!PERSON_NAME_REGEX.test(trimmed)) {
+    return PERSON_NAME_INVALID_ERROR;
   }
   return null;
 }

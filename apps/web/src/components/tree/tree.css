@@ -1744,7 +1744,9 @@
 }
 
 /* Tiêu điểm vẽ theo hình ô, không dùng khung chữ nhật của trình duyệt */
+.tr-ring-cell[tabindex]:focus,
 .tr-ring-cell[tabindex]:focus-visible,
+.tr-ring-spouse[tabindex]:focus,
 .tr-ring-spouse[tabindex]:focus-visible {
   outline: none;
   box-shadow: none;
