@@ -130,6 +130,9 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
   function makeStatefulService(opts?: {
     targetOverrides?: Partial<ReturnType<typeof createBaseTarget>> & {
       portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+      account?: {
+        avatarMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+      } | null;
     };
     viewerBranchId?: string | null;
     relationships?: unknown[];
@@ -1166,6 +1169,74 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       });
       const detailRemovedTarget = await svcRemovedTarget.getProfileDetail(clanHeadUser, targetId);
       expect(detailRemovedTarget.relations.spouses[0].isDivorced).toBe(false);
+    });
+
+    it('fallback sang account.avatarMedia khi portraitMediaId rỗng, tôn trọng avatarScope và ẩn với REMOVED', async () => {
+      const accountAvatar = {
+        storageKey: 'avatars/user-avatar.webp',
+        thumbnailKey: 'avatars/user-avatar.thumb.webp',
+        status: MediaStatus.READY,
+      };
+      const baseAccount = { ...createBaseTarget().account, avatarMedia: accountAvatar };
+      const makePrivacy = (avatarScope: VisibilityScope) => ({
+        id: 'priv-avatar-test',
+        profileId: targetId,
+        phoneScope: VisibilityScope.BRANCH,
+        emailScope: VisibilityScope.BRANCH,
+        addressScope: VisibilityScope.PRIVATE,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.CLAN,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope,
+        updatedAt: now,
+      });
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/user-avatar.webp');
+
+      // CLAN scope + portraitMediaId = null -> fallback sang account.avatarMedia
+      const { service: svcClan } = makeStatefulService({
+        targetOverrides: {
+          portraitMediaId: null,
+          portraitMedia: null,
+          account: baseAccount,
+          privacy: makePrivacy(VisibilityScope.CLAN),
+        },
+        viewerBranchId: branchB,
+        media: { resolvePreferredSignedUrl },
+      });
+      const detailClan = await svcClan.getProfileDetail(otherBranchUser, targetId);
+      expect(detailClan.portraitUrl).toBe('https://signed.local/user-avatar.webp');
+
+      // PRIVATE scope + portraitMediaId = null -> người khác không thấy account.avatarMedia
+      resolvePreferredSignedUrl.mockClear();
+      const { service: svcPrivate } = makeStatefulService({
+        targetOverrides: {
+          portraitMediaId: null,
+          portraitMedia: null,
+          account: baseAccount,
+          privacy: makePrivacy(VisibilityScope.PRIVATE),
+        },
+        viewerBranchId: branchA,
+        media: { resolvePreferredSignedUrl },
+      });
+      const detailPrivate = await svcPrivate.getProfileDetail(sameBranchUser, targetId);
+      expect(detailPrivate.portraitUrl).toBeNull();
+      expect(resolvePreferredSignedUrl).not.toHaveBeenCalled();
+
+      // REMOVED + account.avatarMedia -> luôn trả null
+      const { service: svcRemoved } = makeStatefulService({
+        targetOverrides: {
+          status: MemberStatus.REMOVED,
+          portraitMediaId: null,
+          portraitMedia: null,
+          account: baseAccount,
+        },
+        viewerBranchId: branchA,
+        media: { resolvePreferredSignedUrl },
+      });
+      const detailRemoved = await svcRemoved.getProfileDetail(clanHeadUser, targetId);
+      expect(detailRemoved.portraitUrl).toBeNull();
     });
   });
 });

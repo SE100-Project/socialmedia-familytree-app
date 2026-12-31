@@ -488,6 +488,11 @@ export class ProfileService {
         include: {
           ...PROFILE_PRIVACY_INCLUDE,
           portraitMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
+          account: {
+            select: {
+              avatarMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
+            },
+          },
         },
       }),
       this.resolveViewerContext(user, clanId),
@@ -522,24 +527,45 @@ export class ProfileService {
   async getProfileDetail(user: AuthUser, profileId: string): Promise<ProfileDetailDto> {
     const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
     const detail = mapProfileDetail(profile, relationships, viewer);
-    if (!detail.isAnonymous && detail.portraitMediaId !== null && this.media) {
-      const portraitMedia = (
-        profile as unknown as {
-          portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: 'PENDING' | 'READY' | 'DELETED' } | null;
+    const canViewAvatar =
+      !detail.isAnonymous && !detail.personalFields?.portraitMediaId?.isPrivate;
+    if (canViewAvatar && this.media) {
+      const mediaCarrier = profile as unknown as {
+        portraitMedia?: {
+          storageKey: string;
+          thumbnailKey: string | null;
+          status: 'PENDING' | 'READY' | 'DELETED';
+        } | null;
+        account?: {
+          avatarMedia?: {
+            storageKey: string;
+            thumbnailKey: string | null;
+            status: 'PENDING' | 'READY' | 'DELETED';
+          } | null;
+        } | null;
+      };
+      const resolvedMedia =
+        mediaCarrier.portraitMedia?.status === 'READY'
+          ? mediaCarrier.portraitMedia
+          : mediaCarrier.account?.avatarMedia?.status === 'READY'
+            ? mediaCarrier.account.avatarMedia
+            : null;
+      if (resolvedMedia) {
+        try {
+          const resolved =
+            typeof this.media.resolvePreferredSignedUrl === 'function'
+              ? await this.media.resolvePreferredSignedUrl(resolvedMedia, 'original')
+              : await this.media
+                  .resolveSignedUrls(resolvedMedia)
+                  .then((urls) => urls?.url ?? urls?.thumbnailUrl ?? null);
+          detail.portraitUrl = resolved;
+        } catch (err) {
+          this.logger.warn(
+            `Không thể ký URL ảnh chân dung cho hồ sơ ${profileId}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          detail.portraitUrl = null;
         }
-      ).portraitMedia;
-      try {
-        const resolved =
-          typeof this.media.resolvePreferredSignedUrl === 'function'
-            ? await this.media.resolvePreferredSignedUrl(portraitMedia, 'original')
-            : await this.media
-                .resolveSignedUrls(portraitMedia)
-                .then((urls) => urls?.url ?? urls?.thumbnailUrl ?? null);
-        detail.portraitUrl = resolved;
-      } catch (err) {
-        this.logger.warn(
-          `Không thể ký URL ảnh chân dung cho hồ sơ ${profileId}: ${err instanceof Error ? err.message : String(err)}`,
-        );
+      } else {
         detail.portraitUrl = null;
       }
     } else {

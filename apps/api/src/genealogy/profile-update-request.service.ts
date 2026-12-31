@@ -29,6 +29,7 @@ import { AuthUser } from '../auth/auth.guard';
 import { ClanHeadApprovalProxy } from '../auth/clan-head-proxy';
 import { PolicyService } from '../auth/policy.service';
 import { ANONYMOUS_MEMBER_NAME, loadMemberNames } from '../common/member-names';
+import { isValidPersonName, PERSON_NAME_INVALID_MESSAGE } from '../common/person-name';
 import { PaginatedResult } from '../common/pagination.dto';
 import { isDeathBeforeBirth, isDeathDateInFuture } from '../events/lunar-calendar';
 import { NotificationService } from '../notifications/notification.service';
@@ -3007,6 +3008,9 @@ export class ProfileUpdateRequestService {
     if (fullName.length > 120) {
       throw new BadRequestException('Họ tên thành viên không được vượt quá 120 ký tự');
     }
+    if (!isValidPersonName(fullName)) {
+      throw new BadRequestException(PERSON_NAME_INVALID_MESSAGE);
+    }
 
     if (typeof raw.gender !== 'string' || !VALID_GENDERS.has(raw.gender)) {
       throw new BadRequestException('Giới tính không hợp lệ');
@@ -3089,6 +3093,9 @@ export class ProfileUpdateRequestService {
       }
       if (raw.fullName.trim().length > 120) {
         throw new BadRequestException('Họ tên thành viên không được vượt quá 120 ký tự');
+      }
+      if (!isValidPersonName(raw.fullName)) {
+        throw new BadRequestException(PERSON_NAME_INVALID_MESSAGE);
       }
       result.fullName = raw.fullName.trim();
       hasMutationField = true;

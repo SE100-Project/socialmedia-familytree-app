@@ -14,6 +14,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { CursorPaginationDto } from '../common/pagination.dto';
+import { PERSON_NAME_INVALID_MESSAGE, PERSON_NAME_REGEX } from '../common/person-name';
 
 const trimString = () =>
   Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value));
@@ -79,6 +80,7 @@ export class CorrectProfileDto extends TicketNoteDto {
   @IsString()
   @IsNotEmpty({ message: 'Họ tên thành viên không được để trống' })
   @MaxLength(120)
+  @Matches(PERSON_NAME_REGEX, { message: PERSON_NAME_INVALID_MESSAGE })
   fullName?: string;
 
   @ApiPropertyOptional({ example: '1930-05-01' })
