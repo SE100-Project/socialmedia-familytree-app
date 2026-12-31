@@ -248,6 +248,28 @@ export function ProfileDetailDrawer({
             </div>
           ) : detail ? (
             <>
+              {(detail.isOwner || (detail.hasAccount && !detail.isAnonymous)) && (
+                <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+                  {detail.isOwner ? (
+                    <Link
+                      to="/profile"
+                      className="ui-btn ui-btn--secondary ui-btn--sm"
+                      onClick={onClose}
+                    >
+                      Trang cá nhân &amp; riêng tư
+                    </Link>
+                  ) : (
+                    <Link
+                      to={`/profile/${encodeURIComponent(detail.id)}`}
+                      className="ui-btn ui-btn--secondary ui-btn--sm"
+                      onClick={onClose}
+                    >
+                      Xem trang cá nhân
+                    </Link>
+                  )}
+                </div>
+              )}
+
               <section className="profile-drawer-section">
                 <h3 className="profile-drawer-section-title">Thông tin nhân thân</h3>
                 {detail.isAnonymous ? (
@@ -314,28 +336,9 @@ export function ProfileDetailDrawer({
               </section>
 
               <section className="profile-drawer-section">
-                <div className="row-wrap" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h3 className="profile-drawer-section-title" style={{ marginBottom: 0 }}>
-                    Thông tin liên hệ &amp; Riêng tư
-                  </h3>
-                  {detail.isOwner ? (
-                    <Link
-                      to="/profile"
-                      className="ui-btn ui-btn--ghost ui-btn--sm"
-                      onClick={onClose}
-                    >
-                      Trang cá nhân &amp; riêng tư
-                    </Link>
-                  ) : (
-                    <Link
-                      to={`/profile/${encodeURIComponent(detail.id)}`}
-                      className="ui-btn ui-btn--ghost ui-btn--sm"
-                      onClick={onClose}
-                    >
-                      Xem trang cá nhân
-                    </Link>
-                  )}
-                </div>
+                <h3 className="profile-drawer-section-title">
+                  Thông tin liên hệ &amp; Riêng tư
+                </h3>
                 <dl className="profile-drawer-dl">
                   <div className="profile-drawer-row">
                     <dt>Số điện thoại</dt>

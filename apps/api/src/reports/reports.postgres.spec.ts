@@ -8,6 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import {
   AccountStatus,
+  ContentStatus,
   FundScope,
   MemberStatus,
   PrismaClient,
@@ -15,10 +16,12 @@ import {
   RoleType,
   TransactionType,
 } from '@prisma/client';
+import { PolicyService } from '../auth/policy.service';
 import { HttpExceptionFilter } from '../common/http-exception.filter';
 import { StorageClient } from '../media/storage.client';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { EngagementReportService } from './engagement-report.service';
 import { ReportsModule } from './reports.module';
 
 const describePg = process.env.DATABASE_URL ? describe : describe.skip;
@@ -45,6 +48,9 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
   let prisma: PrismaClient;
   let app: INestApplication;
   let baseUrl: string;
+  let clanId: string;
+  let branchA: string;
+  let branchB: string;
   let clanFund: string;
   let fundA: string;
   let clanCampaign: string;
@@ -123,9 +129,9 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
     await app.listen(0, '127.0.0.1');
     baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
 
-    const clanId = (await prisma.clan.create({ data: { clanCode: 'BCA', name: 'Họ thử' } })).id;
-    const branchA = (await prisma.branch.create({ data: { clanId, name: 'Chi A' } })).id;
-    const branchB = (await prisma.branch.create({ data: { clanId, name: 'Chi B' } })).id;
+    clanId = (await prisma.clan.create({ data: { clanCode: 'BCA', name: 'Họ thử' } })).id;
+    branchA = (await prisma.branch.create({ data: { clanId, name: 'Chi A' } })).id;
+    branchB = (await prisma.branch.create({ data: { clanId, name: 'Chi B' } })).id;
     const jwt = moduleRef.get(JwtService);
     const people: Array<[Who, string | null, RoleType | null, string]> = [
       ['clanHead', null, RoleType.CLAN_HEAD, 'Trưởng họ'],
@@ -367,7 +373,7 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
   });
 
   describe('UC-35', () => {
-    it('chỉ cộng khoản đã xác nhận và chưa bị đảo; hồ sơ đã gỡ hiện Khuyết danh', async () => {
+    it('T35-1, T35-2, T35-3, T35-5: chỉ cộng khoản đã xác nhận và chưa bị đảo; hồ sơ đã gỡ hiện Khuyết danh', async () => {
       const { status, body } = await get('clanHead', `/reports/contributions?${FEBRUARY}`);
       expect(status).toBe(200);
       expect(body).toMatchObject({
@@ -434,7 +440,7 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
       ).toBe(400);
     });
 
-    it('từ chối báo cáo theo hộ gia đình và định dạng chưa hỗ trợ', async () => {
+    it('T35-4: từ chối báo cáo theo hộ gia đình và định dạng chưa hỗ trợ', async () => {
       const household = await get('clanHead', '/reports/contributions?groupBy=household');
       expect(household.status).toBe(400);
       expect(JSON.stringify(household.body)).toContain('hộ gia đình chưa được hỗ trợ');
@@ -600,5 +606,220 @@ describePg('Báo cáo tài chính và đóng góp trên PostgreSQL (B1-16 / UC-3
         where: { action: 'FUND_ACCESS_DENIED', actorId: ids.headB },
       }),
     ).toBe(reports.length + 1);
+  });
+
+  it('UC-38: thống kê tương tác chạy SQL CTE thật trên PostgreSQL (không tích Descartes, loại HIDDEN/DELETED, lọc ANY(...::text[]), biên giờ VN và phân quyền)', async () => {
+    // p1: Toàn họ, 23:30 31/01/2026 giờ VN (= 16:30 UTC), 3 cmt PUBLISHED + 1 HIDDEN + 1 DELETED + 2 reaction
+    const p1 = await prisma.post.create({
+      data: {
+        clanId,
+        branchId: null,
+        authorId: ids.clanHead,
+        category: 'BAO_HY',
+        content: 'Bài toàn họ tháng 01',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-01-31T23:30:00.000+07:00'),
+      },
+    });
+    await prisma.comment.createMany({
+      data: [
+        { postId: p1.id, authorId: ids.memberA, content: 'c1', status: ContentStatus.PUBLISHED },
+        { postId: p1.id, authorId: ids.memberB, content: 'c2', status: ContentStatus.PUBLISHED },
+        { postId: p1.id, authorId: ids.clanHead, content: 'c3', status: ContentStatus.PUBLISHED },
+        { postId: p1.id, authorId: ids.memberA, content: 'hidden', status: ContentStatus.HIDDEN },
+        { postId: p1.id, authorId: ids.memberA, content: 'deleted', status: ContentStatus.DELETED },
+      ],
+    });
+    await prisma.reaction.createMany({
+      data: [
+        { postId: p1.id, accountId: ids.memberA, kind: 'LIKE' },
+        { postId: p1.id, accountId: ids.memberB, kind: 'LOVE' },
+      ],
+    });
+
+    // p2: Chi A, 00:15 01/03/2026 giờ VN (= 28/02 17:15 UTC), 2 cmt PUBLISHED + 1 reaction
+    const p2 = await prisma.post.create({
+      data: {
+        clanId,
+        branchId: branchA,
+        authorId: ids.headA,
+        category: 'KY_NIEM_GIA_DINH',
+        content: 'Bài Chi A đầu tháng 03',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-03-01T00:15:00.000+07:00'),
+      },
+    });
+    await prisma.comment.createMany({
+      data: [
+        { postId: p2.id, authorId: ids.memberA, content: 'c4', status: ContentStatus.PUBLISHED },
+        { postId: p2.id, authorId: ids.headA, content: 'c5', status: ContentStatus.PUBLISHED },
+      ],
+    });
+    await prisma.reaction.create({
+      data: { postId: p2.id, accountId: ids.memberA, kind: 'LIKE' },
+    });
+
+    // p3: Chi B, category legacy 'Báo hỷ' phải gộp vào 'BAO_HY'
+    const p3 = await prisma.post.create({
+      data: {
+        clanId,
+        branchId: branchB,
+        authorId: ids.headB,
+        category: 'Báo hỷ',
+        content: 'Bài Chi B tháng 03',
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-03-10T10:00:00.000+07:00'),
+      },
+    });
+    await prisma.comment.create({
+      data: { postId: p3.id, authorId: ids.memberB, content: 'c6', status: ContentStatus.PUBLISHED },
+    });
+    await prisma.reaction.create({
+      data: { postId: p3.id, accountId: ids.memberB, kind: 'JOY' },
+    });
+
+    // p4 (HIDDEN) & p5 (DELETED): phải bị loại hoàn toàn kể cả comment/reaction bên trong
+    const p4 = await prisma.post.create({
+      data: {
+        clanId,
+        branchId: null,
+        authorId: ids.clanHead,
+        category: 'TIN_BUON',
+        content: 'Bài bị ẩn',
+        status: ContentStatus.HIDDEN,
+        createdAt: new Date('2026-01-15T10:00:00.000+07:00'),
+      },
+    });
+    await prisma.comment.create({
+      data: { postId: p4.id, authorId: ids.memberA, content: 'skip', status: ContentStatus.PUBLISHED },
+    });
+    await prisma.reaction.create({
+      data: { postId: p4.id, accountId: ids.memberA, kind: 'CARE' },
+    });
+
+    const p5 = await prisma.post.create({
+      data: {
+        clanId,
+        branchId: branchA,
+        authorId: ids.headA,
+        category: 'GOC_HOAI_NIEM',
+        content: 'Bài đã xóa',
+        status: ContentStatus.DELETED,
+        createdAt: new Date('2026-01-20T10:00:00.000+07:00'),
+      },
+    });
+    await prisma.comment.create({
+      data: { postId: p5.id, authorId: ids.memberA, content: 'skip', status: ContentStatus.PUBLISHED },
+    });
+    await prisma.reaction.create({
+      data: { postId: p5.id, accountId: ids.memberA, kind: 'LIKE' },
+    });
+
+    // 1) Trưởng họ xem 2026-01..2026-03
+    const headRes = await get('clanHead', '/reports/engagement?fromMonth=2026-01&toMonth=2026-03');
+    expect(headRes.status).toBe(200);
+    expect(headRes.body.totals).toEqual({
+      postCount: 3,
+      commentCount: 6,
+      reactionCount: 4,
+      totalInteractions: 10,
+    });
+    expect(headRes.body.months).toEqual([
+      {
+        month: '2026-01',
+        label: '01/2026',
+        postCount: 1,
+        commentCount: 3,
+        reactionCount: 2,
+        totalInteractions: 5,
+      },
+      {
+        month: '2026-02',
+        label: '02/2026',
+        postCount: 0,
+        commentCount: 0,
+        reactionCount: 0,
+        totalInteractions: 0,
+      },
+      {
+        month: '2026-03',
+        label: '03/2026',
+        postCount: 2,
+        commentCount: 3,
+        reactionCount: 2,
+        totalInteractions: 5,
+      },
+    ]);
+    expect(headRes.body.byCategory).toEqual([
+      {
+        category: 'BAO_HY',
+        categoryLabel: 'Báo hỷ',
+        postCount: 2,
+        commentCount: 4,
+        reactionCount: 3,
+        totalInteractions: 7,
+      },
+      {
+        category: 'KY_NIEM_GIA_DINH',
+        categoryLabel: 'Kỷ niệm gia đình',
+        postCount: 1,
+        commentCount: 2,
+        reactionCount: 1,
+        totalInteractions: 3,
+      },
+    ]);
+
+    // 2) Trưởng chi A lọc bằng ANY(...::text[]) -> chỉ thấy Chi A; chặn TOAN_HO và Chi B
+    const headARes = await get('headA', '/reports/engagement?fromMonth=2026-01&toMonth=2026-03');
+    expect(headARes.status).toBe(200);
+    expect(headARes.body.scope).toBe('TRONG_CHI');
+    expect(headARes.body.totals).toEqual({
+      postCount: 1,
+      commentCount: 2,
+      reactionCount: 1,
+      totalInteractions: 3,
+    });
+    expect((await get('headA', '/reports/engagement?scope=TOAN_HO')).status).toBe(403);
+    expect((await get('headA', `/reports/engagement?branchId=${branchB}`)).status).toBe(403);
+
+    // 3) Thành viên thường và KTV -> 403
+    expect((await get('memberA', '/reports/engagement')).status).toBe(403);
+    expect((await get('tech', '/reports/engagement')).status).toBe(403);
+
+    // 4) Năm ngoài miền 1900..2200 -> 400 (không 500)
+    expect(
+      (await get('clanHead', '/reports/engagement?fromMonth=0000-01&toMonth=0000-01')).status,
+    ).toBe(400);
+    expect(
+      (await get('clanHead', '/reports/engagement?fromMonth=9999-12&toMonth=9999-12')).status,
+    ).toBe(400);
+
+    // 5) Kiểm chứng độc lập múi giờ phiên Postgres (SET TIME ZONE 'Asia/Ho_Chi_Minh')
+    const tzUrl = new URL(process.env.DATABASE_URL!);
+    tzUrl.searchParams.set('schema', schema);
+    tzUrl.searchParams.set('connection_limit', '1');
+    const tzPrisma = new PrismaClient({ datasources: { db: { url: tzUrl.toString() } } });
+    await tzPrisma.$connect();
+    try {
+      await tzPrisma.$executeRawUnsafe("SET TIME ZONE 'Asia/Ho_Chi_Minh'");
+      const tzService = new EngagementReportService(
+        tzPrisma as unknown as PrismaService,
+        new PolicyService(),
+      );
+      const tzReport = await tzService.getEngagementReport(
+        {
+          id: ids.clanHead,
+          profileId: 'unused',
+          clanId,
+          profileLinks: [{ clanId, profileId: 'unused' }],
+          roles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+        },
+        { fromMonth: '2026-01', toMonth: '2026-03' },
+      );
+      expect(tzReport.months).toEqual(headRes.body.months);
+      expect(tzReport.totals).toEqual(headRes.body.totals);
+    } finally {
+      await tzPrisma.$disconnect();
+    }
   });
 });

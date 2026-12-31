@@ -31,6 +31,7 @@ import {
 } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { MailTransport } from '../notifications/mail.transport';
+import { isValidPersonName, PERSON_NAME_INVALID_MESSAGE } from '../common/person-name';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeVnPhone } from '../common/phone';
 import { generateAccountCode } from '../common/account-code';
@@ -147,6 +148,9 @@ export class AuthService implements OnModuleDestroy {
     const displayName = dto.displayName?.trim().replace(/\s+/g, ' ') || null;
     if (displayName !== null && displayName.length < 2) {
       throw new BadRequestException('Họ và tên phải có ít nhất 2 ký tự');
+    }
+    if (displayName !== null && !isValidPersonName(displayName)) {
+      throw new BadRequestException(PERSON_NAME_INVALID_MESSAGE);
     }
 
     let birthDate: Date | null = null;

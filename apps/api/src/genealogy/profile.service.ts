@@ -25,6 +25,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { isDeathBeforeBirth, isDeathDateInFuture } from '../events/lunar-calendar';
 import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -247,7 +248,7 @@ export class ProfileService {
 
     const birthDate = this.coerceDate(input.birthDate, 'Ngày sinh') ?? null;
     const deathDate = this.coerceDate(input.deathDate, 'Ngày mất') ?? null;
-    this.validateProfileDatesAndStatus(status, birthDate, deathDate);
+    this.validateProfileDatesAndStatus(status, birthDate, deathDate, input.deathCalendar ?? null);
 
     if (input.branchId) {
       await this.assertBranchBelongsToClan(db, input.clanId, input.branchId);
@@ -461,6 +462,7 @@ export class ProfileService {
         type: true,
         fromId: true,
         toId: true,
+        endReason: true,
         from: { select: RELATION_NODE_SELECT },
         to: { select: RELATION_NODE_SELECT },
       },
@@ -484,6 +486,11 @@ export class ProfileService {
         include: {
           ...PROFILE_PRIVACY_INCLUDE,
           portraitMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
+          account: {
+            select: {
+              avatarMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
+            },
+          },
         },
       }),
       this.resolveViewerContext(user, clanId),
@@ -518,24 +525,45 @@ export class ProfileService {
   async getProfileDetail(user: AuthUser, profileId: string): Promise<ProfileDetailDto> {
     const { profile, relationships, viewer } = await this.loadProfileWithRelations(user, profileId);
     const detail = mapProfileDetail(profile, relationships, viewer);
-    if (!detail.isAnonymous && detail.portraitMediaId !== null && this.media) {
-      const portraitMedia = (
-        profile as unknown as {
-          portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: 'PENDING' | 'READY' | 'DELETED' } | null;
+    const canViewAvatar =
+      !detail.isAnonymous && !detail.personalFields?.portraitMediaId?.isPrivate;
+    if (canViewAvatar && this.media) {
+      const mediaCarrier = profile as unknown as {
+        portraitMedia?: {
+          storageKey: string;
+          thumbnailKey: string | null;
+          status: 'PENDING' | 'READY' | 'DELETED';
+        } | null;
+        account?: {
+          avatarMedia?: {
+            storageKey: string;
+            thumbnailKey: string | null;
+            status: 'PENDING' | 'READY' | 'DELETED';
+          } | null;
+        } | null;
+      };
+      const resolvedMedia =
+        mediaCarrier.portraitMedia?.status === 'READY'
+          ? mediaCarrier.portraitMedia
+          : mediaCarrier.account?.avatarMedia?.status === 'READY'
+            ? mediaCarrier.account.avatarMedia
+            : null;
+      if (resolvedMedia) {
+        try {
+          const resolved =
+            typeof this.media.resolvePreferredSignedUrl === 'function'
+              ? await this.media.resolvePreferredSignedUrl(resolvedMedia, 'original')
+              : await this.media
+                  .resolveSignedUrls(resolvedMedia)
+                  .then((urls) => urls?.url ?? urls?.thumbnailUrl ?? null);
+          detail.portraitUrl = resolved;
+        } catch (err) {
+          this.logger.warn(
+            `Không thể ký URL ảnh chân dung cho hồ sơ ${profileId}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          detail.portraitUrl = null;
         }
-      ).portraitMedia;
-      try {
-        const resolved =
-          typeof this.media.resolvePreferredSignedUrl === 'function'
-            ? await this.media.resolvePreferredSignedUrl(portraitMedia, 'original')
-            : await this.media
-                .resolveSignedUrls(portraitMedia)
-                .then((urls) => urls?.url ?? urls?.thumbnailUrl ?? null);
-        detail.portraitUrl = resolved;
-      } catch (err) {
-        this.logger.warn(
-          `Không thể ký URL ảnh chân dung cho hồ sơ ${profileId}: ${err instanceof Error ? err.message : String(err)}`,
-        );
+      } else {
         detail.portraitUrl = null;
       }
     } else {
@@ -1056,13 +1084,19 @@ export class ProfileService {
       parsedDeath = null;
     } else {
       parsedDeath = parseStrictIsoDate(dto.deathDate, 'Ngày mất');
-      assertDateNotFutureVietnam(parsedDeath, 'Ngày mất');
     }
 
     const effectiveBirth = parsedBirth !== undefined ? parsedBirth : existing.birthDate;
     const effectiveDeath = parsedDeath !== undefined ? parsedDeath : existing.deathDate;
+    const effectiveDeathCalendar =
+      dto.deathCalendar !== undefined ? dto.deathCalendar : existing.deathCalendar;
 
-    this.validateProfileDatesAndStatus(nextStatus, effectiveBirth, effectiveDeath);
+    this.validateProfileDatesAndStatus(
+      nextStatus,
+      effectiveBirth,
+      effectiveDeath,
+      effectiveDeathCalendar,
+    );
 
     const updateData: Prisma.MemberProfileUncheckedUpdateManyInput = {
       ...(dto.branchId !== undefined ? { branchId: dto.branchId } : {}),
@@ -1178,8 +1212,12 @@ export class ProfileService {
     }
 
     const parsedDeathDate = parseStrictIsoDate(rawDeathDate, 'Ngày mất');
-    assertDateNotFutureVietnam(parsedDeathDate, 'Ngày mất');
-    this.validateProfileDatesAndStatus(MemberStatus.DECEASED, existing.birthDate, parsedDeathDate);
+    this.validateProfileDatesAndStatus(
+      MemberStatus.DECEASED,
+      existing.birthDate,
+      parsedDeathDate,
+      deathCalendar,
+    );
 
     const linkedAccountId = await this.resolveLinkedAccountIdInTx(tx, clanId, existing);
     const now = new Date();
@@ -1471,11 +1509,15 @@ export class ProfileService {
     status: MemberStatus,
     birthDate: Date | null,
     deathDate: Date | null,
+    deathCalendar: CalendarType | null,
   ): void {
     if (status === MemberStatus.ALIVE && deathDate !== null) {
       throw new BadRequestException('Hồ sơ còn sống (ALIVE) không thể có ngày mất');
     }
-    if (birthDate && deathDate && toUtcDateKey(deathDate) < toUtcDateKey(birthDate)) {
+    if (deathDate && isDeathDateInFuture(deathDate, deathCalendar)) {
+      throw new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại');
+    }
+    if (birthDate && deathDate && isDeathBeforeBirth(birthDate, deathDate, deathCalendar)) {
       throw new BadRequestException('Ngày mất không được nhỏ hơn ngày sinh');
     }
   }

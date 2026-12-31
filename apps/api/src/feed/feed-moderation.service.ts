@@ -11,7 +11,7 @@ import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DeletePostResultDto, ModerateContentDto, PinPostDto, PostViewDto } from './dto';
-import { FeedContextService } from './feed-context.service';
+import { FeedContextService, isSystemGeneratedEmbed } from './feed-context.service';
 import { FeedEmbedService } from './feed-embed.service';
 import { FeedMediaService } from './feed-media.service';
 import { FeedMentionService } from './feed-mention.service';
@@ -204,6 +204,7 @@ export class FeedModerationService {
           authorId: true,
           status: true,
           pinned: true,
+          embedPayload: true,
         },
       });
       if (!existing || existing.clanId !== viewer.clanId) {
@@ -212,8 +213,15 @@ export class FeedModerationService {
       this.context.assertCanViewPostScope(existing, viewer);
 
       const isAuthor = existing.authorId === user.id;
+      const isSystemPost = isSystemGeneratedEmbed(existing.embedPayload);
       const isScopeManager = this.canManageScope(user, existing.clanId, existing.branchId);
-      if (!this.canModeratePost(user, existing.clanId, existing.branchId, existing.authorId)) {
+      if (isSystemPost) {
+        if (!isScopeManager) {
+          throw new ForbiddenException(
+            'Chỉ Trưởng họ (phạm vi toàn họ) hoặc Trưởng chi (phạm vi chi quản lý) mới có quyền xóa bài viết tự động từ hệ thống',
+          );
+        }
+      } else if (!this.canModeratePost(user, existing.clanId, existing.branchId, existing.authorId)) {
         throw new ForbiddenException('Bạn không có quyền xóa bài viết này');
       }
 
@@ -227,7 +235,7 @@ export class FeedModerationService {
         );
       }
 
-      if (!isAuthor && !reason) {
+      if ((isSystemPost || !isAuthor) && !reason) {
         throw new BadRequestException('Kiểm duyệt xóa bài viết bắt buộc phải nhập lý do');
       }
 
@@ -258,7 +266,7 @@ export class FeedModerationService {
           authorId: existing.authorId,
           status: ContentStatus.DELETED,
           pinned: false,
-          moderatedByManager: !isAuthor,
+          moderatedByManager: isSystemPost || !isAuthor,
         },
         tx,
       });

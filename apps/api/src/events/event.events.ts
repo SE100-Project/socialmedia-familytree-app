@@ -70,6 +70,8 @@ export interface ClanEventDomainEvent {
   actorId: string | null;
   reason: string | null;
   occurredAt: string;
+  /** `true` khi phát từ đồng bộ hàng loạt (`POST /events/memorials/sync`), giúp B3-17 không làm ngập bảng tin. */
+  isBulkSync?: boolean;
   previous?: ClanEventSnapshot;
 }
 

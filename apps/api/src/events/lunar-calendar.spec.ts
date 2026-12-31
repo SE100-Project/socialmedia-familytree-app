@@ -7,6 +7,8 @@ import {
   diffDaysBetweenDateKeys,
   getLunarLeapMonth,
   getLunarMonthMetadata,
+  isDeathBeforeBirth,
+  isDeathDateInFuture,
   parseAndValidateOriginalDate,
   projectOccurrencesInRange,
   resolveNextRecurringOccurrence,
@@ -211,5 +213,77 @@ describe('Vietnamese Lunar-Solar Calendar Engine (B2-09 / UC-15, UTC+7)', () => 
     expect(addDaysToDateKey('2026-09-18', 7)).toBe('2026-09-25');
     expect(diffDaysBetweenDateKeys('2026-09-25', '2026-09-18')).toBe(7);
     expect(diffDaysBetweenDateKeys('2026-09-25', '2026-09-24')).toBe(1);
+  });
+
+  describe('isDeathBeforeBirth', () => {
+    it('LUNAR 2025-12-15 (dương 2026-02-02), sinh 2026-01-10 -> false', () => {
+      expect(
+        isDeathBeforeBirth(
+          new Date('2026-01-10T00:00:00.000Z'),
+          new Date('2025-12-15T00:00:00.000Z'),
+          CalendarType.LUNAR,
+        ),
+      ).toBe(false);
+    });
+
+    it('LUNAR 2025-11-10 (dương 2025-12-29), sinh 2026-01-10 -> true', () => {
+      expect(
+        isDeathBeforeBirth(
+          new Date('2026-01-10T00:00:00.000Z'),
+          new Date('2025-11-10T00:00:00.000Z'),
+          CalendarType.LUNAR,
+        ),
+      ).toBe(true);
+    });
+
+    it('LUNAR 2025-06-25, tháng 6 năm 2025 có nhuận (dương 2025-08-18), sinh 2025-08-10 -> false', () => {
+      expect(
+        isDeathBeforeBirth(
+          new Date('2025-08-10T00:00:00.000Z'),
+          new Date('2025-06-25T00:00:00.000Z'),
+          CalendarType.LUNAR,
+        ),
+      ).toBe(false);
+    });
+
+    it('LUNAR 2024-12-30, tháng chỉ có 29 ngày (dương 2025-01-28), sinh 2025-01-28 -> false và không ném lỗi', () => {
+      expect(
+        isDeathBeforeBirth(
+          new Date('2025-01-28T00:00:00.000Z'),
+          new Date('2024-12-30T00:00:00.000Z'),
+          CalendarType.LUNAR,
+        ),
+      ).toBe(false);
+    });
+
+    it('SOLAR và null: 2025-12-15 với sinh 2026-01-10 -> true', () => {
+      const birthDate = new Date('2026-01-10T00:00:00.000Z');
+      const deathDate = new Date('2025-12-15T00:00:00.000Z');
+      expect(isDeathBeforeBirth(birthDate, deathDate, CalendarType.SOLAR)).toBe(true);
+      expect(isDeathBeforeBirth(birthDate, deathDate, null)).toBe(true);
+    });
+  });
+
+  describe('isDeathDateInFuture', () => {
+    const now = new Date('2026-12-30T05:00:00.000Z'); // 2026-12-30 giờ Việt Nam
+
+    it('SOLAR và null: quá khứ/hôm nay -> false, tương lai -> true', () => {
+      expect(isDeathDateInFuture(new Date('2026-12-29T00:00:00.000Z'), CalendarType.SOLAR, now)).toBe(false);
+      expect(isDeathDateInFuture(new Date('2026-12-30T00:00:00.000Z'), CalendarType.SOLAR, now)).toBe(false);
+      expect(isDeathDateInFuture(new Date('2026-12-31T00:00:00.000Z'), CalendarType.SOLAR, now)).toBe(true);
+      expect(isDeathDateInFuture(new Date('2026-12-31T00:00:00.000Z'), null, now)).toBe(true);
+    });
+
+    it('LUNAR 2026-12-15 (dương 2027-01-22) so với hôm nay 2026-12-30 -> true', () => {
+      expect(isDeathDateInFuture(new Date('2026-12-15T00:00:00.000Z'), CalendarType.LUNAR, now)).toBe(true);
+    });
+
+    it('LUNAR 2026-11-15 (dương 2026-12-23) so với hôm nay 2026-12-30 -> false', () => {
+      expect(isDeathDateInFuture(new Date('2026-11-15T00:00:00.000Z'), CalendarType.LUNAR, now)).toBe(false);
+    });
+
+    it('LUNAR 2024-12-30 tháng thiếu (kẹp về 29 -> dương 2025-01-28) không ném lỗi', () => {
+      expect(isDeathDateInFuture(new Date('2024-12-30T00:00:00.000Z'), CalendarType.LUNAR, now)).toBe(false);
+    });
   });
 });

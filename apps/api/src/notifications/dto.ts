@@ -43,7 +43,7 @@ export class NotificationItemDto {
   @ApiProperty({ example: 'JOIN_REQUEST_APPROVED' })
   type: string;
 
-  @ApiProperty({ example: 'Yêu cầu gia nhập (#40BE3E41) của bạn đã được phê duyệt.' })
+  @ApiProperty({ example: 'Yêu cầu gia nhập của bạn đã được phê duyệt.' })
   content: string;
 
   @ApiProperty({ nullable: true, example: 'JOIN_REQUEST' })

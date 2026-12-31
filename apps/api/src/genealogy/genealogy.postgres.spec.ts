@@ -716,7 +716,7 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
       type: ProfileRequestType.ADD_CHILD,
       subjectId: memberProfile.id,
       proposed: {
-        profile: { fullName: 'Con Đời 5 Qua Duyệt PG', gender: Gender.FEMALE },
+        profile: { fullName: 'Con Đời Năm Qua Duyệt PG', gender: Gender.FEMALE },
       },
       reason: 'Thêm con mới qua duyệt PostgreSQL',
     });
@@ -740,7 +740,7 @@ describePg('Genealogy PostgreSQL Concurrency & Persistence Integration (CI Postg
     });
     expect(decisionsForAdd).toHaveLength(1);
     const createdChildren = await isolatedPrisma.memberProfile.findMany({
-      where: { clanId: clan.id, fullName: 'Con Đời 5 Qua Duyệt PG' },
+      where: { clanId: clan.id, fullName: 'Con Đời Năm Qua Duyệt PG' },
     });
     expect(createdChildren).toHaveLength(1);
 

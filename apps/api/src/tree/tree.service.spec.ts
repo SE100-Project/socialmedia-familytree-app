@@ -5,6 +5,7 @@ import {
   Gender,
   MediaStatus,
   MemberStatus,
+  RelationshipEndReason,
   RelationType,
   RoleType,
   VisibilityScope,
@@ -35,6 +36,9 @@ interface TestProfile {
   generation: number | null;
   createdAt: Date;
   portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+  account?: {
+    avatarMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+  } | null;
   privacy?: { avatarScope: VisibilityScope } | null;
 }
 
@@ -42,6 +46,7 @@ interface TestRelationship {
   type: RelationType;
   fromId: string;
   toId: string;
+  endReason?: RelationshipEndReason | null;
   active?: boolean;
 }
 
@@ -1280,6 +1285,70 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
       );
       expect(resolvePreferredSignedUrl).toHaveBeenCalledTimes(1);
     });
+
+    it('fallback sang account.avatarMedia (READY) khi portraitMedia rỗng, tôn trọng avatarScope và ẩn với hồ sơ REMOVED', async () => {
+      const accountAvatar = {
+        storageKey: 'avatars/account-avatar.webp',
+        thumbnailKey: 'avatars/account-avatar.thumb.webp',
+        status: MediaStatus.READY,
+      };
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/account-avatar.thumb.webp');
+
+      const profilesWithAccountAvatar: TestProfile[] = sampleProfiles.map((p) => {
+        if (p.id === rootId) {
+          return {
+            ...p,
+            accountId: 'acc-root',
+            portraitMedia: null,
+            account: { avatarMedia: accountAvatar },
+            privacy: { avatarScope: VisibilityScope.CLAN },
+          };
+        }
+        if (p.id === childSpouseId) {
+          return {
+            ...p,
+            accountId: 'acc-child',
+            portraitMedia: null,
+            account: { avatarMedia: accountAvatar },
+            privacy: { avatarScope: VisibilityScope.PRIVATE },
+          };
+        }
+        if (p.id === childRemovedId) {
+          return {
+            ...p,
+            status: MemberStatus.REMOVED,
+            accountId: 'acc-removed',
+            portraitMedia: null,
+            account: { avatarMedia: accountAvatar },
+          };
+        }
+        return p;
+      });
+
+      const { service } = createHarness({
+        profiles: profilesWithAccountAvatar,
+        relationships: sampleRelationships,
+        branches: sampleBranches,
+        media: { resolvePreferredSignedUrl },
+      });
+
+      const regularMember: AuthUser = {
+        id: 'acc-regular',
+        profileId: grandChildId,
+        clanId,
+        profileLinks: [{ clanId, profileId: grandChildId }],
+        roles: [],
+      };
+
+      const res = await service.getTreeRoot(regularMember, { depth: 2 });
+      expect(res.root?.members.find((m) => m.id === rootId)?.portraitUrl).toBe(
+        'https://signed.local/account-avatar.thumb.webp',
+      );
+      expect(res.nodes.find((n) => n.id === childSpouseId)?.data.portraitUrl).toBeNull();
+      expect(res.nodes.find((n) => n.id === childRemovedId)?.data.portraitUrl).toBeNull();
+    });
   });
 
   // ───────────────────────── Gốc cây cố định, viewerPlacement & GET /tree/unplaced (1.2) ─────────────────────────
@@ -1577,6 +1646,259 @@ describe('TreeService & TreeController (B3-02 / UC-16)', () => {
         items: [],
         nextCursor: null,
       });
+    });
+  });
+
+  // ───────────────────────── Trạng thái ly hôn trên cây (ADR-0014) ─────────────────────────
+
+  describe('Trạng thái ly hôn trên cây gia phả (ADR-0014)', () => {
+    const gen2PrimaryId = '61111111-1111-4111-8111-111111111111';
+    const exSpouseId = '62222222-2222-4222-8222-222222222222';
+    const currentSpouseId = '63333333-3333-4333-8333-333333333333';
+    const sharedChildId = '64444444-4444-4444-8444-444444444444';
+
+    const divorcedTreeProfiles: TestProfile[] = [
+      sampleProfiles[0], // rootId
+      sampleProfiles[1], // rootSpouseId
+      {
+        id: gen2PrimaryId,
+        clanId,
+        branchId,
+        accountId: null,
+        fullName: 'Nguyễn Văn Hùng',
+        gender: Gender.MALE,
+        birthDate: new Date('1970-01-01T00:00:00.000Z'),
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+        generation: 2,
+        createdAt: new Date(now.getTime() + 10),
+      },
+      {
+        id: exSpouseId,
+        clanId,
+        branchId,
+        accountId: null,
+        fullName: 'Trần Thị Cũ',
+        gender: Gender.FEMALE,
+        birthDate: new Date('1972-02-02T00:00:00.000Z'),
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+        generation: 2,
+        // Tạo sớm hơn vợ hiện tại để kiểm chứng sắp xếp ưu tiên người đang hôn nhân
+        createdAt: new Date(now.getTime() + 11),
+      },
+      {
+        id: currentSpouseId,
+        clanId,
+        branchId,
+        accountId: null,
+        fullName: 'Lê Thị Hiện Tại',
+        gender: Gender.FEMALE,
+        birthDate: new Date('1975-03-03T00:00:00.000Z'),
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+        generation: 2,
+        createdAt: new Date(now.getTime() + 20),
+      },
+      {
+        id: sharedChildId,
+        clanId,
+        branchId,
+        accountId: null,
+        fullName: 'Nguyễn Văn Con Chung',
+        gender: Gender.MALE,
+        birthDate: new Date('2000-04-04T00:00:00.000Z'),
+        deathDate: null,
+        deathCalendar: null,
+        status: MemberStatus.ALIVE,
+        generation: 3,
+        createdAt: new Date(now.getTime() + 30),
+      },
+    ];
+
+    const divorcedTreeRelationships: TestRelationship[] = [
+      { type: RelationType.SPOUSE, fromId: rootId, toId: rootSpouseId, endReason: null, active: true },
+      { type: RelationType.PARENT_CHILD, fromId: rootId, toId: gen2PrimaryId, active: true },
+      { type: RelationType.PARENT_CHILD, fromId: rootSpouseId, toId: gen2PrimaryId, active: true },
+      {
+        type: RelationType.SPOUSE,
+        fromId: gen2PrimaryId,
+        toId: exSpouseId,
+        endReason: RelationshipEndReason.DIVORCED,
+        active: true,
+      },
+      {
+        type: RelationType.SPOUSE,
+        fromId: gen2PrimaryId,
+        toId: currentSpouseId,
+        endReason: null,
+        active: true,
+      },
+      { type: RelationType.PARENT_CHILD, fromId: gen2PrimaryId, toId: sharedChildId, active: true },
+      { type: RelationType.PARENT_CHILD, fromId: exSpouseId, toId: sharedChildId, active: true },
+    ];
+
+    it('getTreeRoot: giữ cả hai vợ/chồng trên cây, xếp đang hôn nhân trước đã ly hôn, gán đúng isDivorced và con chung giữ đủ parentMemberIds', async () => {
+      const { service } = createHarness({
+        profiles: divorcedTreeProfiles,
+        relationships: divorcedTreeRelationships,
+        branches: sampleBranches,
+        clanRootProfileId: rootId,
+      });
+
+      const res = await service.getTreeRoot(memberUser, { depth: 3 });
+
+      const gen2Unit = res.childrenByFamilyId[rootId][0];
+      expect(gen2Unit.members.map((m) => m.id)).toEqual([
+        gen2PrimaryId,
+        currentSpouseId,
+        exSpouseId,
+      ]);
+      expect(gen2Unit.members[0].isDivorced).toBe(false);
+      expect(gen2Unit.members[1].isDivorced).toBe(false);
+      expect(gen2Unit.members[2].isDivorced).toBe(true);
+
+      // Kiểm tra tương ứng trên nodes
+      expect(res.nodes.find((n) => n.id === gen2PrimaryId)?.data.isDivorced).toBe(false);
+      expect(res.nodes.find((n) => n.id === currentSpouseId)?.data.isDivorced).toBe(false);
+      expect(res.nodes.find((n) => n.id === exSpouseId)?.data.isDivorced).toBe(true);
+
+      // Kiểm tra cạnh SPOUSE và PARENT_CHILD
+      const marriedEdge = res.edges.find(
+        (e) =>
+          e.type === RelationType.SPOUSE &&
+          [e.source, e.target].sort().join(':') === [gen2PrimaryId, currentSpouseId].sort().join(':'),
+      );
+      const divorcedEdge = res.edges.find(
+        (e) =>
+          e.type === RelationType.SPOUSE &&
+          [e.source, e.target].sort().join(':') === [gen2PrimaryId, exSpouseId].sort().join(':'),
+      );
+      expect(marriedEdge?.isDivorced).toBe(false);
+      expect(divorcedEdge?.isDivorced).toBe(true);
+      expect(
+        res.edges.filter((e) => e.type === RelationType.PARENT_CHILD).every((e) => !e.isDivorced),
+      ).toBe(true);
+
+      // Con chung giữ đủ cả hai parentMemberIds (cha + mẹ đã ly hôn)
+      const childUnit = res.childrenByFamilyId[gen2PrimaryId][0];
+      expect(childUnit.id).toBe(sharedChildId);
+      expect(childUnit.parentMemberIds?.sort()).toEqual([gen2PrimaryId, exSpouseId].sort());
+    });
+
+    it('getTreeChildren: giữ cả hai vợ/chồng, đúng thứ tự, đúng isDivorced trên thành viên/cạnh và con chung giữ đủ parentMemberIds', async () => {
+      const { service } = createHarness({
+        profiles: divorcedTreeProfiles,
+        relationships: divorcedTreeRelationships,
+        branches: sampleBranches,
+        clanRootProfileId: rootId,
+      });
+
+      const gen2Res = await service.getTreeChildren(memberUser, rootId);
+      expect(gen2Res.children).toHaveLength(1);
+      expect(gen2Res.children[0].members.map((m) => m.id)).toEqual([
+        gen2PrimaryId,
+        currentSpouseId,
+        exSpouseId,
+      ]);
+      expect(gen2Res.children[0].members[0].isDivorced).toBe(false);
+      expect(gen2Res.children[0].members[1].isDivorced).toBe(false);
+      expect(gen2Res.children[0].members[2].isDivorced).toBe(true);
+
+      expect(gen2Res.nodes.find((n) => n.id === currentSpouseId)?.data.isDivorced).toBe(false);
+      expect(gen2Res.nodes.find((n) => n.id === exSpouseId)?.data.isDivorced).toBe(true);
+
+      const divorcedEdge = gen2Res.edges.find(
+        (e) =>
+          e.type === RelationType.SPOUSE &&
+          [e.source, e.target].sort().join(':') === [gen2PrimaryId, exSpouseId].sort().join(':'),
+      );
+      const marriedEdge = gen2Res.edges.find(
+        (e) =>
+          e.type === RelationType.SPOUSE &&
+          [e.source, e.target].sort().join(':') === [gen2PrimaryId, currentSpouseId].sort().join(':'),
+      );
+      expect(divorcedEdge?.isDivorced).toBe(true);
+      expect(marriedEdge?.isDivorced).toBe(false);
+      expect(
+        gen2Res.edges
+          .filter((e) => e.type === RelationType.PARENT_CHILD)
+          .every((e) => !e.isDivorced),
+      ).toBe(true);
+
+      // Mở rộng tiếp từ gen2PrimaryId: con chung giữ đủ cả hai parentMemberIds
+      const gen3Res = await service.getTreeChildren(memberUser, gen2PrimaryId);
+      expect(gen3Res.children).toHaveLength(1);
+      expect(gen3Res.children[0].id).toBe(sharedChildId);
+      expect(gen3Res.children[0].parentMemberIds?.sort()).toEqual(
+        [gen2PrimaryId, exSpouseId].sort(),
+      );
+    });
+
+    it('che isDivorced về false ở cả thành viên và cạnh khi một trong hai hồ sơ là REMOVED (cả getTreeRoot và getTreeChildren)', async () => {
+      const removedSpouseProfiles = divorcedTreeProfiles.map((p) =>
+        p.id === exSpouseId ? { ...p, status: MemberStatus.REMOVED } : p,
+      );
+      const { service: svcRemovedSpouse } = createHarness({
+        profiles: removedSpouseProfiles,
+        relationships: divorcedTreeRelationships,
+        branches: sampleBranches,
+        clanRootProfileId: rootId,
+      });
+
+      const rootRes1 = await svcRemovedSpouse.getTreeRoot(memberUser, { depth: 3 });
+      expect(rootRes1.nodes.find((n) => n.id === exSpouseId)?.data.isDivorced).toBe(false);
+      expect(
+        rootRes1.edges.find(
+          (e) =>
+            e.type === RelationType.SPOUSE &&
+            [e.source, e.target].sort().join(':') === [gen2PrimaryId, exSpouseId].sort().join(':'),
+        )?.isDivorced,
+      ).toBe(false);
+
+      const childrenRes1 = await svcRemovedSpouse.getTreeChildren(memberUser, rootId);
+      expect(childrenRes1.nodes.find((n) => n.id === exSpouseId)?.data.isDivorced).toBe(false);
+      expect(
+        childrenRes1.edges.find(
+          (e) =>
+            e.type === RelationType.SPOUSE &&
+            [e.source, e.target].sort().join(':') === [gen2PrimaryId, exSpouseId].sort().join(':'),
+        )?.isDivorced,
+      ).toBe(false);
+
+      // Trường hợp chủ hộ là REMOVED
+      const removedPrimaryProfiles = divorcedTreeProfiles.map((p) =>
+        p.id === gen2PrimaryId ? { ...p, status: MemberStatus.REMOVED } : p,
+      );
+      const { service: svcRemovedPrimary } = createHarness({
+        profiles: removedPrimaryProfiles,
+        relationships: divorcedTreeRelationships,
+        branches: sampleBranches,
+        clanRootProfileId: rootId,
+      });
+
+      const rootRes2 = await svcRemovedPrimary.getTreeRoot(memberUser, { depth: 3 });
+      expect(rootRes2.nodes.find((n) => n.id === exSpouseId)?.data.isDivorced).toBe(false);
+      expect(
+        rootRes2.edges.find(
+          (e) =>
+            e.type === RelationType.SPOUSE &&
+            [e.source, e.target].sort().join(':') === [gen2PrimaryId, exSpouseId].sort().join(':'),
+        )?.isDivorced,
+      ).toBe(false);
+
+      const childrenRes2 = await svcRemovedPrimary.getTreeChildren(memberUser, rootId);
+      expect(childrenRes2.nodes.find((n) => n.id === exSpouseId)?.data.isDivorced).toBe(false);
+      expect(
+        childrenRes2.edges.find(
+          (e) =>
+            e.type === RelationType.SPOUSE &&
+            [e.source, e.target].sort().join(':') === [gen2PrimaryId, exSpouseId].sort().join(':'),
+        )?.isDivorced,
+      ).toBe(false);
     });
   });
 });

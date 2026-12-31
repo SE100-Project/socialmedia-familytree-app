@@ -9,6 +9,7 @@ import { PolicyService } from '../auth/policy.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { FundsSummaryQueryDto } from './dto';
 import { FundAccessService } from './fund-access.service';
+import { FundQueryService } from './fund-query.service';
 import { FundService } from './fund.service';
 import { FundsController } from './funds.controller';
 
@@ -88,7 +89,8 @@ describe('FundService.getFundsSummary & FundsController (PR 3B)', () => {
       {} as AuditService,
     );
     const service = new FundService(prisma as unknown as PrismaService, access, {} as AuditService);
-    const controller = new FundsController(service);
+    const fundQueries = new FundQueryService(prisma as unknown as PrismaService, access);
+    const controller = new FundsController(service, fundQueries);
     return { service, controller, prisma, access };
   }
 

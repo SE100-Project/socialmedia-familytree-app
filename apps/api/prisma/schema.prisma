@@ -76,6 +76,11 @@ enum RelationType {
   SPOUSE
 }
 
+/// Lý do hôn nhân kết thúc khi quan hệ vẫn được giữ trên cây. Góa suy ra từ MemberStatus.
+enum RelationshipEndReason {
+  DIVORCED
+}
+
 enum VisibilityScope {
   PRIVATE
   BRANCH
@@ -336,6 +341,9 @@ model Relationship {
   fromId    String
   toId      String
   startDate DateTime?    @db.Date
+  /// Chỉ dùng cho SPOUSE; null = hôn nhân đang hiệu lực (ADR-0014)
+  endReason RelationshipEndReason?
+  endDate   DateTime?              @db.Date
   active    Boolean      @default(true)
 
   from MemberProfile @relation("RelFrom", fields: [fromId], references: [id])
@@ -519,6 +527,12 @@ model Post {
   // Partial expression index "Post_clanId_share_targetPostId_published_idx" trên
   // ("clanId", ("embedPayload"->>'targetPostId')) WHERE embedType='SHARE' AND status='PUBLISHED':
   // xem apps/api/prisma/migrations/20261227150000_add_post_share_target_index/migration.sql.
+  // Partial unique expression index "Post_clanId_system_embed_eventId_key" trên
+  // ("clanId", "embedType", ("embedPayload"->>'eventId')) cho bài thẻ hệ thống (systemGenerated = true):
+  // xem apps/api/prisma/migrations/20261229190000_add_post_system_event_unique_idx/migration.sql.
+  // Partial unique expression index "Post_clanId_system_embed_campaignId_key" trên
+  // ("clanId", "embedType", ("embedPayload"->>'campaignId')) cho thẻ đợt huy động hệ thống (systemGenerated = true):
+  // xem apps/api/prisma/migrations/20261229193000_add_post_system_campaign_unique_idx/migration.sql.
 }
 
 /// B3-18: Gắn thẻ thành viên trong bài viết hoặc ảnh đính kèm (có xác nhận / từ chối / gỡ thẻ hiệu lực ngay)

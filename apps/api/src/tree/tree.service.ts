@@ -12,6 +12,7 @@ import {
   MediaStatus,
   MemberStatus,
   Prisma,
+  RelationshipEndReason,
   RelationType,
   RoleType,
   VisibilityScope,
@@ -71,6 +72,13 @@ interface ProfileRow {
     thumbnailKey: string | null;
     status: MediaStatus;
   } | null;
+  account?: {
+    avatarMedia?: {
+      storageKey: string;
+      thumbnailKey: string | null;
+      status: MediaStatus;
+    } | null;
+  } | null;
   privacy?: {
     avatarScope: VisibilityScope;
   } | null;
@@ -80,6 +88,7 @@ interface RelationshipRow {
   type: RelationType;
   fromId: string;
   toId: string;
+  endReason?: RelationshipEndReason | null;
 }
 
 const PROFILE_SELECT = {
@@ -102,6 +111,17 @@ const PROFILE_SELECT = {
       status: true,
     },
   },
+  account: {
+    select: {
+      avatarMedia: {
+        select: {
+          storageKey: true,
+          thumbnailKey: true,
+          status: true,
+        },
+      },
+    },
+  },
   privacy: {
     select: {
       avatarScope: true,
@@ -122,10 +142,66 @@ function clampInitialDepth(rawDepth: number | undefined): number {
   return Math.min(Math.max(Math.trunc(rawDepth), 1), MAX_INITIAL_TREE_DEPTH);
 }
 
+function spousePairKey(a: string, b: string): string {
+  return a < b ? `${a}<->${b}` : `${b}<->${a}`;
+}
+
+function collectDivorcedSpousePairs(relationships: readonly RelationshipRow[]): Set<string> {
+  const divorced = new Set<string>();
+  for (const rel of relationships) {
+    if (
+      rel.type === RelationType.SPOUSE &&
+      rel.endReason === RelationshipEndReason.DIVORCED &&
+      rel.fromId !== rel.toId
+    ) {
+      divorced.add(spousePairKey(rel.fromId, rel.toId));
+    }
+  }
+  return divorced;
+}
+
+function isDivorcedPair(
+  aId: string,
+  bId: string,
+  divorcedPairs: ReadonlySet<string>,
+  profileById: ReadonlyMap<string, ProfileRow>,
+): boolean {
+  if (!divorcedPairs.has(spousePairKey(aId, bId))) return false;
+  const a = profileById.get(aId);
+  const b = profileById.get(bId);
+  return a !== undefined && b !== undefined && a.status !== MemberStatus.REMOVED && b.status !== MemberStatus.REMOVED;
+}
+
+function sortUnitSpouseIds(
+  primaryId: string,
+  spouseIds: Iterable<string>,
+  claimed: ReadonlySet<string>,
+  profileById: ReadonlyMap<string, ProfileRow>,
+  divorcedPairs: ReadonlySet<string>,
+): string[] {
+  return Array.from(spouseIds)
+    .filter((sid) => !claimed.has(sid) && profileById.has(sid))
+    .sort((a, b) => {
+      const aDivorced = isDivorcedPair(primaryId, a, divorcedPairs, profileById) ? 1 : 0;
+      const bDivorced = isDivorcedPair(primaryId, b, divorcedPairs, profileById) ? 1 : 0;
+      if (aDivorced !== bDivorced) return aDivorced - bDivorced;
+      return compareProfiles(profileById.get(a)!, profileById.get(b)!);
+    });
+}
+
+function collectRemovedProfileIds(profileById: ReadonlyMap<string, ProfileRow>): Set<string> {
+  const removed = new Set<string>();
+  for (const [id, profile] of profileById) {
+    if (profile.status === MemberStatus.REMOVED) removed.add(id);
+  }
+  return removed;
+}
+
 function sanitizeMember(
   profile: ProfileRow,
   isSpouse: boolean,
   branchNameById: ReadonlyMap<string, string>,
+  isDivorced = false,
 ): TreeMemberDto {
   const branchName = profile.branchId ? (branchNameById.get(profile.branchId) ?? null) : null;
 
@@ -138,6 +214,7 @@ function sanitizeMember(
       isAnonymous: true,
       isDeceased: false,
       isSpouse,
+      isDivorced: false,
       gender: null,
       generation: profile.generation,
       branchId: profile.branchId,
@@ -157,6 +234,7 @@ function sanitizeMember(
     isAnonymous: false,
     isDeceased: profile.status === MemberStatus.DECEASED,
     isSpouse,
+    isDivorced: isSpouse && isDivorced,
     gender: profile.gender,
     generation: profile.generation,
     branchId: profile.branchId,
@@ -181,6 +259,7 @@ function compareProfiles(a: ProfileRow, b: ProfileRow): number {
 function buildGraphEdges(
   relationships: readonly RelationshipRow[],
   allowedNodeIds: ReadonlySet<string>,
+  removedNodeIds: ReadonlySet<string>,
   extraAllowedSources?: ReadonlySet<string>,
 ): TreeGraphEdgeDto[] {
   const seen = new Set<string>();
@@ -202,6 +281,7 @@ function buildGraphEdges(
         source: rel.fromId,
         target: rel.toId,
         type: RelationType.PARENT_CHILD,
+        isDivorced: false,
       });
     } else if (rel.type === RelationType.SPOUSE) {
       if (!allowedNodeIds.has(rel.fromId) || !allowedNodeIds.has(rel.toId)) continue;
@@ -210,11 +290,13 @@ function buildGraphEdges(
       const edgeId = `spouse:${a}<->${b}`;
       if (seen.has(edgeId)) continue;
       seen.add(edgeId);
+      const hasRemovedEndpoint = removedNodeIds.has(a) || removedNodeIds.has(b);
       edges.push({
         id: edgeId,
         source: a,
         target: b,
         type: RelationType.SPOUSE,
+        isDivorced: !hasRemovedEndpoint && rel.endReason === RelationshipEndReason.DIVORCED,
       });
     }
   }
@@ -287,10 +369,16 @@ export class TreeService {
         if (member.isAnonymous || urlByProfileId.has(member.id)) continue;
         urlByProfileId.set(member.id, null);
         const row = profileById.get(member.id);
-        if (
-          row?.status === MemberStatus.REMOVED ||
-          row?.portraitMedia?.status !== MediaStatus.READY
-        ) {
+        if (!row || row.status === MemberStatus.REMOVED) {
+          continue;
+        }
+        const media =
+          row.portraitMedia?.status === MediaStatus.READY
+            ? row.portraitMedia
+            : row.account?.avatarMedia?.status === MediaStatus.READY
+              ? row.account.avatarMedia
+              : null;
+        if (!media) {
           continue;
         }
         const hasPrivacyOwner = row.accountId !== null || row.privacy != null;
@@ -304,7 +392,6 @@ export class TreeService {
             }
           }
         }
-        const media = row.portraitMedia;
         const key = media.thumbnailKey ?? media.storageKey;
         let pending = pendingByKey.get(key);
         if (!pending) {
@@ -450,7 +537,7 @@ export class TreeService {
         from: { clanId },
         to: { clanId },
       },
-      select: { type: true, fromId: true, toId: true },
+      select: { type: true, fromId: true, toId: true, endReason: true },
     });
     const rootSpouseIds = Array.from(
       new Set(
@@ -490,7 +577,7 @@ export class TreeService {
               from: { clanId },
               to: { clanId },
             },
-            select: { type: true, fromId: true, toId: true },
+            select: { type: true, fromId: true, toId: true, endReason: true },
           })
         : [];
 
@@ -560,6 +647,7 @@ export class TreeService {
       ...descendantSpouseRels,
       ...scopedParentChildRels,
     ];
+    const divorcedPairs = collectDivorcedSpousePairs(allScopedRelationships);
 
     const childrenMap = new Map<string, Set<string>>();
     const parentsMap = new Map<string, Set<string>>();
@@ -609,13 +697,24 @@ export class TreeService {
       claimed.add(primaryId);
       const members: TreeMemberDto[] = [sanitizeMember(primary, false, branchNameById)];
 
-      const spouseIds = Array.from(spousesMap.get(primaryId) ?? [])
-        .filter((sid) => !claimed.has(sid) && profileById.has(sid))
-        .sort((a, b) => compareProfiles(profileById.get(a)!, profileById.get(b)!));
+      const spouseIds = sortUnitSpouseIds(
+        primaryId,
+        spousesMap.get(primaryId) ?? [],
+        claimed,
+        profileById,
+        divorcedPairs,
+      );
 
       for (const sid of spouseIds) {
         claimed.add(sid);
-        members.push(sanitizeMember(profileById.get(sid)!, true, branchNameById));
+        members.push(
+          sanitizeMember(
+            profileById.get(sid)!,
+            true,
+            branchNameById,
+            isDivorcedPair(primaryId, sid, divorcedPairs, profileById),
+          ),
+        );
       }
 
       const memberIdSet = new Set(members.map((m) => m.id));
@@ -706,7 +805,11 @@ export class TreeService {
       }
     }
 
-    const edges = buildGraphEdges(allScopedRelationships, claimed);
+    const edges = buildGraphEdges(
+      allScopedRelationships,
+      claimed,
+      collectRemovedProfileIds(profileById),
+    );
 
     const connectedProfiles = placementSummary.connectedProfiles;
     const unconnectedCount = placementSummary.unconnectedCount;
@@ -920,7 +1023,7 @@ export class TreeService {
           from: { clanId },
           to: { clanId },
         },
-        select: { type: true, fromId: true, toId: true },
+        select: { type: true, fromId: true, toId: true, endReason: true },
       }),
       needCoParentRels
         ? this.prisma.relationship.findMany({
@@ -979,6 +1082,7 @@ export class TreeService {
 
     const profileById = new Map(profiles.map((p) => [p.id, p]));
     const branchNameById = new Map(branches.map((b) => [b.id, b.name]));
+    const divorcedPairs = collectDivorcedSpousePairs(childSpouseRels);
 
     const parentsByChild = new Map<string, Set<string>>();
     for (const rel of directChildRels) {
@@ -1009,13 +1113,24 @@ export class TreeService {
       claimed.add(cid);
 
       const members: TreeMemberDto[] = [sanitizeMember(primary, false, branchNameById)];
-      const spouseIds = Array.from(spousesMap.get(cid) ?? [])
-        .filter((sid) => !claimed.has(sid) && profileById.has(sid))
-        .sort((a, b) => compareProfiles(profileById.get(a)!, profileById.get(b)!));
+      const spouseIds = sortUnitSpouseIds(
+        cid,
+        spousesMap.get(cid) ?? [],
+        claimed,
+        profileById,
+        divorcedPairs,
+      );
 
       for (const sid of spouseIds) {
         claimed.add(sid);
-        members.push(sanitizeMember(profileById.get(sid)!, true, branchNameById));
+        members.push(
+          sanitizeMember(
+            profileById.get(sid)!,
+            true,
+            branchNameById,
+            isDivorcedPair(cid, sid, divorcedPairs, profileById),
+          ),
+        );
       }
 
       const memberIdSet = new Set(members.map((m) => m.id));
@@ -1067,6 +1182,7 @@ export class TreeService {
     const edges = buildGraphEdges(
       [...directChildRels, ...childSpouseRels],
       claimed,
+      collectRemovedProfileIds(profileById),
       unitMemberIdSet,
     );
 

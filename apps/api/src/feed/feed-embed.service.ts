@@ -2,13 +2,16 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ContentStatus, MemberStatus, PostEmbedType, Prisma } from '@prisma/client';
+import { ANONYMOUS_MEMBER_NAME, loadMemberNames } from '../common/member-names';
 import {
   resolveEffectiveEventOccurrence,
   resolveEventDisplayFields,
 } from '../events/event-display.helper';
+import { getCampaignProgress, toMoneyNumber } from '../funds/fund-ledger';
 import { getTodayVietnamDateKey } from '../genealogy/genealogy.helpers';
 import { PostVisibilityTarget } from '../notifications/post-visibility.helper';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,7 +22,9 @@ import {
   DbClient,
   FeedContextService,
   FeedViewerScope,
+  isSystemGeneratedEmbed,
   MentionHydrator,
+  resolveSafeSystemMemorialContent,
   resolveStoredShareTargetType as resolveStoredShareTargetTypeHelper,
   SAFE_AUTHOR_SELECT,
   UUID_REGEX,
@@ -27,6 +32,7 @@ import {
 
 const MAX_EMBED_PAYLOAD_BYTES = 8192;
 const MAX_SHARE_QUOTE_LENGTH = 500;
+const MAX_HONORED_CONTRIBUTORS_PER_CAMPAIGN = 20;
 
 /**
  * Provider chuyên trách xác thực, chuẩn hóa và tải mới (`hydrate`) nội dung nhúng `embedPayload`
@@ -34,6 +40,8 @@ const MAX_SHARE_QUOTE_LENGTH = 500;
  */
 @Injectable()
 export class FeedEmbedService {
+  private readonly logger = new Logger(FeedEmbedService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly context: FeedContextService,
@@ -79,6 +87,127 @@ export class FeedEmbedService {
   }
 
   /**
+   * Nạp live tiến độ tổng hợp (`raisedAmount`, `contributionCount`) từ sổ quỹ (`getCampaignProgress`)
+   * theo lô 1 truy vấn/trang để luôn khớp sau khi duyệt đóng góp hoặc đảo bút toán (`reversesId`).
+   * Trả `null` (kèm ghi log cảnh báo) nếu truy vấn lỗi/tràn số để caller phân biệt lỗi DB với đợt thực sự 0đ.
+   */
+  private async loadLiveCampaignProgress(
+    campaignIds: readonly string[],
+  ): Promise<Map<string, { raisedAmount: number; contributionCount: number }> | null> {
+    const result = new Map<string, { raisedAmount: number; contributionCount: number }>();
+    if (campaignIds.length === 0 || typeof this.prisma.$queryRaw !== 'function') {
+      return result;
+    }
+    try {
+      const progressMap = await getCampaignProgress(this.prisma, campaignIds);
+      for (const [id, entry] of progressMap.entries()) {
+        result.set(id, {
+          raisedAmount: toMoneyNumber(entry.raisedAmount),
+          contributionCount: entry.contributionCount,
+        });
+      }
+      return result;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Không thể nạp live tiến độ đợt huy động (count=${campaignIds.length}): ${message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Nạp live danh sách vinh danh (`FR-36`, `BR-13`) theo lô có giới hạn từ DB:
+   * - Dùng SQL CTE (`GROUP BY` + `ROW_NUMBER() OVER (PARTITION BY "campaignId") <= 20`) và lọc `f."clanId" = clanId`
+   *   để tránh kéo không giới hạn các lượt đóng góp vào RAM khi đợt lớn (NFR-03).
+   * - Chỉ lấy `ContributionRequest` `APPROVED`, `honorConsent = true`, và giao dịch `INCOME` chưa bị đảo (`NOT EXISTS`).
+   * - Dùng `loadMemberNames` để tự động loại/che hồ sơ đã `REMOVED` ngay khi đọc (không lưu cứng trong JSONB hay `Post.content`).
+   * - Giữ nguyên mảng `string[]` (không gộp theo tên) vì CTE đã `DISTINCT` theo `requesterId`, tránh gộp nhầm 2 người trùng họ tên.
+   * - Trả `null` (kèm ghi log cảnh báo) nếu truy vấn lỗi để phân biệt lỗi DB với danh sách vinh danh thực sự rỗng.
+   */
+  private async loadLiveCampaignHonors(
+    clanId: string,
+    campaignIds: readonly string[],
+  ): Promise<Map<string, string[]> | null> {
+    const result = new Map<string, string[]>();
+    if (campaignIds.length === 0 || typeof this.prisma.$queryRaw !== 'function') {
+      return result;
+    }
+    try {
+      const rows = await this.prisma.$queryRaw<Array<{ campaignId: string; requesterId: string }>>(
+        Prisma.sql`
+          WITH distinct_honors AS (
+            SELECT
+              cr."campaignId",
+              cr."requesterId",
+              MAX(cr."createdAt") AS "latestCreatedAt"
+            FROM "ContributionRequest" cr
+            INNER JOIN "Campaign" c ON c."id" = cr."campaignId"
+            INNER JOIN "Fund" f ON f."id" = c."fundId"
+            INNER JOIN "FundTransaction" ft ON ft."contributionRequestId" = cr."id"
+            WHERE cr."campaignId" = ANY(${[...campaignIds]}::text[])
+              AND f."clanId" = ${clanId}
+              AND cr."status" = 'APPROVED'::"RequestStatus"
+              AND cr."honorConsent" = TRUE
+              AND ft."type" = 'INCOME'::"TransactionType"
+              AND NOT EXISTS (
+                SELECT 1 FROM "FundTransaction" rv WHERE rv."reversesId" = ft."id"
+              )
+            GROUP BY cr."campaignId", cr."requesterId"
+          ),
+          ranked_honors AS (
+            SELECT
+              "campaignId",
+              "requesterId",
+              ROW_NUMBER() OVER (
+                PARTITION BY "campaignId"
+                ORDER BY "latestCreatedAt" DESC, "requesterId" ASC
+              ) AS "rn"
+            FROM distinct_honors
+          )
+          SELECT "campaignId", "requesterId"
+          FROM ranked_honors
+          WHERE "rn" <= ${MAX_HONORED_CONTRIBUTORS_PER_CAMPAIGN}
+          ORDER BY "campaignId" ASC, "rn" ASC
+        `,
+      );
+      if (
+        rows.length === 0 ||
+        typeof this.prisma.accountProfileLink?.findMany !== 'function' ||
+        typeof this.prisma.memberProfile?.findMany !== 'function'
+      ) {
+        return result;
+      }
+      const names = await loadMemberNames(
+        this.prisma,
+        clanId,
+        rows.map((r) => r.requesterId),
+      );
+      for (const row of rows) {
+        const displayName = names.get(row.requesterId)?.trim();
+        if (!displayName || displayName === ANONYMOUS_MEMBER_NAME) {
+          continue;
+        }
+        let bucket = result.get(row.campaignId);
+        if (!bucket) {
+          bucket = [];
+          result.set(row.campaignId, bucket);
+        }
+        if (bucket.length < MAX_HONORED_CONTRIBUTORS_PER_CAMPAIGN) {
+          bucket.push(displayName);
+        }
+      }
+      return result;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Không thể nạp live danh sách vinh danh đợt huy động (clanId=${clanId}, count=${campaignIds.length}): ${message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
    * Nạp dữ liệu hiển thị cho `embedPayload` trực tiếp từ bản ghi gốc tại thời điểm đọc (`createPost` / `listPosts`).
    * - Tuyệt đối không trả lại nguyên JSON do client từng gửi (chống giả mạo nội dung/thông tin tài khoản quỹ).
    * - Tự động ẩn/che nếu hồ sơ tưởng niệm chuyển sang `REMOVED` (BR-13 Khuyết danh), sự kiện bị hủy,
@@ -115,6 +244,8 @@ export class FeedEmbedService {
       if (embedType === PostEmbedType.MEMORIAL) {
         const profileId = this.readStoredUuid(raw, 'profileId');
         if (profileId) memorialProfileIds.add(profileId);
+        const linkedEventId = this.readStoredUuid(raw, 'eventId');
+        if (linkedEventId) eventIds.add(linkedEventId);
       } else if (embedType === PostEmbedType.EVENT) {
         const eventId = this.readStoredUuid(raw, 'eventId');
         if (eventId) eventIds.add(eventId);
@@ -222,6 +353,8 @@ export class FeedEmbedService {
               status: true,
               authorId: true,
               content: true,
+              embedType: true,
+              embedPayload: true,
               createdAt: true,
               branch: { select: { name: true } },
               author: { select: SAFE_AUTHOR_SELECT },
@@ -257,26 +390,88 @@ export class FeedEmbedService {
       hydrateMentions(shareQuoteItems, viewer.clanId),
     ]);
 
-    // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết để che tên thật nếu đã REMOVED.
-    const missingEventSourceProfileIds = Array.from(
-      new Set(
-        events
-          .map((e) => e.sourceProfileId)
-          .filter(
-            (id): id is string => typeof id === 'string' && id.length > 0 && !profileMap.has(id),
-          ),
-      ),
+    // BR-13: Tải trạng thái hồ sơ nguồn của các lịch giỗ gắn vào bài viết (và bài chia sẻ trỏ tới
+    // bài lịch giỗ hệ thống) để che tên thật nếu đã REMOVED.
+    const missingSharedMemorialProfileIds: string[] = [];
+    const missingSharedMemorialEventIds: string[] = [];
+    for (const shared of publishedSharedPosts) {
+      if (
+        shared.embedType !== PostEmbedType.MEMORIAL ||
+        !isSystemGeneratedEmbed(shared.embedPayload)
+      ) {
+        continue;
+      }
+      const sharedRaw = this.readStoredEmbedObject(shared.embedPayload);
+      const sharedProfileId = this.readStoredUuid(sharedRaw, 'profileId');
+      if (sharedProfileId && !profileMap.has(sharedProfileId)) {
+        missingSharedMemorialProfileIds.push(sharedProfileId);
+      }
+      const sharedEventId = this.readStoredUuid(sharedRaw, 'eventId');
+      if (sharedEventId && !eventMap.has(sharedEventId)) {
+        missingSharedMemorialEventIds.push(sharedEventId);
+      }
+    }
+
+    const missingEventSourceProfileIds = events
+      .map((e) => e.sourceProfileId)
+      .filter(
+        (id): id is string => typeof id === 'string' && id.length > 0 && !profileMap.has(id),
+      );
+    const missingProfileIds = Array.from(
+      new Set([...missingEventSourceProfileIds, ...missingSharedMemorialProfileIds]),
     );
+    const uniqueMissingSharedEventIds = Array.from(new Set(missingSharedMemorialEventIds));
+
     const eventSourceStatusMap = new Map<string, { fullName: string; status: MemberStatus }>();
     for (const p of profiles) {
       eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
     }
-    if (missingEventSourceProfileIds.length > 0) {
-      const extraProfiles = await this.prisma.memberProfile.findMany({
-        where: { id: { in: missingEventSourceProfileIds }, clanId: viewer.clanId },
+    const eventMetaMap = new Map<
+      string,
+      { branchId: string | null; cancelled: boolean; sourceProfileId: string | null }
+    >();
+    for (const e of events) {
+      eventMetaMap.set(e.id, {
+        branchId: e.branchId,
+        cancelled: e.cancelled,
+        sourceProfileId: e.sourceProfileId,
+      });
+    }
+
+    const [extraProfiles, extraSharedEvents] = await Promise.all([
+      missingProfileIds.length > 0
+        ? this.prisma.memberProfile.findMany({
+            where: { id: { in: missingProfileIds }, clanId: viewer.clanId },
+            select: { id: true, fullName: true, status: true },
+          })
+        : Promise.resolve([]),
+      uniqueMissingSharedEventIds.length > 0
+        ? this.prisma.event.findMany({
+            where: { id: { in: uniqueMissingSharedEventIds }, clanId: viewer.clanId },
+            select: { id: true, branchId: true, cancelled: true, sourceProfileId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    for (const p of extraProfiles) {
+      eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
+    }
+    const extraSharedEventProfileIds: string[] = [];
+    for (const e of extraSharedEvents) {
+      eventMetaMap.set(e.id, {
+        branchId: e.branchId,
+        cancelled: e.cancelled,
+        sourceProfileId: e.sourceProfileId,
+      });
+      if (e.sourceProfileId && !eventSourceStatusMap.has(e.sourceProfileId)) {
+        extraSharedEventProfileIds.push(e.sourceProfileId);
+      }
+    }
+    if (extraSharedEventProfileIds.length > 0) {
+      const moreProfiles = await this.prisma.memberProfile.findMany({
+        where: { id: { in: Array.from(new Set(extraSharedEventProfileIds)) }, clanId: viewer.clanId },
         select: { id: true, fullName: true, status: true },
       });
-      for (const p of extraProfiles) {
+      for (const p of moreProfiles) {
         eventSourceStatusMap.set(p.id, { fullName: p.fullName, status: p.status });
       }
     }
@@ -284,6 +479,14 @@ export class FeedEmbedService {
 
     const canViewBranch = (branchId: string | null) =>
       !branchId || viewer.isClanHead || viewer.allowedBranchIds.includes(branchId);
+
+    const visibleCampaignIds = campaigns
+      .filter((c) => Boolean(c.fund && canViewBranch(c.fund.branchId ?? null)))
+      .map((c) => c.id);
+    const [campaignProgressMap, campaignHonorsMap] = await Promise.all([
+      this.loadLiveCampaignProgress(visibleCampaignIds),
+      this.loadLiveCampaignHonors(viewer.clanId, visibleCampaignIds),
+    ]);
 
     for (const post of posts) {
       const parsed = parsedByPostId.get(post.id);
@@ -294,7 +497,10 @@ export class FeedEmbedService {
 
       switch (parsed.embedType) {
         case PostEmbedType.MEMORIAL: {
+          const isSystemCard = isSystemGeneratedEmbed(post.embedPayload);
           const profileId = this.readStoredUuid(parsed.raw, 'profileId');
+          const linkedEventId = this.readStoredUuid(parsed.raw, 'eventId');
+          const linkedEvent = linkedEventId ? eventMap.get(linkedEventId) : undefined;
           if (!profileId) {
             result.set(post.id, null);
             break;
@@ -303,6 +509,18 @@ export class FeedEmbedService {
           if (!profile) {
             result.set(post.id, {
               profileId,
+              systemGenerated: isSystemCard,
+              ...(linkedEventId
+                ? {
+                    eventId: linkedEventId,
+                    cancelled: Boolean(
+                      linkedEvent?.cancelled && canViewBranch(linkedEvent.branchId),
+                    ),
+                    title: null,
+                    lunarDate: null,
+                    fallbackRule: null,
+                  }
+                : {}),
               available: false,
               isAnonymous: false,
               fullName: null,
@@ -318,6 +536,18 @@ export class FeedEmbedService {
           if (profile.status === MemberStatus.REMOVED) {
             result.set(post.id, {
               profileId: null,
+              systemGenerated: isSystemCard,
+              ...(linkedEventId
+                ? {
+                    eventId: linkedEventId,
+                    cancelled: Boolean(
+                      linkedEvent?.cancelled && canViewBranch(linkedEvent.branchId),
+                    ),
+                    title: null,
+                    lunarDate: null,
+                    fallbackRule: null,
+                  }
+                : {}),
               available: false,
               isAnonymous: true,
               fullName: ANONYMOUS_AUTHOR_NAME,
@@ -330,8 +560,75 @@ export class FeedEmbedService {
             });
             break;
           }
+          if (linkedEventId) {
+            const canSeeLinkedEvent = Boolean(linkedEvent && canViewBranch(linkedEvent.branchId));
+            if (!linkedEvent || !canSeeLinkedEvent || linkedEvent.cancelled) {
+              const showProfileMeta = Boolean(linkedEvent?.cancelled && canSeeLinkedEvent);
+              result.set(post.id, {
+                profileId: showProfileMeta ? profile.id : null,
+                systemGenerated: isSystemCard,
+                eventId: linkedEventId,
+                available: false,
+                cancelled: showProfileMeta,
+                isAnonymous: false,
+                title: showProfileMeta ? linkedEvent!.title : null,
+                lunarDate: null,
+                fallbackRule: null,
+                fullName: showProfileMeta ? profile.fullName : null,
+                status: showProfileMeta ? profile.status : null,
+                generation: showProfileMeta ? (profile.generation ?? null) : null,
+                branchId: showProfileMeta ? (profile.branchId ?? null) : null,
+                branchName: showProfileMeta ? (profile.branch?.name ?? null) : null,
+                deathDate:
+                  showProfileMeta && profile.deathDate
+                    ? profile.deathDate.toISOString().slice(0, 10)
+                    : null,
+                deathCalendar: showProfileMeta ? (profile.deathCalendar ?? null) : null,
+              });
+              break;
+            }
+            const display = resolveEventDisplayFields(
+              {
+                title: linkedEvent.title,
+                description: linkedEvent.description ?? null,
+                sourceProfileId: linkedEvent.sourceProfileId ?? null,
+              },
+              {
+                displayName: profile.fullName,
+                isRemoved: false,
+              },
+            );
+            const effectiveOccurrence = resolveEffectiveEventOccurrence(linkedEvent, todayDateKey);
+            result.set(post.id, {
+              profileId: profile.id,
+              systemGenerated: isSystemCard,
+              eventId: linkedEvent.id,
+              available: true,
+              cancelled: false,
+              isAnonymous: false,
+              title: display.title,
+              fullName: profile.fullName,
+              status: profile.status,
+              generation: profile.generation ?? null,
+              branchId: profile.branchId ?? null,
+              branchName: profile.branch?.name ?? null,
+              deathDate: profile.deathDate ? profile.deathDate.toISOString().slice(0, 10) : null,
+              deathCalendar: profile.deathCalendar ?? null,
+              calendar: linkedEvent.calendar,
+              originalDate: linkedEvent.originalDate,
+              solarDate:
+                effectiveOccurrence?.solarDate ??
+                (linkedEvent.solarDate ? linkedEvent.solarDate.toISOString().slice(0, 10) : null),
+              lunarDate: effectiveOccurrence?.lunarDate ?? null,
+              fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
+              location: linkedEvent.location ?? null,
+              recurringYearly: linkedEvent.recurringYearly,
+            });
+            break;
+          }
           result.set(post.id, {
             profileId: profile.id,
+            systemGenerated: isSystemCard,
             available: true,
             isAnonymous: false,
             fullName: profile.fullName,
@@ -346,6 +643,7 @@ export class FeedEmbedService {
         }
 
         case PostEmbedType.EVENT: {
+          const isSystemCard = isSystemGeneratedEmbed(post.embedPayload);
           const eventId = this.readStoredUuid(parsed.raw, 'eventId');
           if (!eventId) {
             result.set(post.id, null);
@@ -355,6 +653,7 @@ export class FeedEmbedService {
           if (!event || !canViewBranch(event.branchId) || event.cancelled) {
             result.set(post.id, {
               eventId,
+              systemGenerated: isSystemCard,
               available: false,
               cancelled: Boolean(event?.cancelled && canViewBranch(event.branchId)),
               title: null,
@@ -363,6 +662,8 @@ export class FeedEmbedService {
               calendar: null,
               originalDate: null,
               solarDate: null,
+              lunarDate: null,
+              fallbackRule: null,
               recurringYearly: false,
               branchId: null,
               branchName: null,
@@ -388,6 +689,7 @@ export class FeedEmbedService {
           const effectiveOccurrence = resolveEffectiveEventOccurrence(event, todayDateKey);
           result.set(post.id, {
             eventId: event.id,
+            systemGenerated: isSystemCard,
             available: true,
             cancelled: false,
             title: display.title,
@@ -398,6 +700,8 @@ export class FeedEmbedService {
             solarDate:
               effectiveOccurrence?.solarDate ??
               (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
+            lunarDate: effectiveOccurrence?.lunarDate ?? null,
+            fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
             recurringYearly: event.recurringYearly,
             branchId: event.branchId ?? null,
             branchName: event.branch?.name ?? null,
@@ -411,6 +715,7 @@ export class FeedEmbedService {
             result.set(post.id, null);
             break;
           }
+          const isSystemCard = isSystemGeneratedEmbed(post.embedPayload);
           const rawTargetAmount = parsed.raw.targetAmount;
           const storedTargetAmount =
             typeof rawTargetAmount === 'number' &&
@@ -424,10 +729,13 @@ export class FeedEmbedService {
             campaign?.targetAmount !== null && campaign?.targetAmount !== undefined
               ? Number(campaign.targetAmount)
               : null;
-          const targetAmount = storedTargetAmount ?? liveTargetAmount;
+          const targetAmount = isSystemCard
+            ? liveTargetAmount
+            : (storedTargetAmount ?? liveTargetAmount);
           if (!campaign || !campaign.fund || !canViewBranch(fundBranchId)) {
             result.set(post.id, {
               campaignId,
+              systemGenerated: isSystemCard,
               available: false,
               name: null,
               purpose: null,
@@ -440,12 +748,17 @@ export class FeedEmbedService {
               fundScope: null,
               branchId: null,
               branchName: null,
-              targetAmount,
+              targetAmount: isSystemCard ? null : targetAmount,
+              raisedAmount: null,
+              contributionCount: null,
+              honoredContributors: [],
             });
             break;
           }
+          const progress = campaignProgressMap?.get(campaign.id);
           result.set(post.id, {
             campaignId: campaign.id,
+            systemGenerated: isSystemCard,
             available: true,
             name: campaign.name,
             purpose: campaign.purpose ?? null,
@@ -459,6 +772,11 @@ export class FeedEmbedService {
             branchId: fundBranchId,
             branchName: campaign.fund.branch?.name ?? null,
             targetAmount,
+            raisedAmount: campaignProgressMap === null ? null : (progress?.raisedAmount ?? 0),
+            contributionCount:
+              campaignProgressMap === null ? null : (progress?.contributionCount ?? 0),
+            honoredContributors:
+              campaignHonorsMap === null ? null : (campaignHonorsMap.get(campaign.id) ?? []),
           });
           break;
         }
@@ -564,6 +882,8 @@ export class FeedEmbedService {
                 calendar: null,
                 originalDate: null,
                 solarDate: null,
+                lunarDate: null,
+                fallbackRule: null,
                 recurringYearly: false,
                 branchId: null,
                 branchName: null,
@@ -600,6 +920,8 @@ export class FeedEmbedService {
               solarDate:
                 effectiveOccurrence?.solarDate ??
                 (event.solarDate ? event.solarDate.toISOString().slice(0, 10) : null),
+              lunarDate: effectiveOccurrence?.lunarDate ?? null,
+              fallbackRule: effectiveOccurrence?.fallbackRule ?? null,
               recurringYearly: event.recurringYearly,
               branchId: event.branchId ?? null,
               branchName: event.branch?.name ?? null,
@@ -633,9 +955,13 @@ export class FeedEmbedService {
                 fundScope: null,
                 branchId: null,
                 branchName: null,
+                raisedAmount: null,
+                contributionCount: null,
+                honoredContributors: [],
               });
               break;
             }
+            const shareProgress = campaignProgressMap?.get(campaign.id);
             result.set(post.id, {
               targetType: 'FUNDRAISING',
               targetCampaignId: campaign.id,
@@ -646,6 +972,12 @@ export class FeedEmbedService {
                 campaign.targetAmount !== null && campaign.targetAmount !== undefined
                   ? Number(campaign.targetAmount)
                   : null,
+              raisedAmount:
+                campaignProgressMap === null ? null : (shareProgress?.raisedAmount ?? 0),
+              contributionCount:
+                campaignProgressMap === null ? null : (shareProgress?.contributionCount ?? 0),
+              honoredContributors:
+                campaignHonorsMap === null ? null : (campaignHonorsMap.get(campaign.id) ?? []),
               startAt: campaign.startAt ? campaign.startAt.toISOString() : null,
               endAt: campaign.endAt ? campaign.endAt.toISOString() : null,
               closedAt: campaign.closedAt ? campaign.closedAt.toISOString() : null,
@@ -707,12 +1039,42 @@ export class FeedEmbedService {
             sharedAvatarUrl,
           );
           const sharedMentionData = sharedPostMentions.get(shared.id);
+          const sharedRawEmbed = this.readStoredEmbedObject(shared.embedPayload);
+          let isSharedMemorialRemoved = false;
+          let isSharedMemorialCancelled = false;
+          if (
+            shared.embedType === PostEmbedType.MEMORIAL &&
+            isSystemGeneratedEmbed(shared.embedPayload)
+          ) {
+            const sharedEventId = this.readStoredUuid(sharedRawEmbed, 'eventId');
+            const sharedEventMeta = sharedEventId ? eventMetaMap.get(sharedEventId) : undefined;
+            const sharedProfileId =
+              this.readStoredUuid(sharedRawEmbed, 'profileId') ??
+              sharedEventMeta?.sourceProfileId ??
+              null;
+            isSharedMemorialRemoved = Boolean(
+              sharedProfileId &&
+              eventSourceStatusMap.get(sharedProfileId)?.status === MemberStatus.REMOVED,
+            );
+            isSharedMemorialCancelled =
+              sharedEventMeta && canViewBranch(sharedEventMeta.branchId)
+                ? sharedEventMeta.cancelled
+                : sharedRawEmbed?.cancelled === true;
+          }
+          const baseSharedContent = sharedMentionData ? sharedMentionData.content : shared.content;
+          const safeSharedContent = resolveSafeSystemMemorialContent({
+            content: baseSharedContent,
+            embedType: shared.embedType,
+            embedPayload: shared.embedPayload,
+            isProfileRemoved: isSharedMemorialRemoved,
+            isCancelled: isSharedMemorialCancelled,
+          });
           result.set(post.id, {
             ...(isExplicitPostShare ? { targetType: 'POST' } : {}),
             targetPostId: shared.id,
             available: true,
             ...(quote ? { quote } : {}),
-            content: sharedMentionData ? sharedMentionData.content : shared.content,
+            content: safeSharedContent,
             category: shared.category,
             categoryLabel: resolveCategoryLabel(shared.category),
             scope: shared.branchId ? 'TRONG_CHI' : 'TOAN_HO',
