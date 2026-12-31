@@ -116,6 +116,13 @@ interface WallPostKeysetRow {
  * - Mọi bài trả về luôn lọc chặt theo `PUBLISHED` và phạm vi xem của người gọi (`TOAN_HO` / `TRONG_CHI`).
  * - Gỡ thẻ (`PostTagStatus.REMOVED`) có hiệu lực ngay lập tức.
  * - Tuân thủ B3-06 (lọc trường riêng tư trên header, không trả SĐT/email/địa chỉ) và BR-13 (hồ sơ `REMOVED`).
+ * - Thẻ `MEMORIAL` hệ thống đã hủy (`cancelled = true`): chủ đích giữ lại trên tường tưởng niệm (nhất quán với bảng tin
+ *   từ B3-17a) để bảo toàn bình luận/lịch sử trong khi `FeedEmbedService` hydrate cờ `cancelled: true`; riêng sự kiện
+ *   ngày giỗ ở header (`memorial.anniversaryEvent`) luôn lọc `cancelled: false`.
+ * - Lưu ý hiệu năng: mệnh đề `OR` kết hợp regex `p."content" ~*` sẽ quét các bài trong `clanId` khi bảng `Post` lớn;
+ *   hướng tối ưu dài hạn là tách bảng `PostMention(postId, profileId)` (index `(profileId, postId)`) hoặc thêm GIN `pg_trgm`.
+ * - Lộ trình FE: dùng `GET /profiles/:profileId/wall` và `GET /profiles/:profileId/memorial-wall` làm endpoint chuẩn;
+ *   route cũ `GET /posts/profile/:profileId` (B3-18a) chỉ giữ tương thích ngược cho tới khi FE chuyển hẳn.
  */
 @Injectable()
 export class ProfileWallService {
@@ -159,6 +166,12 @@ export class ProfileWallService {
       : undefined;
     const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
     const onlyMemorialPosts = Boolean(query.onlyMemorialPosts);
+
+    if (onlyMemorialPosts && mode === 'AUTHORED') {
+      throw new BadRequestException(
+        'Không thể kết hợp mode=AUTHORED với onlyMemorialPosts=true (hãy dùng mode=MEMORIAL, mode=ABOUT hoặc mode=ALL)',
+      );
+    }
 
     const now = new Date();
     const targetProfile = (await this.prisma.memberProfile.findFirst({
@@ -310,7 +323,7 @@ export class ProfileWallService {
           )`,
           Prisma.sql`(p."content" ~* ${mentionPattern} AND ${targetMentionScopeSql})`,
           Prisma.sql`(p."embedType" = 'MEMORIAL'::"PostEmbedType" AND LOWER(COALESCE(p."embedPayload"->>'profileId', '')) = ${profileIdLower})`,
-          Prisma.sql`(p."embedType" = 'SHARE'::"PostEmbedType" AND LOWER(COALESCE(p."embedPayload"->>'targetProfileId', '')) = ${profileIdLower})`,
+          Prisma.sql`(p."embedType" = 'SHARE'::"PostEmbedType" AND COALESCE(p."embedPayload"->>'targetType', 'PROFILE') = 'PROFILE' AND LOWER(COALESCE(p."embedPayload"->>'targetProfileId', '')) = ${profileIdLower})`,
         );
       }
     }

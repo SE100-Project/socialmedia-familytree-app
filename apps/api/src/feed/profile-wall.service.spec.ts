@@ -150,6 +150,7 @@ describe('ProfileWallService & ProfileWallController (B3-18)', () => {
   const postTagTargetId = '55555555-5555-4555-8555-555555555506';
   const postMentionOwnerPublicId = '55555555-5555-4555-8555-555555555507';
   const postShareOwnerPublicId = '55555555-5555-4555-8555-555555555508';
+  const postShareEventWithProfileId = '55555555-5555-4555-8555-555555555515';
   const postForgedMentionBranchAOfBId = '55555555-5555-4555-8555-555555555509';
   const postMemorialSystemId = '55555555-5555-4555-8555-555555555510';
   const postMemorialManualId = '55555555-5555-4555-8555-555555555511';
@@ -531,6 +532,24 @@ describe('ProfileWallService & ProfileWallController (B3-18)', () => {
         createdAt: new Date('2026-12-20T06:00:00.000Z'),
       },
       {
+        id: postShareEventWithProfileId,
+        clanId,
+        branchId: null,
+        authorId: accHeadId,
+        category: 'KY_NIEM_GIA_DINH',
+        content: 'Chia sẻ sự kiện nhưng mang kèm targetProfileId',
+        embedType: PostEmbedType.SHARE,
+        embedPayload: {
+          targetType: 'EVENT',
+          targetEventId: eventMemorialId,
+          targetProfileId: profOwnerAId,
+        },
+        pinned: false,
+        official: false,
+        status: ContentStatus.PUBLISHED,
+        createdAt: new Date('2026-12-20T05:30:00.000Z'),
+      },
+      {
         id: postForgedMentionBranchAOfBId,
         clanId,
         branchId: branchA,
@@ -902,6 +921,7 @@ describe('ProfileWallService & ProfileWallController (B3-18)', () => {
               payload.profileId.toLowerCase() === targetProfileIdValue.toLowerCase();
             const isProfileShare =
               p.embedType === PostEmbedType.SHARE &&
+              (payload?.targetType ?? 'PROFILE') === 'PROFILE' &&
               typeof payload?.targetProfileId === 'string' &&
               payload.targetProfileId.toLowerCase() === targetProfileIdValue.toLowerCase();
 
@@ -1182,6 +1202,10 @@ describe('ProfileWallService & ProfileWallController (B3-18)', () => {
     expect(wallSql.text).toContain('\'APPROVED\'::"PostTagStatus"');
     expect(wallSql.text).toContain('systemGenerated');
     expect(wallSql.text).toContain('p."content" ~*');
+    expect(wallSql.text).toContain(
+      `COALESCE(p."embedPayload"->>'targetType', 'PROFILE') = 'PROFILE'`,
+    );
+    expect(wall.items.map((p) => p.id)).not.toContain(postShareEventWithProfileId);
   });
 
   it('cùng chi xem BRANCH & CLAN (ẩn PRIVATE), khác chi chỉ xem CLAN & TOAN_HO; chặn chưa liên kết (403), khác họ (404) và forged mention ngoài phạm vi', async () => {
@@ -1320,6 +1344,20 @@ describe('ProfileWallService & ProfileWallController (B3-18)', () => {
     ).rejects.toThrow(BadRequestException);
     await expect(
       wallController.getProfileWall(ownerA, profOwnerAId, { onlyMemorialPosts: true }),
+    ).rejects.toThrow(BadRequestException);
+
+    // 7) Mâu thuẫn mode=AUTHORED + onlyMemorialPosts=true -> 400 trên cả DECEASED và ALIVE
+    await expect(
+      wallController.getProfileWall(peerA, profDeceasedId, {
+        mode: 'AUTHORED',
+        onlyMemorialPosts: true,
+      }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      wallController.getProfileWall(ownerA, profOwnerAId, {
+        mode: 'AUTHORED',
+        onlyMemorialPosts: true,
+      }),
     ).rejects.toThrow(BadRequestException);
   });
 

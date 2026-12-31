@@ -243,7 +243,7 @@ export class FeedController {
     summary:
       'Tường cá nhân của hồ sơ thành viên: bài viết đã đăng và bài được gắn thẻ đã xác nhận (B3-18)',
     description:
-      'Chỉ trả bài viết PUBLISHED trong phạm vi xem của người gọi. Gỡ thẻ (REMOVED) có hiệu lực ngay lập tức.',
+      'Chỉ trả bài viết PUBLISHED trong phạm vi xem của người gọi. Gỡ thẻ (REMOVED) có hiệu lực ngay lập tức. (Tương thích ngược B3-18a — tích hợp FE mới nên dùng GET /profiles/:profileId/wall và GET /profiles/:profileId/memorial-wall.)',
   })
   @ApiParam({ name: 'profileId', format: 'uuid', description: 'UUID hồ sơ thành viên' })
   @ApiOkResponse({ type: PaginatedPostsResponseDto })
