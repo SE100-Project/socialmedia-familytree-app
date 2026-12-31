@@ -616,7 +616,7 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
         accountId: activeAccId,
         channel: NotificationChannel.EMAIL,
         type: NOTIFICATION_TYPES.JOIN_REQUEST_APPROVED,
-        content: 'Yêu cầu gia nhập (#ABCD1234) của bạn đã được phê duyệt.',
+        content: 'Yêu cầu gia nhập của bạn đã được phê duyệt.',
       },
     });
 
@@ -671,7 +671,7 @@ describe('EmailOutboxService PostgreSQL Integration Test (UC-27)', () => {
         accountId: activeAccId,
         channel: NotificationChannel.EMAIL,
         type: NOTIFICATION_TYPES.JOIN_REQUEST_REJECTED,
-        content: 'Yêu cầu gia nhập (#9999AAAA) của bạn đã bị từ chối.',
+        content: 'Yêu cầu gia nhập của bạn đã bị từ chối.',
       },
     });
 

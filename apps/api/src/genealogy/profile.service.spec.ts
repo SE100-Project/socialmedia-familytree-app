@@ -1055,4 +1055,76 @@ describe('ProfileService (B2-03 & B2-05)', () => {
     expect(results).toHaveLength(10);
     expect(results[0].id).toBe(exactTarget.id);
   });
+
+  it('so sánh ngày mất âm lịch theo ngày dương quy đổi khi tạo và khi chỉ cập nhật deathDate', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-06-01T00:00:00.000Z'));
+    try {
+      const clanHead = makeUser();
+
+      const lunarDeceased = await service.createProfile(clanHead, {
+        branchId: BRANCH_1_ID,
+        fullName: 'Nguyễn Văn Mất Âm Lịch',
+        gender: Gender.MALE,
+        status: MemberStatus.DECEASED,
+        birthDate: '2026-01-10',
+        deathDate: '2025-12-15',
+        deathCalendar: CalendarType.LUNAR,
+      });
+      expect(lunarDeceased.status).toBe(MemberStatus.DECEASED);
+      expect(lunarDeceased.deathCalendar).toBe(CalendarType.LUNAR);
+
+      await expect(
+        service.createProfile(clanHead, {
+          branchId: BRANCH_1_ID,
+          fullName: 'Nguyễn Văn Mất Dương Lịch Sai',
+          gender: Gender.MALE,
+          status: MemberStatus.DECEASED,
+          birthDate: '2026-01-10',
+          deathDate: '2025-12-15',
+          deathCalendar: CalendarType.SOLAR,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Cập nhật chỉ deathDate cho hồ sơ đang lưu deathCalendar = LUNAR -> dùng lịch đang lưu
+      const updated = await service.updateProfile(clanHead, lunarDeceased.id, {
+        expectedUpdatedAt: lunarDeceased.updatedAt.toISOString(),
+        deathDate: '2025-12-16',
+      });
+      expect(updated.deathCalendar).toBe(CalendarType.LUNAR);
+      expect(updated.deathDate?.toISOString().slice(0, 10)).toBe('2025-12-16');
+
+      // 10/11/2025 âm lịch (= 2025-12-29 dương lịch < 2026-01-10) -> bị từ chối
+      await expect(
+        service.updateProfile(clanHead, lunarDeceased.id, {
+          expectedUpdatedAt: updated.updatedAt.toISOString(),
+          deathDate: '2025-11-10',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('chặn ngày mất âm lịch có chuỗi <= hôm nay nhưng quy đổi dương lịch vượt quá hôm nay', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-30T05:00:00.000Z'));
+    try {
+      const clanHead = makeUser();
+      await expect(
+        service.createProfile(clanHead, {
+          branchId: BRANCH_1_ID,
+          fullName: 'Nguyễn Văn Mất Âm Tương Lai',
+          gender: Gender.MALE,
+          status: MemberStatus.DECEASED,
+          birthDate: '1980-01-01',
+          // 15/12/2026 âm lịch = 2027-01-22 dương lịch (> 2026-12-30)
+          deathDate: '2026-12-15',
+          deathCalendar: CalendarType.LUNAR,
+        }),
+      ).rejects.toThrow(new BadRequestException('Ngày mất không được lớn hơn ngày hiện tại'));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

@@ -11,6 +11,7 @@ import {
   Gender,
   MediaStatus,
   MemberStatus,
+  RelationshipEndReason,
   RelationType,
   RoleType,
   VisibilityScope,
@@ -129,6 +130,9 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
   function makeStatefulService(opts?: {
     targetOverrides?: Partial<ReturnType<typeof createBaseTarget>> & {
       portraitMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+      account?: {
+        avatarMedia?: { storageKey: string; thumbnailKey: string | null; status: MediaStatus } | null;
+      } | null;
     };
     viewerBranchId?: string | null;
     relationships?: unknown[];
@@ -834,6 +838,7 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
         displayName: 'Khuyết danh',
         status: MemberStatus.REMOVED,
         isAnonymous: true,
+        isDivorced: false,
         gender: null,
         generation: 2,
         branchId: branchA,
@@ -1001,6 +1006,237 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       const detail = await service.getProfileDetail(ownerUser, targetId);
       expect(detail.id).toBe(targetId);
       expect(detail.portraitUrl).toBeNull();
+    });
+  });
+
+  describe('Trạng thái ly hôn trên chi tiết hồ sơ (ADR-0014)', () => {
+    const divorcedSpouseId = '77777777-7777-4777-8777-777777777778';
+
+    it('trả đúng spouses[].isDivorced, xếp vợ/chồng đang hôn nhân trước người đã ly hôn và luôn false cho cha mẹ/con hoặc hồ sơ REMOVED', async () => {
+      const targetNode = {
+        id: targetId,
+        fullName: 'Nguyễn Văn An',
+        status: MemberStatus.ALIVE,
+        gender: Gender.MALE,
+        generation: 3,
+        branchId: branchA,
+        branch: { name: 'Chi Trưởng' },
+      };
+
+      const { service, prisma } = makeStatefulService({
+        viewerBranchId: branchA,
+        relationships: [
+          {
+            type: RelationType.PARENT_CHILD,
+            fromId: parentId,
+            toId: targetId,
+            endReason: null,
+            from: {
+              id: parentId,
+              fullName: 'Nguyễn Phúc Thịnh',
+              status: MemberStatus.DECEASED,
+              gender: Gender.MALE,
+              generation: 2,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+            to: targetNode,
+          },
+          // Cố tình đặt vợ đã ly hôn đứng trước vợ đang hôn nhân trong kết quả DB
+          {
+            type: RelationType.SPOUSE,
+            fromId: targetId,
+            toId: divorcedSpouseId,
+            endReason: RelationshipEndReason.DIVORCED,
+            from: targetNode,
+            to: {
+              id: divorcedSpouseId,
+              fullName: 'Trần Thị Cũ',
+              status: MemberStatus.ALIVE,
+              gender: Gender.FEMALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+          {
+            type: RelationType.SPOUSE,
+            fromId: targetId,
+            toId: spouseId,
+            endReason: null,
+            from: targetNode,
+            to: {
+              id: spouseId,
+              fullName: 'Hoàng Thị Cúc',
+              status: MemberStatus.ALIVE,
+              gender: Gender.FEMALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+          {
+            type: RelationType.PARENT_CHILD,
+            fromId: targetId,
+            toId: childId,
+            endReason: null,
+            from: targetNode,
+            to: {
+              id: childId,
+              fullName: 'Nguyễn Văn Dũng',
+              status: MemberStatus.ALIVE,
+              gender: Gender.MALE,
+              generation: 4,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+        ],
+      });
+
+      const detail = await service.getProfileDetail(sameBranchUser, targetId);
+
+      // loadProfileRelationships phải select thêm endReason
+      const relCall = (prisma.relationship.findMany as jest.Mock).mock.calls[0][0];
+      expect(relCall.select.endReason).toBe(true);
+
+      expect(detail.relations.parents[0].isDivorced).toBe(false);
+      expect(detail.relations.children[0].isDivorced).toBe(false);
+      expect(detail.relations.spouses.map((s) => s.id)).toEqual([spouseId, divorcedSpouseId]);
+      expect(detail.relations.spouses[0]).toMatchObject({
+        id: spouseId,
+        displayName: 'Hoàng Thị Cúc',
+        isDivorced: false,
+      });
+      expect(detail.relations.spouses[1]).toMatchObject({
+        id: divorcedSpouseId,
+        displayName: 'Trần Thị Cũ',
+        isDivorced: true,
+      });
+
+      // Khi vợ đã ly hôn là REMOVED -> isDivorced phải là false (BR-13)
+      const { service: svcRemovedSpouse } = makeStatefulService({
+        viewerBranchId: branchA,
+        relationships: [
+          {
+            type: RelationType.SPOUSE,
+            fromId: targetId,
+            toId: divorcedSpouseId,
+            endReason: RelationshipEndReason.DIVORCED,
+            from: targetNode,
+            to: {
+              id: divorcedSpouseId,
+              fullName: 'Trần Thị Đã Xóa',
+              status: MemberStatus.REMOVED,
+              gender: Gender.FEMALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+        ],
+      });
+      const detailRemovedSpouse = await svcRemovedSpouse.getProfileDetail(sameBranchUser, targetId);
+      expect(detailRemovedSpouse.relations.spouses[0]).toMatchObject({
+        id: divorcedSpouseId,
+        displayName: 'Khuyết danh',
+        isAnonymous: true,
+        isDivorced: false,
+      });
+
+      // Khi chính hồ sơ chủ là REMOVED -> mọi spouses[].isDivorced phải là false (BR-13)
+      const { service: svcRemovedTarget } = makeStatefulService({
+        targetOverrides: { status: MemberStatus.REMOVED },
+        viewerBranchId: branchA,
+        relationships: [
+          {
+            type: RelationType.SPOUSE,
+            fromId: targetId,
+            toId: divorcedSpouseId,
+            endReason: RelationshipEndReason.DIVORCED,
+            from: { ...targetNode, status: MemberStatus.REMOVED },
+            to: {
+              id: divorcedSpouseId,
+              fullName: 'Trần Thị Cũ',
+              status: MemberStatus.ALIVE,
+              gender: Gender.FEMALE,
+              generation: 3,
+              branchId: branchA,
+              branch: { name: 'Chi Trưởng' },
+            },
+          },
+        ],
+      });
+      const detailRemovedTarget = await svcRemovedTarget.getProfileDetail(clanHeadUser, targetId);
+      expect(detailRemovedTarget.relations.spouses[0].isDivorced).toBe(false);
+    });
+
+    it('fallback sang account.avatarMedia khi portraitMediaId rỗng, tôn trọng avatarScope và ẩn với REMOVED', async () => {
+      const accountAvatar = {
+        storageKey: 'avatars/user-avatar.webp',
+        thumbnailKey: 'avatars/user-avatar.thumb.webp',
+        status: MediaStatus.READY,
+      };
+      const baseAccount = { ...createBaseTarget().account, avatarMedia: accountAvatar };
+      const makePrivacy = (avatarScope: VisibilityScope) => ({
+        id: 'priv-avatar-test',
+        profileId: targetId,
+        phoneScope: VisibilityScope.BRANCH,
+        emailScope: VisibilityScope.BRANCH,
+        addressScope: VisibilityScope.PRIVATE,
+        hometownScope: VisibilityScope.CLAN,
+        birthDateScope: VisibilityScope.CLAN,
+        bioScope: VisibilityScope.CLAN,
+        avatarScope,
+        updatedAt: now,
+      });
+      const resolvePreferredSignedUrl = jest
+        .fn()
+        .mockResolvedValue('https://signed.local/user-avatar.webp');
+
+      // CLAN scope + portraitMediaId = null -> fallback sang account.avatarMedia
+      const { service: svcClan } = makeStatefulService({
+        targetOverrides: {
+          portraitMediaId: null,
+          portraitMedia: null,
+          account: baseAccount,
+          privacy: makePrivacy(VisibilityScope.CLAN),
+        },
+        viewerBranchId: branchB,
+        media: { resolvePreferredSignedUrl },
+      });
+      const detailClan = await svcClan.getProfileDetail(otherBranchUser, targetId);
+      expect(detailClan.portraitUrl).toBe('https://signed.local/user-avatar.webp');
+
+      // PRIVATE scope + portraitMediaId = null -> người khác không thấy account.avatarMedia
+      resolvePreferredSignedUrl.mockClear();
+      const { service: svcPrivate } = makeStatefulService({
+        targetOverrides: {
+          portraitMediaId: null,
+          portraitMedia: null,
+          account: baseAccount,
+          privacy: makePrivacy(VisibilityScope.PRIVATE),
+        },
+        viewerBranchId: branchA,
+        media: { resolvePreferredSignedUrl },
+      });
+      const detailPrivate = await svcPrivate.getProfileDetail(sameBranchUser, targetId);
+      expect(detailPrivate.portraitUrl).toBeNull();
+      expect(resolvePreferredSignedUrl).not.toHaveBeenCalled();
+
+      // REMOVED + account.avatarMedia -> luôn trả null
+      const { service: svcRemoved } = makeStatefulService({
+        targetOverrides: {
+          status: MemberStatus.REMOVED,
+          portraitMediaId: null,
+          portraitMedia: null,
+          account: baseAccount,
+        },
+        viewerBranchId: branchA,
+        media: { resolvePreferredSignedUrl },
+      });
+      const detailRemoved = await svcRemoved.getProfileDetail(clanHeadUser, targetId);
+      expect(detailRemoved.portraitUrl).toBeNull();
     });
   });
 });

@@ -1,8 +1,8 @@
 # Tài liệu Cơ sở dữ liệu — Gia phả dòng họ
 
 **Nguồn chuẩn:** `apps/api/prisma/schema.prisma` + `apps/api/prisma/migrations/` (schema `public`)  
-**Cập nhật lần cuối:** 2026-12-27  
-**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [ADR-0013](./adr/0013-database-timezone-roadmap.md), [db-review.md](./db-review.md), `apps/api/prisma/seed.ts`
+**Cập nhật lần cuối:** 2026-12-30  
+**Liên quan:** [ADR-0002](./adr/0002-account-profile-link-and-roles.md), [ADR-0013](./adr/0013-database-timezone-roadmap.md), [ADR-0014](./adr/0014-divorce-status.md), [db-review.md](./db-review.md), `apps/api/prisma/seed.ts`
 
 ---
 
@@ -37,7 +37,7 @@ Quy ước của schema `public`:
 | `TotpCredential`                                                       | `xac_thuc_totp`              | Bí mật TOTP (Google Authenticator) mã hóa AES-256-GCM, chống replay bằng `lastTimeStep`                                                |
 | `AccountProfileLink`                                                   | `tai_khoan_ho_so`            | Liên kết tài khoản ↔ hồ sơ theo dòng họ                                                                                                |
 | `RoleAssignment`                                                       | `vai_tro_phan_quyen`         | Vai trò quản trị (`CLAN_HEAD`, `BRANCH_HEAD`, `TECH_SUPPORT`) theo phạm vi và thời gian hiệu lực                                       |
-| `Relationship`                                                         | `quan_he_pha_he`             | Cạnh của cây: `PARENT_CHILD` (from = cha/mẹ, to = con) hoặc `SPOUSE`                                                                   |
+| `Relationship`                                                         | `quan_he_pha_he`             | Cạnh của cây: `PARENT_CHILD` (from = cha/mẹ, to = con) hoặc `SPOUSE`; có `endReason`, `endDate` để ghi nhận ly hôn trong khi vẫn giữ `active = true` ([ADR-0014](./adr/0014-divorce-status.md)) |
 | `PrivacySetting`                                                       | `cau_hinh_rieng_tu`          | Phạm vi hiển thị SĐT và địa chỉ của chủ hồ sơ                                                                                          |
 | **Gia nhập, phê duyệt, kiểm toán (6 bảng)**                            |                              |                                                                                                                                        |
 | `JoinRequest`                                                          | `yeu_cau_gia_nhap`           | Yêu cầu xin gia nhập bằng mã gia phả / mã tài khoản người thân (`targetClanId`, `targetBranchId`, `targetProfileId`)                   |
@@ -75,7 +75,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ---
 
-## 3. Enum (23 enum)
+## 3. Enum (24 enum)
 
 | Enum                  | Giá trị                                                                                      | Ghi chú                                                                       |
 | --------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -88,6 +88,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | `MemberStatus`        | `ALIVE`, `DECEASED`, `REMOVED`                                                               | `REMOVED` = xóa mềm, hiển thị "Khuyết danh" (BR-13)                           |
 | `CalendarType`        | `SOLAR`, `LUNAR`                                                                             |                                                                               |
 | `RelationType`        | `PARENT_CHILD`, `SPOUSE`                                                                     | Cha/mẹ phân biệt qua `gender` của hồ sơ                                       |
+| `RelationshipEndReason` | `DIVORCED`                                                                                 | Lý do hôn nhân kết thúc khi quan hệ `SPOUSE` vẫn giữ `active = true` trên cây ([ADR-0014](./adr/0014-divorce-status.md)) |
 | `VisibilityScope`     | `PRIVATE`, `BRANCH`, `CLAN`                                                                  | Mặc định `BRANCH`                                                             |
 | `RequestStatus`       | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`                                               | Dùng chung cho gia nhập, lời mời, cập nhật phả hệ, đóng góp                   |
 | `JoinRequestKind`     | `BY_ACCOUNT_CODE`, `BY_CLAN_CODE`                                                            |                                                                               |
@@ -107,7 +108,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 27 migration trên schema `public`
+### 4.1. Toàn bộ 28 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -138,6 +139,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 25 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
 | 26 | `20261229190000_add_post_system_event_unique_idx` | Partial unique expression index `Post_clanId_system_embed_eventId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'eventId'))` cho bài hệ thống `EVENT`/`MEMORIAL` (B3-17 Phần 1) |
 | 27 | `20261229193000_add_post_system_campaign_unique_idx` | Partial unique expression index `Post_clanId_system_embed_campaignId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'campaignId'))` cho thẻ đợt huy động hệ thống `FUNDRAISING` (B3-17 Phần 2) |
+| 28 | `20261230090000_relationship_end_reason` | Thêm enum `RelationshipEndReason`, cột `Relationship.endReason`, `Relationship.endDate` và 3 ràng buộc CHECK cho trạng thái ly hôn ([ADR-0014](./adr/0014-divorce-status.md)) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -168,6 +170,9 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `Post_clanId_system_embed_eventId_key` | `Post` | Partial unique expression index trên `("clanId", "embedType", ("embedPayload"->>'eventId')) WHERE "embedType" IN ('EVENT', 'MEMORIAL') AND ("embedPayload"->>'systemGenerated') = 'true' AND ("embedPayload"->>'eventId') IS NOT NULL` đảm bảo mỗi nguồn sự kiện/lịch giỗ chỉ có 1 bài hệ thống | `20261229190000_add_post_system_event_unique_idx` |
 | `Post_clanId_system_embed_campaignId_key` | `Post` | Partial unique expression index trên `("clanId", "embedType", ("embedPayload"->>'campaignId')) WHERE "embedType" = 'FUNDRAISING' AND ("embedPayload"->>'systemGenerated') = 'true' AND ("embedPayload"->>'campaignId') IS NOT NULL` đảm bảo mỗi đợt huy động chỉ có 1 thẻ hệ thống | `20261229193000_add_post_system_campaign_unique_idx` |
 | `trg_audit_log_set_scope` | `AuditLog` | Tính `clanIds`, `branchIds` lúc ghi (hàm `fn_audit_log_scope`), ghi đè giá trị tự gán | `20261227170000_audit_log_scope` |
+| `chk_relationship_end_reason_spouse` | `Relationship` | Chỉ quan hệ `SPOUSE` mới có `endReason` (`"endReason" IS NULL OR "type" = 'SPOUSE'`) | `20261230090000_relationship_end_reason` |
+| `chk_relationship_end_date_reason` | `Relationship` | Chỉ có `endDate` khi đã có `endReason` (`"endDate" IS NULL OR "endReason" IS NOT NULL`) | `20261230090000_relationship_end_reason` |
+| `chk_relationship_end_date_order` | `Relationship` | Ngày kết thúc hôn nhân không được trước ngày kết hôn (`"endDate" IS NULL OR "startDate" IS NULL OR "endDate" >= "startDate"`) | `20261230090000_relationship_end_reason` |
 
 **Phạm vi xem nhật ký (UC-40):** `clanIds`, `branchIds` được chốt tại lúc ghi. Nơi ghi nhật ký không cần truyền, nhưng phải ghi **sau** khi đã lưu dữ liệu liên quan trong cùng transaction. Thêm `entityType` mới thì phải có `clanId`/`branchId` trong `before`/`after`, hoặc thêm một nhánh vào `fn_audit_log_scope` bằng migration mới; nếu không, Trưởng họ và Trưởng chi sẽ không thấy dòng đó.
 
@@ -206,7 +211,7 @@ Các quy tắc **chưa** có ở DB (thực hiện ở tầng service khi làm u
 | Nội dung                                                                   | Báo cáo CSDL v1.2                             | Prisma (chuẩn)                                                                                                      |
 | -------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Khóa chính / tên                                                           | BIGINT, snake_case tiếng Việt                 | UUID, tên tiếng Anh                                                                                                 |
-| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 35 model, 23 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`...; không có bảng riêng cho từng trường riêng tư) |
+| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 35 model, 24 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`...; không có bảng riêng cho từng trường riêng tư) |
 | `dong_ho.trang_thai`, `ho_so_goc_id`                                       | có                                            | không có (dòng họ tồn tại = đã khởi tạo)                                                                            |
 | Ảnh đại diện / ảnh chân dung                                               | cột đường dẫn trực tiếp                       | tách sang bảng `MediaAsset` (`Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId`)   |
 | Thông tin tự khai trên `Account`                                           | không có                                      | thêm `displayName`, `gender`, `birthDate` phục vụ đăng ký & đối chiếu khi duyệt gia nhập                            |
