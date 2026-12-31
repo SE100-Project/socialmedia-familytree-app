@@ -166,20 +166,20 @@ export function TreeViewMenu({
 
       {hasLevels && (
         <>
-          <ActionMenuItem
+          <DropdownMenuItem
             icon={<GitBranchPlus size={16} />}
             disabled={!canExpandNext}
             onSelect={onExpandNextLevel}
           >
             {t('Mở thêm một đời')}
-          </ActionMenuItem>
-          <ActionMenuItem
+          </DropdownMenuItem>
+          <DropdownMenuItem
             icon={<ChevronsDownUp size={16} />}
             disabled={!canCollapseOne}
             onSelect={onCollapseOneLevel}
           >
             {t('Thu gọn một đời')}
-          </ActionMenuItem>
+          </DropdownMenuItem>
         </>
       )}
       {viewMode !== 'around' && (

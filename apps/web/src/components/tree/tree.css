@@ -631,7 +631,7 @@
 }
 
 /* ==========================================================================
-   Thẻ thành viên trên sơ đồ (116 x 124 / gọn 132 x 48)
+   Thẻ thành viên trên sơ đồ (128 x 144 / gọn 172 x 48)
    ========================================================================== */
 .tr-node-wrap {
   position: relative;
@@ -662,8 +662,8 @@
 }
 
 .tr-node--static {
-  width: 116px;
-  height: 124px;
+  width: 128px;
+  height: 144px;
   cursor: default;
 }
 
@@ -727,8 +727,8 @@
 
 .tr-avatar-wrap {
   position: relative;
-  width: 36px;
-  height: 36px;
+  width: 56px;
+  height: 56px;
   margin-bottom: 6px;
   flex-shrink: 0;
 }
@@ -753,15 +753,15 @@
 
 .tr-avatar-life-symbol {
   position: absolute;
-  right: -8px;
-  bottom: -4px;
+  right: -4px;
+  bottom: -2px;
   display: block;
 }
 
 .tr-avatar-single-symbol {
   position: absolute;
-  left: -20px;
-  top: 6px;
+  left: -22px;
+  top: 16px;
   display: block;
 }
 

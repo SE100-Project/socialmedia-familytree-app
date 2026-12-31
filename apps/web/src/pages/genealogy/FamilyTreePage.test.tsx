@@ -1174,12 +1174,13 @@ describe('FamilyTreePage — Sơ đồ, danh sách, thanh công cụ, hướng d
     });
     await flushUi(2);
     expect(container.textContent).toContain('Nguyễn Đời Ba');
+    expect(container.querySelector('[role="menu"]')).not.toBeNull();
 
-    const menu2 = await openViewMenu();
     await act(async () => {
-      findButton('Thu gọn một đời', menu2)!.click();
+      findButton('Thu gọn một đời', menu1)!.click();
     });
     await flushUi(2);
+    expect(container.querySelector('[role="menu"]')).not.toBeNull();
     expect(container.textContent).not.toContain('Nguyễn Đời Ba');
     expect(container.textContent).toContain('Nguyễn Chi Trưởng');
   });
