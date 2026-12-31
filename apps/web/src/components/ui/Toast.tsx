@@ -1,3 +1,4 @@
+import { AlertCircle, AlertTriangle, Check, Info, X, type LucideIcon } from 'lucide-react';
 import {
   createContext,
   useCallback,
@@ -7,10 +8,19 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useT } from '../../lib/i18n';
+import './toast.css';
 
 export type ToastKind = 'success' | 'error' | 'info' | 'warning';
 export type ToastMessage = { id: number; kind: ToastKind; message: string; duration: number };
 type ToastContextValue = { show: (kind: ToastKind, message: string, duration?: number) => void };
+
+const TOAST_ICONS: Record<ToastKind, LucideIcon> = {
+  success: Check,
+  error: AlertCircle,
+  info: Info,
+  warning: AlertTriangle,
+};
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
@@ -29,7 +39,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div aria-live="polite" className="ui-toast-stack">
+      <div aria-live="polite" className="ui-toast-stack tst-stack">
         {toasts.map((toast) => (
           <Toast key={toast.id} toast={toast} onClose={() => dismiss(toast.id)} />
         ))}
@@ -39,14 +49,32 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 function Toast({ toast, onClose }: { toast: ToastMessage; onClose: () => void }) {
+  const t = useT();
+
   useEffect(() => {
     const timer = window.setTimeout(onClose, toast.duration);
     return () => window.clearTimeout(timer);
   }, [onClose, toast.duration]);
 
+  const Icon = TOAST_ICONS[toast.kind];
+
   return (
-    <div role={toast.kind === 'error' ? 'alert' : 'status'} className={`ui-toast ui-toast--${toast.kind}`}>
-      {toast.message}
+    <div
+      role={toast.kind === 'error' ? 'alert' : 'status'}
+      className={`ui-toast ui-toast--${toast.kind}`}
+    >
+      <span className="ui-toast-icon" aria-hidden="true">
+        <Icon size={16} strokeWidth={2.2} />
+      </span>
+      <span className="ui-toast-message">{toast.message}</span>
+      <button
+        type="button"
+        className="tst-close"
+        aria-label={t('Đóng thông báo')}
+        onClick={onClose}
+      >
+        <X size={18} aria-hidden="true" />
+      </button>
     </div>
   );
 }

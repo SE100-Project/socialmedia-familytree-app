@@ -5,13 +5,23 @@ const FOCUSABLE_SELECTOR =
 
 const activeTrapStack: symbol[] = [];
 let scrollLockCount = 0;
-let savedBodyOverflow: string | null = null;
+let savedBodyOverflow = '';
+let savedBodyPaddingRight = '';
 
 function acquireScrollLock() {
   if (typeof document === 'undefined') return;
   if (scrollLockCount === 0) {
-    savedBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const { style } = document.body;
+    savedBodyOverflow = style.overflow;
+    savedBodyPaddingRight = style.paddingRight;
+    // Thanh cuộn biến mất thì trang giãn ra; bù đúng phần đó để nội dung không giật.
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      const currentPadding = Number.parseFloat(getComputedStyle(document.body).paddingRight) || 0;
+      style.paddingRight = `${currentPadding + scrollbarWidth}px`;
+      document.documentElement.style.setProperty('--scrollbar-comp', `${scrollbarWidth}px`);
+    }
   }
   scrollLockCount += 1;
 }
@@ -20,8 +30,9 @@ function releaseScrollLock() {
   if (typeof document === 'undefined') return;
   scrollLockCount = Math.max(0, scrollLockCount - 1);
   if (scrollLockCount === 0) {
-    document.body.style.overflow = savedBodyOverflow ?? '';
-    savedBodyOverflow = null;
+    document.body.style.overflow = savedBodyOverflow;
+    document.body.style.paddingRight = savedBodyPaddingRight;
+    document.documentElement.style.removeProperty('--scrollbar-comp');
   }
 }
 

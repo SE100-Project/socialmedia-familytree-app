@@ -51,14 +51,14 @@ describe('LoginPage — Google Sign-In', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục với Google (mô phỏng)' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Hoàn tất đăng ký với Google')).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Thêm số điện thoại' })).toBeTruthy();
     });
     expect(screen.getByText(/newuser@gmail\.com/)).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText(/Số điện thoại Việt Nam/), {
+    fireEvent.change(screen.getByLabelText(/Số điện thoại/), {
       target: { value: '0912345678' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất đăng nhập' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất' }));
 
     await waitFor(() => {
       expect(googleSpy).toHaveBeenLastCalledWith({

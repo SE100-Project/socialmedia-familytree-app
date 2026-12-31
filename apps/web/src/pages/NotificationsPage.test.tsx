@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ToastProvider } from '../components/ui';
+import { setLanguage } from '../lib/i18n';
 import type { Me } from '../lib/me';
 import { NotificationsPage } from './NotificationsPage';
 
@@ -24,6 +25,8 @@ vi.mock('../lib/me', async (importOriginal) => ({
 
 afterEach(() => {
   cleanup();
+  setLanguage('vi');
+  vi.useRealTimers();
   vi.restoreAllMocks();
   refreshMe.mockReset();
   session.user = null;
@@ -77,7 +80,7 @@ describe('NotificationsPage', () => {
       {
         id: 'n-1',
         type: 'PROFILE_REQUEST_APPROVED',
-        content: 'Đề nghị chỉnh sửa hồ sơ (#11111111) đã được duyệt.',
+        content: 'Đề nghị chỉnh sửa hồ sơ đã được duyệt.',
         refType: 'PROFILE_UPDATE_REQUEST',
         refId: '11111111',
         read: false,
@@ -162,7 +165,7 @@ describe('NotificationsPage', () => {
 
     renderPage();
 
-    expect(await screen.findByText(/11111111/)).toBeTruthy();
+    expect(await screen.findByText(/Đề nghị chỉnh sửa hồ sơ đã được duyệt/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Hôm nay' })).toBeTruthy();
     expect(screen.queryByText(/bình luận mới/)).toBeNull();
 
@@ -175,7 +178,7 @@ describe('NotificationsPage', () => {
     const markReadButtons = screen.getAllByRole('button', { name: 'Đánh dấu đã đọc' });
     fireEvent.click(markReadButtons[0]);
     await waitFor(() => {
-      expect(screen.getByText('1 chưa đọc')).toBeTruthy();
+      expect(screen.getByRole('tab', { name: 'Chưa đọc 1' })).toBeTruthy();
     });
 
     // Chuyển sang tab Chưa đọc
@@ -323,5 +326,53 @@ describe('NotificationsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
     expect(await screen.findByText('Thông báo chưa đọc trang 2')).toBeTruthy();
     expect(screen.queryByText('Bạn đã đọc hết mọi thông báo')).toBeNull();
+  });
+
+  it('đổi sang English thì tiêu đề, nhóm và thời gian đổi theo', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-10T05:00:00Z'));
+    setLanguage('en');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/notifications/unread-count')) {
+        return new Response(JSON.stringify({ count: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: 'en-1',
+              type: 'EVENT_REMINDER',
+              content: 'Upcoming anniversary',
+              refType: 'EVENT',
+              refId: 'e-1',
+              read: false,
+              createdAt: new Date(Date.now() - 10_000).toISOString(),
+            },
+            {
+              id: 'en-2',
+              type: 'POST_COMMENTED',
+              content: 'Older comment',
+              refType: 'POST',
+              refId: 'p-1',
+              read: true,
+              createdAt: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString(),
+            },
+          ],
+          nextCursor: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Today' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Earlier' })).toBeTruthy();
+    expect(screen.getByText('Just now')).toBeTruthy();
   });
 });

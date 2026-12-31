@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
+import { getTodayVietnamDateKey } from '../lib/funds-api';
+import { setLanguage } from '../lib/i18n';
 import { mediaApi } from '../lib/media-api';
 import type { Me } from '../lib/me';
 import { FundsPage } from './FundsPage';
@@ -23,7 +25,7 @@ vi.mock('../lib/me', async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  sessionStorage.clear();
+  setLanguage('vi');
   session.user = null;
 });
 
@@ -79,6 +81,35 @@ const CAMPAIGN = {
   version: 1,
   canManage: true,
 };
+
+function makeFundSummary() {
+  return {
+    fundId: FUND.id,
+    code: FUND.code,
+    name: FUND.name,
+    purpose: FUND.purpose,
+    scope: FUND.scope,
+    branchId: null,
+    branchName: null,
+    currency: 'VND',
+    canManage: true,
+    from: null,
+    to: null,
+    fundOpeningBalance: 0,
+    openingBalance: 0,
+    totalIncome: 3_000_000,
+    incomeFromReversals: 0,
+    totalExpense: 1_000_000,
+    expenseFromReversals: 0,
+    balance: 2_000_000,
+    closingBalance: 2_000_000,
+    currentBalance: 2_000_000,
+    transactionCount: 2,
+    incomeCount: 1,
+    expenseCount: 1,
+    generatedAt: '2026-12-25T00:00:00.000Z',
+  };
+}
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -158,11 +189,24 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       const url = String(input);
       const method = init?.method ?? 'GET';
       if (url.includes('/branches')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.includes('/media/')) {
+        return jsonResponse({
+          url: 'https://example.test/bien-lai.png',
+          expiresInSeconds: 1800,
+          mimeType: 'image/png',
+        });
+      }
+      if (url.includes('/funds/fund-1/summary')) return jsonResponse(makeFundSummary());
       if (url.includes('/funds')) return jsonResponse({ items: [FUND], nextCursor: null });
       if (url.includes('/campaigns')) return jsonResponse({ items: [CAMPAIGN], nextCursor: null });
       if (url.includes('/contributions/contrib-1/approve') && method === 'POST') {
         approveCalls.push('contrib-1');
-        return jsonResponse({ ...items[0], status: 'APPROVED', canReview: false, transactionId: 'tx-1' });
+        return jsonResponse({
+          ...items[0],
+          status: 'APPROVED',
+          canReview: false,
+          transactionId: 'tx-1',
+        });
       }
       if (url.includes('/contributions/contrib-1/reject') && method === 'POST') {
         const body = JSON.parse(String(init?.body ?? '{}'));
@@ -176,33 +220,46 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
 
     renderFundsPage(clanHead, '/funds?tab=contributions&scope=managed');
 
-    // Chặn tự duyệt hiện cảnh báo rõ ràng
-    expect(await screen.findByText('Bạn không thể tự xử lý yêu cầu của chính mình.')).toBeTruthy();
+    // Chặn tự duyệt hiện dòng "Người khác sẽ đối chiếu"
+    expect((await screen.findAllByText('Người khác sẽ đối chiếu')).length).toBeGreaterThan(0);
 
-    // Mở đối chiếu biên lai cho contrib-1
-    fireEvent.click(screen.getByRole('button', { name: 'Đối chiếu biên lai' }));
+    // Mở đối chiếu cho contrib-1
+    fireEvent.click(screen.getAllByRole('button', { name: 'Đối chiếu' })[0]);
     const dialog = await screen.findByRole('dialog');
 
-    // Thử từ chối không nhập lý do -> báo lỗi client
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Từ chối' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận từ chối' }));
+    // Chưa tích sao kê thì nút "Xác nhận đã nhận" bị khóa
+    const approveBtn = (await within(dialog).findByRole('button', {
+      name: 'Xác nhận đã nhận',
+    })) as HTMLButtonElement;
+    expect(approveBtn.disabled).toBe(true);
+
+    // Thử báo không khớp mà không nhập lý do -> báo lỗi client
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Không khớp' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận không khớp' }));
     expect(await within(dialog).findByText('Vui lòng nhập lý do từ chối.')).toBeTruthy();
 
     // Nhập lý do -> gặp 409 Conflict -> hiện nút Tải lại danh sách
-    fireEvent.change(within(dialog).getByLabelText(/Lý do từ chối/), {
+    fireEvent.change(within(dialog).getByLabelText(/Vì sao không khớp/), {
       target: { value: 'Sai nội dung sao kê' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận từ chối' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận không khớp' }));
     await waitFor(() => expect(rejectBodies).toHaveLength(1));
     expect(await within(dialog).findByRole('button', { name: 'Tải lại danh sách' })).toBeTruthy();
 
-    // Quay lại và duyệt đóng góp
+    // Quay lại, tích "Tôi đã thấy tiền trong sao kê" và xác nhận đã nhận
     fireEvent.click(within(dialog).getByRole('button', { name: 'Quay lại' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận đóng góp' }));
+    const statementCheckbox = await within(dialog).findByLabelText('Tôi đã thấy tiền trong sao kê');
+    fireEvent.click(statementCheckbox);
+    const enabledApproveBtn = within(dialog).getByRole('button', {
+      name: 'Xác nhận đã nhận',
+    }) as HTMLButtonElement;
+    expect(enabledApproveBtn.disabled).toBe(false);
+    fireEvent.click(enabledApproveBtn);
     await waitFor(() => expect(approveCalls).toEqual(['contrib-1']));
   }, 15_000);
 
-  it('Thành viên gửi đóng góp kèm biên lai, đổi honorConsent và xem danh sách ghi nhận không hiện số tiền', async () => {
+  it('Đóng góp của tôi: loại khoản đã đảo khỏi tổng, đổi honorConsent, xem bảng vinh danh không có tiền và gửi đóng góp mới', async () => {
+    const currentYear = getTodayVietnamDateKey().slice(0, 4);
     vi.spyOn(mediaApi, 'uploadVoucher').mockResolvedValue({
       id: 'voucher-1',
       clanId: 'clan-1',
@@ -224,6 +281,66 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
     let createdPayload: Record<string, unknown> | null = null;
     let consentPatched: boolean | null = null;
 
+    const mineItems = [
+      {
+        id: 'c-mine-1',
+        campaignId: 'camp-1',
+        campaignName: 'Khuyến học 2027',
+        fundId: 'fund-1',
+        fundName: 'Quỹ Khuyến học',
+        contributorName: 'Nguyễn Văn B',
+        currency: 'VND',
+        amount: 750_000,
+        transferredDate: `${currentYear}-03-09`,
+        transferContent: 'Dong gop hoc bong',
+        honorConsent: true,
+        status: 'APPROVED',
+        createdAt: `${currentYear}-03-09T08:00:00.000Z`,
+        receipts: [],
+        decision: null,
+        transactionId: 'tx-income-1',
+        canReview: false,
+      },
+      {
+        id: 'c-mine-rev',
+        campaignId: 'camp-1',
+        campaignName: 'Khuyến học 2027',
+        fundId: 'fund-1',
+        fundName: 'Quỹ Khuyến học',
+        contributorName: 'Nguyễn Văn B',
+        currency: 'VND',
+        amount: 2_000_000,
+        transferredDate: `${currentYear}-02-01`,
+        transferContent: 'Dong gop bi dao',
+        honorConsent: false,
+        status: 'APPROVED',
+        createdAt: `${currentYear}-02-01T08:00:00.000Z`,
+        receipts: [],
+        decision: null,
+        transactionId: 'tx-income-rev',
+        canReview: false,
+      },
+      {
+        id: 'c-mine-pending',
+        campaignId: 'camp-1',
+        campaignName: 'Khuyến học 2027',
+        fundId: 'fund-1',
+        fundName: 'Quỹ Khuyến học',
+        contributorName: 'Nguyễn Văn B',
+        currency: 'VND',
+        amount: 500_000,
+        transferredDate: `${currentYear}-04-01`,
+        transferContent: 'Dang cho duyet',
+        honorConsent: false,
+        status: 'PENDING',
+        createdAt: `${currentYear}-04-01T08:00:00.000Z`,
+        receipts: [],
+        decision: null,
+        transactionId: null,
+        canReview: false,
+      },
+    ];
+
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
@@ -233,6 +350,56 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       }
       if (url.includes('/campaigns')) {
         return jsonResponse({ items: [{ ...CAMPAIGN, canManage: false }], nextCursor: null });
+      }
+      if (url.includes('/fund-transactions/tx-income-1')) {
+        return jsonResponse({
+          id: 'tx-income-1',
+          fundId: 'fund-1',
+          fundName: 'Quỹ Khuyến học',
+          branchId: null,
+          type: 'INCOME',
+          currency: 'VND',
+          amount: 750_000,
+          occurredDate: `${currentYear}-03-09`,
+          description: 'Góp học bổng',
+          beneficiaryName: null,
+          contributionRequestId: 'c-mine-1',
+          reversesId: null,
+          reversedById: null,
+          adjustmentOfId: null,
+          adjustedById: null,
+          isReversed: false,
+          isReversal: false,
+          createdById: 'acc-head',
+          createdByName: 'Trưởng họ',
+          createdAt: `${currentYear}-03-09T09:00:00.000Z`,
+          vouchers: [],
+        });
+      }
+      if (url.includes('/fund-transactions/tx-income-rev')) {
+        return jsonResponse({
+          id: 'tx-income-rev',
+          fundId: 'fund-1',
+          fundName: 'Quỹ Khuyến học',
+          branchId: null,
+          type: 'INCOME',
+          currency: 'VND',
+          amount: 2_000_000,
+          occurredDate: `${currentYear}-02-01`,
+          description: 'Góp bị đảo',
+          beneficiaryName: null,
+          contributionRequestId: 'c-mine-rev',
+          reversesId: null,
+          reversedById: 'tx-rev-1',
+          adjustmentOfId: null,
+          adjustedById: null,
+          isReversed: true,
+          isReversal: false,
+          createdById: 'acc-head',
+          createdByName: 'Trưởng họ',
+          createdAt: `${currentYear}-02-01T09:00:00.000Z`,
+          vouchers: [],
+        });
       }
       if (url.includes('/contributions/honors')) {
         return jsonResponse({
@@ -258,61 +425,56 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       }
       if (url.includes('/contributions') && method === 'POST') {
         createdPayload = JSON.parse(String(init?.body ?? '{}'));
-        return jsonResponse({ id: 'c-new', ...createdPayload, status: 'PENDING', receipts: [], canReview: false }, 201);
+        return jsonResponse(
+          { id: 'c-new', ...createdPayload, status: 'PENDING', receipts: [], canReview: false },
+          201,
+        );
       }
       if (url.includes('/contributions?')) {
-        return jsonResponse({
-          items: [
-            {
-              id: 'c-mine-1',
-              campaignId: 'camp-1',
-              campaignName: 'Khuyến học 2027',
-              fundId: 'fund-1',
-              fundName: 'Quỹ Khuyến học',
-              contributorName: 'Nguyễn Văn B',
-              currency: 'VND',
-              amount: 750_000,
-              transferredDate: '2026-12-09',
-              transferContent: 'Dong gop hoc bong',
-              honorConsent: true,
-              status: 'APPROVED',
-              createdAt: '2026-12-09T08:00:00.000Z',
-              receipts: [],
-              decision: null,
-              transactionId: 'tx-income-1',
-              canReview: false,
-            },
-          ],
-          nextCursor: null,
-        });
+        return jsonResponse({ items: mineItems, nextCursor: null });
       }
       return jsonResponse({ items: [], nextCursor: null });
     });
 
     renderFundsPage(regularMember, '/funds?tab=contributions');
 
-    // Tắt hiện tên ghi nhận
-    const hideBtn = await screen.findByRole('button', { name: 'Ẩn tên ghi nhận' });
-    fireEvent.click(hideBtn);
+    // Tổng Đã ghi nhận năm nay chỉ tính 750.000 đ (loại khoản 2.000.000 đ đã đảo)
+    const kpiSection = await screen.findByRole('region', { name: 'Tổng hợp đóng góp của tôi' });
+    await waitFor(() => {
+      expect(within(kpiSection).getAllByText('750.000 đ')).toHaveLength(2);
+    });
+    expect(within(kpiSection).getByText('500.000 đ')).toBeTruthy();
+    expect(screen.getAllByText('Đã đảo').length).toBeGreaterThan(0);
+
+    // Tắt hiện tên trong bảng vinh danh từ menu "..." của khoản đầu tiên
+    const actionBtns = screen.getAllByRole('button', {
+      name: 'Thao tác cho khoản góp Khuyến học 2027',
+    });
+    fireEvent.click(actionBtns[0]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn tên khỏi bảng vinh danh' }));
     await waitFor(() => expect(consentPatched).toBe(false));
 
-    // Mở danh sách ghi nhận: không hiển thị số tiền
-    fireEvent.click(screen.getByRole('button', { name: 'Danh sách ghi nhận' }));
+    // Bảng vinh danh bên phải có tên, không có số tiền -> mở modal Xem tất cả
+    const honorsAside = await screen.findByRole('complementary', { name: 'Bảng vinh danh' });
+    expect(within(honorsAside).getByText('Lê Thị Hoa')).toBeTruthy();
+    expect(honorsAside.textContent).not.toMatch(/\d{3}[.,]\d{3}/);
+
+    fireEvent.click(within(honorsAside).getByRole('button', { name: 'Xem tất cả' }));
     const honorsDialog = await screen.findByRole('dialog');
     expect(await within(honorsDialog).findByText('Lê Thị Hoa')).toBeTruthy();
     expect(honorsDialog.textContent).not.toMatch(/\d{3}[.,]\d{3}/);
     fireEvent.click(within(honorsDialog).getByRole('button', { name: 'Đóng' }));
 
-    // Gửi đóng góp mới kèm biên lai
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đóng góp' }));
+    // Khai báo đóng góp mới kèm biên lai
+    fireEvent.click(screen.getByRole('button', { name: 'Khai báo đóng góp' }));
     const contribDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(contribDialog).getByLabelText(/Số tiền đã chuyển/), {
+    fireEvent.change(within(contribDialog).getByLabelText(/Số tiền/), {
       target: { value: '500000' },
     });
-    fireEvent.change(within(contribDialog).getByLabelText(/Ngày chuyển tiền/), {
+    fireEvent.change(within(contribDialog).getByLabelText(/Ngày chuyển/), {
       target: { value: '2026-12-10' },
     });
-    fireEvent.change(within(contribDialog).getByLabelText(/Nội dung chuyển tiền/), {
+    fireEvent.change(within(contribDialog).getByLabelText(/Nội dung chuyển khoản/), {
       target: { value: 'Nguyen Van B ung ho dot 2' },
     });
 
@@ -321,7 +483,7 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
     fireEvent.change(fileInput, { target: { files: [receiptFile] } });
     expect(await within(contribDialog).findByText('Đã tải xong 1 chứng từ.')).toBeTruthy();
 
-    fireEvent.click(within(contribDialog).getByRole('button', { name: 'Gửi yêu cầu đối chiếu' }));
+    fireEvent.click(within(contribDialog).getByRole('button', { name: 'Gửi khai báo' }));
     await waitFor(() => expect(createdPayload).not.toBeNull());
     expect(createdPayload).toMatchObject({
       campaignId: 'camp-1',
@@ -329,9 +491,9 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       transferredDate: '2026-12-10',
       receiptMediaIds: ['voucher-1'],
     });
-  });
+  }, 15_000);
 
-  it('Ghi chi gửi Idempotency-Key cố định khi retry lỗi mạng và cảnh báo khi vượt số dư', async () => {
+  it('Lập phiếu chi gửi Idempotency-Key cố định khi retry lỗi mạng và cảnh báo khi vượt số dư', async () => {
     vi.spyOn(mediaApi, 'uploadVoucher').mockResolvedValue({
       id: 'exp-voucher-1',
       clanId: 'clan-1',
@@ -357,6 +519,30 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       const url = String(input);
       const method = init?.method ?? 'GET';
       if (url.includes('/branches')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.includes('/media/')) {
+        return jsonResponse({
+          url: 'https://example.test/bien-lai.png',
+          expiresInSeconds: 1800,
+          mimeType: 'image/png',
+        });
+      }
+      if (url.includes('/funds/fund-1/summary')) return jsonResponse(makeFundSummary());
+      if (url.includes('/funds/fund-1/ledger')) {
+        return jsonResponse({
+          fundId: FUND.id,
+          code: FUND.code,
+          name: FUND.name,
+          scope: FUND.scope,
+          branchId: null,
+          branchName: null,
+          currency: 'VND',
+          from: null,
+          to: null,
+          summary: makeFundSummary(),
+          items: [],
+          nextCursor: null,
+        });
+      }
       if (url.includes('/funds')) return jsonResponse({ items: [FUND], nextCursor: null });
       if (url.includes('/campaigns')) return jsonResponse({ items: [CAMPAIGN], nextCursor: null });
       if (url.includes('/fund-transactions/expenses') && method === 'POST') {
@@ -398,22 +584,20 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
     });
 
     renderFundsPage(clanHead, '/funds?tab=expenses');
-    fireEvent.click(await screen.findByRole('button', { name: 'Ghi nhận khoản chi' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Lập phiếu chi' }));
     const dialog = await screen.findByRole('dialog');
 
-    // Nhập vượt số dư (2,000,000) -> hiện cảnh báo sớm
-    const amountInput = within(dialog).getByLabelText(/Số tiền chi/);
+    // Nhập vượt số dư (2,000,000) -> hiện cảnh báo vượt số dư
+    const amountInput = within(dialog).getByLabelText(/Số tiền/);
     fireEvent.change(amountInput, { target: { value: '3000000' } });
-    expect(
-      await within(dialog).findByText(/Số tiền chi vượt quá số dư hiện có của quỹ/),
-    ).toBeTruthy();
+    expect(await within(dialog).findByText('Vượt số dư 1.000.000 đ')).toBeTruthy();
 
     // Đổi về số tiền hợp lệ
     fireEvent.change(amountInput, { target: { value: '500000' } });
     fireEvent.change(within(dialog).getByLabelText(/Ngày chi/), {
       target: { value: '2026-12-12' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Người \/ đơn vị thụ hưởng/), {
+    fireEvent.change(within(dialog).getByLabelText(/Người nhận/), {
       target: { value: 'Nhà sách Fahasa' },
     });
     fireEvent.change(within(dialog).getByLabelText(/Nội dung chi/), {
@@ -427,17 +611,17 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
     expect(await within(dialog).findByText('Đã tải xong 1 chứng từ.')).toBeTruthy();
 
     // Lần 1 lỗi mạng
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Ghi nhận khoản chi' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lập phiếu chi' }));
     expect(await within(dialog).findByText('Network error')).toBeTruthy();
 
     // Lần 2 retry phải dùng CÙNG Idempotency-Key
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Ghi nhận khoản chi' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lập phiếu chi' }));
     await waitFor(() => expect(capturedKeys).toHaveLength(2));
     expect(capturedKeys[0]).toBeTruthy();
     expect(capturedKeys[0]).toBe(capturedKeys[1]);
   });
 
-  it('Xem lịch sử ORIGINAL -> REVERSAL -> REPLACEMENT và điều chỉnh khoản chi tái sử dụng chứng từ cũ', async () => {
+  it('Sổ thu chi: xem lịch sử ORIGINAL -> REVERSAL -> REPLACEMENT và điều chỉnh khoản chi tái sử dụng chứng từ cũ', async () => {
     const baseTx = {
       id: 'tx-orig',
       fundId: 'fund-1',
@@ -450,6 +634,8 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       description: 'Mua vở khen thưởng',
       beneficiaryName: 'Nhà sách Fahasa',
       contributionRequestId: null,
+      campaignId: null,
+      campaignName: null,
       reversesId: null,
       reversedById: null,
       adjustmentOfId: null,
@@ -484,14 +670,40 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       vouchers: [],
     };
     let adjustedBody: Record<string, unknown> | null = null;
+    let adjustCallCount = 0;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
       if (url.includes('/branches')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.includes('/media/')) {
+        return jsonResponse({
+          url: 'https://example.test/bien-lai.png',
+          expiresInSeconds: 1800,
+          mimeType: 'image/png',
+        });
+      }
+      if (url.includes('/funds/fund-1/summary')) return jsonResponse(makeFundSummary());
+      if (url.includes('/funds/fund-1/ledger')) {
+        return jsonResponse({
+          fundId: FUND.id,
+          code: FUND.code,
+          name: FUND.name,
+          scope: FUND.scope,
+          branchId: null,
+          branchName: null,
+          currency: 'VND',
+          from: null,
+          to: null,
+          summary: makeFundSummary(),
+          items: [baseTx],
+          nextCursor: null,
+        });
+      }
       if (url.includes('/funds')) return jsonResponse({ items: [FUND], nextCursor: null });
       if (url.includes('/campaigns')) return jsonResponse({ items: [CAMPAIGN], nextCursor: null });
       if (url.includes('/fund-transactions/tx-orig/adjust') && method === 'POST') {
+        adjustCallCount += 1;
         adjustedBody = JSON.parse(String(init?.body ?? '{}'));
         return jsonResponse({
           originalTransactionId: 'tx-orig',
@@ -514,9 +726,24 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
           rootTransactionId: 'tx-orig',
           currentTransactionId: 'tx-rep',
           entries: [
-            { transaction: { ...baseTx, isReversed: true }, stepType: 'ORIGINAL', reason: null, actorName: 'Trưởng họ' },
-            { transaction: reversalTx, stepType: 'REVERSAL', reason: 'Sai số tiền', actorName: 'Trưởng họ' },
-            { transaction: replacementTx, stepType: 'REPLACEMENT', reason: 'Sai số tiền', actorName: 'Trưởng họ' },
+            {
+              transaction: { ...baseTx, isReversed: true },
+              stepType: 'ORIGINAL',
+              reason: null,
+              actorName: 'Trưởng họ',
+            },
+            {
+              transaction: reversalTx,
+              stepType: 'REVERSAL',
+              reason: 'Sai số tiền',
+              actorName: 'Trưởng họ',
+            },
+            {
+              transaction: replacementTx,
+              stepType: 'REPLACEMENT',
+              reason: 'Sai số tiền',
+              actorName: 'Trưởng họ',
+            },
           ],
         });
       }
@@ -527,24 +754,26 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
 
     renderFundsPage(clanHead, '/funds?tab=expenses');
 
-    // Tra cứu giao dịch
-    fireEvent.change(await screen.findByLabelText('Tra cứu giao dịch theo mã'), {
-      target: { value: 'tx-orig' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Tra cứu' }));
+    // Mở chi tiết giao dịch từ sổ thu chi
+    const rowBtns = await screen.findAllByRole('button', { name: 'Mua vở khen thưởng' });
+    fireEvent.click(rowBtns[0]);
 
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText('Nhà sách Fahasa')).toBeTruthy();
 
-    // Điều chỉnh khoản chi giữ nguyên chứng từ cũ
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Điều chỉnh khoản chi' }));
-    fireEvent.change(within(dialog).getByLabelText(/Lý do điều chỉnh/), {
+    // Điều chỉnh khoản chi giữ nguyên chứng từ cũ — bấm "Điều chỉnh" không được tự gửi form
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Điều chỉnh' }));
+    expect(await within(dialog).findByText('Số cũ: 500.000 đ')).toBeTruthy();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(adjustCallCount).toBe(0);
+
+    fireEvent.change(within(dialog).getByLabelText(/Lý do/), {
       target: { value: 'Sai số tiền' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Số tiền thay thế/), {
+    fireEvent.change(within(dialog).getByLabelText(/Số tiền/), {
       target: { value: '450000' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Nội dung chi thay thế/), {
+    fireEvent.change(within(dialog).getByLabelText(/Nội dung chi/), {
       target: { value: 'Mua vở (hóa đơn điều chỉnh)' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu điều chỉnh' }));
@@ -556,91 +785,18 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       voucherMediaIds: ['med-old-1'],
     });
 
-    // Hiển thị đủ chuỗi lịch sử 3 bước
-    expect(await within(dialog).findByText('Bút toán đảo')).toBeTruthy();
-    expect(within(dialog).getByText('Giao dịch gốc')).toBeTruthy();
-    expect(within(dialog).getByText('Khoản chi thay thế')).toBeTruthy();
+    // Hiển thị đủ chuỗi lịch sử 3 bước (truy vấn lại list mới sau khi hộp chuyển sang giao dịch thay thế)
+    await waitFor(() => {
+      const list = within(dialog).getByRole('list', {
+        name: 'Chuỗi lịch sử giao dịch',
+      });
+      expect(within(list).getByText('Khoản đảo')).toBeTruthy();
+      expect(within(list).getByText('Khoản đã ghi')).toBeTruthy();
+      expect(within(list).getByText('Khoản thay thế')).toBeTruthy();
+    });
   });
 
-  it('Tách riêng statusFilter theo scope và sao chép mã giao dịch + đồng bộ danh sách gần đây', async () => {
-    const requestedUrls: string[] = [];
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      configurable: true,
-    });
-
-    const tx = {
-      id: 'tx-sync-1',
-      fundId: 'fund-1',
-      fundName: 'Quỹ Khuyến học',
-      branchId: null,
-      type: 'EXPENSE',
-      currency: 'VND',
-      amount: 300_000,
-      occurredDate: '2026-12-12',
-      description: 'Chi họp mặt đầu năm',
-      beneficiaryName: 'Nhà hàng Hoa Sen',
-      contributionRequestId: null,
-      reversesId: null,
-      reversedById: null,
-      adjustmentOfId: null,
-      adjustedById: null,
-      isReversed: false,
-      isReversal: false,
-      createdById: 'acc-head',
-      createdByName: 'Trưởng họ',
-      createdAt: '2026-12-12T10:00:00.000Z',
-      vouchers: [],
-    };
-
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = String(input);
-      requestedUrls.push(url);
-      if (url.includes('/branches')) return jsonResponse({ items: [], nextCursor: null });
-      if (url.includes('/funds')) return jsonResponse({ items: [FUND], nextCursor: null });
-      if (url.includes('/campaigns')) return jsonResponse({ items: [CAMPAIGN], nextCursor: null });
-      if (url.includes('/fund-transactions/tx-sync-1/history')) {
-        return jsonResponse({
-          rootTransactionId: 'tx-sync-1',
-          currentTransactionId: 'tx-sync-1',
-          entries: [{ transaction: tx, stepType: 'ORIGINAL', reason: null, actorName: 'Trưởng họ' }],
-        });
-      }
-      if (url.includes('/fund-transactions/tx-sync-1')) return jsonResponse(tx);
-      return jsonResponse({ items: [], nextCursor: null });
-    });
-
-    renderFundsPage(clanHead, '/funds?tab=contributions&scope=managed');
-
-    await waitFor(() =>
-      expect(requestedUrls.some((u) => u.includes('/contributions?scope=managed&status=PENDING'))).toBe(true),
-    );
-
-    // Chuyển sang Đóng góp của tôi -> mặc định không kèm status=PENDING
-    fireEvent.click(screen.getByRole('tab', { name: 'Đóng góp của tôi' }));
-    await waitFor(() =>
-      expect(requestedUrls.some((u) => u.includes('/contributions?scope=mine') && !u.includes('status='))).toBe(true),
-    );
-
-    // Sang tab Chi & Điều chỉnh, tra cứu giao dịch -> sao chép mã & tự lưu vào danh sách gần đây
-    fireEvent.click(screen.getByRole('tab', { name: 'Chi & Điều chỉnh' }));
-    fireEvent.change(await screen.findByLabelText('Tra cứu giao dịch theo mã'), {
-      target: { value: 'tx-sync-1' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Tra cứu' }));
-
-    const dialog = await screen.findByRole('dialog');
-    const copyBtn = await within(dialog).findByRole('button', { name: 'Sao chép mã giao dịch' });
-    fireEvent.click(copyBtn);
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('tx-sync-1'));
-    expect(await within(dialog).findByText('Đã sao chép mã giao dịch')).toBeTruthy();
-
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
-    expect(await screen.findByText('Chi họp mặt đầu năm')).toBeTruthy();
-  });
-
-  it('PR #70 regression: chuyển từ modal đóng góp sang giao dịch không mở chồng modal, lọc đợt UPCOMING và đánh dấu Đã bị đảo ở gần đây', async () => {
+  it('Chuyển từ hộp chi tiết đóng góp sang giao dịch không mở chồng hộp và đợt UPCOMING không cho góp', async () => {
     const upcomingCampaign = {
       ...CAMPAIGN,
       id: 'camp-upcoming',
@@ -691,20 +847,20 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       createdAt: '2026-12-10T09:00:00.000Z',
       vouchers: [],
     };
-    const reversalTx = {
-      ...incomeTx,
-      id: 'tx-inc-rev',
-      type: 'EXPENSE',
-      reversesId: 'tx-inc-1',
-      isReversal: true,
-      description: 'Đảo giao dịch #tx-inc-1: Nhầm khoản thu',
-    };
     let modalConsentToggled: boolean | null = null;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
       if (url.includes('/branches')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.includes('/media/')) {
+        return jsonResponse({
+          url: 'https://example.test/bien-lai.png',
+          expiresInSeconds: 1800,
+          mimeType: 'image/png',
+        });
+      }
+      if (url.includes('/funds/fund-1/summary')) return jsonResponse(makeFundSummary());
       if (url.includes('/funds')) return jsonResponse({ items: [FUND], nextCursor: null });
       if (url.includes('/campaigns')) {
         return jsonResponse({ items: [CAMPAIGN, upcomingCampaign], nextCursor: null });
@@ -718,71 +874,168 @@ describe('FundsPage — Contributions, Vouchers, Expenses & Adjustments', () => 
       if (url.includes('/contributions?')) {
         return jsonResponse({ items: [approvedContrib], nextCursor: null });
       }
-      if (url.includes('/fund-transactions/tx-inc-1/reverse') && method === 'POST') {
-        return jsonResponse(reversalTx);
-      }
       if (url.includes('/fund-transactions/tx-inc-1/history')) {
         return jsonResponse({
           rootTransactionId: 'tx-inc-1',
           currentTransactionId: 'tx-inc-1',
-          entries: [{ transaction: incomeTx, stepType: 'ORIGINAL', reason: null, actorName: 'Trưởng họ' }],
-        });
-      }
-      if (url.includes('/fund-transactions/tx-inc-rev/history')) {
-        return jsonResponse({
-          rootTransactionId: 'tx-inc-1',
-          currentTransactionId: null,
           entries: [
-            { transaction: { ...incomeTx, isReversed: true }, stepType: 'ORIGINAL', reason: null, actorName: 'Trưởng họ' },
-            { transaction: reversalTx, stepType: 'REVERSAL', reason: 'Nhầm khoản thu', actorName: 'Trưởng họ' },
+            { transaction: incomeTx, stepType: 'ORIGINAL', reason: null, actorName: 'Trưởng họ' },
           ],
         });
       }
-      if (url.includes('/fund-transactions/tx-inc-rev')) return jsonResponse(reversalTx);
       if (url.includes('/fund-transactions/tx-inc-1')) return jsonResponse(incomeTx);
       return jsonResponse({ items: [], nextCursor: null });
     });
 
-    // 1. Đợt UPCOMING không có nút Gửi đóng góp và không nằm trong dropdown ContributionModal
-    renderFundsPage(clanHead, '/funds?tab=campaigns');
+    // 1. Đợt UPCOMING không có nút Góp cho đợt này và không nằm trong ContributionModal
+    const first = renderFundsPage(clanHead, '/funds?tab=campaigns');
     expect(await screen.findByText('Đợt sắp diễn ra 2028')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'Gửi đóng góp' })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đóng góp' }));
+    expect(screen.getAllByRole('button', { name: 'Góp cho đợt này' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Góp cho đợt này' }));
     const contribFormDialog = await screen.findByRole('dialog');
     expect(within(contribFormDialog).queryByText(/Đợt sắp diễn ra 2028/)).toBeNull();
-    fireEvent.click(within(contribFormDialog).getByRole('button', { name: 'Hủy' }));
+    first.unmount();
 
-    // 2. Mở modal đóng góp (scope=mine) -> đổi honorConsent trong modal -> bấm Xem giao dịch thu
-    fireEvent.click(screen.getByRole('tab', { name: 'Đóng góp' }));
-    fireEvent.click(await screen.findByRole('tab', { name: 'Đóng góp của tôi' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
+    // 2. Ở Đóng góp của tôi -> mở chi tiết đóng góp -> bật hiện tên -> bấm Xem trong sổ quỹ -> chỉ còn 1 dialog
+    renderFundsPage(regularMember, '/funds?tab=contributions&scope=mine');
+    const menuBtns = await screen.findAllByRole('button', {
+      name: 'Thao tác cho khoản góp Khuyến học 2027',
+    });
+    fireEvent.click(menuBtns[0]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết' }));
     const contribDetail = await screen.findByRole('dialog');
 
-    fireEvent.click(within(contribDetail).getByRole('button', { name: 'Hiện tên ghi nhận' }));
+    fireEvent.click(
+      await within(contribDetail).findByRole('button', { name: 'Hiện tên trong bảng vinh danh' }),
+    );
     await waitFor(() => expect(modalConsentToggled).toBe(true));
 
-    fireEvent.click(within(contribDetail).getByRole('button', { name: /Xem giao dịch thu/ }));
+    fireEvent.click(within(contribDetail).getByRole('button', { name: 'Xem trong sổ quỹ' }));
 
-    // Chỉ còn đúng 1 dialog là Chi tiết giao dịch (modal đóng góp đã đóng hẳn)
     await waitFor(() => {
       const dialogs = screen.getAllByRole('dialog');
       expect(dialogs).toHaveLength(1);
-      expect(within(dialogs[0]).getByText('Chi tiết giao dịch & Lịch sử')).toBeTruthy();
+      expect(within(dialogs[0]).getByText('Chi tiết giao dịch')).toBeTruthy();
     });
-
-    // 3. Lập bút toán đảo -> bản ghi gốc trong Giao dịch gần đây có badge "Đã bị đảo"
-    const txDialog = screen.getByRole('dialog');
-    fireEvent.click(await within(txDialog).findByRole('button', { name: 'Lập bút toán đảo' }));
-    fireEvent.change(within(txDialog).getByLabelText(/Lý do lập bút toán đảo/), {
-      target: { value: 'Nhầm khoản thu' },
-    });
-    fireEvent.click(within(txDialog).getByRole('button', { name: 'Xác nhận lập bút toán đảo' }));
-    await waitFor(() =>
-      expect(within(txDialog).getAllByText(/Đảo giao dịch #tx-inc-1/).length).toBeGreaterThan(0),
-    );
-    fireEvent.click(within(txDialog).getByRole('button', { name: 'Đóng' }));
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Chi & Điều chỉnh' }));
-    expect(await screen.findByText('Đã bị đảo')).toBeTruthy();
   }, 15_000);
+
+  it('Đảo khoản đã ghi sai: hiển thị hai khung đối ứng, bắt buộc lý do và gửi lệnh đảo', async () => {
+    const expTx = {
+      id: 'tx-rev-target',
+      fundId: 'fund-1',
+      fundName: 'Quỹ Khuyến học',
+      branchId: null,
+      type: 'EXPENSE',
+      currency: 'VND',
+      amount: 1_200_000,
+      occurredDate: '2026-12-12',
+      description: 'Chi nhầm hai lần',
+      beneficiaryName: 'Cửa hàng ABC',
+      contributionRequestId: null,
+      campaignId: null,
+      campaignName: null,
+      reversesId: null,
+      reversedById: null,
+      adjustmentOfId: null,
+      adjustedById: null,
+      isReversed: false,
+      isReversal: false,
+      createdById: 'acc-head',
+      createdByName: 'Trưởng họ',
+      createdAt: '2026-12-12T10:00:00.000Z',
+      vouchers: [],
+    };
+    const reversalResult = {
+      ...expTx,
+      id: 'tx-rev-created',
+      type: 'INCOME',
+      isReversal: true,
+      reversesId: 'tx-rev-target',
+    };
+    let reversePayload: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/branches')) return jsonResponse({ items: [], nextCursor: null });
+      if (url.includes('/funds/fund-1/summary')) return jsonResponse(makeFundSummary());
+      if (url.includes('/funds/fund-1/ledger')) {
+        return jsonResponse({
+          fundId: FUND.id,
+          code: FUND.code,
+          name: FUND.name,
+          scope: FUND.scope,
+          branchId: null,
+          branchName: null,
+          currency: 'VND',
+          from: null,
+          to: null,
+          summary: makeFundSummary(),
+          items: [expTx],
+          nextCursor: null,
+        });
+      }
+      if (url.includes('/funds')) return jsonResponse({ items: [FUND], nextCursor: null });
+      if (url.includes('/campaigns')) return jsonResponse({ items: [CAMPAIGN], nextCursor: null });
+      if (url.includes('/fund-transactions/tx-rev-target/reverse') && method === 'POST') {
+        reversePayload = JSON.parse(String(init?.body ?? '{}'));
+        return jsonResponse(reversalResult, 201);
+      }
+      if (url.includes('/fund-transactions/tx-rev-target/history')) {
+        return jsonResponse({
+          rootTransactionId: 'tx-rev-target',
+          currentTransactionId: 'tx-rev-target',
+          entries: [
+            { transaction: expTx, stepType: 'ORIGINAL', reason: null, actorName: 'Trưởng họ' },
+          ],
+        });
+      }
+      if (url.includes('/fund-transactions/tx-rev-created/history')) {
+        return jsonResponse({
+          rootTransactionId: 'tx-rev-target',
+          currentTransactionId: null,
+          entries: [
+            {
+              transaction: { ...expTx, isReversed: true },
+              stepType: 'ORIGINAL',
+              reason: null,
+              actorName: 'Trưởng họ',
+            },
+            {
+              transaction: reversalResult,
+              stepType: 'REVERSAL',
+              reason: 'Nhập trùng phiếu chi',
+              actorName: 'Trưởng họ',
+            },
+          ],
+        });
+      }
+      if (url.includes('/fund-transactions/tx-rev-created')) return jsonResponse(reversalResult);
+      if (url.includes('/fund-transactions/tx-rev-target')) return jsonResponse(expTx);
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    renderFundsPage(clanHead, '/funds?tab=expenses');
+    const rowBtns = await screen.findAllByRole('button', { name: 'Chi nhầm hai lần' });
+    fireEvent.click(rowBtns[0]);
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Đảo khoản này' }));
+
+    expect(await within(dialog).findByText('Đảo khoản đã ghi sai?')).toBeTruthy();
+    expect(within(dialog).getByText('-1.200.000 đ')).toBeTruthy();
+    expect(within(dialog).getByText('+1.200.000 đ')).toBeTruthy();
+
+    // Thiếu lý do -> báo lỗi
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Ghi khoản đảo' }));
+    expect(await within(dialog).findByText('Vui lòng nhập lý do lập bút toán đảo.')).toBeTruthy();
+
+    // Nhập lý do và gửi
+    fireEvent.change(within(dialog).getByLabelText(/Lý do/), {
+      target: { value: 'Nhập trùng phiếu chi' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Ghi khoản đảo' }));
+
+    await waitFor(() => expect(reversePayload).toEqual({ reason: 'Nhập trùng phiếu chi' }));
+  });
 });

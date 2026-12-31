@@ -1,71 +1,54 @@
-import { ArrowLeft, Compass, Home } from 'lucide-react';
+import { Compass } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { Button } from '../components/ui';
+import { LanguageControl, ThemeControl } from '../components/layout/DisplayControls';
+import { useT } from '../lib/i18n';
 import { getDefaultRouteForUser, useMe } from '../lib/me';
+import './not-found-page.css';
 
 export function NotFoundPage() {
+  const t = useT();
   const { user, loading } = useMe();
   const navigate = useNavigate();
 
   const homeTarget = !loading && user ? getDefaultRouteForUser(user) : '/login';
-  const homeLabel = !loading && user ? 'Về trang chính' : 'Về trang đăng nhập';
+  const homeLabel = !loading && user ? t('Về trang chính') : t('Về trang đăng nhập');
 
   return (
-    <main
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 20,
-        background: 'var(--bg-page)',
-      }}
-    >
-      <section
-        className="card stack-md"
-        style={{
-          maxWidth: 480,
-          width: '100%',
-          textAlign: 'center',
-          alignItems: 'center',
-          padding: '32px 24px',
-        }}
-      >
-        <div
-          aria-hidden="true"
-          style={{
-            width: 56,
-            height: 56,
-            borderRadius: '50%',
-            background: 'var(--brand-primary-soft)',
-            color: 'var(--brand-primary)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Compass size={28} />
+    <div className="nf-page" data-surface="chrome">
+      <main className="nf-content">
+        <div className="nf-art" aria-hidden="true">
+          <svg className="nf-rings" viewBox="0 0 320 320" fill="none">
+            <circle cx="160" cy="160" r="144.5" stroke="var(--bg-chrome-raised)" strokeWidth="11" />
+            <circle cx="160" cy="160" r="103" stroke="var(--brand-fill)" strokeWidth="11" />
+            <circle cx="160" cy="160" r="61" stroke="var(--bg-chrome-raised)" strokeWidth="11" />
+            <circle cx="160" cy="160" r="46" fill="var(--gold)" />
+          </svg>
+          <span className="nf-center-icon">
+            <Compass size={40} />
+          </span>
         </div>
-        <div className="stack-xs">
-          <span className="badge badge-brand">404</span>
-          <h1 className="page-title" style={{ marginTop: 6 }}>
-            Không tìm thấy trang
-          </h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.94rem', margin: 0 }}>
-            Đường dẫn bạn vừa mở không tồn tại hoặc đã được thay đổi.
-          </p>
-        </div>
-        <div className="row-wrap" style={{ justifyContent: 'center' }}>
-          <Button type="button" variant="secondary" onClick={() => navigate(-1)}>
-            <ArrowLeft size={16} aria-hidden="true" />
-            Quay lại
-          </Button>
-          <Button type="button" onClick={() => navigate(homeTarget, { replace: true })}>
-            <Home size={16} aria-hidden="true" />
+
+        <h1 className="nf-title">{t('Không tìm thấy trang này')}</h1>
+        <p className="nf-desc">{t('Đường dẫn có thể đã cũ hoặc bài viết đã được xóa.')}</p>
+
+        <div className="nf-actions">
+          <button
+            type="button"
+            className="nf-btn-primary"
+            onClick={() => navigate(homeTarget, { replace: true })}
+          >
             {homeLabel}
-          </Button>
+          </button>
+          <button type="button" className="nf-btn-back" onClick={() => navigate(-1)}>
+            {t('Quay lại')}
+          </button>
         </div>
-      </section>
-    </main>
+      </main>
+
+      <footer className="nf-foot">
+        <ThemeControl />
+        <LanguageControl />
+      </footer>
+    </div>
   );
 }

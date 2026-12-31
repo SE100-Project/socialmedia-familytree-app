@@ -4,13 +4,36 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/family/mark.svg" />
-    <title>Gia Phả Số — Không gian Gia tộc</title>
+    <title>Gia Phả Số</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=Bricolage+Grotesque:wght@600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var pref = 'light';
+        try {
+          var saved = localStorage.getItem('gp_theme_pref');
+          if (saved === 'dark' || saved === 'system' || saved === 'light') {
+            pref = saved;
+          }
+        } catch (e) {}
+        var resolved =
+          pref === 'system'
+            ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light'
+            : pref;
+        document.documentElement.setAttribute('data-theme', resolved);
+        try {
+          if (localStorage.getItem('gp_font_size') === 'large') {
+            document.documentElement.classList.add('font-size-large');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

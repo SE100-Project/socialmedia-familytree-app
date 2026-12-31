@@ -78,15 +78,15 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
 
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Tiếp tục$/ }));
     expect(await screen.findByText('Vui lòng nhập họ và tên của bạn.')).toBeTruthy();
     expect(screen.getByText('Vui lòng chọn giới tính')).toBeTruthy();
     expect(screen.queryByLabelText(/Số điện thoại/)).toBeNull();
 
     fireEvent.change(screen.getByLabelText(/Họ và tên/), { target: { value: '  Trần   Thị B ' } });
-    fireEvent.click(screen.getByLabelText('Nữ'));
+    fireEvent.change(screen.getByLabelText(/Giới tính/), { target: { value: 'FEMALE' } });
     fireEvent.change(screen.getByLabelText(/Ngày sinh/), { target: { value: '1999-03-04' } });
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Tiếp tục$/ }));
 
     const phone = await screen.findByLabelText(/Số điện thoại/);
     fireEvent.change(phone, { target: { value: '0912345678' } });
@@ -95,7 +95,7 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
       expect(input).toBeTruthy();
       fireEvent.change(input, { target: { value: 'Abc@12345' } });
     }
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục xác minh/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi mã xác minh/ }));
 
     await waitFor(() => {
       expect(
@@ -115,7 +115,7 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
 
     const firstOtpInput = await screen.findByLabelText('Chữ số thứ 1 trong 6 số');
     fireEvent.change(firstOtpInput, { target: { value: '123456' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận & Tạo tài khoản/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Xác minh$/ }));
 
     await waitFor(() => {
       expect(
@@ -145,8 +145,8 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
     renderPage();
 
     fireEvent.change(screen.getByLabelText(/Họ và tên/), { target: { value: 'Nguyễn Văn C' } });
-    fireEvent.click(screen.getByLabelText('Nam'));
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/ }));
+    fireEvent.change(screen.getByLabelText(/Giới tính/), { target: { value: 'MALE' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Tiếp tục$/ }));
 
     fireEvent.change(await screen.findByLabelText(/Số điện thoại/), {
       target: { value: '0912345679' },
@@ -157,7 +157,7 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
     fireEvent.change(document.getElementById('register-confirm') as HTMLInputElement, {
       target: { value: 'Abc@12345' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục xác minh/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi mã xác minh/ }));
 
     expect(await screen.findAllByText(serverMsg)).toHaveLength(1);
     const emailInput = document.getElementById('register-email') as HTMLInputElement;
@@ -168,7 +168,7 @@ describe('RegisterPage — đăng ký 2 bước có thông tin cá nhân', () =>
     const callsBefore = fetchMock.mock.calls.filter(([u]) =>
       String(u).endsWith('/auth/register/request-otp'),
     ).length;
-    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục xác minh/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi mã xác minh/ }));
     expect(await screen.findByText('Vui lòng nhập email để nhận mã xác minh.')).toBeTruthy();
     const callsAfter = fetchMock.mock.calls.filter(([u]) =>
       String(u).endsWith('/auth/register/request-otp'),

@@ -116,25 +116,25 @@ describe('SuccessionPage (UC-09)', () => {
       target: { value: SUCC_ID },
     });
 
-    const submitBtn = screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' });
+    const submitBtn = screen.getByRole('button', { name: 'Tiếp tục' });
     expect((submitBtn as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByLabelText('Chi Trưởng'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chi Trưởng Đồng ý' }));
     expect((submitBtn as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByLabelText('Chi Thứ'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chi Thứ Đồng ý' }));
     expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
 
     fireEvent.click(submitBtn);
     const confirmDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận chuyển quyền' }));
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Chuyển vai trò' }));
 
     await waitFor(() => expect(transferBody).not.toBeNull());
     expect(transferBody).toEqual({
       successorProfileId: SUCC_ID,
       agreedBranchIds: ['br-1', 'br-2'],
     });
-    expect(await screen.findByText('Chuyển giao thành công')).toBeTruthy();
+    expect(await screen.findByText('Đã chuyển vai trò Trưởng họ')).toBeTruthy();
   });
 
   it('cảnh báo rõ khi Trưởng họ tiền nhiệm chưa DECEASED ở luồng thường và khóa gửi', async () => {
@@ -165,10 +165,12 @@ describe('SuccessionPage (UC-09)', () => {
 
     renderSuccession(pureTech);
     expect(
-      await screen.findByText(/Trưởng họ đương nhiệm vẫn đang tại vị và còn sống/),
+      await screen.findByText(/Trưởng họ vẫn còn sống và đang giữ vai trò/),
     ).toBeTruthy();
-    const submitBtn = screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' });
-    expect((submitBtn as HTMLButtonElement).disabled).toBe(true);
+    // Chưa được chuyển thì không mở biểu mẫu.
+    expect(screen.queryByRole('button', { name: 'Tiếp tục' })).toBeNull();
+    expect(screen.queryByLabelText(/Mã hồ sơ người kế nhiệm/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
   });
 
   it('nhánh ngoại lệ không còn Trưởng chi: bắt buộc biên bản + ngày mất khi Trưởng họ cũ ALIVE và hiển thị nút Tải lại bối cảnh khi gặp 409', async () => {
@@ -201,7 +203,7 @@ describe('SuccessionPage (UC-09)', () => {
     });
 
     renderSuccession(pureTech);
-    expect(await screen.findByText(/Chế độ ngoại lệ:/)).toBeTruthy();
+    expect(await screen.findByText(/Dòng họ không còn Trưởng chi nào/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(/Mã hồ sơ người kế nhiệm/), {
       target: { value: SUCC_ID },
@@ -209,16 +211,16 @@ describe('SuccessionPage (UC-09)', () => {
     fireEvent.change(screen.getByLabelText(/Ngày mất/), {
       target: { value: '2026-12-10' },
     });
-    fireEvent.change(screen.getByLabelText(/Loại lịch ngày mất/), {
+    fireEvent.change(screen.getByLabelText(/Lịch của ngày mất/), {
       target: { value: 'SOLAR' },
     });
-    fireEvent.change(screen.getByLabelText(/Căn cứ biên bản họp họ/), {
+    fireEvent.change(screen.getByLabelText(/Biên bản họp họ/), {
       target: { value: 'Biên bản họp họ ngày 20/12/2026' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận chuyển quyền' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Chuyển vai trò' }));
 
     await waitFor(() => expect(sentBody).not.toBeNull());
     expect(sentBody).toEqual({
@@ -257,9 +259,9 @@ describe('SuccessionPage (UC-09)', () => {
 
     renderSuccession(pureTech);
     expect(
-      await screen.findByText(/Hệ thống sẽ xác minh ngày mất đã ghi nhận/),
+      await screen.findByText(/Máy chủ sẽ kiểm tra ngày mất/),
     ).toBeTruthy();
-    const submitBtn = screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' });
+    const submitBtn = screen.getByRole('button', { name: 'Tiếp tục' });
     expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -293,9 +295,9 @@ describe('SuccessionPage (UC-09)', () => {
 
     renderSuccession(pureTech);
     expect(await screen.findByText('Chi Trưởng')).toBeTruthy();
-    expect(screen.getAllByRole('checkbox', { name: 'Chi Trưởng' })).toHaveLength(1);
-    expect(screen.getAllByRole('checkbox', { name: 'Chi Thứ' })).toHaveLength(1);
-    expect(screen.getByRole('progressbar', { name: 'Tiến độ đồng thuận Trưởng chi' })).toBeTruthy();
+    expect(screen.getAllByRole('checkbox', { name: 'Chi Trưởng Đồng ý' })).toHaveLength(1);
+    expect(screen.getAllByRole('checkbox', { name: 'Chi Thứ Đồng ý' })).toHaveLength(1);
+    expect(screen.getByRole('progressbar', { name: 'Số chi đồng ý' })).toBeTruthy();
   });
 
   it('Trưởng họ đương nhiệm (roleValidTo null, ALIVE) hiển thị đúng nhãn và không mở sẵn form ghi nhận qua đời', async () => {
@@ -324,16 +326,16 @@ describe('SuccessionPage (UC-09)', () => {
 
     renderSuccession(pureTech);
 
-    expect(await screen.findByText('Trưởng họ đương nhiệm: Nguyễn Văn Đương Chức')).toBeTruthy();
-    expect(screen.getByText(/hiện vẫn còn sống, chưa cần kế nhiệm/)).toBeTruthy();
+    expect(await screen.findByText('Nguyễn Văn Đương Chức')).toBeTruthy();
+    expect(screen.getByText('Trưởng họ đương nhiệm, còn sống')).toBeTruthy();
     expect(screen.queryByLabelText(/Ngày mất/)).toBeNull();
     const submitBtn = screen.getByRole('button', {
-      name: 'Tiếp tục xác nhận chuyển quyền',
+      name: 'Tiếp tục',
     }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
 
     fireEvent.click(
-      screen.getByLabelText(/Xác nhận Trưởng họ đương nhiệm thực tế đã qua đời/),
+      screen.getByLabelText(/Trưởng họ đã qua đời nhưng chưa được ghi nhận/),
     );
     expect(await screen.findByLabelText(/Ngày mất/)).toBeTruthy();
     expect(submitBtn.disabled).toBe(false);
@@ -414,17 +416,17 @@ describe('SuccessionPage (UC-09)', () => {
     fireEvent.change(screen.getByLabelText(/Mã hồ sơ người kế nhiệm/), {
       target: { value: SUCC_ID },
     });
-    fireEvent.click(screen.getByLabelText('Chi Trưởng'));
-    fireEvent.click(screen.getByLabelText('Chi Thứ'));
-    fireEvent.click(screen.getByLabelText('Chi Út'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chi Trưởng Đồng ý' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chi Thứ Đồng ý' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chi Út Đồng ý' }));
 
     // Bối cảnh nền tải lại: Chi Út không còn Trưởng chi
     await queryClient.refetchQueries({ queryKey: ['succession', 'context', 'clan-1'] });
     await waitFor(() => expect(screen.queryByText('Chi Út')).toBeNull());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
     const dialog1 = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog1).getByRole('button', { name: 'Xác nhận chuyển quyền' }));
+    fireEvent.click(within(dialog1).getByRole('button', { name: 'Chuyển vai trò' }));
 
     await waitFor(() => expect(sentBody).not.toBeNull());
     expect(sentBody).toEqual({
@@ -435,14 +437,14 @@ describe('SuccessionPage (UC-09)', () => {
 
     // Lỗi 400 hiển thị nút Tải lại bối cảnh trong khối lỗi
     const alertBox = screen.getByRole('alert');
-    expect(within(alertBox).getByRole('button', { name: 'Tải lại bối cảnh' })).toBeTruthy();
+    expect(within(alertBox).getByRole('button', { name: 'Tải lại thông tin' })).toBeTruthy();
 
     contextStep = 3;
-    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
     const dialog2 = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog2).getByRole('button', { name: 'Xác nhận chuyển quyền' }));
+    fireEvent.click(within(dialog2).getByRole('button', { name: 'Chuyển vai trò' }));
 
-    expect(await screen.findByText('Chuyển giao thành công')).toBeTruthy();
+    expect(await screen.findByText('Đã chuyển vai trò Trưởng họ')).toBeTruthy();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['family-tree'] });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['profiles'] });
   });
@@ -503,7 +505,7 @@ describe('SuccessionPage (UC-09)', () => {
     renderSuccession(dualTech);
     await screen.findByText(/Nguyễn Văn Cụ/);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Nhập mã hồ sơ thủ công' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Nhập mã hồ sơ' }));
     const manualInput = screen.getByLabelText(/Mã hồ sơ người kế nhiệm/) as HTMLInputElement;
     fireEvent.change(manualInput, {
       target: { value: '550e8400-e29b-41d4-a716-446655440888' },
@@ -511,10 +513,10 @@ describe('SuccessionPage (UC-09)', () => {
     expect(manualInput.value).toBe('550e8400-e29b-41d4-a716-446655440888');
 
     fireEvent.click(screen.getByRole('button', { name: 'Chọn từ danh sách hồ sơ' }));
-    fireEvent.change(screen.getByLabelText(/Căn cứ biên bản họp họ/), {
+    fireEvent.change(screen.getByLabelText(/Biên bản họp họ/), {
       target: { value: 'Biên bản họp họ' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục xác nhận chuyển quyền' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
     expect(
       await screen.findByText('Vui lòng chọn hoặc nhập mã hồ sơ người kế nhiệm.'),
     ).toBeTruthy();
@@ -612,15 +614,106 @@ describe('SuccessionPage (UC-09)', () => {
       </QueryClientProvider>,
     );
 
-    const noteInput = (await screen.findByLabelText(/Căn cứ biên bản họp họ/)) as HTMLTextAreaElement;
+    const noteInput = (await screen.findByLabelText(/Biên bản họp họ/)) as HTMLTextAreaElement;
     fireEvent.change(noteInput, { target: { value: 'Biên bản họp họ đang soạn dở' } });
 
     await queryClient.refetchQueries({ queryKey: ['succession', 'context', 'clan-1'] });
     expect(
-      await screen.findByText(/Không thể làm mới bối cảnh kế nhiệm lúc này/),
+      await screen.findByText(/Chưa làm mới được thông tin/),
     ).toBeTruthy();
     expect(
-      (screen.getByLabelText(/Căn cứ biên bản họp họ/) as HTMLTextAreaElement).value,
+      (screen.getByLabelText(/Biên bản họp họ/) as HTMLTextAreaElement).value,
     ).toBe('Biên bản họp họ đang soạn dở');
+  });
+
+  it('hiện ngay câu "Trưởng họ mới: ..." sau khi chuyển dù context chưa tải lại', async () => {
+    const dualTech: Me = {
+      id: 'acc-dual',
+      profileId: 'prof-dual',
+      clanId: 'clan-1',
+      displayName: 'KTV Kiêm Thành Viên',
+      roles: [{ type: 'TECH_SUPPORT', clanId: 'clan-1', branchId: null }],
+    };
+
+    let contextCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/succession-context')) {
+        contextCalls += 1;
+        if (contextCalls > 1) {
+          return new Promise<Response>(() => {});
+        }
+        return jsonResponse({
+          clanId: 'clan-1',
+          clanName: 'Họ Nguyễn',
+          previousClanHead: {
+            roleAssignmentId: 'r-1',
+            accountId: 'acc-old',
+            profileId: PREV_ID,
+            fullName: 'Nguyễn Văn Cụ',
+            status: 'DECEASED',
+            roleValidTo: '2026-12-01T00:00:00.000Z',
+          },
+          activeBranchHeads: [],
+          activeBranchHeadCount: 0,
+          requiredAgreements: 0,
+          requiresFallback: true,
+        });
+      }
+      if (url.includes('/profiles')) {
+        return jsonResponse({
+          items: [
+            {
+              id: SUCC_ID,
+              clanId: 'clan-1',
+              branchId: 'br-1',
+              fullName: 'Nguyễn Kế Nhiệm',
+              gender: 'MALE',
+              status: 'ALIVE',
+              generation: 2,
+              birthDate: null,
+              deathDate: null,
+              deathCalendar: null,
+              bio: null,
+              updatedAt: '2026-12-01T00:00:00.000Z',
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (url.includes('/transfer-clan-head') && init?.method === 'POST') {
+        return jsonResponse({
+          clanId: 'clan-1',
+          mode: 'FALLBACK_NO_BRANCH_HEADS',
+          newClanHeadRoleId: 'r-new',
+          newClanHeadAccountId: 'acc-new',
+          newClanHeadProfileId: SUCC_ID,
+          previousClanHeadAccountId: 'acc-old',
+          previousClanHeadProfileId: PREV_ID,
+          denominator: 0,
+          agreedBranchIds: [],
+          closedSuccessorBranchHeadRoleIds: [],
+          oldClanHeadMarkedDeceased: false,
+          notifiedCount: 2,
+        });
+      }
+      return jsonResponse({ items: [], nextCursor: null });
+    });
+
+    renderSuccession(dualTech);
+    expect(await screen.findByText(/Nguyễn Văn Cụ/)).toBeTruthy();
+
+    fireEvent.focus(screen.getByRole('combobox', { name: /Hồ sơ người kế nhiệm/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /Nguyễn Kế Nhiệm/ }));
+    fireEvent.change(screen.getByLabelText(/Biên bản họp họ/), {
+      target: { value: 'Biên bản họp họ ngày 20/12/2026' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Chuyển vai trò' }));
+
+    expect(await screen.findByText('Đã chuyển vai trò Trưởng họ')).toBeTruthy();
+    expect(screen.getByText('Trưởng họ mới: Nguyễn Kế Nhiệm')).toBeTruthy();
   });
 });

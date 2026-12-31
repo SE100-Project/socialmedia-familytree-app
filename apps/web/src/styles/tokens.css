@@ -1,0 +1,175 @@
+/*
+ * Token giao diện Men lam. Nguồn: Figma "Gia Phả Số – Redesign 2026 (Men Lam)", bộ biến "Màu giao diện".
+ *
+ * Tên biến cũ của dự án được giữ nguyên để mọi trang đổi màu cùng lúc mà không phải sửa từng trang.
+ * Quy ước quan trọng cho chế độ tối:
+ *   - --brand-primary, --danger, --success, --warning, --brand-accent: dùng cho CHỮ, ICON, VIỀN.
+ *   - --brand-fill, --danger-fill, --success-fill, --official-fill: dùng cho NỀN có chữ trắng.
+ * Bốn giá trị chỉnh khác Figma để đủ tương phản được ghi "(chỉnh)".
+ */
+:root {
+  color-scheme: light;
+
+  /* Nền */
+  --bg-chrome: #13204b; /* nen/chrome */
+  --bg-chrome-raised: #22336f; /* nen/chrome-noi */
+  --bg-page: #ebf0f8; /* nen/trang */
+  --bg-surface: #ffffff; /* nen/be-mat */
+  --bg-subtle: #f5f8fc; /* nen/lom */
+  --bg-hover: #dae2ef; /* vien/nhat, nền rê chuột của menu trái */
+  --bg-backdrop: rgba(19, 32, 75, 0.55);
+  --bg-backdrop-strong: rgba(19, 32, 75, 0.62);
+
+  /* Viền */
+  --border: #dae2ef; /* vien/nhat */
+  --border-strong: #a9b6d1; /* vien/ro */
+  --border-control: #7a849f; /* (chỉnh) viền ô nhập, 3,73:1; vien/ro chỉ đạt 2,04:1 */
+  --border-floating: transparent;
+
+  /* Chữ */
+  --text-primary: #16213f; /* chu/chinh */
+  --text-secondary: #4e5a7a; /* chu/phu */
+  --text-muted: #5f6985; /* (chỉnh) chu/mo #66708e chỉ đạt 4,29:1 trên nền trang */
+  --text-on-chrome: #c3ceee; /* chu/tren-chrome */
+  --text-on-fill: #ffffff; /* chu/tren-mau */
+  --text-on-gold: #13204b; /* chu/tren-hoe */
+
+  /* Lam: màu chính */
+  --brand-primary: #2446c8; /* chu/lam */
+  --brand-fill: #2446c8; /* nhan/lam */
+  --brand-fill-hover: #1a359f; /* nhan/lam-dam */
+  --brand-primary-hover: #1a359f;
+  --brand-primary-soft: #e1e8fd; /* nhan/lam-nhat */
+  --brand-mid: #9db1f3; /* nhan/lam-vua */
+  --brand-primary-ring: rgba(36, 70, 200, 0.28);
+
+  /* Hoè: "bạn" và điểm nhấn */
+  --gold: #f4b62c; /* nhan/hoe */
+  --gold-hover: #ffc94f;
+  --brand-accent: #6f4b00; /* nhan/hoe-chu */
+  --brand-accent-soft: #fdf1cc; /* nhan/hoe-nhat */
+  --qr-surface: #ffffff; /* máy quét cần nền trắng */
+
+  /* Trạng thái */
+  --success: #0f7a5a; /* chu/ngoc */
+  --success-fill: #0f7a5a; /* trangthai/ngoc */
+  --success-soft: #daf2e8;
+  --danger: #c2301d; /* chu/son */
+  --danger-fill: #c2301d; /* trangthai/son */
+  --danger-hover: #9d2516;
+  --danger-soft: #fce5e1;
+  --info: #2446c8;
+  --info-soft: #e1e8fd;
+  --warning: #6f4b00;
+  --warning-soft: #fdf1cc;
+  --official: #7048b5; /* chu/sim, thông báo chính thức */
+  --official-fill: #7048b5;
+  --official-soft: #ede5fa;
+  --neutral: #7a849f; /* trangthai/khoi */
+  --neutral-soft: #e3e7ef; /* trangthai/khoi-nhat, nền nút bị khóa */
+
+  /* Cây gia phả */
+  --tree-deceased: #66708e;
+  --tree-branch-1-gen4: #acb9ea;
+  --tree-branch-1-gen5: #d3daf4;
+  --tree-branch-2-gen4: #a4ccc0;
+  --tree-branch-2-gen5: #cfe4de;
+  --tree-branch-3-gen4: #c9b9e3;
+  --tree-branch-3-gen5: #e2daf0;
+
+  /* Bóng, bo góc */
+  --shadow-sm: 0 1px 2px rgba(19, 32, 75, 0.06);
+  --shadow-md: 0 2px 6px rgba(19, 32, 75, 0.08), 0 12px 32px -4px rgba(19, 32, 75, 0.16);
+  --shadow-lg: 0 2px 6px rgba(19, 32, 75, 0.08), 0 12px 32px -4px rgba(19, 32, 75, 0.16);
+  --radius-xs: 6px; /* bo/nho: nhãn trạng thái */
+  --radius-sm: 10px; /* bo/vua: nút, ô nhập, mục menu */
+  --radius-md: 18px; /* bo/lon: thẻ */
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* Kích thước */
+  --topbar-height: 64px;
+  --sidebar-width: 264px;
+  --control-h-sm: 36px;
+  --control-h-md: 44px;
+  --control-h-lg: 48px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Chữ: tiêu đề dùng Bricolage Grotesque, còn lại dùng Be Vietnam Pro */
+  --font-heading: 'Bricolage Grotesque', 'Be Vietnam Pro', system-ui, sans-serif;
+  --font-body: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-chrome: #1c2c66;
+  --bg-chrome-raised: #2e4290;
+  --bg-page: #0d1424;
+  --bg-surface: #182239;
+  --bg-subtle: #131c30;
+  --bg-hover: #2b3854;
+  --bg-backdrop: rgba(4, 8, 18, 0.7);
+  --bg-backdrop-strong: rgba(4, 8, 18, 0.78);
+
+  --border: #2b3854;
+  --border-strong: #4a5a80;
+  --border-control: #6f7b9b; /* (chỉnh) 3,76:1; vien/ro chỉ đạt 2,31:1 */
+  --border-floating: var(--border);
+
+  --text-primary: #e8edf8;
+  --text-secondary: #b1bcd6;
+  --text-muted: #919dbd;
+  --text-on-chrome: #c3ceee;
+  --text-on-fill: #ffffff;
+  --text-on-gold: #13204b;
+
+  --brand-primary: #9db3ff;
+  --brand-fill: #3f62e6;
+  --brand-fill-hover: #3456d6; /* (chỉnh) 6,09:1; #5b7df5 chỉ đạt 3,69:1 với chữ trắng */
+  --brand-primary-hover: #c3ceee;
+  --brand-primary-soft: #20306a;
+  --brand-mid: #5573d9;
+  --brand-primary-ring: rgba(157, 179, 255, 0.32);
+
+  --gold: #f4b62c;
+  --gold-hover: #ffc94f;
+  --brand-accent: #f6ce73;
+  --brand-accent-soft: #3a2f14;
+  --qr-surface: #ffffff;
+
+  --success: #6fd3b0;
+  --success-fill: #12805f;
+  --success-soft: #143b31;
+  --danger: #ff9c8c;
+  --danger-fill: #cf3d29;
+  --danger-hover: #b5311f;
+  --danger-soft: #4a211d;
+  --info: #9db3ff;
+  --info-soft: #20306a;
+  --warning: #f6ce73;
+  --warning-soft: #3a2f14;
+  --official: #c6abf7;
+  --official-fill: #7c55c4;
+  --official-soft: #352750;
+  --neutral: #66718f;
+  --neutral-soft: #2a344b;
+
+  --tree-deceased: #5a6480;
+  --tree-branch-1-gen4: #3a4f9e;
+  --tree-branch-1-gen5: #2a3970;
+  --tree-branch-2-gen4: #2b6353;
+  --tree-branch-2-gen5: #1e463c;
+  --tree-branch-3-gen4: #5e4791;
+  --tree-branch-3-gen5: #423266;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px -4px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px -4px rgba(0, 0, 0, 0.5);
+}

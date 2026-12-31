@@ -303,6 +303,9 @@ export function formatAuditValue(value: unknown): string {
   if (typeof value === 'string') {
     const mapped = VALUE_LABELS[value] ?? VALUE_LABELS[value.toUpperCase()];
     if (mapped) return mapped;
+    // Cột chỉ có ngày (ngày sinh, ngày kết thúc) được máy chủ trả về là 0 giờ UTC.
+    const dayOnly = /^(\d{4})-(\d{2})-(\d{2})T00:00:00(?:\.0+)?Z$/.exec(value);
+    if (dayOnly) return `${dayOnly[3]}/${dayOnly[2]}/${dayOnly[1]}`;
     if (ISO_DATE_RE.test(value)) return formatAuditDateTime(value);
     return value;
   }

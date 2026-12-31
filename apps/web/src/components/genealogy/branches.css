@@ -1,0 +1,471 @@
+/* ==========================================================================
+   Giai đoạn 4 — Phần B: Chi và Trưởng chi (`br-`)
+   ========================================================================== */
+
+.br-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.br-page-head {
+  margin-top: 20px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+}
+
+.br-head-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.br-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.br-subtitle {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.br-create-btn {
+  height: 48px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Lưới thẻ chi
+   ========================================================================== */
+.br-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+
+.br-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.br-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.br-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--text-on-fill);
+}
+
+.br-icon--0 {
+  background: var(--brand-fill);
+}
+
+.br-icon--1 {
+  background: var(--success-fill);
+}
+
+.br-icon--2 {
+  background: var(--official-fill);
+}
+
+.br-card-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.br-card-name {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.br-card-count {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.br-more-btn {
+  width: 44px;
+  height: 44px;
+  margin: -6px -8px 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .br-more-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
+}
+
+.br-menu-panel {
+  width: max-content;
+  min-width: 210px;
+  max-width: calc(100vw - 32px);
+}
+
+.br-divider {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.br-head-slot {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.br-head-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .br-head-btn:hover {
+    background: var(--bg-subtle);
+  }
+}
+
+.br-vacant {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+}
+
+.br-card-action {
+  height: 48px;
+  white-space: nowrap;
+}
+
+/* Khung chờ thẻ chi */
+.br-skeleton-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  display: grid;
+  gap: 16px;
+}
+
+.br-skeleton-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.br-skeleton-circle {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  flex-shrink: 0;
+  animation: br-pulse 1.4s ease-in-out infinite;
+}
+
+.br-skeleton-bar {
+  display: block;
+  height: 14px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  animation: br-pulse 1.4s ease-in-out infinite;
+}
+
+.br-skeleton-bar--title {
+  width: 130px;
+}
+
+.br-skeleton-bar--sub {
+  width: 80px;
+  height: 10px;
+  margin-top: 8px;
+}
+
+.br-skeleton-bar--body {
+  height: 44px;
+  border-radius: var(--radius-sm);
+  width: 100%;
+}
+
+@keyframes br-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ==========================================================================
+   Hộp thoại Chỉ định Trưởng chi (BranchHeadDialog)
+   ========================================================================== */
+.br-head-dialog-body {
+  display: grid;
+  gap: 14px;
+}
+
+.br-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.br-search-input {
+  padding-right: 42px;
+}
+
+.br-search-input:focus {
+  padding-right: 41px;
+}
+
+.br-search-icon {
+  position: absolute;
+  right: 14px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.br-candidate-list {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 8px;
+  max-height: min(360px, 48dvh);
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.br-candidate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .br-candidate:hover:not(:disabled) {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+  }
+}
+
+.br-candidate:active:not(:disabled) {
+  scale: none;
+  background: var(--bg-hover);
+}
+
+.br-candidate[aria-checked='true'] {
+  border: 2px solid var(--brand-primary);
+  padding: 11px 13px;
+  background: var(--brand-primary-soft);
+}
+
+.br-candidate:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.br-candidate-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.br-radio-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--border-control);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.br-candidate[aria-checked='true'] .br-radio-dot {
+  border-color: var(--brand-primary);
+}
+
+.br-candidate[aria-checked='true'] .br-radio-dot::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--brand-primary);
+}
+
+.br-empty-note {
+  margin: 0;
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+}
+
+.br-error-card {
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+  padding: 48px 24px;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.br-error-icon {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: var(--danger-soft);
+  color: var(--danger);
+  display: inline-grid;
+  place-items: center;
+}
+
+.br-error-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.br-error-desc {
+  margin: 0;
+  max-width: 460px;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   Responsive
+   ========================================================================== */
+@media (max-width: 639px) {
+  .br-title {
+    font-size: 1.5rem;
+    line-height: 1.875rem;
+  }
+
+  .br-create-btn {
+    width: 100%;
+  }
+
+  .br-card {
+    padding: 18px;
+  }
+
+  .br-candidate-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  .br-candidate--note {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .br-candidate--note .br-candidate-right {
+    margin-left: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .br-more-btn,
+  .br-head-btn,
+  .br-candidate {
+    transition: none;
+  }
+
+  .br-skeleton-circle,
+  .br-skeleton-bar {
+    animation: none;
+  }
+}

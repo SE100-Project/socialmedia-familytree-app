@@ -46,7 +46,9 @@ function findButtonByText(container: HTMLElement, text: string): HTMLButtonEleme
 
 /** Nút Đăng xuất nằm trong menu tài khoản (avatar) — mở menu trước khi tìm. */
 async function openAccountMenu(container: HTMLElement) {
-  const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+  const trigger = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Mở menu tài khoản"]',
+  );
   if (trigger && trigger.getAttribute('aria-expanded') !== 'true') {
     await act(async () => {
       trigger.click();

@@ -1,0 +1,237 @@
+/* ==========================================================================
+   Ngăn kéo "Liên hệ và quyền riêng tư" (ProfilePrivacyDrawer — C15)
+   Tiền tố `pvd-`, tách khỏi `styles/profile-page.css`.
+   ========================================================================== */
+
+.pvd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--bg-backdrop);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pvd-panel {
+  width: 480px;
+  max-width: 100vw;
+  height: 100dvh;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pvd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 16px 24px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pvd-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.pvd-close {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pvd-close:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
+}
+
+.pvd-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 24px;
+}
+
+.pvd-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.pvd-divider {
+  border: 0;
+  height: 1px;
+  background: var(--border);
+  margin: 6px 0;
+}
+
+.pvd-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.pvd-section-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pvd-scope-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.pvd-scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  min-width: 0;
+}
+
+.pvd-scope-label {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.pvd-segmented {
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pvd-seg-btn {
+  height: 36px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pvd-seg-btn:hover:not(:disabled):not(.is-active) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+.pvd-seg-btn.is-active {
+  background: var(--brand-fill);
+  color: var(--text-on-fill);
+}
+
+.pvd-seg-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.pvd-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+@media (max-width: 639px) {
+  .pvd-panel {
+    width: 100vw;
+  }
+
+  .pvd-header {
+    padding: 14px 12px 14px 16px;
+  }
+
+  .pvd-body {
+    padding: 16px;
+  }
+
+  .pvd-scope-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .pvd-segmented {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .pvd-seg-btn {
+    padding: 0 6px;
+  }
+
+  .pvd-footer {
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pvd-footer > .ui-btn {
+    flex: 1 1 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .pvd-seg-btn {
+    min-height: 44px;
+    height: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pvd-close,
+  .pvd-seg-btn {
+    transition: none;
+  }
+}

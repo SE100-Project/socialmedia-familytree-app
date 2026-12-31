@@ -1,4 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useT } from '../../lib/i18n';
 
 export type TabItem<K extends string> = {
   id: K;
@@ -25,6 +26,7 @@ export function tabPanelProps(idPrefix: string, id: string) {
 }
 
 export function Tabs<K extends string>({ idPrefix, label, tabs, value, onChange }: TabsProps<K>) {
+  const t = useT();
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   function onKeyDown(e: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -63,7 +65,7 @@ export function Tabs<K extends string>({ idPrefix, label, tabs, value, onChange 
             {tab.icon}
             <span>{tab.label}</span>
             {typeof tab.badge === 'number' && tab.badge > 0 && (
-              <span className="ui-tab-badge" aria-label={`${tab.badge} mục`}>
+              <span className="ui-tab-badge" aria-label={t('{count} mục', { count: tab.badge })}>
                 {tab.badge}
               </span>
             )}

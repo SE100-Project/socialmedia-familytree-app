@@ -82,3 +82,9 @@ it('UC-06 phân trang và hủy lời mời', async () => {
   await expect(respond(a.id)).rejects.toMatchObject({ status: 409 });
   expect((await send(head, own)).status).toBe('PENDING');
 });
+it('UC-06 GET /invitations/me có senderName là tên người mời', async () => {
+  const invite = await send(branch, own);
+  expect((await inbox()).items).toMatchObject([
+    { id: invite.id, senderName: 'Nguyễn Quốc Hưng' },
+  ]);
+});

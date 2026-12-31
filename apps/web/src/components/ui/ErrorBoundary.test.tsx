@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
+import { setLanguage } from '../../lib/i18n';
 import { ErrorBoundary } from './ErrorBoundary';
 
 function ThrowingChild({ shouldThrow }: { shouldThrow: boolean }) {
@@ -15,6 +16,7 @@ function ThrowingChild({ shouldThrow }: { shouldThrow: boolean }) {
 describe('ErrorBoundary & NotFoundPage', () => {
   afterEach(() => {
     cleanup();
+    setLanguage('vi');
     vi.restoreAllMocks();
   });
 
@@ -72,8 +74,23 @@ describe('ErrorBoundary & NotFoundPage', () => {
     );
 
     expect(
-      await screen.findByText('Không tìm thấy trang', undefined, { timeout: 5000 }),
+      await screen.findByText('Không tìm thấy trang này', undefined, { timeout: 5000 }),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Về trang đăng nhập' })).toBeTruthy();
+  });
+
+  it('dịch tiêu đề gốc đúng một lần khi giao diện là tiếng Anh', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    setLanguage('en');
+
+    render(
+      <ErrorBoundary variant="section" title="Không thể hiển thị trang này">
+        <ThrowingChild shouldThrow={true} />
+      </ErrorBoundary>,
+    );
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Unable to display this page' }),
+    ).toBeTruthy();
   });
 });

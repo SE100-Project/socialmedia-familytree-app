@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Combobox } from './Combobox';
 
 type Item = { id: string; name: string };
@@ -51,6 +51,17 @@ describe('Combobox', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn' }));
     expect(screen.getByTestId('value').textContent).toBe('');
+  });
+
+  it('mở danh sách và đi bằng phím thì cuộn vào tầm nhìn', () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    render(<Harness />);
+    const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    expect(scroll.mock.contexts[0]).toBe(screen.getByRole('listbox'));
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(scroll.mock.contexts[1]).toBe(screen.getAllByRole('option')[1]);
+    scroll.mockRestore();
   });
 
   it('báo rỗng khi không khớp', () => {

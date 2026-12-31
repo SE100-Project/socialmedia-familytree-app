@@ -267,4 +267,13 @@ describe('Profile Detail & Privacy Filtering (UC-18 / FR-53 / BR-13)', () => {
       vi.restoreAllMocks();
     }
   });
+
+  it('vợ đã ly hôn đứng sau vợ hiện tại, có cờ isDivorced', async () => {
+    const token = await login('0901000003');
+    const detail = await mockApi<ProfileDetailView>(`/profiles/${ID_TRUONG_CHI}/detail`, {}, token);
+    expect(detail.relations.spouses.map((s) => [s.displayName, s.isDivorced])).toEqual([
+      ['Lê Thanh Hà', false],
+      ['Trịnh Thu Nga', true],
+    ]);
+  });
 });
