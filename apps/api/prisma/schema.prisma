@@ -150,6 +150,39 @@ enum TransactionType {
   EXPENSE
 }
 
+enum ConversationType {
+  DIRECT
+  CLAN
+  BRANCH
+  GROUP
+}
+
+enum ConversationMemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum MessageType {
+  TEXT
+  SYSTEM
+  CALL_LOG
+}
+
+enum CallKind {
+  AUDIO
+  VIDEO
+}
+
+enum CallEndReason {
+  COMPLETED
+  MISSED
+  REJECTED
+  CANCELLED
+  BUSY
+  FAILED
+}
+
 // ───────── NHÓM 1: TÀI KHOẢN, DÒNG HỌ VÀ PHẢ HỆ (8 BẢNG) ─────────
 
 /// 3.1 Bảng dong_ho
@@ -173,6 +206,8 @@ model Clan {
   joinRequests        JoinRequest[]
   mediaAssets         MediaAsset[]
   supportTickets SupportTicket[]
+  conversations       Conversation[]
+  userBlocks          UserBlock[]
 }
 
 /// 3.2 Bảng chi
@@ -190,6 +225,7 @@ model Branch {
   electionVotes ElectionVote[]
   joinRequests  JoinRequest[]
   supportTickets SupportTicket[]
+  conversation  Conversation?
 
   @@unique([clanId, name])
 }
@@ -282,6 +318,13 @@ model Account {
   confirmedTickets      SupportTicket[]        @relation("SupportTicketConfirmer")
   assignedTickets       SupportTicket[]        @relation("SupportTicketAssignee")
   supportTicketEntries  SupportTicketEntry[]
+  createdConversations  Conversation[]         @relation("ConversationCreator")
+  conversationMemberships ConversationMember[]
+  sentMessages          Message[]              @relation("MessageSender")
+  moderatedMessages     Message[]              @relation("MessageModerator")
+  messageReactions      MessageReaction[]
+  blocksSent            UserBlock[]            @relation("UserBlocksSent")
+  blocksReceived        UserBlock[]            @relation("UserBlocksReceived")
   createdPostTags       PostTag[]              @relation("PostTagCreator")
   removedPostTags       PostTag[]              @relation("PostTagRemover")
 }
@@ -618,6 +661,8 @@ model MediaAsset {
   profilePortrait MemberProfile? @relation("ProfilePortrait")
   attachments     Attachment[]
   financialVouchers FinancialVoucher[]
+  conversationAvatar Conversation?       @relation("ConversationAvatar")
+  messageAttachments MessageAttachment[]
 
   @@index([clanId, createdAt])
   @@index([uploaderId, status])
@@ -1020,4 +1065,131 @@ model LoginRateLimit {
 
   @@index([windowEndsAt])
   @@index([blockedUntil])
+}
+
+// ───────── NHẮN TIN & NHẬT KÝ CUỘC GỌI (ADR-0015) ─────────
+
+model Conversation {
+  id                String           @id @default(uuid())
+  clanId            String
+  type              ConversationType
+  /// Khóa duy nhất cho phòng 1-1: "<clanId>:<minAccountId>:<maxAccountId>"
+  directKey         String?          @unique
+  /// Khóa duy nhất cho phòng toàn họ (bằng clanId khi type = CLAN)
+  clanRoomKey       String?          @unique
+  /// Khóa duy nhất cho phòng chi (bằng branchId khi type = BRANCH)
+  branchId          String?          @unique
+  name              String?
+  avatarMediaId     String?          @unique
+  createdById       String?
+  onlyAdminsCanPost Boolean          @default(false)
+  lastMessageId     String?
+  lastMessageAt     DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  archivedAt        DateTime?
+
+  clan        Clan                 @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  branch      Branch?              @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  avatarMedia MediaAsset?          @relation("ConversationAvatar", fields: [avatarMediaId], references: [id], onDelete: SetNull)
+  createdBy   Account?             @relation("ConversationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  members     ConversationMember[]
+  messages    Message[]
+
+  @@index([clanId, lastMessageAt(sort: Desc)])
+  @@index([clanId, type])
+}
+
+model ConversationMember {
+  id             String                 @id @default(uuid())
+  conversationId String
+  accountId      String
+  role           ConversationMemberRole @default(MEMBER)
+  /// Con trỏ đã đọc để tính unreadCount và hiển thị avatar "Đã xem"
+  lastReadAt     DateTime?
+  lastReadMsgId  String?
+  mutedUntil     DateTime?
+  joinedAt       DateTime               @default(now())
+  leftAt         DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  account      Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, accountId])
+  @@index([accountId, leftAt])
+  @@index([conversationId, leftAt])
+}
+
+model Message {
+  id                 String      @id @default(uuid())
+  conversationId     String
+  senderId           String?
+  type               MessageType @default(TEXT)
+  /// Khóa chống trùng khi client gửi lại lúc mạng chập chờn
+  clientMessageId    String?
+  content            String?
+  replyToId          String?
+  /// Metadata có cấu trúc cho type = CALL_LOG: { callId, kind, status, durationSec, callerId, calleeId }
+  callMeta           Json?
+  recalledAt         DateTime?
+  deletedByModAt     DateTime?
+  deletedByAccountId String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  conversation Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       Account?            @relation("MessageSender", fields: [senderId], references: [id], onDelete: SetNull)
+  deletedBy    Account?            @relation("MessageModerator", fields: [deletedByAccountId], references: [id], onDelete: SetNull)
+  replyTo      Message?            @relation("MessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies      Message[]           @relation("MessageReply")
+  attachments  MessageAttachment[]
+  reactions    MessageReaction[]
+
+  @@unique([conversationId, senderId, clientMessageId])
+  @@index([conversationId, createdAt(sort: Desc), id(sort: Desc)])
+}
+
+model MessageAttachment {
+  id           String   @id @default(uuid())
+  messageId    String
+  mediaAssetId String
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  message    Message    @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  mediaAsset MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
+
+  @@unique([messageId, mediaAssetId])
+  @@index([mediaAssetId])
+}
+
+model MessageReaction {
+  id        String   @id @default(uuid())
+  messageId String
+  accountId String
+  /// Tập cố định: 👍 ❤️ 😂 😮 😢 🙏 (validate ở DTO)
+  emoji     String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, accountId, emoji])
+  @@index([messageId])
+}
+
+model UserBlock {
+  id        String   @id @default(uuid())
+  clanId    String
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+
+  clan    Clan    @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  blocker Account @relation("UserBlocksSent", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked Account @relation("UserBlocksReceived", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
+  @@index([clanId])
 }

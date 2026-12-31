@@ -85,6 +85,7 @@ import {
   ProfileViewerContext,
 } from './profile-privacy.mapper';
 import { RelationshipService } from './relationship.service';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_GENDERS = new Set<string>(Object.values(Gender));
@@ -245,6 +246,8 @@ export class ProfileUpdateRequestService {
     private readonly notifications: NotificationService,
     @Optional()
     private readonly treeRepo?: TreeRepository,
+    @Optional()
+    private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -1024,6 +1027,7 @@ export class ProfileUpdateRequestService {
     const clanId = resolveMemberClanId(this.policy, approver);
     const decisionReason = dto.reason?.trim() || 'Chấp thuận yêu cầu cập nhật phả hệ';
     let postCommitDeathEvent: MemberDeceasedEvent | null = null;
+    let postCommitRoomSync: { accountId: string; removed: boolean } | null = null;
 
     const result = await this.prisma.$transaction(async (tx) => {
       await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
@@ -1072,6 +1076,13 @@ export class ProfileUpdateRequestService {
         decisionReason,
         proxied,
       );
+
+      if (applied.profile?.accountId) {
+        postCommitRoomSync = {
+          accountId: applied.profile.accountId,
+          removed: applied.profile.status === MemberStatus.REMOVED,
+        };
+      }
 
       let decision: ApprovalDecision;
       try {
@@ -1161,6 +1172,16 @@ export class ProfileUpdateRequestService {
     // B2-08: Chỉ phát sự kiện nghiệp vụ cho lịch giỗ (UC-15 / B2-09) SAU KHI giao dịch DB commit thành công.
     if (postCommitDeathEvent) {
       this.domainEvents?.publishMemberDeceased(postCommitDeathEvent);
+    }
+
+    // Đồng bộ phòng chat & thao tác Socket.IO chỉ chạy sau khi giao dịch DB đã commit.
+    if (postCommitRoomSync) {
+      const syncTarget: { accountId: string; removed: boolean } = postCommitRoomSync;
+      if (syncTarget.removed) {
+        await this.conversationSync?.removeAccountFromAutoRooms(syncTarget.accountId, clanId);
+      } else {
+        await this.conversationSync?.syncAccountAutoRooms(syncTarget.accountId, clanId);
+      }
     }
 
     return result;

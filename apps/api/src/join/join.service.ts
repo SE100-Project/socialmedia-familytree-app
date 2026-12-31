@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   AccountStatus,
@@ -37,6 +38,7 @@ import {
   NOTIFICATION_TYPES,
 } from '../notifications/notification.types';
 import { TreeRepository } from '../tree/tree.repository';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 import {
   ApproveJoinRequestDto,
   CreateJoinRequestDto,
@@ -95,6 +97,7 @@ export class JoinService {
     private readonly relationshipService: RelationshipService,
     private readonly treeRepo: TreeRepository,
     private readonly notifications: NotificationService,
+    @Optional() private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -1233,6 +1236,8 @@ export class JoinService {
             profileId: finalProfileId,
           },
         });
+
+        await this.conversationSync?.syncAccountAutoRooms(req.requesterId, clanId, tx);
 
         // 5b. Đồng bộ UC-05 <-> UC-06: tự động hủy các lời mời PENDING của tài khoản vừa liên kết hoặc hồ sơ vừa có chủ
         await tx.invitation.updateMany({

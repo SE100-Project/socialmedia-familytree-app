@@ -34,7 +34,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   ALLOWED_DOCUMENT_MIMES,
   ALLOWED_IMAGE_MIMES,
+  ALLOWED_VOUCHER_DOCUMENT_MIMES,
   CompleteUploadDto,
+  MAX_CHAT_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
@@ -70,19 +72,52 @@ const MIME_TO_EXT: Record<string, string> = {
   'video/mp4': 'mp4',
   'video/webm': 'webm',
   'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'text/plain': 'txt',
+  'application/zip': 'zip',
 };
+
+const ZIP_BASED_DOCUMENT_MIMES = new Set<string>([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/zip',
+]);
 
 const MAX_BYTES: Record<MediaKind, number> = {
   [MediaKind.IMAGE]: MAX_IMAGE_BYTES,
   [MediaKind.VIDEO]: MAX_VIDEO_BYTES,
-  [MediaKind.DOCUMENT]: MAX_DOCUMENT_BYTES,
+  [MediaKind.DOCUMENT]: MAX_CHAT_DOCUMENT_BYTES,
 };
 
 const KIND_LABELS: Record<MediaKind, string> = {
   [MediaKind.IMAGE]: 'ảnh',
   [MediaKind.VIDEO]: 'video',
-  [MediaKind.DOCUMENT]: 'tệp PDF',
+  [MediaKind.DOCUMENT]: 'tệp tài liệu',
 };
+
+export function trimTrailingIncompleteUtf8(buf: Buffer): Buffer {
+  let i = buf.length - 1;
+  let continuations = 0;
+  while (i >= 0 && continuations < 3 && (buf[i] & 0xc0) === 0x80) {
+    continuations += 1;
+    i -= 1;
+  }
+  if (i < 0) return buf;
+  const lead = buf[i];
+  const expectedLen =
+    lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  const actualLen = buf.length - i;
+  return actualLen < expectedLen ? buf.subarray(0, i) : buf;
+}
+
+export function buildAttachmentContentDisposition(fileName: string): string {
+  const safeName = fileName.replace(/[\r\n"\\;]/g, '_').trim() || 'download';
+  const asciiFallback = safeName.replace(/[^\x20-\x7E]/g, '_') || 'download';
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(safeName)}`;
+}
 
 export interface MediaAssetUrls {
   url: string;
@@ -134,14 +169,25 @@ export class MediaService {
       );
     }
 
-    if (kind === MediaKind.DOCUMENT && purpose !== 'VOUCHER') {
-      throw new BadRequestException('Tệp PDF chỉ được dùng làm chứng từ');
+    if (kind === MediaKind.DOCUMENT) {
+      if (purpose === 'VOUCHER') {
+        if (!(ALLOWED_VOUCHER_DOCUMENT_MIMES as readonly string[]).includes(dto.mimeType)) {
+          throw new BadRequestException('Chứng từ chỉ chấp nhận ảnh (JPEG, PNG, WebP) hoặc PDF');
+        }
+      } else if (purpose !== 'CHAT_ATTACHMENT') {
+        throw new BadRequestException(
+          'Tệp tài liệu chỉ được dùng làm chứng từ (PDF) hoặc tệp đính kèm chat',
+        );
+      }
     }
     if (kind === MediaKind.VIDEO && purpose === 'VOUCHER') {
       throw new BadRequestException('Chứng từ chỉ chấp nhận ảnh (JPEG, PNG, WebP) hoặc PDF');
     }
 
-    const maxBytes = MAX_BYTES[kind];
+    const maxBytes =
+      kind === MediaKind.DOCUMENT && purpose === 'VOUCHER'
+        ? MAX_DOCUMENT_BYTES
+        : MAX_BYTES[kind];
     if (dto.sizeBytes > maxBytes) {
       const maxMb = Math.round(maxBytes / (1024 * 1024));
       throw new BadRequestException(
@@ -243,7 +289,16 @@ export class MediaService {
     }
 
     const actualSize = head.contentLength ?? asset.sizeBytes;
-    const maxBytes = MAX_BYTES[asset.kind];
+    const purposeMaxBytes =
+      asset.kind === MediaKind.DOCUMENT && dto.purpose === 'VOUCHER'
+        ? MAX_DOCUMENT_BYTES
+        : MAX_BYTES[asset.kind];
+    // Với DOCUMENT, không bao giờ chấp nhận tệp thực tế lớn hơn Content-Length đã ký ở bước presignUpload
+    // (chống bypass giới hạn 10MB của VOUCHER bằng cách đổi/bỏ dto.purpose ở bước complete)
+    const maxBytes =
+      asset.kind === MediaKind.DOCUMENT
+        ? Math.min(purposeMaxBytes, asset.sizeBytes)
+        : MAX_BYTES[asset.kind];
     if (actualSize <= 0 || actualSize > maxBytes) {
       return this.rejectUpload(
         asset,
@@ -266,7 +321,7 @@ export class MediaService {
     } else if (asset.kind === MediaKind.VIDEO) {
       await this.verifyVideoSignature(asset, actualSize);
     } else {
-      await this.verifyPdfSignature(asset, actualSize);
+      await this.verifyDocumentSignature(asset, actualSize);
     }
 
     let updated: MediaAsset;
@@ -411,6 +466,20 @@ export class MediaService {
             },
           },
         },
+        messageAttachments: {
+          select: {
+            message: {
+              select: {
+                conversationId: true,
+                recalledAt: true,
+                deletedByModAt: true,
+              },
+            },
+          },
+        },
+        conversationAvatar: {
+          select: { id: true },
+        },
       },
     });
 
@@ -419,14 +488,20 @@ export class MediaService {
     }
 
     const vouchers = asset.financialVouchers ?? [];
+    const messageAttachments = asset.messageAttachments ?? [];
+    const conversationAvatar = asset.conversationAvatar ?? null;
+    const hasChatReference = messageAttachments.length > 0 || Boolean(conversationAvatar);
+
     if (vouchers.length > 0) {
       if (asset.uploaderId !== user.id && !(await this.canViewVouchers(user, vouchers))) {
         throw new ForbiddenException('Bạn không có quyền xem chứng từ này');
       }
+    } else if (hasChatReference) {
+      await this.assertCanAccessChatMedia(user, asset, messageAttachments, conversationAvatar);
     } else if (asset.kind === MediaKind.DOCUMENT) {
-      // PDF chỉ dùng làm chứng từ: khi chưa gắn vào đâu thì chưa biết phạm vi người xem
+      // Tệp tài liệu khi chưa gắn vào chứng từ hoặc tin nhắn thì chỉ người tải lên được xem
       if (asset.uploaderId !== user.id) {
-        throw new ForbiddenException('Bạn không có quyền xem chứng từ này');
+        throw new ForbiddenException('Bạn không có quyền xem tệp tài liệu này');
       }
     } else if (asset.clanId) {
       // Kiểm soát phạm vi truy cập theo dòng họ (nội bộ gia tộc, không công khai).
@@ -508,9 +583,14 @@ export class MediaService {
 
     const useThumb = variant === 'thumb' && Boolean(asset.thumbnailKey);
     const key = useThumb ? asset.thumbnailKey! : asset.storageKey;
+    const responseContentDisposition =
+      asset.kind === MediaKind.DOCUMENT && !useThumb
+        ? buildAttachmentContentDisposition(asset.fileName)
+        : undefined;
     const url = await this.storage.presignGetObject({
       key,
       expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
+      responseContentDisposition,
     });
 
     return {
@@ -518,6 +598,47 @@ export class MediaService {
       expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
       mimeType: useThumb ? 'image/webp' : asset.mimeType,
     };
+  }
+
+  private async assertCanAccessChatMedia(
+    user: AuthUser,
+    asset: { uploaderId: string },
+    messageAttachments: Array<{
+      message: {
+        conversationId: string;
+        recalledAt: Date | null;
+        deletedByModAt: Date | null;
+      };
+    }>,
+    conversationAvatar: { id: string } | null,
+  ): Promise<void> {
+    const visibleConversationIds = new Set<string>();
+    if (conversationAvatar) {
+      visibleConversationIds.add(conversationAvatar.id);
+    }
+    for (const att of messageAttachments) {
+      if (att.message.recalledAt === null && att.message.deletedByModAt === null) {
+        visibleConversationIds.add(att.message.conversationId);
+      }
+    }
+    if (visibleConversationIds.size === 0) {
+      throw new NotFoundException('Không tìm thấy tệp media');
+    }
+    if (asset.uploaderId === user.id) {
+      return;
+    }
+    const membership = await this.prisma.conversationMember.findFirst({
+      where: {
+        conversationId: { in: Array.from(visibleConversationIds) },
+        accountId: user.id,
+        leftAt: null,
+        conversation: { archivedAt: null },
+      },
+      select: { id: true },
+    });
+    if (!membership) {
+      throw new ForbiddenException('Bạn không có quyền truy cập tệp trong hội thoại này');
+    }
   }
 
   private async assertCanAccessAttachedPosts(
@@ -604,7 +725,14 @@ export class MediaService {
         select: {
           accountAvatar: { select: { id: true } },
           profilePortrait: { select: { id: true } },
-          _count: { select: { attachments: true, financialVouchers: true } },
+          conversationAvatar: { select: { id: true } },
+          _count: {
+            select: {
+              attachments: true,
+              financialVouchers: true,
+              messageAttachments: true,
+            },
+          },
         },
       });
 
@@ -619,11 +747,17 @@ export class MediaService {
       if (usageInfo?.profilePortrait) {
         usages.push('ảnh chân dung');
       }
+      if (usageInfo?.conversationAvatar) {
+        usages.push('ảnh nhóm chat');
+      }
       if ((usageInfo?._count?.attachments ?? 0) > 0) {
         usages.push('bài viết hoặc chứng từ');
       }
       if ((usageInfo?._count?.financialVouchers ?? 0) > 0) {
         usages.push('chứng từ tài chính');
+      }
+      if ((usageInfo?._count?.messageAttachments ?? 0) > 0) {
+        usages.push('tin nhắn trò chuyện');
       }
       if (pendingProfileRequestCount > 0) {
         usages.push('yêu cầu cập nhật hồ sơ đang chờ duyệt');
@@ -653,12 +787,18 @@ export class MediaService {
    */
   async resolveSignedUrls(
     asset: Pick<MediaAsset, 'storageKey' | 'thumbnailKey' | 'status'> | null | undefined,
+    options?: { asAttachment?: boolean; fileName?: string },
   ): Promise<MediaAssetUrls | null> {
     if (!asset || asset.status !== MediaStatus.READY) return null;
+    const responseContentDisposition =
+      options?.asAttachment && options?.fileName
+        ? buildAttachmentContentDisposition(options.fileName)
+        : undefined;
     const [url, thumbnailUrl] = await Promise.all([
       this.storage.presignGetObject({
         key: asset.storageKey,
         expiresInSeconds: DOWNLOAD_URL_TTL_SECONDS,
+        responseContentDisposition,
       }),
       asset.thumbnailKey
         ? this.storage.presignGetObject({
@@ -776,12 +916,48 @@ export class MediaService {
     }
   }
 
-  private async verifyPdfSignature(asset: MediaAsset, actualSize: number): Promise<void> {
-    const header =
-      actualSize >= 5 ? await this.storage.getObjectRange(asset.storageKey, 0, 4) : Buffer.alloc(0);
-    if (header.toString('latin1') !== '%PDF-') {
-      await this.rejectUpload(asset, 'Nội dung tệp không đúng định dạng PDF');
+  private async verifyDocumentSignature(asset: MediaAsset, actualSize: number): Promise<void> {
+    if (asset.mimeType === 'application/pdf') {
+      const header =
+        actualSize >= 5 ? await this.storage.getObjectRange(asset.storageKey, 0, 4) : Buffer.alloc(0);
+      if (header.toString('latin1') !== '%PDF-') {
+        await this.rejectUpload(asset, 'Nội dung tệp không đúng định dạng PDF');
+      }
+      return;
     }
+
+    if (ZIP_BASED_DOCUMENT_MIMES.has(asset.mimeType)) {
+      const header =
+        actualSize >= 4 ? await this.storage.getObjectRange(asset.storageKey, 0, 3) : Buffer.alloc(0);
+      const isZip =
+        header.length >= 4 &&
+        header[0] === 0x50 &&
+        header[1] === 0x4b &&
+        ((header[2] === 0x03 && header[3] === 0x04) || (header[2] === 0x05 && header[3] === 0x06));
+      if (!isZip) {
+        await this.rejectUpload(asset, 'Nội dung tệp không đúng định dạng tài liệu/nén được hỗ trợ');
+      }
+      return;
+    }
+
+    if (asset.mimeType === 'text/plain') {
+      const endInclusive = Math.min(4095, actualSize - 1);
+      const sample = await this.storage.getObjectRange(asset.storageKey, 0, endInclusive);
+      if (sample.includes(0x00)) {
+        await this.rejectUpload(asset, 'Nội dung tệp văn bản chứa dữ liệu nhị phân không hợp lệ');
+      }
+      // Khi cắt ở giữa ký tự UTF-8 đa byte tại byte 4096, bỏ qua tối đa 3 byte cuối dở dang
+      const checkSlice =
+        actualSize > 4096 ? trimTrailingIncompleteUtf8(sample) : sample;
+      try {
+        new TextDecoder('utf-8', { fatal: true }).decode(checkSlice);
+      } catch {
+        await this.rejectUpload(asset, 'Nội dung tệp văn bản phải là UTF-8 hợp lệ');
+      }
+      return;
+    }
+
+    await this.rejectUpload(asset, 'Định dạng tài liệu không được hỗ trợ');
   }
 
   private async verifyVideoSignature(asset: MediaAsset, actualSize: number): Promise<void> {

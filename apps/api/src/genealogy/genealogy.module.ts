@@ -3,6 +3,7 @@ import { AuthModule } from '../auth/auth.module';
 import { MediaModule } from '../media/media.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TreeModule } from '../tree/tree.module';
+import { MessagingModule } from '../messaging/messaging.module';
 import { BranchService } from './branch.service';
 import { ClanService } from './clan.service';
 import { GENEALOGY_DOMAIN_EVENT_BUS, GenealogyDomainEventBus } from './death-record.events';
@@ -20,7 +21,7 @@ import { RelationshipService } from './relationship.service';
 import { SuccessionService } from './succession.service';
 
 @Module({
-  imports: [AuthModule, MediaModule, TreeModule, NotificationsModule],
+  imports: [AuthModule, MediaModule, TreeModule, NotificationsModule, MessagingModule],
   controllers: [
     ClansController,
     BranchesController,

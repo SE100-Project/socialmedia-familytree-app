@@ -4,12 +4,14 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AccountStatus, Branch, MemberStatus, Prisma, RoleType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
 import { PaginatedResult } from '../common/pagination.dto';
+import { ConversationSyncService } from '../messaging/conversation-sync.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBranchDto, ListBranchesQueryDto, UpdateBranchDto } from './dto';
 import {
@@ -40,6 +42,7 @@ export class BranchService {
     private readonly prisma: PrismaService,
     private readonly policy: PolicyService,
     private readonly audit: AuditService,
+    @Optional() private readonly conversationSync?: ConversationSyncService,
   ) {}
 
   /**
@@ -115,6 +118,8 @@ export class BranchService {
         await this.assignBranchHeadInTx(tx, clanId, branch.id, dto.branchHeadProfileId);
       }
 
+      await this.conversationSync?.ensureBranchRoom(clanId, branch.id, tx);
+
       const [view] = await this.hydrateBranchViews(tx, clanId, [branch]);
 
       await this.audit.log({
@@ -170,6 +175,7 @@ export class BranchService {
               where: { id: branchId },
               data: { name: nextName },
             });
+            await this.conversationSync?.syncBranchRoomName(clanId, branchId, nextName, tx);
           } catch (err) {
             if (isPrismaUniqueError(err)) {
               throw new ConflictException(`Chi "${nextName}" đã tồn tại trong dòng họ`);
@@ -319,6 +325,8 @@ export class BranchService {
         },
       });
     }
+
+    await this.conversationSync?.syncAccountAutoRooms(targetAccountId, clanId, tx);
   }
 
   private async hydrateBranchViews(
