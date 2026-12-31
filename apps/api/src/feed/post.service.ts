@@ -4,8 +4,9 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { ContentStatus, PostEmbedType, Prisma } from '@prisma/client';
+import { ContentStatus, MemberStatus, PostEmbedType, PostTagStatus, Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
@@ -38,6 +39,7 @@ import { FeedMediaService } from './feed-media.service';
 import { FeedMentionService } from './feed-mention.service';
 import { FeedModerationService } from './feed-moderation.service';
 import { FeedShareService } from './feed-share.service';
+import { PostTagService } from './post-tag.service';
 import { ReactionService } from './reaction.service';
 
 /**
@@ -60,6 +62,7 @@ export class PostService {
     private readonly share: FeedShareService,
     private readonly reactions: ReactionService,
     private readonly moderation: FeedModerationService,
+    @Optional() private readonly postTags?: PostTagService,
   ) {}
 
   private hydrateSinglePostView(
@@ -90,6 +93,15 @@ export class PostService {
         hydrateMentionsAndMaskContent: this.mention.hydrateMentionsAndMaskContent.bind(
           this.mention,
         ),
+        hydrateApprovedTagsForPosts: this.postTags
+          ? (postIds, viewerUser, viewerScope, avatarCache) =>
+              this.postTags!.hydrateApprovedTagsForPosts(
+                postIds,
+                viewerUser,
+                viewerScope,
+                avatarCache,
+              )
+          : undefined,
       },
       options,
     );
@@ -288,6 +300,17 @@ export class PostService {
       ...(normalizedCategory ? { category: normalizedCategory } : {}),
       ...(typeof query.official === 'boolean' ? { official: query.official } : {}),
       ...(typeof query.pinned === 'boolean' ? { pinned: query.pinned } : {}),
+      ...(query.taggedProfileId
+        ? {
+            tags: {
+              some: {
+                taggedProfileId: query.taggedProfileId.trim().toLowerCase(),
+                status: PostTagStatus.APPROVED,
+                taggedProfile: { status: { not: MemberStatus.REMOVED } },
+              },
+            },
+          }
+        : {}),
     };
 
     const andClauses: Prisma.PostWhereInput[] = [baseWhere];
@@ -359,7 +382,7 @@ export class PostService {
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     };
-    const [hydratedEmbeds, mentionHydration] = await Promise.all([
+    const [hydratedEmbeds, mentionHydration, approvedTags] = await Promise.all([
       this.embed.hydrateEmbedPayloads(
         sliced,
         viewer,
@@ -368,6 +391,14 @@ export class PostService {
         avatarViewer,
       ),
       this.mention.hydrateMentionsAndMaskContent(sliced, viewer.clanId),
+      this.postTags
+        ? this.postTags.hydrateApprovedTagsForPosts(
+            sliced.map((row) => row.id),
+            user,
+            viewer,
+            avatarCache,
+          )
+        : Promise.resolve(undefined),
     ]);
 
     const items = await Promise.all(
@@ -385,6 +416,7 @@ export class PostService {
           hydratedEmbeds.get(row.id) ?? null,
           shareCounts.get(row.id) ?? 0,
           mentionData?.mentions,
+          approvedTags?.get(row.id),
         );
       }),
     );
@@ -496,7 +528,7 @@ export class PostService {
       isClanHead: viewer.isClanHead,
       viewerBranchId: viewer.profile?.branchId ?? null,
     };
-    const [hydratedEmbeds, mentionHydration] = await Promise.all([
+    const [hydratedEmbeds, mentionHydration, approvedTags] = await Promise.all([
       this.embed.hydrateEmbedPayloads(
         sliced,
         viewer,
@@ -505,6 +537,14 @@ export class PostService {
         avatarViewer,
       ),
       this.mention.hydrateMentionsAndMaskContent(sliced, viewer.clanId),
+      this.postTags
+        ? this.postTags.hydrateApprovedTagsForPosts(
+            sliced.map((row) => row.id),
+            user,
+            viewer,
+            avatarCache,
+          )
+        : Promise.resolve(undefined),
     ]);
 
     const items = await Promise.all(
@@ -522,6 +562,7 @@ export class PostService {
           hydratedEmbeds.get(row.id) ?? null,
           shareCounts.get(row.id) ?? 0,
           mentionData?.mentions,
+          approvedTags?.get(row.id),
         );
       }),
     );
@@ -746,5 +787,151 @@ export class PostService {
 
   listAlbum(user: AuthUser, query: ListAlbumQueryDto): Promise<PaginatedAlbumResponseDto> {
     return this.media.listAlbum(user, query);
+  }
+
+  /**
+   * B3-18: Đọc tường cá nhân của một hồ sơ thành viên trong dòng họ:
+   * - Gồm bài viết `PUBLISHED` do thành viên đó đăng HOẶC có thẻ đã xác nhận (`PostTagStatus.APPROVED`).
+   * - Luôn áp chặt phạm vi xem bài của người gọi (`TOAN_HO` + chi của người xem; Trưởng họ xem tất cả).
+   * - Gỡ thẻ (`status = REMOVED`) có hiệu lực ngay lập tức: bài viết sẽ lập tức biến mất khỏi tường cá nhân.
+   * - Hồ sơ `REMOVED` (BR-13) trả về danh sách rỗng.
+   */
+  async listProfilePosts(
+    user: AuthUser,
+    profileId: string,
+    query: ListHomeFeedQueryDto = {},
+  ): Promise<PaginatedResult<PostViewDto>> {
+    const viewer = await this.context.resolveViewerContext(user);
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
+
+    const normalizedProfileId = profileId.trim().toLowerCase();
+    const targetProfile = await this.prisma.memberProfile.findFirst({
+      where: { id: normalizedProfileId, clanId: viewer.clanId },
+      select: {
+        id: true,
+        status: true,
+        accountId: true,
+        accountProfileLink: { select: { accountId: true } },
+      },
+    });
+    if (!targetProfile) {
+      throw new NotFoundException('Không tìm thấy hồ sơ thành viên trong dòng họ');
+    }
+    if (targetProfile.status === MemberStatus.REMOVED) {
+      return { items: [], nextCursor: null };
+    }
+
+    const normalizedCategory = query.category?.trim()
+      ? this.context.resolveValidatedCategory(query.category)
+      : undefined;
+    const targetAccountId =
+      targetProfile.accountProfileLink?.accountId ?? targetProfile.accountId ?? null;
+
+    const wallCriteria: Prisma.PostWhereInput[] = [
+      {
+        tags: {
+          some: {
+            taggedProfileId: targetProfile.id,
+            status: PostTagStatus.APPROVED,
+          },
+        },
+      },
+    ];
+    if (targetAccountId) {
+      wallCriteria.unshift({ authorId: targetAccountId });
+    }
+
+    const andClauses: Prisma.PostWhereInput[] = [
+      {
+        clanId: viewer.clanId,
+        status: ContentStatus.PUBLISHED,
+        ...(normalizedCategory ? { category: normalizedCategory } : {}),
+      },
+      wallCriteria.length === 1 ? wallCriteria[0] : { OR: wallCriteria },
+    ];
+
+    if (!viewer.isClanHead) {
+      const branchFilter = buildVisiblePostsBranchFilter(viewer);
+      if (Object.keys(branchFilter).length > 0) {
+        andClauses.push(branchFilter);
+      }
+    }
+
+    if (query.cursor?.trim()) {
+      const cursorTuple = await this.context.resolvePostCursorTuple(query.cursor, viewer);
+      andClauses.push(this.context.buildPostKeysetWhere(cursorTuple));
+    }
+
+    const rows = await this.prisma.post.findMany({
+      where: { AND: andClauses },
+      take: limit + 1,
+      orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      include: this.context.buildPostInclude(),
+    });
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const lastRow = sliced[sliced.length - 1];
+    const nextCursor = hasMore && lastRow ? this.context.encodePostCursor(lastRow) : null;
+
+    const [reactionSummaries, shareCounts] = await Promise.all([
+      this.reactions.aggregateReactionsForPosts(
+        sliced.map((row) => row.id),
+        user.id,
+      ),
+      this.share.aggregateShareCountsForPosts(
+        sliced.map((row) => row.id),
+        viewer,
+      ),
+    ]);
+
+    const avatarCache = new Map<string, Promise<string | null>>();
+    const mediaUrlCache = new Map<string, Promise<MediaAssetUrls | null>>();
+    const avatarViewer = {
+      user,
+      clanId: viewer.clanId,
+      isClanHead: viewer.isClanHead,
+      viewerBranchId: viewer.profile?.branchId ?? null,
+    };
+    const [hydratedEmbeds, mentionHydration, approvedTags] = await Promise.all([
+      this.embed.hydrateEmbedPayloads(
+        sliced,
+        viewer,
+        this.mention.hydrateMentionsAndMaskContent.bind(this.mention),
+        avatarCache,
+        avatarViewer,
+      ),
+      this.mention.hydrateMentionsAndMaskContent(sliced, viewer.clanId),
+      this.postTags
+        ? this.postTags.hydrateApprovedTagsForPosts(
+            sliced.map((row) => row.id),
+            user,
+            viewer,
+            avatarCache,
+          )
+        : Promise.resolve(undefined),
+    ]);
+
+    const items = await Promise.all(
+      sliced.map(async (row) => {
+        const [avatarUrl, media] = await Promise.all([
+          this.context.resolveAuthorAvatarUrl(row.author, avatarViewer, avatarCache),
+          this.media.mapPostMediaList(row.attachments, mediaUrlCache),
+        ]);
+        const mentionData = mentionHydration.get(row.id);
+        return this.context.mapPostView(
+          mentionData ? { ...row, content: mentionData.content } : row,
+          reactionSummaries.get(row.id),
+          avatarUrl,
+          media,
+          hydratedEmbeds.get(row.id) ?? null,
+          shareCounts.get(row.id) ?? 0,
+          mentionData?.mentions,
+          approvedTags?.get(row.id),
+        );
+      }),
+    );
+
+    return { items, nextCursor };
   }
 }

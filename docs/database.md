@@ -25,7 +25,7 @@ Quy ước của schema `public`:
 
 ---
 
-## 2. Các bảng (35 model)
+## 2. Các bảng (36 model)
 
 | Model Prisma                                                           | Khái niệm (Báo cáo CSDL)     | Mục đích                                                                                                                               |
 | ---------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,8 +46,9 @@ Quy ước của schema `public`:
 | `RequestMessage`                                                       | `trao_doi_yeu_cau`           | Trao đổi/bổ sung minh chứng cho yêu cầu cập nhật                                                                                       |
 | `ApprovalDecision`                                                     | `quyet_dinh_duyet`           | Quyết định duyệt/từ chối (gia nhập, cập nhật phả hệ, đóng góp) — **chỉ-thêm**                                                          |
 | `AuditLog`                                                             | `nhat_ky_thay_doi`           | Nhật ký kiểm toán trước/sau — **chỉ-thêm**                                                                                             |
-| **Bảng tin, media, sự kiện, thông báo (8 bảng)**                       |                              |                                                                                                                                        |
+| **Bảng tin, media, sự kiện, thông báo (9 bảng)**                       |                              |                                                                                                                                        |
 | `Post`                                                                 | `bai_viet`                   | Bài viết toàn họ (`branchId = null`) hoặc trong chi                                                                                    |
+| `PostTag`                                                              | —                            | Gắn thẻ thành viên trên bài viết hoặc ảnh đính kèm, có luồng xác nhận/gỡ thẻ (B3-18)                                                   |
 | `Attachment`                                                           | `tep_dinh_kem`               | Tệp đính kèm bài viết / yêu cầu đóng góp / giao dịch quỹ; liên kết tùy chọn `mediaAssetId` → `MediaAsset`                              |
 | `MediaAsset`                                                           | —                            | Kho tệp ảnh/video nội bộ trên Object Storage (S3/MinIO/R2) kiểm soát quyền theo dòng họ; dùng cho avatar, chân dung, đính kèm          |
 | `Comment`                                                              | `binh_luan`                  | Bình luận bài viết                                                                                                                     |
@@ -75,7 +76,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ---
 
-## 3. Enum (24 enum)
+## 3. Enum (25 enum)
 
 | Enum                  | Giá trị                                                                                      | Ghi chú                                                                       |
 | --------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -96,6 +97,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | `ProfileRequestType`  | `ADD_CHILD`, `ADD_SPOUSE`, `MARK_DECEASED`, `EDIT_PROFILE`, `ADD_RELATIVE`, `REMOVE_PROFILE` |                                                                               |
 | `ContentStatus`       | `PUBLISHED`, `HIDDEN`, `DELETED`                                                             | Bài viết và bình luận                                                         |
 | `PostEmbedType`       | `NORMAL`, `MEMORIAL`, `EVENT`, `FUNDRAISING`, `SHARE`                                        | Loại nhúng/thẻ bài viết                                                       |
+| `PostTagStatus`       | `PENDING`, `APPROVED`, `REMOVED`                                                             | Trạng thái gắn thẻ thành viên trên bài viết/ảnh (B3-18)                       |
 | `NotificationChannel` | `IN_APP`, `EMAIL`                                                                            |                                                                               |
 | `FundScope`           | `CLAN`, `BRANCH`                                                                             |                                                                               |
 | `TransactionType`     | `INCOME`, `EXPENSE`                                                                          |                                                                               |
@@ -108,7 +110,7 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 
 ## 4. Danh sách migration và ràng buộc chỉ có trong migration
 
-### 4.1. Toàn bộ 28 migration trên schema `public`
+### 4.1. Toàn bộ 29 migration trên schema `public`
 
 | #  | Migration                                             | Nội dung chính                                                                                                          |
 | -- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -139,7 +141,8 @@ Chi tiết field và quan hệ xem trực tiếp `apps/api/prisma/schema.prisma`
 | 25 | `20261227170000_audit_log_scope` | `AuditLog.clanIds`, `branchIds` và trigger tính phạm vi, kèm tính lại cho các dòng đã có; index tra cứu `AuditLog` (UC-40); index `Notification` cho kênh thời gian thực |
 | 26 | `20261229190000_add_post_system_event_unique_idx` | Partial unique expression index `Post_clanId_system_embed_eventId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'eventId'))` cho bài hệ thống `EVENT`/`MEMORIAL` (B3-17 Phần 1) |
 | 27 | `20261229193000_add_post_system_campaign_unique_idx` | Partial unique expression index `Post_clanId_system_embed_campaignId_key` trên `Post("clanId", "embedType", ("embedPayload"->>'campaignId'))` cho thẻ đợt huy động hệ thống `FUNDRAISING` (B3-17 Phần 2) |
-| 28 | `20261230090000_relationship_end_reason` | Thêm enum `RelationshipEndReason`, cột `Relationship.endReason`, `Relationship.endDate` và 3 ràng buộc CHECK cho trạng thái ly hôn ([ADR-0014](./adr/0014-divorce-status.md)) |
+| 28 | `20261229200000_add_post_tags` | Enum `PostTagStatus` (`PENDING`, `APPROVED`, `REMOVED`), bảng `PostTag` (`postId`, `postMediaId`, `taggedProfileId`, `taggedById`, `removedById`, `status`, `respondedAt`, `removedAt`), 5 FK index và 2 partial unique index chống trùng thẻ hiệu lực (B3-18) |
+| 29 | `20261230090000_relationship_end_reason` | Thêm enum `RelationshipEndReason`, cột `Relationship.endReason`, `Relationship.endDate` và 3 ràng buộc CHECK cho trạng thái ly hôn ([ADR-0014](./adr/0014-divorce-status.md)) |
 
 ### 4.2. Ràng buộc, partial index và trigger chỉ có trong migration
 
@@ -170,6 +173,7 @@ Ngoài `@unique` / `@@unique` / `@@index` khai báo trong `schema.prisma`, các 
 | `Post_clanId_system_embed_eventId_key` | `Post` | Partial unique expression index trên `("clanId", "embedType", ("embedPayload"->>'eventId')) WHERE "embedType" IN ('EVENT', 'MEMORIAL') AND ("embedPayload"->>'systemGenerated') = 'true' AND ("embedPayload"->>'eventId') IS NOT NULL` đảm bảo mỗi nguồn sự kiện/lịch giỗ chỉ có 1 bài hệ thống | `20261229190000_add_post_system_event_unique_idx` |
 | `Post_clanId_system_embed_campaignId_key` | `Post` | Partial unique expression index trên `("clanId", "embedType", ("embedPayload"->>'campaignId')) WHERE "embedType" = 'FUNDRAISING' AND ("embedPayload"->>'systemGenerated') = 'true' AND ("embedPayload"->>'campaignId') IS NOT NULL` đảm bảo mỗi đợt huy động chỉ có 1 thẻ hệ thống | `20261229193000_add_post_system_campaign_unique_idx` |
 | `trg_audit_log_set_scope` | `AuditLog` | Tính `clanIds`, `branchIds` lúc ghi (hàm `fn_audit_log_scope`), ghi đè giá trị tự gán | `20261227170000_audit_log_scope` |
+| `PostTag_post_profile_active_key`, `PostTag_media_profile_active_key` | `PostTag` | Partial unique index chống trùng thẻ đang hiệu lực (`status <> 'REMOVED'`) trên cùng bài viết (`postMediaId IS NULL`) hoặc cùng ảnh (`postMediaId IS NOT NULL`), vẫn cho phép tác giả gắn lại nếu đã gỡ nhầm | `20261229200000_add_post_tags` |
 | `chk_relationship_end_reason_spouse` | `Relationship` | Chỉ quan hệ `SPOUSE` mới có `endReason` (`"endReason" IS NULL OR "type" = 'SPOUSE'`) | `20261230090000_relationship_end_reason` |
 | `chk_relationship_end_date_reason` | `Relationship` | Chỉ có `endDate` khi đã có `endReason` (`"endDate" IS NULL OR "endReason" IS NOT NULL`) | `20261230090000_relationship_end_reason` |
 | `chk_relationship_end_date_order` | `Relationship` | Ngày kết thúc hôn nhân không được trước ngày kết hôn (`"endDate" IS NULL OR "startDate" IS NULL OR "endDate" >= "startDate"`) | `20261230090000_relationship_end_reason` |
@@ -211,7 +215,7 @@ Các quy tắc **chưa** có ở DB (thực hiện ở tầng service khi làm u
 | Nội dung                                                                   | Báo cáo CSDL v1.2                             | Prisma (chuẩn)                                                                                                      |
 | -------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Khóa chính / tên                                                           | BIGINT, snake_case tiếng Việt                 | UUID, tên tiếng Anh                                                                                                 |
-| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 35 model, 24 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`...; không có bảng riêng cho từng trường riêng tư) |
+| Số bảng / enum                                                             | 29 bảng, 28 enum                              | 36 model, 25 enum (thêm `MediaAsset`, `RevokedToken`, `LoginRateLimit`, `PostTag`...; không có bảng riêng cho từng trường riêng tư) |
 | `dong_ho.trang_thai`, `ho_so_goc_id`                                       | có                                            | không có (dòng họ tồn tại = đã khởi tạo)                                                                            |
 | Ảnh đại diện / ảnh chân dung                                               | cột đường dẫn trực tiếp                       | tách sang bảng `MediaAsset` (`Account.avatarMediaId`, `MemberProfile.portraitMediaId`, `Attachment.mediaAssetId`)   |
 | Thông tin tự khai trên `Account`                                           | không có                                      | thêm `displayName`, `gender`, `birthDate` phục vụ đăng ký & đối chiếu khi duyệt gia nhập                            |

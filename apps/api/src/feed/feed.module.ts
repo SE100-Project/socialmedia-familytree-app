@@ -18,6 +18,7 @@ import { FeedMentionService } from './feed-mention.service';
 import { FeedModerationService } from './feed-moderation.service';
 import { FeedService } from './feed.service';
 import { FeedShareService } from './feed-share.service';
+import { PostTagService } from './post-tag.service';
 import { PostService } from './post.service';
 import { ReactionService } from './reaction.service';
 
@@ -42,10 +43,11 @@ import { ReactionService } from './reaction.service';
     FeedShareService,
     ReactionService,
     CommentService,
+    PostTagService,
     FeedModerationService,
     PostService,
     FeedService,
   ],
-  exports: [FeedService, FeedEventCardService, FeedFundCardService],
+  exports: [FeedService, FeedEventCardService, FeedFundCardService, PostTagService],
 })
 export class FeedModule {}

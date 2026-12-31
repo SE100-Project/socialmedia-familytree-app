@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ContentStatus } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
@@ -15,6 +16,7 @@ import { FeedEmbedService } from './feed-embed.service';
 import { FeedMediaService } from './feed-media.service';
 import { FeedMentionService } from './feed-mention.service';
 import { FeedShareService } from './feed-share.service';
+import { PostTagService } from './post-tag.service';
 import { ReactionService } from './reaction.service';
 
 /**
@@ -35,6 +37,7 @@ export class FeedModerationService {
     private readonly mention: FeedMentionService,
     private readonly share: FeedShareService,
     private readonly reactions: ReactionService,
+    @Optional() private readonly postTags?: PostTagService,
   ) {}
 
   normalizeModerationReason(primary?: string | null, fallback?: string | null): string | null {
@@ -162,6 +165,15 @@ export class FeedModerationService {
         hydrateMentionsAndMaskContent: this.mention.hydrateMentionsAndMaskContent.bind(
           this.mention,
         ),
+        hydrateApprovedTagsForPosts: this.postTags
+          ? (postIds, viewerUser, viewerScope, avatarCache) =>
+              this.postTags!.hydrateApprovedTagsForPosts(
+                postIds,
+                viewerUser,
+                viewerScope,
+                avatarCache,
+              )
+          : undefined,
       },
       true,
     );
