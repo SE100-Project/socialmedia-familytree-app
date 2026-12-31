@@ -18,6 +18,7 @@ import { FeedModerationService } from './feed-moderation.service';
 import { FeedShareService } from './feed-share.service';
 import { PostTagService } from './post-tag.service';
 import { PostService } from './post.service';
+import { ProfileWallService } from './profile-wall.service';
 import { ReactionService } from './reaction.service';
 
 export {
@@ -51,6 +52,7 @@ export class FeedService {
   private readonly feedModeration: FeedModerationService;
   private readonly postTagService: PostTagService;
   private readonly postService: PostService;
+  private readonly profileWallService: ProfileWallService;
 
   constructor(
     prisma: PrismaService,
@@ -68,6 +70,7 @@ export class FeedService {
     @Optional() feedModeration?: FeedModerationService,
     @Optional() postService?: PostService,
     @Optional() postTagService?: PostTagService,
+    @Optional() profileWallService?: ProfileWallService,
   ) {
     const ctx = feedContext ?? new FeedContextService(prisma, policy, media);
     const fMedia = feedMedia ?? new FeedMediaService(prisma, ctx, media);
@@ -104,6 +107,9 @@ export class FeedService {
     this.postService =
       postService ??
       new PostService(prisma, policy, audit, ctx, fMedia, fEmbed, mention, share, react, mod, tags);
+    this.profileWallService =
+      profileWallService ??
+      new ProfileWallService(prisma, policy, ctx, fMedia, fEmbed, mention, share, react, tags, media);
   }
 
   createPost(user: AuthUser, dto: FeedDto.CreatePostDto): Promise<FeedDto.PostViewDto> {
@@ -278,6 +284,22 @@ export class FeedService {
     query: FeedDto.ListHomeFeedQueryDto = {},
   ): Promise<PaginatedResult<FeedDto.PostViewDto>> {
     return this.postService.listProfilePosts(user, profileId, query);
+  }
+
+  getProfileWall(
+    user: AuthUser,
+    profileId: string,
+    query: FeedDto.ListProfileWallQueryDto = {},
+  ): Promise<FeedDto.ProfileWallResponseDto> {
+    return this.profileWallService.getProfileWall(user, profileId, query);
+  }
+
+  getMemorialWall(
+    user: AuthUser,
+    profileId: string,
+    query: FeedDto.ListMemorialWallQueryDto = {},
+  ): Promise<FeedDto.ProfileWallResponseDto> {
+    return this.profileWallService.getMemorialWall(user, profileId, query);
   }
 
   private notifyCommentCreatedInTx(

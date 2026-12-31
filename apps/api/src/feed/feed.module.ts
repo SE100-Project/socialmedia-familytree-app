@@ -20,6 +20,8 @@ import { FeedService } from './feed.service';
 import { FeedShareService } from './feed-share.service';
 import { PostTagService } from './post-tag.service';
 import { PostService } from './post.service';
+import { ProfileWallController } from './profile-wall.controller';
+import { ProfileWallService } from './profile-wall.service';
 import { ReactionService } from './reaction.service';
 
 @Module({
@@ -32,7 +34,7 @@ import { ReactionService } from './reaction.service';
     EventsModule,
     FundsModule,
   ],
-  controllers: [FeedController, CommentsController],
+  controllers: [FeedController, CommentsController, ProfileWallController],
   providers: [
     FeedContextService,
     FeedMediaService,
@@ -46,8 +48,15 @@ import { ReactionService } from './reaction.service';
     PostTagService,
     FeedModerationService,
     PostService,
+    ProfileWallService,
     FeedService,
   ],
-  exports: [FeedService, FeedEventCardService, FeedFundCardService, PostTagService],
+  exports: [
+    FeedService,
+    FeedEventCardService,
+    FeedFundCardService,
+    PostTagService,
+    ProfileWallService,
+  ],
 })
 export class FeedModule {}
