@@ -16,6 +16,7 @@ export interface ConversationListProps {
   activeId: string | null;
   onlineIds: ReadonlySet<string>;
   offlineIds?: ReadonlySet<string>;
+  drafts?: Record<string, string>;
   loading: boolean;
   onSelect: (id: string) => void;
   onOpenNew: () => void;
@@ -43,6 +44,7 @@ export function ConversationList({
   activeId,
   onlineIds,
   offlineIds,
+  drafts,
   loading,
   onSelect,
   onOpenNew,
@@ -228,11 +230,23 @@ export function ConversationList({
                   </span>
                 </div>
                 <div className="msg-conv-bottom">
-                  <span
-                    className={`msg-conv-preview${conv.unreadCount > 0 ? ' is-unread' : ''}`}
-                  >
-                    {preview}
-                  </span>
+                  {(() => {
+                    const draftText = activeId !== conv.id ? drafts?.[conv.id]?.trim() : '';
+                    if (draftText) {
+                      return (
+                        <span className="msg-conv-preview">
+                          <span className="msg-draft-tag">{t('Bản nháp')}:</span> {draftText}
+                        </span>
+                      );
+                    }
+                    return (
+                      <span
+                        className={`msg-conv-preview${conv.unreadCount > 0 ? ' is-unread' : ''}`}
+                      >
+                        {preview}
+                      </span>
+                    );
+                  })()}
                   {conv.unreadCount > 0 && (
                     <span className="msg-unread-pill" aria-label={t('{count} tin chưa đọc', { count: conv.unreadCount })}>
                       {conv.unreadCount > 99 ? '99+' : conv.unreadCount}

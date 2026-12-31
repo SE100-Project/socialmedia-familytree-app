@@ -1,16 +1,22 @@
-import { Bell, BellOff, LogOut, ShieldAlert, Trash2, UserMinus, X } from 'lucide-react';
-import { useState } from 'react';
+import { Bell, BellOff, Download, FileText, LogOut, ShieldAlert, Trash2, UserMinus, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useT } from '../../lib/i18n';
 import {
+  formatFileSize,
   messagingApi,
   type ConversationDetail,
+  type MessageAttachmentView,
+  type MessageView,
 } from '../../lib/messaging-api';
 import { getInitials } from '../../lib/text';
+import { PhotoViewer } from '../feed/PhotoViewer';
+import type { LightboxItem } from '../feed/PostContentRenderer';
 import { Avatar, Button, useToast } from '../ui';
 
 export interface GroupInfoDrawerProps {
   conversation: ConversationDetail;
   myAccountId: string;
+  messages?: MessageView[];
   onUpdated: (conv: ConversationDetail) => void;
   onLeftOrArchived: () => void;
   onClose: () => void;
@@ -19,6 +25,7 @@ export interface GroupInfoDrawerProps {
 export function GroupInfoDrawer({
   conversation,
   myAccountId,
+  messages = [],
   onUpdated,
   onLeftOrArchived,
   onClose,
@@ -26,6 +33,33 @@ export function GroupInfoDrawer({
   const t = useT();
   const { show } = useToast();
   const [busy, setBusy] = useState(false);
+  const [mediaTab, setMediaTab] = useState<'images' | 'files'>('images');
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  const { sharedImages, sharedFiles } = useMemo(() => {
+    const imgs: { att: MessageAttachmentView; item: LightboxItem }[] = [];
+    const files: MessageAttachmentView[] = [];
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const msg = messages[i]!;
+      if (msg.recalledAt || msg.deletedByModAt) continue;
+      for (const att of msg.attachments) {
+        if (att.kind === 'IMAGE') {
+          imgs.push({
+            att,
+            item: {
+              mediaKey: att.id,
+              url: att.url,
+              thumbUrl: att.thumbnailUrl ?? undefined,
+              caption: att.fileName,
+            },
+          });
+        } else {
+          files.push(att);
+        }
+      }
+    }
+    return { sharedImages: imgs, sharedFiles: files };
+  }, [messages]);
 
   const isAdmin = conversation.myRole === 'OWNER' || conversation.myRole === 'ADMIN';
   const isOwner = conversation.myRole === 'OWNER';
@@ -177,6 +211,77 @@ export function GroupInfoDrawer({
         </div>
 
         <div>
+          <strong>{t('Ảnh & Tệp đã gửi')}</strong>
+          <div className="msg-drawer-tabs" role="tablist" aria-label={t('Ảnh & Tệp đã gửi')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mediaTab === 'images'}
+              className={`msg-filter-chip${mediaTab === 'images' ? ' is-active' : ''}`}
+              onClick={() => setMediaTab('images')}
+            >
+              {t('Ảnh')} ({sharedImages.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mediaTab === 'files'}
+              className={`msg-filter-chip${mediaTab === 'files' ? ' is-active' : ''}`}
+              onClick={() => setMediaTab('files')}
+            >
+              {t('Tệp')} ({sharedFiles.length})
+            </button>
+          </div>
+          {mediaTab === 'images' ? (
+            sharedImages.length === 0 ? (
+              <div className="msg-panel-sub" style={{ marginTop: 8 }}>{t('Chưa có ảnh nào')}</div>
+            ) : (
+              <div className="msg-drawer-media-grid">
+                {sharedImages.map(({ att }, idx) => (
+                  <button
+                    key={att.id}
+                    type="button"
+                    className="msg-drawer-thumb-btn"
+                    aria-label={t('Xem ảnh {name}', { name: att.fileName })}
+                    onClick={() => setLightboxIndex(idx)}
+                  >
+                    <img
+                      src={att.thumbnailUrl ?? att.url}
+                      alt={att.fileName}
+                      loading="lazy"
+                    />
+                  </button>
+                ))}
+              </div>
+            )
+          ) : sharedFiles.length === 0 ? (
+            <div className="msg-panel-sub" style={{ marginTop: 8 }}>{t('Chưa có tệp nào')}</div>
+          ) : (
+            <div className="msg-drawer-file-list">
+              {sharedFiles.map((att) => (
+                <a
+                  key={att.id}
+                  href={att.url}
+                  download={att.fileName}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="msg-file-card"
+                >
+                  <span className="msg-file-icon" aria-hidden="true">
+                    <FileText size={16} />
+                  </span>
+                  <div className="msg-file-info">
+                    <div className="msg-file-name">{att.fileName}</div>
+                    <div className="msg-file-size">{formatFileSize(att.sizeBytes)}</div>
+                  </div>
+                  <Download size={15} aria-hidden="true" />
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div>
           <strong>{t('Thành viên')}</strong>
           <div style={{ marginTop: 8 }}>
             {conversation.members.map((member) => (
@@ -218,6 +323,14 @@ export function GroupInfoDrawer({
           </div>
         </div>
       </div>
+      <PhotoViewer
+        isOpen={lightboxIndex !== null}
+        items={sharedImages.map((entry) => entry.item)}
+        index={lightboxIndex ?? 0}
+        fallbackTitle={conversation.name ?? undefined}
+        onChangeIndex={setLightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+      />
     </aside>
   );
 }

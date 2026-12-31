@@ -183,6 +183,7 @@ describe('MessagesPage', () => {
   afterEach(() => cleanup());
 
   beforeEach(() => {
+    window.sessionStorage.clear();
     vi.restoreAllMocks();
     sendMessageWs.mockReset();
     markReadWs.mockReset();
@@ -456,5 +457,126 @@ describe('MessagesPage', () => {
     expect(lastBubble.closest('.msg-row')?.className).toContain('is-group-end');
     expect(screen.getAllByText(/15:02|08:02/)).toHaveLength(1);
     expect(screen.queryByText(/15:00|08:00/)).toBeNull();
+  });
+
+  it('gửi lạc quan: hiện Gửi lỗi + nút Thử lại khi lỗi mạng và gửi lại thành công', async () => {
+    sendMessageWs
+      .mockResolvedValueOnce({ ok: false, message: 'Mạng chập chờn' })
+      .mockResolvedValueOnce({
+        ok: true,
+        message: {
+          ...sampleMessage,
+          id: 'm-retry-ok',
+          senderId: 'acc-1',
+          content: 'Tin thử lại',
+          attachments: [],
+        },
+      });
+
+    renderPage('/messages/conv-1');
+    const input = await screen.findByLabelText('Nội dung tin nhắn');
+    fireEvent.change(input, { target: { value: 'Tin thử lại' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
+
+    expect(await screen.findByText('Gửi lỗi')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    await waitFor(() => {
+      expect(sendMessageWs).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByText('Gửi lỗi')).toBeNull();
+    expect(screen.getByText('Tin thử lại')).toBeTruthy();
+  });
+
+  it('lưu bản nháp theo từng hội thoại và hiển thị nhãn Bản nháp ở cột trái', async () => {
+    const conv2: ConversationSummary = {
+      ...sampleConv,
+      id: 'conv-2',
+      name: 'Nguyễn D',
+      peer: {
+        accountId: 'acc-4',
+        fullName: 'Nguyễn D',
+        avatarUrl: null,
+        generation: 4,
+        branchName: 'Chi Ba',
+        isOnline: false,
+      },
+    };
+    vi.spyOn(messagingApi, 'listConversations').mockResolvedValue({
+      items: [sampleConv, conv2],
+      nextCursor: null,
+      totalUnreadCount: 0,
+    });
+    vi.spyOn(messagingApi, 'getConversationDetail').mockImplementation(async (id) => ({
+      ...sampleDetail,
+      id,
+      name: id === 'conv-2' ? 'Nguyễn D' : 'Nguyễn B',
+    }));
+
+    renderPage('/messages/conv-1');
+    const input = await screen.findByLabelText('Nội dung tin nhắn');
+    fireEvent.change(input, { target: { value: 'Chưa gửi xong' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Nguyễn D/i }));
+    await screen.findByRole('heading', { name: 'Nguyễn D' });
+    expect(await screen.findByText(/Bản nháp/)).toBeTruthy();
+    expect(screen.getByText(/Chưa gửi xong/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Nguyễn B/i }));
+    await screen.findByRole('heading', { name: 'Nguyễn B' });
+    const restoredInput = screen.getByLabelText('Nội dung tin nhắn') as HTMLTextAreaElement;
+    expect(restoredInput.value).toBe('Chưa gửi xong');
+  });
+
+  it('tự nhận diện link và yêu cầu xác nhận 2 bước khi thu hồi tin nhắn', async () => {
+    const recallSpy = vi.spyOn(messagingApi, 'recallOrModerateMessage').mockResolvedValueOnce({
+      ...sampleMessage,
+      id: 'm-link',
+      senderId: 'acc-1',
+      content: 'Tin nhắn đã được thu hồi',
+      attachments: [],
+      recalledAt: '2026-12-30T08:10:00.000Z',
+    });
+    vi.spyOn(messagingApi, 'listMessages').mockResolvedValueOnce({
+      items: [
+        {
+          ...sampleMessage,
+          id: 'm-link',
+          senderId: 'acc-1',
+          content: 'Xem tại https://example.com/tai-lieu.',
+          attachments: [],
+        },
+      ],
+      nextCursor: null,
+      prevCursor: null,
+    });
+
+    renderPage('/messages/conv-1');
+    const link = await screen.findByRole('link', { name: 'https://example.com/tai-lieu' });
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thu hồi tin nhắn' }));
+    expect(recallSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận thu hồi' }));
+    await waitFor(() => {
+      expect(recallSpy).toHaveBeenCalledWith('m-link');
+    });
+  });
+
+  it('hiển thị Đời · Chi trong phòng Toàn họ và mục Ảnh & Tệp đã gửi trong ngăn thông tin', async () => {
+    vi.spyOn(messagingApi, 'getConversationDetail').mockResolvedValueOnce({
+      ...sampleDetail,
+      type: 'CLAN',
+      name: 'Cả họ Nguyễn',
+    });
+
+    renderPage('/messages/conv-1');
+    expect(await screen.findByText(/Đời 3 · Chi Nhất/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thông tin hội thoại' }));
+    expect(await screen.findByText('Ảnh & Tệp đã gửi')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: /Tệp \(1\)/i }));
+    expect(screen.getAllByText('gia-pha-2026.pdf').length).toBeGreaterThanOrEqual(2);
   });
 });

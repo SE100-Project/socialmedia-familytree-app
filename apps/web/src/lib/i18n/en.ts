@@ -3708,6 +3708,16 @@ export const en: Record<string, string> = {
   '{count} tin nhắn mới': '{count} new messages',
   'Cuộn xuống cuối': 'Scroll to bottom',
   'Thả ảnh hoặc tệp vào đây để đính kèm': 'Drop photos or files here to attach',
+  'Đang gửi...': 'Sending...',
+  'Gửi lỗi': 'Failed to send',
+  'Bản nháp': 'Draft',
+  'Sao chép tin nhắn': 'Copy message',
+  'Đã sao chép tin nhắn': 'Message copied',
+  'Xác nhận thu hồi': 'Confirm unsend',
+  'Xác nhận gỡ': 'Confirm remove',
+  'Ảnh & Tệp đã gửi': 'Shared photos & files',
+  'Tệp': 'Files',
+  'Chưa có tệp nào': 'No files yet',
   'Nhắn tin': 'Message',
 
   // Gọi thoại & Video 1–1 (M2B)

@@ -23,6 +23,8 @@ export interface MessageComposerProps {
   disabledAdminOnly: boolean;
   blockStatus: BlockStatus | null;
   replyTo: MessageView | null;
+  draft?: string;
+  onDraftChange?: (value: string) => void;
   onCancelReply: () => void;
   onUnblock?: () => void;
   onSend: (payload: { content?: string; replyToId?: string; mediaAssetIds?: string[] }) => Promise<boolean>;
@@ -34,6 +36,8 @@ export function MessageComposer({
   disabledAdminOnly,
   blockStatus,
   replyTo,
+  draft,
+  onDraftChange,
   onCancelReply,
   onUnblock,
   onSend,
@@ -45,7 +49,7 @@ export function MessageComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dragDepthRef = useRef(0);
-  const [content, setContent] = useState('');
+  const [content, setContent] = useState(draft ?? '');
   const [attachments, setAttachments] = useState<MediaAssetView[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -179,6 +183,7 @@ export function MessageComposer({
     setSending(false);
     if (ok) {
       setContent('');
+      onDraftChange?.('');
       setAttachments([]);
       onCancelReply();
     }
@@ -269,8 +274,10 @@ export function MessageComposer({
           placeholder={uploading ? t('Đang tải tệp lên...') : t('Nhập tin nhắn...')}
           aria-label={t('Nội dung tin nhắn')}
           onChange={(e) => {
-            setContent(e.target.value);
-            if (e.target.value.trim()) onTypingStart();
+            const next = e.target.value;
+            setContent(next);
+            onDraftChange?.(next);
+            if (next.trim()) onTypingStart();
             else onTypingStop();
           }}
           onPaste={handlePaste}

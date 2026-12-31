@@ -244,6 +244,11 @@
   font-weight: 600;
 }
 
+.msg-draft-tag {
+  color: var(--danger);
+  font-weight: 600;
+}
+
 .msg-unread-pill {
   min-width: 22px;
   height: 22px;
@@ -485,6 +490,54 @@
   font-weight: 600;
   color: var(--text-secondary);
   padding-inline: 10px;
+}
+
+.msg-sender-lineage {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.msg-link {
+  color: var(--brand-primary);
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.msg-row.is-mine .msg-link {
+  color: inherit;
+}
+
+.msg-row.is-sending .msg-bubble {
+  opacity: 0.72;
+}
+
+.msg-failed-note {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.msg-retry-btn,
+.msg-recall-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.msg-retry-btn {
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+
+.msg-recall-confirm-btn {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .msg-bubble {
@@ -978,6 +1031,49 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.msg-drawer-tabs {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.msg-drawer-media-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.msg-drawer-thumb-btn {
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
+  background: var(--bg-subtle);
+  cursor: zoom-in;
+  display: block;
+}
+
+.msg-drawer-thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.msg-drawer-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.msg-drawer-file-list .msg-file-card {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Dialog tạo mới */

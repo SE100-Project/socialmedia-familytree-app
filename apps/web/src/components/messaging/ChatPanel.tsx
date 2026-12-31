@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowLeft,
+  Copy,
   Download,
   FileText,
   Info,
@@ -8,12 +9,13 @@ import {
   PhoneCall,
   PhoneMissed,
   Reply,
+  RotateCcw,
   Search,
   SmilePlus,
   Trash2,
   Video,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../../lib/i18n';
 import {
   CHAT_REACTION_EMOJIS,
@@ -25,22 +27,67 @@ import { getInitials } from '../../lib/text';
 import type { CallKind } from '../../lib/use-webrtc-call';
 import { PhotoViewer } from '../feed/PhotoViewer';
 import type { LightboxItem } from '../feed/PostContentRenderer';
-import { Avatar, Button } from '../ui';
+import { Avatar, Button, useToast } from '../ui';
 import { MessageComposer } from './MessageComposer';
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 const NEAR_BOTTOM_PX = 120;
+const URL_SPLIT_REGEX = /(https?:\/\/[^\s<>'"]+)/g;
+
+export interface ChatMessageItem extends MessageView {
+  deliveryStatus?: 'sending' | 'failed';
+  retryPayload?: {
+    content?: string;
+    replyToId?: string;
+    mediaAssetIds?: string[];
+    clientMessageId: string;
+  };
+}
+
+function renderLinkedContent(text: string): ReactNode {
+  const parts = text.split(URL_SPLIT_REGEX);
+  if (parts.length === 1) return text;
+  return parts.map((part, idx) => {
+    if (idx % 2 === 0) return part;
+    const match = part.match(/^(.*?)([.,!?;)\]]*)$/);
+    const rawUrl = match?.[1] ?? part;
+    const trailing = match?.[2] ?? '';
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return part;
+      }
+      return (
+        <span key={`u-${idx}`}>
+          <a
+            href={rawUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="msg-link"
+          >
+            {rawUrl}
+          </a>
+          {trailing}
+        </span>
+      );
+    } catch {
+      return part;
+    }
+  });
+}
 
 export interface ChatPanelProps {
   conversation: ConversationDetail;
   myAccountId: string;
-  messages: MessageView[];
+  messages: ChatMessageItem[];
   hasOlder: boolean;
   loadingMessages: boolean;
   loadingOlder: boolean;
   onlineIds: ReadonlySet<string>;
   offlineIds?: ReadonlySet<string>;
   connected?: boolean;
+  draft?: string;
+  onDraftChange?: (value: string) => void;
   typingNames: string[];
   onBackMobile: () => void;
   onToggleSearch: () => void;
@@ -53,6 +100,7 @@ export interface ChatPanelProps {
     replyToId?: string;
     mediaAssetIds?: string[];
   }) => Promise<boolean>;
+  onRetryMessage?: (msg: ChatMessageItem) => void;
   onReact: (messageId: string, emoji: string) => void;
   onRecall: (messageId: string) => void;
   onUnblock: () => void;
@@ -102,6 +150,8 @@ export function ChatPanel({
   onlineIds,
   offlineIds,
   connected = true,
+  draft,
+  onDraftChange,
   typingNames,
   onBackMobile,
   onToggleSearch,
@@ -110,6 +160,7 @@ export function ChatPanel({
   infoOpen,
   onLoadOlder,
   onSend,
+  onRetryMessage,
   onReact,
   onRecall,
   onUnblock,
@@ -119,8 +170,10 @@ export function ChatPanel({
   onTypingStop,
 }: ChatPanelProps) {
   const t = useT();
+  const { show } = useToast();
   const [replyTo, setReplyTo] = useState<MessageView | null>(null);
   const [emojiPickerFor, setEmojiPickerFor] = useState<string | null>(null);
+  const [confirmRecallId, setConfirmRecallId] = useState<string | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [showDisconnectedBanner, setShowDisconnectedBanner] = useState(false);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
@@ -129,6 +182,20 @@ export function ChatPanel({
   const endRef = useRef<HTMLDivElement | null>(null);
   const lastMsgIdRef = useRef<string | null>(null);
   const isNearBottomRef = useRef(true);
+
+  useEffect(() => {
+    if (!confirmRecallId) return;
+    const timer = window.setTimeout(() => setConfirmRecallId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmRecallId]);
+
+  const memberByAccountId = useMemo(() => {
+    const map = new Map<string, ConversationDetail['members'][number]>();
+    for (const member of conversation.members) {
+      map.set(member.accountId, member);
+    }
+    return map;
+  }, [conversation.members]);
 
   useEffect(() => {
     if (connected) {
@@ -420,7 +487,7 @@ export function ChatPanel({
               )}
 
               <div
-                className={`msg-row ${isMine ? 'is-mine' : 'is-other'}${groupClass}${emojiPickerFor === msg.id ? ' has-picker-open' : ''}`}
+                className={`msg-row ${isMine ? 'is-mine' : 'is-other'}${groupClass}${emojiPickerFor === msg.id || confirmRecallId === msg.id ? ' has-picker-open' : ''}${msg.deliveryStatus === 'sending' ? ' is-sending' : ''}${msg.deliveryStatus === 'failed' ? ' is-failed' : ''}`}
               >
                 {!isMine &&
                   (isGroupEnd ? (
@@ -437,11 +504,24 @@ export function ChatPanel({
                   ))}
 
                 <div className="msg-bubble-col">
-                  {!isMine && conversation.type !== 'DIRECT' && isGroupStart && (
-                    <span className="msg-sender-name">
-                      {msg.senderName ?? t('Thành viên')}
-                    </span>
-                  )}
+                  {!isMine && conversation.type !== 'DIRECT' && isGroupStart && (() => {
+                    const member = msg.senderId ? memberByAccountId.get(msg.senderId) : undefined;
+                    const lineageParts: string[] = [];
+                    if (member?.generation != null) {
+                      lineageParts.push(t('Đời {generation}', { generation: member.generation }));
+                    }
+                    if (conversation.type !== 'BRANCH' && member?.branchName) {
+                      lineageParts.push(member.branchName);
+                    }
+                    return (
+                      <span className="msg-sender-name">
+                        {msg.senderName ?? t('Thành viên')}
+                        {lineageParts.length > 0 && (
+                          <span className="msg-sender-lineage"> · {lineageParts.join(' · ')}</span>
+                        )}
+                      </span>
+                    );
+                  })()}
 
                   {(msg.content || isHidden || msg.replyTo) && (
                     <div className={`msg-bubble${isHidden ? ' is-recalled' : ''}`}>
@@ -454,7 +534,11 @@ export function ChatPanel({
                           </span>
                         </div>
                       )}
-                      {msg.content}
+                      {msg.content
+                        ? isHidden
+                          ? msg.content
+                          : renderLinkedContent(msg.content)
+                        : null}
                     </div>
                   )}
 
@@ -530,41 +614,91 @@ export function ChatPanel({
                   )}
 
                   <div className={`msg-meta-row${isGroupEnd ? '' : ' is-compact'}`}>
-                    {isGroupEnd && <span>{formatMsgTime(msg.createdAt)}</span>}
-                    {!isHidden && msg.type === 'TEXT' && (
-                      <div className="msg-actions-bar">
-                        <button
-                          type="button"
-                          className="msg-action-mini"
-                          aria-label={t('Trả lời tin nhắn')}
-                          title={t('Trả lời tin nhắn')}
-                          onClick={() => setReplyTo(msg)}
-                        >
-                          <Reply size={14} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className="msg-action-mini"
-                          aria-label={t('Thả cảm xúc')}
-                          title={t('Thả cảm xúc')}
-                          onClick={() =>
-                            setEmojiPickerFor((prevId) => (prevId === msg.id ? null : msg.id))
-                          }
-                        >
-                          <SmilePlus size={14} aria-hidden="true" />
-                        </button>
-                        {canDelete && (
+                    {msg.deliveryStatus === 'sending' ? (
+                      <span>{t('Đang gửi...')}</span>
+                    ) : msg.deliveryStatus === 'failed' ? (
+                      <>
+                        <span className="msg-failed-note">{t('Gửi lỗi')}</span>
+                        {onRetryMessage && (
                           <button
                             type="button"
-                            className="msg-action-mini"
-                            aria-label={isMine ? t('Thu hồi tin nhắn') : t('Gỡ tin nhắn')}
-                            title={isMine ? t('Thu hồi tin nhắn') : t('Gỡ tin nhắn')}
-                            onClick={() => onRecall(msg.id)}
+                            className="msg-retry-btn"
+                            onClick={() => onRetryMessage(msg)}
                           >
-                            <Trash2 size={14} aria-hidden="true" />
+                            <RotateCcw size={12} aria-hidden="true" />
+                            <span>{t('Thử lại')}</span>
                           </button>
                         )}
-                      </div>
+                      </>
+                    ) : (
+                      <>
+                        {isGroupEnd && <span>{formatMsgTime(msg.createdAt)}</span>}
+                        {!isHidden && msg.type === 'TEXT' && (
+                          <div className="msg-actions-bar">
+                            <button
+                              type="button"
+                              className="msg-action-mini"
+                              aria-label={t('Trả lời tin nhắn')}
+                              title={t('Trả lời tin nhắn')}
+                              onClick={() => setReplyTo(msg)}
+                            >
+                              <Reply size={14} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="msg-action-mini"
+                              aria-label={t('Thả cảm xúc')}
+                              title={t('Thả cảm xúc')}
+                              onClick={() =>
+                                setEmojiPickerFor((prevId) => (prevId === msg.id ? null : msg.id))
+                              }
+                            >
+                              <SmilePlus size={14} aria-hidden="true" />
+                            </button>
+                            {msg.content && (
+                              <button
+                                type="button"
+                                className="msg-action-mini"
+                                aria-label={t('Sao chép tin nhắn')}
+                                title={t('Sao chép tin nhắn')}
+                                onClick={() => {
+                                  if (!msg.content || !navigator.clipboard?.writeText) return;
+                                  void navigator.clipboard
+                                    .writeText(msg.content)
+                                    .then(() => show('success', t('Đã sao chép tin nhắn')))
+                                    .catch(() => {});
+                                }}
+                              >
+                                <Copy size={14} aria-hidden="true" />
+                              </button>
+                            )}
+                            {canDelete &&
+                              (confirmRecallId === msg.id ? (
+                                <button
+                                  type="button"
+                                  className="msg-recall-confirm-btn"
+                                  aria-label={isMine ? t('Xác nhận thu hồi') : t('Xác nhận gỡ')}
+                                  onClick={() => {
+                                    setConfirmRecallId(null);
+                                    onRecall(msg.id);
+                                  }}
+                                >
+                                  {isMine ? t('Xác nhận thu hồi') : t('Xác nhận gỡ')}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="msg-action-mini"
+                                  aria-label={isMine ? t('Thu hồi tin nhắn') : t('Gỡ tin nhắn')}
+                                  title={isMine ? t('Thu hồi tin nhắn') : t('Gỡ tin nhắn')}
+                                  onClick={() => setConfirmRecallId(msg.id)}
+                                >
+                                  <Trash2 size={14} aria-hidden="true" />
+                                </button>
+                              ))}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -620,6 +754,8 @@ export function ChatPanel({
         disabledAdminOnly={disabledAdminOnly}
         blockStatus={conversation.blockStatus}
         replyTo={replyTo}
+        draft={draft}
+        onDraftChange={onDraftChange}
         onCancelReply={() => setReplyTo(null)}
         onUnblock={onUnblock}
         onSend={onSend}
