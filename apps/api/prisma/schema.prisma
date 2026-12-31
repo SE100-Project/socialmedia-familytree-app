@@ -520,6 +520,9 @@ model Post {
   // Partial unique expression index "Post_clanId_system_embed_eventId_key" trên
   // ("clanId", "embedType", ("embedPayload"->>'eventId')) cho bài thẻ hệ thống (systemGenerated = true):
   // xem apps/api/prisma/migrations/20261229190000_add_post_system_event_unique_idx/migration.sql.
+  // Partial unique expression index "Post_clanId_system_embed_campaignId_key" trên
+  // ("clanId", "embedType", ("embedPayload"->>'campaignId')) cho thẻ đợt huy động hệ thống (systemGenerated = true):
+  // xem apps/api/prisma/migrations/20261229193000_add_post_system_campaign_unique_idx/migration.sql.
 }
 
 /// 3.16 Bảng tep_dinh_kem
