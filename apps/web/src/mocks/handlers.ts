@@ -1,5 +1,6 @@
 import type { Invitation, InviteTarget } from '../lib/invitations';
 import { ApiError } from '../lib/api';
+import { isDeathBeforeBirth } from '../lib/death-date';
 import {
   computeExpectedGeneration,
   type ApproveJoinRequestPayload,
@@ -19,6 +20,7 @@ import {
   type UpdateProfilePayload,
 } from '../lib/genealogy-api';
 import { clearMockMediaRegistry, getMockMediaMeta, getMockMediaUrl } from '../lib/media-api';
+import { ANONYMOUS_MEMBER_NAME } from '../lib/member-name';
 import {
   getTodayVietnamDateKey,
   MAX_MONEY_AMOUNT,
@@ -56,6 +58,9 @@ import {
   type UnplacedProfileItem,
 } from '../lib/tree-api';
 import { createInitialMockState, type MockAccount } from './data';
+import { handleMockEvents } from './events';
+import { applyMarriageRequest, prepareMarriageRequest } from './marriage';
+import { buildMockFundLedger, buildMockFundSummary } from './fund-ledger';
 
 function paginate<R extends { id: string }>(rows: R[], url: URL) {
   const cursor = url.searchParams.get('cursor');
@@ -66,6 +71,18 @@ function paginate<R extends { id: string }>(rows: R[], url: URL) {
   const items = rows.slice(start, start + limit);
   return { items, nextCursor: start + limit < rows.length ? items[items.length - 1].id : null };
 }
+
+function mockMemberName(
+  db: Pick<ReturnType<typeof createInitialMockState>, 'accounts' | 'profiles'>,
+  accountId: string,
+): string {
+  const account = db.accounts.find((a) => a.id === accountId);
+  const profile =
+    db.profiles.find((p) => p.accountId === accountId) ??
+    (account?.profileId ? db.profiles.find((p) => p.id === account.profileId) : undefined);
+  return profile && profile.status !== 'REMOVED' ? profile.fullName : ANONYMOUS_MEMBER_NAME;
+}
+
 let db = createInitialMockState();
 let idCounter = 100;
 const invites: Invitation[] = [];
@@ -1221,6 +1238,64 @@ async function executeMockApi<T>(
         content: csv,
       } as T;
     }
+
+    if (pathname === '/reports/engagement' && method === 'GET') {
+      const todayKey = getTodayVietnamDateKey();
+      const yearParam = Number(url.searchParams.get('year')) || Number(todayKey.slice(0, 4));
+      const scopeParam = (url.searchParams.get('scope') ?? 'ALL') as 'ALL' | 'TOAN_HO' | 'TRONG_CHI';
+      const branchIdParam = url.searchParams.get('branchId');
+      const months = Array.from({ length: 12 }, (_, idx) => {
+        const m = String(idx + 1).padStart(2, '0');
+        const month = `${yearParam}-${m}`;
+        const postCount = idx === 11 ? 3 : 0;
+        const commentCount = idx === 11 ? 5 : 0;
+        const reactionCount = idx === 11 ? 8 : 0;
+        return {
+          month,
+          label: `${m}/${yearParam}`,
+          postCount,
+          commentCount,
+          reactionCount,
+          totalInteractions: commentCount + reactionCount,
+        };
+      });
+      const totals = months.reduce(
+        (acc, p) => ({
+          postCount: acc.postCount + p.postCount,
+          commentCount: acc.commentCount + p.commentCount,
+          reactionCount: acc.reactionCount + p.reactionCount,
+          totalInteractions: acc.totalInteractions + p.totalInteractions,
+        }),
+        { postCount: 0, commentCount: 0, reactionCount: 0, totalInteractions: 0 },
+      );
+      return {
+        clanId: user.clanId,
+        scope: scopeParam,
+        branchId: branchIdParam,
+        branchName: branchIdParam
+          ? (db.branches.find((b) => b.id === branchIdParam)?.name ?? null)
+          : null,
+        fromMonth: `${yearParam}-01`,
+        toMonth: `${yearParam}-12`,
+        totals,
+        months,
+        byCategory: [
+          {
+            category: 'KY_NIEM_GIA_DINH',
+            categoryLabel: 'Kỷ niệm gia đình',
+            ...totals,
+          },
+        ],
+        countingRule:
+          'Chỉ tính bài viết đang xuất bản (PUBLISHED), bình luận đang hiển thị (PUBLISHED) và cảm xúc trên các bài viết đó; loại trừ HIDDEN/DELETED.',
+        note: 'Số liệu mô tả trung lập để hiển thị bảng/biểu đồ; hệ thống không chấm điểm hay xếp hạng mức độ gắn kết dòng họ (BR-11).',
+        generatedAt: new Date().toISOString(),
+      } as T;
+    }
+  }
+
+  if (pathname === '/events' || pathname.startsWith('/events/')) {
+    return handleMockEvents(db, user, { method, url, body: parseBody(init), nextId: nextUuid }) as T;
   }
 
   // Funds, Campaigns, Contributions & Fund Transactions (F1-14, F1-15)
@@ -1365,6 +1440,22 @@ async function executeMockApi<T>(
       };
       db.funds.unshift(created);
       return toFundView(created) as T;
+    }
+
+    const fundLedgerSubMatch = pathname.match(/^\/funds\/([^/]+)\/(summary|ledger)$/);
+    if (fundLedgerSubMatch && method === 'GET') {
+      const id = decodeURIComponent(fundLedgerSubMatch[1]);
+      const found = db.funds.find(
+        (f) => f.id === id && f.clanId === user.clanId && canViewBranch(f.branchId),
+      );
+      if (!found) throw new ApiError('Không tìm thấy quỹ', 404);
+      const fundTxs = db.fundTransactions.filter(
+        (t) => t.fundId === found.id && t.clanId === user.clanId,
+      );
+      if (fundLedgerSubMatch[2] === 'summary') {
+        return buildMockFundSummary(toFundView(found), fundTxs, url.searchParams) as T;
+      }
+      return buildMockFundLedger(toFundView(found), fundTxs, db.contributions, url.searchParams) as T;
     }
 
     const fundByIdMatch = pathname.match(/^\/funds\/([^/]+)$/);
@@ -2592,7 +2683,10 @@ async function executeMockApi<T>(
         items: invites
           .filter((i) => i.targetId === user.id && (!status || i.status === status))
           .slice(0, 50)
-          .map(({ target, ...item }) => item),
+          .map(({ target, ...item }) => ({
+            ...item,
+            senderName: mockMemberName(db, item.senderId),
+          })),
         nextCursor: null,
       } as T;
     }
@@ -2615,7 +2709,14 @@ async function executeMockApi<T>(
             ) &&
             (!status || status === i.status),
         );
-        return paginate(rows, url) as T;
+        const page = paginate(rows, url);
+        return {
+          items: page.items.map((item) => ({
+            ...item,
+            senderName: mockMemberName(db, item.senderId),
+          })),
+          nextCursor: page.nextCursor,
+        } as T;
       }
       if (method === 'POST') {
         const body = parseBody<InviteTarget>(init);
@@ -3833,7 +3934,11 @@ async function executeMockApi<T>(
     if (
       found.birthDate &&
       found.deathDate &&
-      found.deathDate.slice(0, 10) < found.birthDate.slice(0, 10)
+      isDeathBeforeBirth(
+        found.birthDate,
+        found.deathDate,
+        body.deathCalendar ?? found.deathCalendar,
+      )
     ) {
       throw new ApiError('Ngày mất không được nhỏ hơn ngày sinh', 400);
     }
@@ -4708,6 +4813,129 @@ async function executeMockApi<T>(
     } as T;
   }
 
+  if (pathname === '/posts/mention-candidates' && method === 'GET') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    const limit = Math.min(20, Math.max(1, Number(url.searchParams.get('limit')) || 10));
+    const candidates = db.profiles
+      .filter((p) => p.clanId === user.clanId && p.status !== 'REMOVED' && p.accountId)
+      .filter((p) => !q || p.fullName.toLowerCase().includes(q))
+      .slice(0, limit)
+      .map((p) => ({
+        profileId: p.id,
+        accountId: p.accountId!,
+        fullName: p.fullName,
+        generation: p.generation ?? null,
+        branchId: p.branchId ?? null,
+        branchName: p.branchId ? (db.branches.find((b) => b.id === p.branchId)?.name ?? null) : null,
+      }));
+    return candidates as T;
+  }
+
+  const postPinMatch = pathname.match(/^\/posts\/([^/]+)\/pin$/);
+  if (postPinMatch && method === 'PATCH') {
+    const postId = decodeURIComponent(postPinMatch[1]);
+    const target = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
+    const body = parseBody<{ pinned?: boolean; official?: boolean }>(init);
+    if (typeof body.pinned === 'boolean') target.pinned = body.pinned;
+    if (typeof body.official === 'boolean') target.official = body.official;
+    return summarizeFeedPost(target) as T;
+  }
+
+  const postShareMatch = pathname.match(/^\/posts\/([^/]+)\/share$/);
+  if (postShareMatch && method === 'POST') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const postId = decodeURIComponent(postShareMatch[1]);
+    const original = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
+    if (!original) throw new ApiError('Không tìm thấy bài viết gốc', 404);
+    const body = parseBody<{
+      message?: string;
+      scope?: 'TOAN_HO' | 'TRONG_CHI';
+      branchId?: string;
+      category?: string;
+    }>(init);
+    const myProfile = db.profiles.find((p) => p.id === user.profileId);
+    const shared = {
+      ...original,
+      id: nextUuid(),
+      authorId: user.id,
+      authorName: myProfile?.fullName ?? 'Thành viên',
+      content: body.message?.trim() ?? '',
+      scope: original.scope === 'TRONG_CHI' ? 'TRONG_CHI' : (body.scope ?? original.scope),
+      branchId: original.scope === 'TRONG_CHI' ? original.branchId : (body.branchId ?? null),
+      category: body.category ?? original.category,
+      pinned: false,
+      official: false,
+      status: 'PUBLISHED' as const,
+      embedType: 'SHARE' as const,
+      embedPayload: {
+        targetType: 'POST',
+        targetPostId: original.id,
+        authorName: original.authorName,
+        content: original.content,
+        quote: body.message?.trim() || null,
+        available: true,
+      },
+      media: [],
+      images: [],
+      reactions: {},
+      comments: [],
+      createdAt: new Date().toISOString(),
+    };
+    feedPosts.unshift(shared);
+    return summarizeFeedPost(shared) as T;
+  }
+
+  const singlePostMatch = pathname.match(/^\/posts\/([^/]+)$/);
+  if (singlePostMatch && method === 'PATCH') {
+    const postId = decodeURIComponent(singlePostMatch[1]);
+    const target = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
+    const body = parseBody<{
+      content?: string;
+      category?: string;
+      status?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+    }>(init);
+    if (typeof body.content === 'string') target.content = body.content.trim();
+    if (typeof body.category === 'string') target.category = body.category;
+    if (body.status) target.status = body.status;
+    return summarizeFeedPost(target) as T;
+  }
+
+  if (singlePostMatch && method === 'DELETE') {
+    const postId = decodeURIComponent(singlePostMatch[1]);
+    const target = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
+    target.status = 'DELETED';
+    return { id: postId, status: 'DELETED', message: 'Đã xóa bài viết.' } as T;
+  }
+
+  const singleCommentMatch = pathname.match(/^\/comments\/([^/]+)$/);
+  if (singleCommentMatch && method === 'PATCH') {
+    const commentId = decodeURIComponent(singleCommentMatch[1]);
+    const body = parseBody<{
+      content?: string;
+      status?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+    }>(init);
+    for (const post of feedPosts) {
+      const comment = post.comments.find((c) => c.id === commentId);
+      if (comment) {
+        if (typeof body.content === 'string') comment.content = body.content.trim();
+        if (body.status) comment.status = body.status;
+        return {
+          ...comment,
+          postId: post.id,
+        } as T;
+      }
+    }
+    throw new ApiError('Không tìm thấy bình luận', 404);
+  }
+
   // ───────── PROFILE UPDATE & DEATH RECORD REQUESTS (B2-07, B2-08, F1-11) ─────────
   type MockUpdateRequest = {
     id: string;
@@ -4770,7 +4998,8 @@ async function executeMockApi<T>(
         }
         return true;
       })
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((r) => ({ ...r, requesterName: mockMemberName(db, r.requesterId) }));
     return { items, nextCursor: null } as T;
   }
 
@@ -4789,6 +5018,7 @@ async function executeMockApi<T>(
       ? db.profiles.find((p) => p.id === body.subjectId && p.clanId === user.clanId)
       : null;
     if (body.subjectId && !target) throw new ApiError('Không tìm thấy hồ sơ đích', 404);
+    const marriage = prepareMarriageRequest(db, user.clanId, body);
     const created: MockUpdateRequest = {
       id: nextUuid(),
       clanId: user.clanId,
@@ -4810,6 +5040,7 @@ async function executeMockApi<T>(
       createdAt: new Date().toISOString(),
       decision: null,
       messages: [],
+      ...marriage,
     };
     updateRequests.unshift(created);
     return { data: created, message: 'Đã gửi đề nghị cập nhật phả hệ' } as T;
@@ -4871,7 +5102,7 @@ async function executeMockApi<T>(
     const id = decodeURIComponent(updateReqDetailMatch[1]);
     const found = updateRequests.find((r) => r.id === id && r.clanId === user.clanId);
     if (!found) throw new ApiError('Không tìm thấy yêu cầu cập nhật', 404);
-    return found as T;
+    return { ...found, requesterName: mockMemberName(db, found.requesterId) } as T;
   }
 
   const updateReqActionMatch = pathname.match(
@@ -4950,7 +5181,9 @@ async function executeMockApi<T>(
 
     // approve
     const body = parseBody<{ reason?: string }>(init);
-    if (found.type === 'ADD_RELATIVE' && found.proposed.operation === 'CREATE_PROFILE') {
+    if (applyMarriageRequest(db, user.clanId, found)) {
+      // Quan hệ hôn nhân đã được cập nhật.
+    } else if (found.type === 'ADD_RELATIVE' && found.proposed.operation === 'CREATE_PROFILE') {
       const prof = (found.proposed.profile ?? {}) as Record<string, unknown>;
       const now = new Date().toISOString();
       db.profiles.push({

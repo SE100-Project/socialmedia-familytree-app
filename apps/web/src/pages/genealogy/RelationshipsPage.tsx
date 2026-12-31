@@ -1,36 +1,94 @@
-import { FileEdit, Link2 } from 'lucide-react';
-import { FormEvent, useMemo, useRef, useState } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
-import { ProfilePicker } from '../../components/genealogy/ProfilePicker';
-import { Button, FormField, Input, Spinner, Table, useToast } from '../../components/ui';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { CloudOff, Flower2, Pencil, RefreshCw, UserPlus } from 'lucide-react';
+import { useEffect, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { FeedEmptyState } from '../../components/feed/FeedStates';
+import { PersonCell } from '../../components/genealogy/PersonCell';
+import { ProfileDetailDrawer } from '../../components/genealogy/ProfileDetailDrawer';
+import {
+  extractRequestError,
+  formatIsoDateDMY,
+  formatRequestErrorDisplay,
+} from '../../components/genealogy/requests/request-model';
+import '../../components/genealogy/members.css';
+import { TREE_SYMBOL_LABELS, TreeSymbol } from '../../components/tree/TreeSymbols';
+import { Button, Tabs, tabPanelProps } from '../../components/ui';
 import {
   fetchAllBranches,
   genealogyApi,
   type MemberProfile,
-  type RelationType,
 } from '../../lib/genealogy-api';
-import { updateRequestsApi } from '../../lib/update-requests-api';
+import { useT } from '../../lib/i18n';
+import { useMe } from '../../lib/me';
+
+type ViewTab = 'generations' | 'relations';
 
 export function RelationshipsPage() {
-  const toast = useToast();
-  const queryClient = useQueryClient();
+  const { user } = useMe();
+  const t = useT();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [type, setType] = useState<RelationType>('PARENT_CHILD');
-  const [fromId, setFromId] = useState('');
-  const [toId, setToId] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [reason, setReason] = useState('');
-  const [reasonError, setReasonError] = useState<string | undefined>();
-  const [formError, setFormError] = useState('');
-  const reasonRef = useRef<HTMLInputElement>(null);
+  const activeView: ViewTab = searchParams.get('view') === 'relations' ? 'relations' : 'generations';
+  const focusProfileId = searchParams.get('focus');
+
+  function setActiveView(next: ViewTab) {
+    const params = new URLSearchParams(searchParams);
+    if (next === 'relations') {
+      params.set('view', 'relations');
+    } else {
+      params.delete('view');
+    }
+    setSearchParams(params, { replace: true });
+  }
+
+  function openFocusDrawer(id: string) {
+    const params = new URLSearchParams(searchParams);
+    params.set('focus', id);
+    setSearchParams(params, { replace: true });
+  }
+
+  function closeFocusDrawer() {
+    const params = new URLSearchParams(searchParams);
+    params.delete('focus');
+    setSearchParams(params, { replace: true });
+  }
 
   const profilesQuery = useInfiniteQuery({
     queryKey: ['profiles', 'relationships-page'],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => genealogyApi.listProfiles({ limit: 100, cursor: pageParam }),
-    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    getNextPageParam: (lastPage, _pages, _lastParam, allParams) => {
+      const next = lastPage.nextCursor;
+      if (!next || allParams.includes(next)) {
+        return undefined;
+      }
+      return next;
+    },
   });
+
+  const {
+    hasNextPage: hasMoreProfiles,
+    isFetchingNextPage: isFetchingMoreProfiles,
+    isFetchNextPageError: isFetchMoreProfilesError,
+    fetchNextPage: fetchNextProfilesPage,
+  } = profilesQuery;
+
+  useEffect(() => {
+    if (
+      activeView === 'relations' &&
+      hasMoreProfiles &&
+      !isFetchingMoreProfiles &&
+      !isFetchMoreProfilesError
+    ) {
+      void fetchNextProfilesPage();
+    }
+  }, [
+    activeView,
+    hasMoreProfiles,
+    isFetchingMoreProfiles,
+    isFetchMoreProfilesError,
+    fetchNextProfilesPage,
+  ]);
 
   const branchesQuery = useQuery({
     queryKey: ['branches', 'all'],
@@ -42,17 +100,32 @@ export function RelationshipsPage() {
     queryFn: () => genealogyApi.listRelationships(),
   });
 
-  const profiles = useMemo(
-    () => profilesQuery.data?.pages.flatMap((page) => page.items) ?? [],
-    [profilesQuery.data],
-  );
-  const activeProfiles = useMemo(() => profiles.filter((p) => p.status !== 'REMOVED'), [profiles]);
-  const relationships = relationshipsQuery.data ?? [];
+  const profiles = useMemo(() => {
+    const seen = new Set<string>();
+    const list: MemberProfile[] = [];
+    for (const page of profilesQuery.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [profilesQuery.data]);
 
-  const profileById = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
+  const activeRelationships = useMemo(
+    () => (relationshipsQuery.data ?? []).filter((r) => r.active !== false),
+    [relationshipsQuery.data],
+  );
+
+  const profileById = useMemo(
+    () => new Map<string, MemberProfile>(profiles.map((p) => [p.id, p])),
+    [profiles],
+  );
 
   const branchNameById = useMemo(
-    () => new Map((branchesQuery.data ?? []).map((b) => [b.id, b.name])),
+    () => new Map<string, string>((branchesQuery.data ?? []).map((b) => [b.id, b.name])),
     [branchesQuery.data],
   );
 
@@ -72,374 +145,355 @@ export function RelationshipsPage() {
   }, [profiles]);
 
   const relationsByProfile = useMemo(() => {
-    const map = new Map<string, { parents: string[]; spouses: string[]; childrenCount: number }>();
+    const map = new Map<string, { parents: string[]; spouses: string[]; divorced: string[] }>();
     for (const p of profiles) {
-      map.set(p.id, { parents: [], spouses: [], childrenCount: 0 });
+      map.set(p.id, { parents: [], spouses: [], divorced: [] });
     }
-    for (const r of relationships) {
-      if (!r.active) continue;
-      const fromEntry = map.get(r.fromId);
-      const toEntry = map.get(r.toId);
-      const fromName =
-        profileById.get(r.fromId)?.status === 'REMOVED'
-          ? 'Khuyết danh'
-          : (profileById.get(r.fromId)?.fullName ?? '?');
-      const toName =
-        profileById.get(r.toId)?.status === 'REMOVED'
-          ? 'Khuyết danh'
-          : (profileById.get(r.toId)?.fullName ?? '?');
+    for (const r of activeRelationships) {
+      const fromProfile = profileById.get(r.fromId);
+      const toProfile = profileById.get(r.toId);
+      const fromName = fromProfile
+        ? fromProfile.status === 'REMOVED'
+          ? t('Khuyết danh')
+          : fromProfile.fullName
+        : null;
+      const toName = toProfile
+        ? toProfile.status === 'REMOVED'
+          ? t('Khuyết danh')
+          : toProfile.fullName
+        : null;
+
       if (r.type === 'PARENT_CHILD') {
-        if (toEntry) toEntry.parents.push(fromName);
-        if (fromEntry) fromEntry.childrenCount += 1;
+        if (fromName) map.get(r.toId)?.parents.push(fromName);
       } else {
-        if (fromEntry) fromEntry.spouses.push(toName);
-        if (toEntry) toEntry.spouses.push(fromName);
+        const isDivorced =
+          r.endReason === 'DIVORCED' &&
+          fromProfile?.status !== 'REMOVED' &&
+          toProfile?.status !== 'REMOVED';
+        const group = isDivorced ? 'divorced' : 'spouses';
+        if (toName) map.get(r.fromId)?.[group].push(toName);
+        if (fromName) map.get(r.toId)?.[group].push(fromName);
       }
     }
     return map;
-  }, [profiles, relationships, profileById]);
+  }, [profiles, activeRelationships, profileById, t]);
 
-  const proposeRelationMutation = useMutation({
-    mutationFn: () =>
-      updateRequestsApi.createRequest({
-        type: 'ADD_RELATIVE',
-        subjectId: fromId,
-        proposed: {
-          operation: 'CREATE_RELATIONSHIP',
-          relationship: {
-            type,
-            fromId,
-            toId,
-            ...(startDate ? { startDate } : {}),
-          },
-        },
-        reason: reason.trim(),
-      }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['profile-update-requests'] });
-      toast.show(
-        'success',
-        'Đã gửi đề nghị thêm quan hệ phả hệ. Cây gia phả sẽ cập nhật sau khi được phê duyệt.',
-      );
-      setFromId('');
-      setToId('');
-      setStartDate('');
-      setReason('');
-      setFormError('');
-    },
-    onError: (err: Error) => setFormError(err.message),
-  });
+  const tabs = useMemo(
+    () => [
+      { id: 'generations' as const, label: t('Theo đời') },
+      { id: 'relations' as const, label: t('Quan hệ') },
+    ],
+    [t],
+  );
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setFormError('');
-    if (!fromId || !toId) {
-      setFormError('Vui lòng chọn đầy đủ hai hồ sơ cần liên kết.');
-      return;
-    }
-    if (fromId === toId) {
-      setFormError('Không thể tạo quan hệ với chính mình.');
-      return;
-    }
-    if (!reason.trim()) {
-      setReasonError('Vui lòng nhập lý do hoặc minh chứng cho đề nghị thêm quan hệ.');
-      reasonRef.current?.focus();
-      return;
-    }
-    setReasonError(undefined);
-    proposeRelationMutation.mutate();
-  }
+  const isError = profilesQuery.isError || relationshipsQuery.isError;
+  const firstError = profilesQuery.error ?? relationshipsQuery.error;
 
   return (
-    <div className="stack-md">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Quan hệ &amp; Sơ đồ Cây Phả hệ</h1>
-          <p className="page-subtitle">
-            Gửi đề nghị liên kết cha/mẹ – con hoặc vợ – chồng qua luồng phê duyệt (chặn trùng lặp và
-            vòng lặp tổ tiên) và quan sát cấu trúc các đời trong dòng họ.
-          </p>
+    <div className="mb-page">
+      <header className="mb-page-head">
+        <h1 className="mb-title">{t('Hồ sơ và quan hệ')}</h1>
+        <div className="mb-head-actions">
+          <Link
+            to="/update-requests/new?type=death"
+            className="ui-btn ui-btn--secondary ui-btn--lg"
+          >
+            <Flower2 size={18} aria-hidden="true" />
+            <span>{t('Ghi nhận đã mất')}</span>
+          </Link>
+          <Link
+            to="/update-requests/new?type=relative"
+            className="ui-btn ui-btn--primary ui-btn--lg"
+          >
+            <UserPlus size={18} aria-hidden="true" />
+            <span>{t('Thêm hồ sơ')}</span>
+          </Link>
         </div>
-        <Link to="/update-requests" className="ui-btn ui-btn--secondary ui-btn--md">
-          <FileEdit size={16} aria-hidden="true" />
-          Danh sách đề nghị
-        </Link>
+      </header>
+
+      <div className="mb-tabs-wrap">
+        <Tabs<ViewTab>
+          idPrefix="rel-view"
+          label={t('Chế độ xem hồ sơ và quan hệ')}
+          tabs={tabs}
+          value={activeView}
+          onChange={setActiveView}
+        />
       </div>
 
-      {(profilesQuery.isError || relationshipsQuery.isError) && (
-        <div
-          role="alert"
-          className="alert alert-error row-wrap"
-          style={{ justifyContent: 'space-between' }}
-        >
-          <span>
-            Không tải được dữ liệu phả hệ:{' '}
-            {((profilesQuery.error ?? relationshipsQuery.error) as Error)?.message}
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              void profilesQuery.refetch();
-              void relationshipsQuery.refetch();
-            }}
-          >
-            Thử lại
-          </Button>
-        </div>
-      )}
-
-      <section className="card stack-md">
-        <div className="section-head">
-          <span className="section-head-icon" aria-hidden="true">
-            <Link2 size={18} />
-          </span>
-          <div>
-            <h2 className="card-title">Đề nghị thêm quan hệ phả hệ mới</h2>
-            <p className="section-head-desc">
-              Liên kết mới chỉ được áp dụng lên cây gia phả sau khi Trưởng chi / Trưởng họ phê
-              duyệt.
+      <div {...tabPanelProps('rel-view', activeView)}>
+        {isError ? (
+          <div role="alert" className="mb-error-card">
+            <span className="mb-error-icon" aria-hidden="true">
+              <CloudOff size={36} />
+            </span>
+            <h2 className="mb-error-title">{t('Chưa tải được dữ liệu phả hệ')}</h2>
+            <p className="mb-error-desc">
+              {formatRequestErrorDisplay(extractRequestError(firstError), t)}
             </p>
-          </div>
-        </div>
-        <form onSubmit={handleSubmit} noValidate className="stack-md">
-          <div className="grid-2">
-            <FormField label="Loại quan hệ" htmlFor="rel-type" required>
-              <select
-                id="rel-type"
-                className="select-input"
-                value={type}
-                onChange={(e) => setType(e.target.value as RelationType)}
-              >
-                <option value="PARENT_CHILD">Cha/Mẹ → Con</option>
-                <option value="SPOUSE">Vợ ↔ Chồng</option>
-              </select>
-            </FormField>
-
-            <FormField
-              label="Ngày bắt đầu"
-              htmlFor="rel-start-date"
-              hint="Tùy chọn (ngày cưới...)"
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                void profilesQuery.refetch();
+                void relationshipsQuery.refetch();
+              }}
             >
-              <Input
-                id="rel-start-date"
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-              />
-            </FormField>
-          </div>
-
-          <div className="grid-2">
-            <ProfilePicker
-              id="rel-from-id"
-              label={type === 'PARENT_CHILD' ? 'Cha / Mẹ' : 'Người thứ nhất'}
-              required
-              profiles={activeProfiles}
-              branchNameById={branchNameById}
-              value={fromId}
-              excludeId={toId}
-              onChange={(val) => {
-                setFromId(val);
-                if (formError) setFormError('');
-              }}
-            />
-
-            <ProfilePicker
-              id="rel-to-id"
-              label={type === 'PARENT_CHILD' ? 'Con' : 'Người thứ hai'}
-              required
-              profiles={activeProfiles}
-              branchNameById={branchNameById}
-              value={toId}
-              excludeId={fromId}
-              onChange={(val) => {
-                setToId(val);
-                if (formError) setFormError('');
-              }}
-            />
-          </div>
-
-          <FormField
-            label="Lý do & minh chứng"
-            htmlFor="rel-reason"
-            errorId="rel-reason-error"
-            required
-            error={reasonError}
-            hint="Ví dụ: Đối chiếu theo gia phả Chi Trưởng hoặc giấy khai sinh"
-          >
-            <Input
-              ref={reasonRef}
-              id="rel-reason"
-              placeholder="Nhập lý do đề nghị thêm quan hệ..."
-              value={reason}
-              hasError={Boolean(reasonError)}
-              aria-invalid={Boolean(reasonError)}
-              aria-describedby={reasonError ? 'rel-reason-error' : undefined}
-              onChange={(e) => {
-                setReason(e.target.value);
-                if (reasonError) setReasonError(undefined);
-                if (formError) setFormError('');
-              }}
-            />
-          </FormField>
-
-          {formError && (
-            <div role="alert" className="alert alert-error">
-              {formError}
-            </div>
-          )}
-
-          <div className="form-actions">
-            <Button type="submit" isLoading={proposeRelationMutation.isPending}>
-              <Link2 size={16} aria-hidden="true" />
-              Gửi đề nghị thêm quan hệ
+              <RefreshCw size={18} aria-hidden="true" />
+              <span>{t('Thử lại')}</span>
             </Button>
           </div>
-        </form>
-      </section>
-
-      <section className="card stack-md">
-        <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <h2 className="card-title" style={{ marginBottom: 0 }}>
-            Sơ đồ Phả hệ theo Thế hệ (Xem trước trực quan)
-          </h2>
-          <div className="row-wrap" style={{ gap: 6 }}>
-            <span className="badge badge-success">Còn sống</span>
-            <span className="badge badge-accent">Đã mất</span>
-            <span className="badge badge-muted">Khuyết danh</span>
-          </div>
-        </div>
-
-        {profilesQuery.isLoading ? (
-          <Spinner fullPage />
-        ) : generations.length === 0 ? (
-          <p className="page-subtitle">Chưa có hồ sơ nào trên cây.</p>
-        ) : (
-          <div className="tree-canvas">
-            {generations.map(([gen, list]) => (
-              <div key={gen} className="tree-generation-row">
-                <span className="tree-generation-label">
-                  {gen === 0 ? 'Chưa gắn số đời' : `Thế hệ / Đời thứ ${gen}`} · {list.length} thành
-                  viên
-                </span>
-                <div className="tree-nodes-grid">
-                  {list.map((p) => {
-                    const rel = relationsByProfile.get(p.id);
-                    const cls =
-                      p.status === 'REMOVED'
-                        ? 'tree-node-card removed'
-                        : p.status === 'DECEASED'
-                          ? 'tree-node-card deceased'
-                          : 'tree-node-card';
-                    return (
-                      <article key={p.id} className={cls}>
-                        <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                          <span className="tree-node-name">
-                            {p.status === 'REMOVED' ? 'Khuyết danh' : p.fullName}
-                          </span>
-                          <span
-                            className={`badge ${
-                              p.status === 'ALIVE'
-                                ? 'badge-success'
-                                : p.status === 'DECEASED'
-                                  ? 'badge-accent'
-                                  : 'badge-muted'
-                            }`}
-                          >
-                            {p.status === 'ALIVE'
-                              ? 'Sống'
-                              : p.status === 'DECEASED'
-                                ? 'Đã mất'
-                                : 'Khuyết danh'}
-                          </span>
-                        </div>
-                        <span className="tree-node-meta">
-                          {p.branchId
-                            ? (branchNameById.get(p.branchId) ?? 'Chi')
-                            : 'Toàn họ / Tổ tiên'}
-                        </span>
-                        {rel && rel.parents.length > 0 && (
-                          <span className="tree-node-meta">Cha/mẹ: {rel.parents.join(', ')}</span>
-                        )}
-                        {rel && rel.spouses.length > 0 && (
-                          <span className="tree-node-meta">Vợ/chồng: {rel.spouses.join(', ')}</span>
-                        )}
-                        {rel && rel.childrenCount > 0 && (
-                          <span className="tree-node-meta">
-                            Số con nối trực tiếp: {rel.childrenCount}
-                          </span>
-                        )}
-                      </article>
-                    );
-                  })}
+        ) : activeView === 'generations' ? (
+          profilesQuery.isLoading ? (
+            <div className="mb-card" aria-busy="true">
+              <span className="visually-hidden">{t('Đang tải hồ sơ theo đời')}</span>
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <div key={idx} className="mb-skeleton-row" aria-hidden="true">
+                  <div className="mb-skeleton-person">
+                    <span className="mb-skeleton-circle" />
+                    <div className="mb-skeleton-lines">
+                      <span className="mb-skeleton-bar mb-skeleton-bar--name" />
+                      <span className="mb-skeleton-bar mb-skeleton-bar--sub" />
+                    </div>
+                  </div>
+                  <span className="mb-skeleton-bar mb-skeleton-bar--short" />
+                  <span className="mb-skeleton-bar mb-skeleton-bar--med" />
+                  <span className="mb-skeleton-bar mb-skeleton-bar--short" />
                 </div>
+              ))}
+            </div>
+          ) : generations.length === 0 ? (
+            <FeedEmptyState title={t('Chưa có hồ sơ nào trên cây')} />
+          ) : (
+            <div className="mb-gen-stack">
+              {generations.map(([gen, list]) => (
+                <section key={gen} className="mb-card">
+                  <div className="mb-card-head">
+                    <h2 className="mb-card-title">
+                      {gen === 0
+                        ? t('Chưa rõ đời')
+                        : t('Đời {generation}', { generation: gen })}
+                    </h2>
+                    <span className="mb-card-count">
+                      {list.length === 1
+                        ? t('1 người')
+                        : t('{count} người', { count: list.length })}
+                    </span>
+                  </div>
+
+                  <div className="mb-gen-grid">
+                    {list.map((p) => {
+                      const branchLabel = p.branchId
+                        ? (branchNameById.get(p.branchId) ?? t('Chi khác'))
+                        : t('Toàn họ');
+                      const rel = relationsByProfile.get(p.id);
+                      const isSelf = Boolean(user?.profileId && p.id === user.profileId);
+
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`mb-gen-item${p.status === 'DECEASED' ? ' mb-gen-item--deceased' : ''}`}
+                          onClick={() => openFocusDrawer(p.id)}
+                        >
+                          <PersonCell
+                            name={p.fullName}
+                            subtitle={branchLabel}
+                            isAnonymous={p.status === 'REMOVED'}
+                            isDeceased={p.status === 'DECEASED'}
+                            isSelf={isSelf}
+                          />
+                          {rel && rel.parents.length + rel.spouses.length + rel.divorced.length > 0 && (
+                            <div className="mb-gen-rel-lines">
+                              {rel.parents.length > 0 && (
+                                <span>
+                                  {t('Con của {names}', { names: rel.parents.join(', ') })}
+                                </span>
+                              )}
+                              {rel.spouses.length > 0 && (
+                                <span>
+                                  {t('Vợ chồng với {names}', { names: rel.spouses.join(', ') })}
+                                </span>
+                              )}
+                              {rel.divorced.length > 0 && (
+                                <span>
+                                  {t('Đã ly hôn với {names}', { names: rel.divorced.join(', ') })}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+
+              {profilesQuery.hasNextPage && (
+                <div className="mb-load-more-row">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    isLoading={profilesQuery.isFetchingNextPage}
+                    onClick={() => void profilesQuery.fetchNextPage()}
+                  >
+                    {t('Xem thêm')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )
+        ) : relationshipsQuery.isLoading ? (
+          <div className="mb-card" aria-busy="true">
+            <span className="visually-hidden">{t('Đang tải danh sách quan hệ')}</span>
+            {[0, 1, 2, 3, 4].map((idx) => (
+              <div key={idx} className="mb-skeleton-row" aria-hidden="true">
+                <span className="mb-skeleton-bar mb-skeleton-bar--med" />
+                <div className="mb-skeleton-person">
+                  <span className="mb-skeleton-circle" />
+                  <span className="mb-skeleton-bar mb-skeleton-bar--name" />
+                </div>
+                <div className="mb-skeleton-person">
+                  <span className="mb-skeleton-circle" />
+                  <span className="mb-skeleton-bar mb-skeleton-bar--name" />
+                </div>
+                <span className="mb-skeleton-bar mb-skeleton-bar--short" />
               </div>
             ))}
           </div>
-        )}
+        ) : activeRelationships.length === 0 ? (
+          <FeedEmptyState title={t('Chưa có quan hệ phả hệ nào')} />
+        ) : (
+          <section className="mb-card" aria-label={t('Danh sách quan hệ')}>
+            <table className="mb-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">{t('Loại')}</th>
+                  <th scope="col" role="columnheader">{t('Người thứ nhất')}</th>
+                  <th scope="col" role="columnheader">{t('Người thứ hai')}</th>
+                  <th scope="col" role="columnheader">{t('Ngày cưới')}</th>
+                  <th scope="col" role="columnheader">{t('Tình trạng')}</th>
+                  <th scope="col" role="columnheader">
+                    <span className="visually-hidden">{t('Thao tác')}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                {activeRelationships.map((r) => {
+                  const fromProfile = profileById.get(r.fromId);
+                  const toProfile = profileById.get(r.toId);
+                  const isSpouse = r.type === 'SPOUSE';
+                  const stillLoadingProfiles =
+                    profilesQuery.isLoading || (hasMoreProfiles && !isFetchMoreProfilesError);
+                  const weddingDateText =
+                    isSpouse && r.startDate ? formatIsoDateDMY(r.startDate) : null;
+                  const hasHiddenSide =
+                    fromProfile?.status === 'REMOVED' || toProfile?.status === 'REMOVED';
+                  const divorcedText =
+                    isSpouse && r.endReason === 'DIVORCED' && !hasHiddenSide
+                      ? r.endDate
+                        ? t('Đã ly hôn {date}', { date: formatIsoDateDMY(r.endDate) })
+                        : t(TREE_SYMBOL_LABELS.divorced)
+                      : null;
 
-        {profilesQuery.hasNextPage && (
-          <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-            <span className="page-subtitle">
-              Đang hiển thị {profiles.length} hồ sơ. Vẫn còn hồ sơ khác chưa tải.
-            </span>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              isLoading={profilesQuery.isFetchingNextPage}
-              onClick={() => void profilesQuery.fetchNextPage()}
-            >
-              Tải thêm hồ sơ
-            </Button>
-          </div>
+                  return (
+                    <tr key={r.id} role="row">
+                      <td role="cell">
+                        <span
+                          className={`badge ${isSpouse ? 'badge-info' : 'badge-brand'}`}
+                        >
+                          {isSpouse ? t('Vợ chồng') : t('Cha mẹ và con')}
+                        </span>
+                      </td>
+                      <td role="cell">
+                        {fromProfile ? (
+                          <PersonCell
+                            name={fromProfile.fullName}
+                            isAnonymous={fromProfile.status === 'REMOVED'}
+                            isDeceased={fromProfile.status === 'DECEASED'}
+                            isSelf={Boolean(user?.profileId && fromProfile.id === user.profileId)}
+                            onNameClick={() => openFocusDrawer(fromProfile.id)}
+                          />
+                        ) : stillLoadingProfiles ? (
+                          <span
+                            className="mb-skeleton-bar mb-skeleton-bar--inline"
+                            aria-label={t('Đang tải hồ sơ…')}
+                          />
+                        ) : (
+                          <span className="mb-cell-muted">{t('Chưa tải hồ sơ')}</span>
+                        )}
+                      </td>
+                      <td role="cell">
+                        {toProfile ? (
+                          <PersonCell
+                            name={toProfile.fullName}
+                            isAnonymous={toProfile.status === 'REMOVED'}
+                            isDeceased={toProfile.status === 'DECEASED'}
+                            isSelf={Boolean(user?.profileId && toProfile.id === user.profileId)}
+                            onNameClick={() => openFocusDrawer(toProfile.id)}
+                          />
+                        ) : stillLoadingProfiles ? (
+                          <span
+                            className="mb-skeleton-bar mb-skeleton-bar--inline"
+                            aria-label={t('Đang tải hồ sơ…')}
+                          />
+                        ) : (
+                          <span className="mb-cell-muted">{t('Chưa tải hồ sơ')}</span>
+                        )}
+                      </td>
+                      <td
+                        role="cell"
+                        className={
+                          weddingDateText
+                            ? 'mb-cell-muted mb-cell-wedding'
+                            : 'mb-cell-muted mb-cell-wedding mb-cell-wedding--empty'
+                        }
+                        data-label={weddingDateText ? t('Ngày cưới') : undefined}
+                      >
+                        {weddingDateText ?? '—'}
+                      </td>
+                      <td
+                        role="cell"
+                        className={`mb-cell-muted${divorcedText ? '' : ' mb-cell-wedding--empty'}`}
+                      >
+                        {divorcedText ? (
+                          <span className="mb-cell-marital">
+                            <TreeSymbol kind="divorced" size={20} />
+                            {divorcedText}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td role="cell" className="mb-cell-action">
+                        {isSpouse && fromProfile && toProfile && !hasHiddenSide && (
+                          <Link
+                            to={`/update-requests/new?type=marriage&subject=${encodeURIComponent(r.fromId)}&relationship=${encodeURIComponent(r.id)}`}
+                            className="mb-icon-link"
+                            aria-label={t('Cập nhật hôn nhân của {first} và {second}', {
+                              first: fromProfile.fullName,
+                              second: toProfile.fullName,
+                            })}
+                            title={t('Cập nhật hôn nhân')}
+                          >
+                            <Pencil size={18} aria-hidden="true" />
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </section>
         )}
-      </section>
+      </div>
 
-      <section className="card">
-        <h2 className="card-title">Danh sách Quan hệ Đang hoạt động ({relationships.length})</h2>
-        <Table
-          isLoading={relationshipsQuery.isLoading}
-          data={relationships}
-          rowKey={(r) => r.id}
-          emptyText="Chưa có quan hệ phả hệ nào."
-          columns={[
-            {
-              key: 'type',
-              header: 'Loại',
-              render: (r) => (
-                <span
-                  className={`badge ${r.type === 'PARENT_CHILD' ? 'badge-brand' : 'badge-info'}`}
-                >
-                  {r.type === 'PARENT_CHILD' ? 'Cha/Mẹ → Con' : 'Vợ ↔ Chồng'}
-                </span>
-              ),
-            },
-            {
-              key: 'from',
-              header: 'Hồ sơ nguồn',
-              render: (r) => {
-                const p = profileById.get(r.fromId);
-                return p ? (p.status === 'REMOVED' ? 'Khuyết danh' : p.fullName) : r.fromId;
-              },
-            },
-            {
-              key: 'to',
-              header: 'Hồ sơ đích',
-              render: (r) => {
-                const p = profileById.get(r.toId);
-                return p ? (p.status === 'REMOVED' ? 'Khuyết danh' : p.fullName) : r.toId;
-              },
-            },
-            {
-              key: 'startDate',
-              header: 'Ngày ghi nhận',
-              render: (r) => (r.startDate ? r.startDate.slice(0, 10) : '—'),
-            },
-          ]}
-        />
-      </section>
+      <ProfileDetailDrawer
+        profileId={focusProfileId}
+        onClose={closeFocusDrawer}
+        onNavigateProfile={openFocusDrawer}
+      />
     </div>
   );
 }

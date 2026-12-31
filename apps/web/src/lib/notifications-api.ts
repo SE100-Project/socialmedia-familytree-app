@@ -223,6 +223,12 @@ export function groupNotificationsByTime(
   return groups;
 }
 
+function getEventTarget(eventId?: string | null): NotificationTarget {
+  return eventId
+    ? { to: `/calendar/events/${encodeURIComponent(eventId)}`, label: 'Xem sự kiện' }
+    : { to: '/calendar', label: 'Xem lịch họ' };
+}
+
 export function resolveNotificationTarget(
   item: Pick<NotificationItem, 'type' | 'refType'> & { refId?: string | null },
   user: Me | null,
@@ -327,6 +333,7 @@ export function resolveNotificationTarget(
     case 'EVENT_REMINDER':
     case 'EVENT_CANCELLED':
     case 'EVENT_RESCHEDULED':
+      return hasProfile ? getEventTarget(item.refId) : null;
     case 'POST_COMMENTED':
     case 'COMMENT_REPLIED':
     case 'POST_REACTED':
@@ -362,7 +369,8 @@ export function resolveNotificationTarget(
           label: 'Xem đóng góp',
         };
       }
-      if ((item.refType === 'EVENT' || item.refType === 'POST') && hasProfile) {
+      if (item.refType === 'EVENT' && hasProfile) return getEventTarget(item.refId);
+      if (item.refType === 'POST' && hasProfile) {
         return { to: '/', label: 'Xem bảng tin' };
       }
       return null;
@@ -375,6 +383,7 @@ export function resolveNotificationTarget(
  */
 export function getNotificationInvalidationKeys(targetPath: string): readonly (readonly unknown[])[] {
   const pathname = targetPath.split('?')[0]?.split('#')[0] ?? targetPath;
+  if (pathname === '/calendar' || pathname.startsWith('/calendar/')) return [['events']];
   switch (pathname) {
     case '/join-requests':
       return [['join-requests']];

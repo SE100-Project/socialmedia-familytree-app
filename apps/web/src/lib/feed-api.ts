@@ -43,6 +43,15 @@ export function resolvePostCategoryLabel(
   return category.trim() || null;
 }
 
+export interface FeedMentionCandidate {
+  profileId: string;
+  accountId: string;
+  fullName: string;
+  generation: number | null;
+  branchId: string | null;
+  branchName: string | null;
+}
+
 export interface FeedPostMediaItem {
   id: string;
   postId: string;
@@ -152,6 +161,7 @@ export const feedApi = {
     scope?: FeedPostScope;
     branchId?: string;
     category?: string;
+    mentionedProfileIds?: string[];
     mediaItems?: Array<{
       mediaId: string;
       caption?: string | null;
@@ -162,6 +172,80 @@ export const feedApi = {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  },
+
+  updatePost(
+    postId: string,
+    body: {
+      content?: string;
+      category?: FeedPostCategory;
+      status?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+      reason?: string;
+    },
+  ) {
+    return api<FeedPostView>(`/posts/${encodeURIComponent(postId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deletePost(postId: string, reason?: string) {
+    const trimmed = reason?.trim();
+    return api<{
+      id: string;
+      status: string;
+      message?: string;
+    }>(`/posts/${encodeURIComponent(postId)}`, {
+      method: 'DELETE',
+      ...(trimmed ? { body: JSON.stringify({ reason: trimmed }) } : {}),
+    });
+  },
+
+  pinPost(
+    postId: string,
+    body: {
+      pinned?: boolean;
+      official?: boolean;
+      reason?: string;
+    },
+  ) {
+    return api<FeedPostView>(`/posts/${encodeURIComponent(postId)}/pin`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  sharePost(
+    postId: string,
+    body: {
+      message?: string;
+      scope?: FeedPostScope;
+      branchId?: string;
+      category?: FeedPostCategory;
+      mentionedProfileIds?: string[];
+    },
+  ) {
+    return api<FeedPostView>(`/posts/${encodeURIComponent(postId)}/share`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  listMentionCandidates(params: {
+    q?: string;
+    postId?: string;
+    scope?: FeedPostScope;
+    branchId?: string;
+    limit?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params.q?.trim()) qs.set('q', params.q.trim());
+    if (params.postId) qs.set('postId', params.postId);
+    if (params.scope) qs.set('scope', params.scope);
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.limit) qs.set('limit', String(params.limit));
+    const query = qs.toString();
+    return api<FeedMentionCandidate[]>(`/posts/mention-candidates${query ? `?${query}` : ''}`);
   },
 
   async listComments(
@@ -179,10 +263,33 @@ export const feedApi = {
     return Array.isArray(res) ? { items: res, nextCursor: null } : res;
   },
 
-  createComment(postId: string, content: string, parentCommentId?: string) {
+  createComment(
+    postId: string,
+    content: string,
+    parentCommentId?: string,
+    mentionedProfileIds?: string[],
+  ) {
     return api<FeedCommentView>(`/posts/${encodeURIComponent(postId)}/comments`, {
       method: 'POST',
-      body: JSON.stringify(parentCommentId ? { content, parentCommentId } : { content }),
+      body: JSON.stringify({
+        content,
+        ...(parentCommentId ? { parentCommentId } : {}),
+        ...(mentionedProfileIds && mentionedProfileIds.length > 0 ? { mentionedProfileIds } : {}),
+      }),
+    });
+  },
+
+  updateComment(
+    commentId: string,
+    body: {
+      content?: string;
+      status?: 'PUBLISHED' | 'HIDDEN' | 'DELETED';
+      reason?: string;
+    },
+  ) {
+    return api<FeedCommentView>(`/comments/${encodeURIComponent(commentId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
     });
   },
 

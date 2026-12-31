@@ -71,7 +71,7 @@ const newlyLoggedInUser: Me = {
 };
 
 describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
-  it('điều hướng Kỹ thuật viên từ "/" hoặc "/onboarding" sang Trung tâm Vận hành (/tech) và không lộ mã UC', async () => {
+  it('điều hướng Kỹ thuật viên từ "/" hoặc "/onboarding" sang trang Tổng quan (/tech) và không lộ mã UC', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.includes('/api/health')) return jsonResponse({ status: 'ok' });
@@ -81,12 +81,12 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
 
     const { container } = renderAt('/onboarding', techUser);
 
-    await screen.findByText('Trung tâm Vận hành Hệ thống', undefined, { timeout: 5000 });
+    await screen.findByRole('heading', { level: 1, name: 'Tổng quan' }, { timeout: 5000 });
     expect(screen.getAllByText('Tổng quan').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Nhật ký hệ thống').length).toBeGreaterThanOrEqual(1);
-    // Tài khoản & Bảo mật nằm trong menu avatar
-    fireEvent.click(container.querySelector('button[aria-haspopup="menu"]')!);
-    expect(screen.getByRole('menuitem', { name: /Tài khoản & Bảo mật/ })).toBeTruthy();
+    expect(screen.getAllByText('Nhật ký').length).toBeGreaterThanOrEqual(1);
+    // Tài khoản và bảo mật nằm trong menu tài khoản
+    fireEvent.click(screen.getByRole('button', { name: 'Mở menu tài khoản' }));
+    expect(screen.getByRole('menuitem', { name: /Tài khoản và bảo mật/ })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /Đăng xuất/ })).toBeTruthy();
     expect(screen.queryByText('Xin gia nhập dòng họ')).toBeNull();
     expect(container.textContent).not.toMatch(/UC-\d+|BR-\d+|NFR-\d+|TECH_SUPPORT|TOTP/);
@@ -115,13 +115,13 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
       </QueryClientProvider>,
     );
 
-    await screen.findByText('Hoạt động ổn định', undefined, { timeout: 5000 });
+    await screen.findByText('Bình thường', undefined, { timeout: 5000 });
     expect(container.textContent).not.toContain('undefined');
-    expect(container.textContent).not.toContain('Lỗi');
-    expect(container.textContent).toMatch(/Phản hồi \d+ mili-giây/);
+    expect(container.textContent).not.toContain('Không phản hồi');
+    expect(container.textContent).toMatch(/Phản hồi \d+ ms/);
   });
 
-  it('hiển thị màn hình chào mừng cho người dùng mới: mã tài khoản, 1 hành động chính, hướng dẫn nhận lời mời, không lộ mã UC', async () => {
+  it('hiển thị màn hình chọn cách tham gia cho người dùng mới: ba cách tham gia, mã tài khoản, không lộ mã UC', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url.includes('/api/join-requests/me')) return jsonResponse([]);
@@ -131,13 +131,13 @@ describe('Role-based redesigned workspaces & clean Vietnamese UI', () => {
 
     const { container } = renderAt('/', newlyLoggedInUser);
 
-    await screen.findByText('Chào mừng bạn đến với Gia Phả Số', undefined, { timeout: 5000 });
+    await screen.findByRole('heading', { name: 'Tham gia dòng họ' }, { timeout: 5000 });
     expect(screen.getAllByText('ACC00099').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('Sao chép mã tài khoản')).toBeTruthy();
-    // Hành động chính: gửi yêu cầu gia nhập; khởi tạo dòng họ là lựa chọn phụ; có hướng dẫn nhận lời mời
-    expect(screen.getByRole('heading', { name: 'Gửi yêu cầu gia nhập dòng họ' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Khởi tạo dòng họ mới/ })).toBeTruthy();
-    expect(screen.getByText('Nhận lời mời trực tiếp')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sao chép' })).toBeTruthy();
+    // Ba cách tham gia: Nhập mã, Nhận lời mời, Khởi tạo dòng họ
+    expect(screen.getByRole('heading', { name: 'Nhập mã' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Nhận lời mời' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Khởi tạo dòng họ' })).toBeTruthy();
     expect(container.textContent).not.toMatch(/UC-\d+|BR-\d+|NFR-\d+|TOTP|Mock Demo|Onboarding/);
   });
 });

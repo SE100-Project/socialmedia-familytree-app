@@ -5,6 +5,7 @@ export {
   MAX_MODERATION_REASON_LENGTH,
   MAX_POST_MEDIA_ITEMS,
   MAX_POST_VIDEOS,
+  MAX_TAGS_PER_POST,
   normalizePostCategoryInput,
   POST_CATEGORIES,
   POST_CATEGORY_LABELS,
@@ -23,6 +24,7 @@ export type {
 export * from './dto/comment.dto';
 export * from './dto/mention.dto';
 export * from './dto/moderation.dto';
+export * from './dto/tag.dto';
 export * from './dto/post.dto';
 export * from './dto/reaction.dto';
 export * from './dto/share.dto';

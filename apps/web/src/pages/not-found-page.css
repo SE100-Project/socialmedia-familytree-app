@@ -1,0 +1,173 @@
+/* ==========================================================================
+   Trang 404 Men lam (tiền tố nf-)
+   ========================================================================== */
+html:has(.nf-page) {
+  background: var(--bg-chrome);
+}
+
+.nf-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg-chrome);
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+}
+
+.nf-content {
+  margin: auto;
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+}
+
+.nf-art {
+  position: relative;
+  width: min(300px, 76vw);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  margin-bottom: 8px;
+}
+
+.nf-rings {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.nf-center-icon {
+  position: relative;
+  z-index: 1;
+  color: var(--text-on-gold);
+  display: inline-grid;
+  place-items: center;
+}
+
+.nf-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 2.75rem;
+  line-height: 3.125rem;
+  font-weight: 700;
+  color: var(--text-on-fill);
+  letter-spacing: -0.02em;
+}
+
+.nf-desc {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--text-on-chrome);
+  max-width: 440px;
+}
+
+.nf-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.nf-btn-primary,
+.nf-btn-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.nf-btn-primary {
+  border: 1px solid transparent;
+  background: var(--gold);
+  color: var(--text-on-gold);
+}
+
+a.nf-btn-primary:active {
+  scale: 0.98;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nf-btn-primary:hover {
+    background: var(--gold-hover);
+  }
+}
+
+.nf-btn-back {
+  border: 1px solid var(--text-on-chrome);
+  background: transparent;
+  color: var(--text-on-fill);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nf-btn-back:hover {
+    background: var(--bg-chrome-raised);
+  }
+}
+
+.nf-foot {
+  margin-top: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.nf-foot .dc-track {
+  background: var(--bg-surface);
+  border-color: transparent;
+}
+
+.nf-foot .dc-track :focus-visible {
+  outline-color: var(--brand-primary);
+  box-shadow: 0 0 0 4px var(--brand-primary-ring);
+}
+
+.nf-foot .dc-track--full {
+  display: inline-flex;
+  width: auto;
+}
+
+.nf-foot .dc-track--full .dc-seg-btn {
+  flex: 0 0 auto;
+  padding: 0 12px;
+}
+
+@media (max-width: 599px) {
+  .nf-title {
+    font-size: 1.875rem;
+    line-height: 2.375rem;
+  }
+
+  .nf-foot {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-btn-primary,
+  .nf-btn-back {
+    transition: none;
+  }
+}

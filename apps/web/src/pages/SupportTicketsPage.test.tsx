@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { CreateTicketModal } from '../components/support/CreateTicketModal';
 import { ProfileCorrectionForm } from '../components/support/ProfileCorrectionForm';
-import { TicketDetailModal } from '../components/support/TicketDetailModal';
+import { TicketDetail } from '../components/support/TicketDetail';
 import { ToastProvider } from '../components/ui';
 import type { Me } from '../lib/me';
 import { SupportTicketsPage } from './SupportTicketsPage';
@@ -116,7 +116,8 @@ describe('SupportTicketsPage (UC-39)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (url.includes('/notifications')) return jsonResponse({ items: [], count: 0, nextCursor: null });
+      if (url.includes('/notifications'))
+        return jsonResponse({ items: [], count: 0, nextCursor: null });
       if (url.includes('/support-tickets/t-1/accept') && method === 'POST') {
         takenOver = true;
         return jsonResponse(ownedTicket);
@@ -133,34 +134,41 @@ describe('SupportTicketsPage (UC-39)', () => {
         return jsonResponse(takenOver ? ownedTicket : abandonedTicket);
       }
       if (url.includes('/support-tickets?')) {
-        return jsonResponse({ items: [takenOver ? ownedTicket : abandonedTicket], nextCursor: null });
+        return jsonResponse({
+          items: [takenOver ? ownedTicket : abandonedTicket],
+          nextCursor: null,
+        });
       }
       return jsonResponse({ items: [], nextCursor: null });
     });
 
     renderSupport(pureTech, '/support?scope=technical', true);
 
-    expect(await screen.findByText('Sửa ngày mất cụ tổ', undefined, { timeout: 5000 })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Gửi phiếu hỗ trợ' })).toBeNull();
+    expect(
+      await screen.findByText('Sửa ngày mất cụ tổ', undefined, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Gửi phiếu' })).toBeNull();
     expect(screen.getByText('Cần tiếp quản')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tiếp quản xử lý' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Tiếp quản xử lý' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Mở phiếu: Sửa ngày mất cụ tổ' }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Sửa ngày mất cụ tổ' }),
+    ).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Tiếp quản xử lý' }));
 
-    // Sau khi tiếp quản -> thấy nút Sửa hồ sơ Đã mất
-    const corrBtn = await within(dialog).findByRole('button', { name: 'Sửa hồ sơ Đã mất' });
-    fireEvent.click(corrBtn);
+    // Sau khi tiếp quản -> thấy nút sửa hồ sơ đã mất
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa hồ sơ đã mất' }));
 
-    fireEvent.change(within(dialog).getByLabelText('Ngày mất'), {
-      target: { value: '1985-08-16' },
-    });
-    expect(await within(dialog).findByText('Đối chiếu Trước / Sau')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Ngày mất'), { target: { value: '1985-08-16' } });
+    const changedRow = screen.getByRole('row', { name: /^Ngày mất/ });
+    expect(changedRow.className).toBe('is-changed');
+    expect(within(changedRow).getByText('15/08/1985')).toBeTruthy();
+    expect(screen.getByRole('row', { name: /^Ngày sinh/ }).className).toBe('');
 
-    fireEvent.change(within(dialog).getByLabelText(/Căn cứ chỉnh sửa/), {
+    fireEvent.change(screen.getByLabelText(/Căn cứ chỉnh sửa/), {
       target: { value: 'Theo bia mộ dòng họ' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu chỉnh sửa hồ sơ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu chỉnh sửa' }));
 
     await waitFor(() => expect(correctionPayload).not.toBeNull());
     expect(correctionPayload).toEqual({
@@ -168,14 +176,14 @@ describe('SupportTicketsPage (UC-39)', () => {
       note: 'Theo bia mộ dòng họ',
       expectedUpdatedAt: profileUpdatedAt,
     });
-    const reloadInConflict = await within(dialog).findByRole('button', { name: 'Tải lại phiếu' });
+    const reloadInConflict = await screen.findByRole('button', { name: 'Tải lại phiếu' });
     expect(reloadInConflict.getAttribute('type')).toBe('button');
   });
 
   it('Tài khoản Onboarding không gọi API và thấy thông báo chưa có quyền gửi phiếu', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     renderSupport(onboardingUser, '/support');
-    expect(await screen.findByText('Chưa có quyền gửi phiếu hỗ trợ')).toBeTruthy();
+    expect(await screen.findByText('Tham gia dòng họ để gửi phiếu hỗ trợ')).toBeTruthy();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -213,16 +221,15 @@ describe('SupportTicketsPage (UC-39)', () => {
     });
 
     renderSupport(memberUser, '/support');
-    fireEvent.click(await screen.findByRole('button', { name: 'Xem & xử lý' }));
-    const dialog = await screen.findByRole('dialog');
-    const supplementBtn = await within(dialog).findByRole('button', { name: 'Bổ sung thông tin' });
-    expect(within(dialog).queryByRole('button', { name: 'Xác nhận nhu cầu' })).toBeNull();
+    fireEvent.click(await screen.findByRole('link', { name: /^Mở phiếu/ }));
+    const supplementBtn = await screen.findByRole('button', { name: 'Bổ sung thông tin' });
+    expect(screen.queryByRole('button', { name: 'Xác nhận phiếu' })).toBeNull();
 
     fireEvent.click(supplementBtn);
-    fireEvent.change(within(dialog).getByLabelText(/Nội dung bổ sung/), {
+    fireEvent.change(screen.getByLabelText(/Nội dung bổ sung/), {
       target: { value: 'Tôi mở trên Chrome lúc 10h sáng' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi bổ sung' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi bổ sung' }));
     await waitFor(() => expect(supplementedNote).toBe('Tôi mở trên Chrome lúc 10h sáng'));
   });
 
@@ -231,15 +238,21 @@ describe('SupportTicketsPage (UC-39)', () => {
       jsonResponse({ items: [], nextCursor: null }),
     );
     renderSupport(pureTech, '/support?scope=technical');
-    const select = (await screen.findByLabelText('Trạng thái')) as HTMLSelectElement;
-    const values = Array.from(select.options).map((opt) => opt.value);
-    expect(values).not.toContain('PENDING');
-    expect(values).not.toContain('CANCELLED');
-    expect(values).toContain('CONFIRMED');
-    expect(values).toContain('IN_PROGRESS');
-    expect(values).toContain('NEEDS_FURTHER');
-    expect(values).toContain('RESOLVED');
-    expect(values).toContain('REJECTED');
+    const filter = await screen.findByRole('group', { name: 'Lọc theo tình trạng' });
+    const labels = within(filter)
+      .getAllByRole('button')
+      .map((button) => button.textContent);
+    expect(labels).toEqual([
+      'Tất cả',
+      'Đã xác nhận',
+      'Đang xử lý',
+      'Cần bổ sung',
+      'Đã hoàn tất',
+      'Đã từ chối',
+    ]);
+    expect(
+      within(filter).getByRole('button', { name: 'Đã xác nhận' }).getAttribute('aria-pressed'),
+    ).toBe('true');
   });
 
   it('ProfileCorrectionForm chốt snapshot expectedUpdatedAt khi prop profile đổi do refetch nền', async () => {
@@ -285,13 +298,15 @@ describe('SupportTicketsPage (UC-39)', () => {
     const { rerender } = render(
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <ProfileCorrectionForm
-            ticketId="t-snap"
-            profile={baseProfile}
-            onSuccess={vi.fn()}
-            onConflict={vi.fn()}
-            onCancel={vi.fn()}
-          />
+          <MemoryRouter>
+            <ProfileCorrectionForm
+              ticketId="t-snap"
+              profile={baseProfile}
+              onSuccess={vi.fn()}
+              onConflict={vi.fn()}
+              onCancel={vi.fn()}
+            />
+          </MemoryRouter>
         </ToastProvider>
       </QueryClientProvider>,
     );
@@ -299,26 +314,30 @@ describe('SupportTicketsPage (UC-39)', () => {
     rerender(
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <ProfileCorrectionForm
-            ticketId="t-snap"
-            profile={{ ...baseProfile, updatedAt: newerUpdatedAt, fullName: 'Cụ Nguyễn Tổ (mới)' }}
-            onSuccess={vi.fn()}
-            onConflict={vi.fn()}
-            onCancel={vi.fn()}
-          />
+          <MemoryRouter>
+            <ProfileCorrectionForm
+              ticketId="t-snap"
+              profile={{
+                ...baseProfile,
+                updatedAt: newerUpdatedAt,
+                fullName: 'Cụ Nguyễn Tổ (mới)',
+              }}
+              onSuccess={vi.fn()}
+              onConflict={vi.fn()}
+              onCancel={vi.fn()}
+            />
+          </MemoryRouter>
         </ToastProvider>
       </QueryClientProvider>,
     );
 
-    expect(
-      await screen.findByText(/Hồ sơ vừa có cập nhật mới trong lúc bạn đang chỉnh sửa/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/Hồ sơ vừa được cập nhật trong lúc bạn sửa/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Ngày mất'), { target: { value: '1985-08-16' } });
     fireEvent.change(screen.getByLabelText(/Căn cứ chỉnh sửa/), {
       target: { value: 'Theo bia mộ' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu chỉnh sửa hồ sơ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu chỉnh sửa' }));
 
     await waitFor(() => expect(sentPayload).not.toBeNull());
     expect(sentPayload).toEqual({
@@ -328,7 +347,70 @@ describe('SupportTicketsPage (UC-39)', () => {
     });
   });
 
-  it('TicketDetailModal hiển thị mã hồ sơ kèm nút sao chép, hiện Tải lại phiếu khi 403 và giữ form khi refetch lỗi', async () => {
+  it('ProfileCorrectionForm đánh dấu lỗi ô căn cứ và làm mới lịch sự kiện sau khi lưu', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (
+        String(input).includes('/support-tickets/t-err/profile-correction') &&
+        init?.method === 'POST'
+      ) {
+        return jsonResponse({
+          id: 't-err',
+          category: 'PROFILE_DATA',
+          title: 'Sửa ngày mất',
+          description: 'desc',
+          reason: 'reason',
+          status: 'IN_PROGRESS',
+          requesterName: 'Nguyễn Văn B',
+          targetProfileId: 'prof-dead-1',
+          targetProfileName: 'Cụ Nguyễn Tổ',
+          createdAt: '2026-12-01T08:00:00.000Z',
+          updatedAt: '2026-12-05T10:30:00.000Z',
+          entries: [],
+          availableActions: [],
+          correctableProfile: null,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter>
+            <ProfileCorrectionForm
+              ticketId="t-err"
+              profile={{
+                id: 'prof-dead-1',
+                status: 'DECEASED',
+                fullName: 'Cụ Nguyễn Tổ',
+                birthDate: '1910-01-01',
+                deathDate: '1985-08-15',
+                deathCalendar: 'LUNAR',
+                updatedAt: '2026-12-01T08:00:00.000Z',
+              }}
+              onSuccess={vi.fn()}
+              onConflict={vi.fn()}
+              onCancel={vi.fn()}
+            />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Ngày mất'), { target: { value: '1985-08-16' } });
+    const note = screen.getByLabelText(/Căn cứ chỉnh sửa/);
+    expect(note.className).not.toContain('has-error');
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu chỉnh sửa' }));
+    expect(note.className).toContain('has-error');
+
+    fireEvent.change(note, { target: { value: 'Theo bia mộ' } });
+    expect(note.className).not.toContain('has-error');
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu chỉnh sửa' }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['events'] }));
+  });
+
+  it('chi tiết phiếu hiển thị mã hồ sơ kèm nút sao chép, hiện Tải lại phiếu khi 403 và giữ form khi refetch lỗi', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
@@ -377,41 +459,37 @@ describe('SupportTicketsPage (UC-39)', () => {
       return jsonResponse({}, 404);
     });
 
+    session.user = pureTech;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <MemoryRouter>
-            <TicketDetailModal ticketId="t-detail" onClose={vi.fn()} />
+            <TicketDetail ticketId="t-detail" listHref="/support" listTitle="Hỗ trợ dữ liệu" />
           </MemoryRouter>
         </ToastProvider>
       </QueryClientProvider>,
     );
 
-    const dialog = await screen.findByRole('dialog');
-    expect(await within(dialog).findByText(targetId)).toBeTruthy();
+    expect(await screen.findByText(targetId)).toBeTruthy();
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Sao chép mã hồ sơ liên quan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sao chép mã hồ sơ liên quan' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(targetId));
 
     // Lỗi 403 hiển thị nút Tải lại phiếu (IN_PROGRESS + accept là chế độ Tiếp quản xử lý)
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Tiếp quản xử lý' }));
-    expect(await within(dialog).findByRole('button', { name: 'Tải lại phiếu' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp quản xử lý' }));
+    expect(await screen.findByRole('button', { name: 'Tải lại phiếu' })).toBeTruthy();
 
     // Mở form sửa hồ sơ Đã mất và kiểm tra các nút phụ đều có type="button"
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Sửa hồ sơ Đã mất' }));
-    const noteInput = await within(dialog).findByLabelText(/Căn cứ chỉnh sửa/);
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa hồ sơ đã mất' }));
+    const noteInput = await screen.findByLabelText(/Căn cứ chỉnh sửa/);
     fireEvent.change(noteInput, { target: { value: 'Đang nhập dở' } });
-    expect(within(dialog).getByRole('button', { name: 'Quay lại' }).getAttribute('type')).toBe(
-      'button',
-    );
+    expect(screen.getByRole('button', { name: 'Quay lại' }).getAttribute('type')).toBe('button');
 
     // Refetch lỗi: giữ nguyên form và dữ liệu đang nhập, hiện cảnh báo không phá hủy
     await queryClient.refetchQueries({ queryKey: ['support-tickets', 'detail', 't-detail'] });
-    expect(
-      await within(dialog).findByText(/Không thể làm mới thông tin phiếu lúc này/),
-    ).toBeTruthy();
-    expect((within(dialog).getByLabelText(/Căn cứ chỉnh sửa/) as HTMLTextAreaElement).value).toBe(
+    expect(await screen.findByText(/Chưa làm mới được phiếu/)).toBeTruthy();
+    expect((screen.getByLabelText(/Căn cứ chỉnh sửa/) as HTMLTextAreaElement).value).toBe(
       'Đang nhập dở',
     );
 
@@ -420,11 +498,12 @@ describe('SupportTicketsPage (UC-39)', () => {
       ...baseTicket,
       correctableProfile: null,
     });
-    expect(await within(dialog).findByText('Chi tiết phiếu hỗ trợ')).toBeTruthy();
-    expect(within(dialog).queryByLabelText(/Căn cứ chỉnh sửa/)).toBeNull();
+    await waitFor(() => expect(screen.queryByLabelText(/Căn cứ chỉnh sửa/)).toBeNull());
+    expect(screen.getByText('Hồ sơ này không còn sửa được theo phiếu.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tiếp quản xử lý' })).toBeTruthy();
   });
 
-  it('nút Tải lại phiếu trong form ghi chú TicketDetailModal có type="button"', async () => {
+  it('nút Tải lại phiếu trong form ghi chú có type="button"', async () => {
     const ticket = {
       id: 't-note',
       category: 'SYSTEM_ERROR',
@@ -456,19 +535,18 @@ describe('SupportTicketsPage (UC-39)', () => {
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <MemoryRouter>
-            <TicketDetailModal ticketId="t-note" onClose={vi.fn()} />
+            <TicketDetail ticketId="t-note" listHref="/support" listTitle="Hỗ trợ dữ liệu" />
           </MemoryRouter>
         </ToastProvider>
       </QueryClientProvider>,
     );
 
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Hoàn tất xử lý' }));
-    fireEvent.change(within(dialog).getByLabelText(/Kết quả xử lý/), {
+    fireEvent.click(await screen.findByRole('button', { name: 'Hoàn tất xử lý' }));
+    fireEvent.change(screen.getByLabelText(/Kết quả xử lý/), {
       target: { value: 'Đã kiểm tra xong' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận hoàn tất' }));
-    const reloadBtn = await within(dialog).findByRole('button', { name: 'Tải lại phiếu' });
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hoàn tất' }));
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại phiếu' });
     expect(reloadBtn.getAttribute('type')).toBe('button');
   });
 
@@ -512,8 +590,8 @@ describe('SupportTicketsPage (UC-39)', () => {
     );
 
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Nhập mã hồ sơ thủ công' }));
-    fireEvent.change(within(dialog).getByLabelText(/Mã hồ sơ cần hỗ trợ/), {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Nhập mã hồ sơ' }));
+    fireEvent.change(within(dialog).getByLabelText(/Mã hồ sơ cần sửa/), {
       target: { value: '550e8400-e29b-41d4-a716-446655440999' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Chọn từ danh sách hồ sơ' }));
@@ -521,16 +599,14 @@ describe('SupportTicketsPage (UC-39)', () => {
     fireEvent.change(within(dialog).getByLabelText(/Tiêu đề/), {
       target: { value: 'Sửa dữ liệu hồ sơ' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Mô tả lỗi/), {
+    fireEvent.change(within(dialog).getByLabelText(/Đang sai gì/), {
       target: { value: 'Cần sửa ngày mất' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Lý do cần Kỹ thuật viên/), {
+    fireEvent.change(within(dialog).getByLabelText(/Vì sao cần Kỹ thuật viên/), {
       target: { value: 'Hồ sơ đã mất' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi phiếu hỗ trợ' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi phiếu' }));
 
-    expect(
-      await within(dialog).findByText('Vui lòng chọn hồ sơ cần sửa.'),
-    ).toBeTruthy();
+    expect(await within(dialog).findByText('Vui lòng chọn hồ sơ cần sửa.')).toBeTruthy();
   });
 });

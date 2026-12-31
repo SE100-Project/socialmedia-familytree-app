@@ -1,0 +1,61 @@
+.tst-close {
+  width: 44px;
+  height: 44px;
+  margin: -10px -10px -10px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-on-chrome);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tst-close:hover {
+    background: var(--bg-chrome-raised);
+    color: var(--text-on-fill);
+  }
+}
+
+@media (max-width: 960px) {
+  .ui-toast-stack.tst-stack {
+    left: 12px;
+    right: 12px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+
+  body:has(.mobile-bar) .ui-toast-stack.tst-stack {
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (min-width: 600px) and (max-width: 960px) {
+  .ui-toast-stack.tst-stack {
+    left: auto;
+    max-width: 380px;
+  }
+}
+
+@media (min-width: 961px) {
+  .tst-stack {
+    top: calc(var(--topbar-height) + 24px);
+    right: 32px;
+    bottom: auto;
+    width: 420px;
+    max-width: calc(100vw - 64px);
+    gap: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tst-close {
+    transition: none;
+  }
+}

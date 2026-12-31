@@ -16,40 +16,49 @@ test.describe('Smoke E2E (mock mode)', () => {
     // 1. Auth & Bảng tin
     await loginAsClanHead(page);
     await expect(page.locator('header')).toBeVisible();
-    await expect(page.getByRole('navigation')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible();
 
     // 2. Cây gia phả
     await page.goto('/tree');
+    await expect(page.getByRole('group', { name: 'Vòng đời của dòng họ' })).toBeVisible();
+    await page.goto('/tree?view=chart');
     await expect(page.locator('.react-flow')).toBeVisible();
     await expect(page.getByText('Đã xảy ra sự cố')).toHaveCount(0);
 
     // 3. Quỹ dòng họ & chuyển tab
     await page.goto('/funds');
-    await expect(page.getByRole('heading', { name: 'Quỹ dòng họ & Huy động' })).toBeVisible();
-    await page.getByRole('tab', { name: 'Đợt huy động', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Đợt huy động', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await page.getByRole('tab', { name: 'Đóng góp', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Đóng góp', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await page.getByRole('tab', { name: 'Chi & Điều chỉnh', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Chi & Điều chỉnh', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(
+      page.getByRole('heading', { name: 'Quỹ họ', level: 1, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText('Số dư hiện tại')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sổ thu chi' })).toBeVisible();
+
+    await page.goto('/funds?tab=contributions&scope=managed');
+    await expect(
+      page.getByRole('heading', { name: 'Quỹ và đợt góp', level: 1, exact: true }),
+    ).toBeVisible();
+    for (const tabName of [/^Chờ đối chiếu/, /^Sổ thu chi/, /^Đợt vận động/]) {
+      const tab = page.getByRole('tab', { name: tabName });
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+    }
+
+    await page.goto('/reports');
+    await expect(
+      page.getByRole('heading', { name: 'Báo cáo', level: 1, exact: true }),
+    ).toBeVisible();
+    const reportContributionsTab = page.getByRole('tab', { name: 'Đóng góp', exact: true });
+    await reportContributionsTab.click();
+    await expect(reportContributionsTab).toHaveAttribute('aria-selected', 'true');
 
     // 4. NotFoundPage & Đăng xuất
     await page.goto('/duong-dan-khong-ton-tai');
-    await expect(page.getByRole('heading', { name: 'Không tìm thấy trang' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Không tìm thấy trang này' })).toBeVisible();
     await page.getByRole('button', { name: 'Về trang chính' }).click();
     await expect(page).toHaveURL(/\/$/);
 
     // Mở menu tài khoản rồi bấm Đăng xuất
-    await page.locator('header button[aria-haspopup="menu"]').click();
+    await page.getByRole('button', { name: 'Mở menu tài khoản' }).click();
     await page.getByRole('menuitem', { name: /Đăng xuất/ }).click();
     await expect(page).toHaveURL(/\/login$/);
   });

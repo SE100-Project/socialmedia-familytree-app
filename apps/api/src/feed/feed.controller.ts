@@ -30,24 +30,30 @@ import {
   CommentViewDto,
   CreateCommentDto,
   CreatePostDto,
+  CreatePostTagsDto,
   DeleteCommentResultDto,
   DeletePostResultDto,
   ListAlbumQueryDto,
   ListCommentRepliesQueryDto,
   ListCommentsQueryDto,
   ListHomeFeedQueryDto,
+  ListPendingTagsQueryDto,
   ListPostsQueryDto,
   MentionCandidateDto,
   MentionCandidatesQueryDto,
   ModerateContentDto,
   PaginatedAlbumResponseDto,
   PaginatedCommentsResponseDto,
+  PaginatedPendingTagsResponseDto,
   PaginatedPostsResponseDto,
   PinPostDto,
   PostMediaItemDto,
+  PostTagViewDto,
   PostViewDto,
   PutReactionDto,
   ReactionResultDto,
+  RemovePostTagResultDto,
+  RespondPostTagDto,
   SharePostBodyDto,
   ShareTargetDto,
   UpdatePostDto,
@@ -216,6 +222,113 @@ export class FeedController {
     @Query() query: ListAlbumQueryDto,
   ): Promise<PaginatedAlbumResponseDto> {
     return this.feedService.listAlbum(user, query);
+  }
+
+  @Get('tags/pending')
+  @ApiOperation({
+    summary: 'Danh sách lời mời gắn thẻ bài viết/ảnh đang chờ tôi xác nhận (B3-18)',
+  })
+  @ApiOkResponse({ type: PaginatedPendingTagsResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Chưa đăng nhập hoặc JWT không hợp lệ' })
+  @ApiForbiddenResponse({ description: 'Tài khoản chưa liên kết hồ sơ thành viên trong dòng họ' })
+  listPendingTags(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListPendingTagsQueryDto,
+  ): Promise<PaginatedPendingTagsResponseDto> {
+    return this.feedService.listPendingTags(user, query);
+  }
+
+  @Get('profile/:profileId')
+  @ApiOperation({
+    summary:
+      'Tường cá nhân của hồ sơ thành viên: bài viết đã đăng và bài được gắn thẻ đã xác nhận (B3-18)',
+    description:
+      'Chỉ trả bài viết PUBLISHED trong phạm vi xem của người gọi. Gỡ thẻ (REMOVED) có hiệu lực ngay lập tức.',
+  })
+  @ApiParam({ name: 'profileId', format: 'uuid', description: 'UUID hồ sơ thành viên' })
+  @ApiOkResponse({ type: PaginatedPostsResponseDto })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy hồ sơ thành viên trong dòng họ' })
+  listProfilePosts(
+    @CurrentUser() user: AuthUser,
+    @Param('profileId', ParseUUIDPipe) profileId: string,
+    @Query() query: ListHomeFeedQueryDto,
+  ): Promise<PaginatedPostsResponseDto> {
+    return this.feedService.listProfilePosts(user, profileId, query);
+  }
+
+  @Post(':id/tags')
+  @ApiOperation({
+    summary: 'Tác giả gắn thẻ thành viên vào bài viết hoặc ảnh đính kèm (B3-18)',
+    description:
+      'Chỉ tác giả bài viết được gắn thẻ thành viên có quyền xem bài (chặn hồ sơ REMOVED theo BR-13). Gửi thông báo POST_TAGGED qua NotificationService để người được gắn thẻ xác nhận hoặc gỡ.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiCreatedResponse({ type: [PostTagViewDto] })
+  @ApiBadRequestResponse({
+    description: 'Bài viết đã ẩn/xóa, hồ sơ REMOVED, vượt quá 20 thẻ hoặc dữ liệu không hợp lệ',
+  })
+  @ApiForbiddenResponse({
+    description: 'Không phải tác giả bài viết hoặc gắn thẻ thành viên ngoài phạm vi xem bài',
+  })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy bài viết, ảnh đính kèm hoặc hồ sơ thành viên',
+  })
+  createPostTags(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreatePostTagsDto,
+  ): Promise<PostTagViewDto[]> {
+    return this.feedService.createPostTags(user, id, dto);
+  }
+
+  @Get(':id/tags')
+  @ApiOperation({
+    summary: 'Danh sách thẻ thành viên trên bài viết / ảnh (B3-18)',
+    description:
+      'Trả mọi thẻ APPROVED; thẻ PENDING chỉ hiển thị với tác giả bài viết hoặc chính người được gắn thẻ. Thẻ REMOVED không bao giờ xuất hiện.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiOkResponse({ type: [PostTagViewDto] })
+  listPostTags(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<PostTagViewDto[]> {
+    return this.feedService.listPostTags(user, id);
+  }
+
+  @Patch(':id/tags/:tagId')
+  @ApiOperation({
+    summary: 'Người được gắn thẻ xác nhận (APPROVE) hoặc từ chối (REJECT) thẻ (B3-18)',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiParam({ name: 'tagId', format: 'uuid', description: 'UUID thẻ gắn thành viên' })
+  @ApiOkResponse({ type: PostTagViewDto })
+  @ApiForbiddenResponse({ description: 'Chỉ người được gắn thẻ mới được xác nhận hoặc từ chối' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết hoặc thẻ gắn thành viên' })
+  respondToPostTag(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tagId', ParseUUIDPipe) tagId: string,
+    @Body() dto: RespondPostTagDto,
+  ): Promise<PostTagViewDto> {
+    return this.feedService.respondToPostTag(user, id, tagId, dto);
+  }
+
+  @Delete(':id/tags/:tagId')
+  @ApiOperation({
+    summary: 'Người được gắn thẻ hoặc tác giả bài viết gỡ thẻ (hiệu lực ngay — B3-18)',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'UUID bài viết' })
+  @ApiParam({ name: 'tagId', format: 'uuid', description: 'UUID thẻ gắn thành viên' })
+  @ApiOkResponse({ type: RemovePostTagResultDto })
+  @ApiForbiddenResponse({ description: 'Chỉ tác giả hoặc người được gắn thẻ mới có quyền gỡ thẻ' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy bài viết hoặc thẻ gắn thành viên' })
+  removePostTag(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('tagId', ParseUUIDPipe) tagId: string,
+  ): Promise<RemovePostTagResultDto> {
+    return this.feedService.removePostTag(user, id, tagId);
   }
 
   @Get(':id/media')

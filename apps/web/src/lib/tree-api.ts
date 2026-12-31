@@ -25,6 +25,7 @@ export interface TreeMember {
   deathCalendar: CalendarType | null;
   hasAccount: boolean;
   portraitUrl?: string | null;
+  isDivorced?: boolean;
 }
 
 export interface TreeFamilyUnit {
@@ -92,6 +93,7 @@ function sanitizeTreeMember(
   profile: MemberProfile,
   isSpouse: boolean,
   branchNameById: ReadonlyMap<string, string>,
+  isDivorced = false,
 ): TreeMember {
   const branchName = profile.branchId ? (branchNameById.get(profile.branchId) ?? null) : null;
 
@@ -103,6 +105,7 @@ function sanitizeTreeMember(
       status: 'REMOVED',
       isAnonymous: true,
       isSpouse,
+      isDivorced: false,
       gender: null,
       generation: profile.generation,
       branchId: profile.branchId,
@@ -120,6 +123,7 @@ function sanitizeTreeMember(
     status: profile.status,
     isAnonymous: false,
     isSpouse,
+    isDivorced,
     gender: profile.gender,
     generation: profile.generation,
     branchId: profile.branchId,
@@ -180,6 +184,7 @@ export function buildClanTreeIndex(
   const parentsMap = new Map<string, Set<string>>();
   const childrenMap = new Map<string, Set<string>>();
   const spousesMap = new Map<string, Set<string>>();
+  const divorcedPairs = new Set<string>();
 
   for (const rel of relationships) {
     if (!rel.active) continue;
@@ -198,6 +203,11 @@ export function buildClanTreeIndex(
 
       if (!spousesMap.has(rel.toId)) spousesMap.set(rel.toId, new Set());
       spousesMap.get(rel.toId)!.add(rel.fromId);
+
+      if (rel.endReason === 'DIVORCED') {
+        divorcedPairs.add(`${rel.fromId}:${rel.toId}`);
+        divorcedPairs.add(`${rel.toId}:${rel.fromId}`);
+      }
     }
   }
 
@@ -248,13 +258,18 @@ export function buildClanTreeIndex(
     placedProfileIds.add(primaryId);
     const members: TreeMember[] = [sanitizeTreeMember(primary, false, branchNameById)];
 
+    const spouses: TreeMember[] = [];
     for (const spouseId of spousesMap.get(primaryId) ?? []) {
       if (placedProfileIds.has(spouseId)) continue;
       const spouse = profileById.get(spouseId);
       if (!spouse) continue;
       placedProfileIds.add(spouseId);
-      members.push(sanitizeTreeMember(spouse, true, branchNameById));
+      // Như máy chủ: hồ sơ đã ẩn thì không lộ việc ly hôn.
+      const isDivorced =
+        primary.status !== 'REMOVED' && divorcedPairs.has(`${primaryId}:${spouseId}`);
+      spouses.push(sanitizeTreeMember(spouse, true, branchNameById, isDivorced));
     }
+    members.push(...spouses.sort((a, b) => Number(a.isDivorced) - Number(b.isDivorced)));
 
     const generation = primary.generation ?? fallbackGeneration;
     const branchId = primary.branchId;

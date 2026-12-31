@@ -31,6 +31,27 @@ async function flushUi(rounds = 6) {
   }
 }
 
+function press(container: HTMLElement, selector: string, text: string) {
+  const target = Array.from(container.querySelectorAll<HTMLElement>(selector)).find((el) =>
+    el.textContent?.includes(text),
+  );
+  expect(target, `không thấy "${text}"`).toBeDefined();
+  return act(async () => {
+    target!.click();
+  });
+}
+
+/** Mở trang chi tiết của một đơn từ danh sách. */
+async function openRequest(container: HTMLElement, text = '') {
+  await press(container, 'a.rq-row', text);
+  await flushUi();
+}
+
+async function backToList(container: HTMLElement) {
+  await press(container, 'a.rq-back-link', 'Đơn gia nhập');
+  await flushUi();
+}
+
 const clanHeadMe: Me = {
   id: 'acc-clan-head',
   accountCode: 'ACC00001',
@@ -156,7 +177,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     await flushUi();
 
     // Trang 1: đúng 20 dòng đầu (REQP01..REQP20), chưa có REQP21, có nút "Xem thêm"
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(20);
+    expect(container.querySelectorAll('.rq-row')).toHaveLength(20);
     expect(container.textContent).toContain('REQP01');
     expect(container.textContent).toContain('REQP20');
     expect(container.textContent).not.toContain('REQP21');
@@ -173,7 +194,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     await flushUi();
 
     expect(requestedUrls[1]).toContain('cursor=jr-pending-20');
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(25);
+    expect(container.querySelectorAll('.rq-row')).toHaveLength(25);
     expect(container.textContent).toContain('REQP25');
     const loadMoreAfter = Array.from(container.querySelectorAll('button')).find(
       (btn) => btn.textContent?.trim() === 'Xem thêm',
@@ -181,20 +202,13 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     expect(loadMoreAfter).toBeUndefined();
 
     // Đổi bộ lọc sang APPROVED -> reset cursor (request mới KHÔNG mang cursor cũ) và chỉ hiển thị 2 bản ghi APPROVED
-    const statusSelect = container.querySelector('#join-request-status-filter') as HTMLSelectElement;
-    expect(statusSelect).not.toBeNull();
-
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
-      setter?.call(statusSelect, 'APPROVED');
-      statusSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await press(container, '[role="tab"]', 'Đã duyệt');
     await flushUi();
 
     const approvedCall = requestedUrls.find((u) => u.includes('status=APPROVED'));
     expect(approvedCall).toBeDefined();
     expect(approvedCall).not.toContain('cursor=');
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(container.querySelectorAll('.rq-row')).toHaveLength(2);
     expect(container.textContent).toContain('REQA01');
     expect(container.textContent).toContain('REQA02');
     expect(container.textContent).not.toContain('REQP01');
@@ -292,14 +306,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
       ),
     ).toBeUndefined();
 
-    const approveBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    expect(approveBtn).toBeDefined();
-    await act(async () => {
-      approveBtn!.click();
-    });
-    await flushUi();
+    await openRequest(container);
 
     // Không có hồ sơ trống -> tự chọn "Tạo hồ sơ mới", chưa chọn vị trí -> bấm duyệt phải báo lỗi
     const form = container.querySelector('#join-request-decision-form') as HTMLFormElement;
@@ -312,12 +319,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     expect(approveBodies).toHaveLength(0);
 
     // Chọn "Nối vào cây" -> ô nhập generation ẩn đi, hiện chọn người thân và đời dự kiến
-    const connectBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Nối vào cây'),
-    );
-    await act(async () => {
-      connectBtn!.click();
-    });
+    await press(container, 'label.jr-option', 'Nối vào cây');
     await flushUi(2);
     expect(container.querySelector('#join-new-profile-generation')).toBeNull();
 
@@ -459,13 +461,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     });
     await flushUi();
 
-    const approveBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    await act(async () => {
-      approveBtn!.click();
-    });
-    await flushUi();
+    await openRequest(container);
 
     // Chọn prof-placed (không nằm trong /tree/unplaced) -> ẩn bước chọn vị trí và gửi không có placement
     const existingPicker = container.querySelector('#join-request-profile') as HTMLInputElement;
@@ -491,16 +487,10 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     expect(approveBodies).toHaveLength(1);
     expect(approveBodies[0]).toEqual({ profileId: 'prof-placed' });
 
-    // Mở lại modal khi /tree/unplaced bị lỗi -> KHÔNG đoán, vẫn hiện bước chọn vị trí
+    // Mở lại đơn khi /tree/unplaced bị lỗi -> KHÔNG đoán, vẫn hiện bước chọn vị trí
     unplacedShouldFail = true;
     queryClient.clear();
-    await act(async () => {
-      const btn = Array.from(container.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === 'Chấp thuận',
-      );
-      btn?.click();
-    });
-    await flushUi();
+    await openRequest(container);
 
     const picker2 = container.querySelector('#join-request-profile') as HTMLInputElement;
     await act(async () => {
@@ -515,7 +505,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
       (placedOpt2 as HTMLElement).click();
     });
     await flushUi(2);
-    expect(container.textContent).toContain('Xếp vị trí trên cây gia phả');
+    expect(container.textContent).toContain('Vị trí trên cây');
     expect(container.textContent).toContain('Chưa xác định vị trí');
   });
 
@@ -614,13 +604,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     expect(container.textContent).toContain('Là con của Nguyễn Chi Khác');
 
     // Mở duyệt: ProfilePicker người thân chỉ có Nguyễn Trong Chi (chi mình), không có Nguyễn Chi Khác
-    const approveBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    await act(async () => {
-      approveBtn!.click();
-    });
-    await flushUi();
+    await openRequest(container);
     const relPicker = container.querySelector('#join-placement-relative') as HTMLInputElement;
     expect(relPicker).not.toBeNull();
     expect(container.textContent).toContain('chuyển yêu cầu lên Trưởng họ');
@@ -635,14 +619,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     expect(optionsText.some((t) => t?.includes('Nguyễn Trong Chi'))).toBe(true);
     expect(optionsText.some((t) => t?.includes('Nguyễn Chi Khác'))).toBe(false);
 
-    // Đóng modal duyệt và bấm "Chuyển lên Trưởng họ"
-    const cancelBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Hủy',
-    );
-    await act(async () => {
-      cancelBtn!.click();
-    });
-    await flushUi(2);
+    // Bấm "Chuyển lên Trưởng họ"
 
     const escalateBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Chuyển lên Trưởng họ'),
@@ -653,7 +630,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     });
     await flushUi(2);
 
-    const reasonArea = container.querySelector(
+    const reasonArea = document.querySelector(
       '#join-request-escalate-reason',
     ) as HTMLTextAreaElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
@@ -662,7 +639,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
       reasonArea.dispatchEvent(new Event('input', { bubbles: true }));
       reasonArea.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    const escalateForm = container.querySelector('#join-request-decision-form') as HTMLFormElement;
+    const escalateForm = document.querySelector('#join-escalate-form') as HTMLFormElement;
     await act(async () => {
       escalateForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -671,7 +648,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     expect(escalateBodies).toEqual([{ reason: 'Người thân ở chi khác' }]);
   });
 
-  it('Trưởng họ chọn chi khi tạo hồ sơ mới: tải đủ nhiều trang chi, mặc định theo chi người thân, đổi người thân đổi theo, tự chọn thì giữ, mở lại hộp thoại đặt lại', async () => {
+  it('Trưởng họ chọn chi khi tạo hồ sơ mới: tải đủ nhiều trang chi, mặc định theo chi người thân, đổi người thân đổi theo, tự chọn thì giữ, mở lại đơn thì đặt lại', async () => {
     const approveBodies: Array<Record<string, unknown>> = [];
     const escalatedReq: JoinRequestInboxItem = {
       ...makeRequest(1, 'PENDING'),
@@ -786,13 +763,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     expect(branchUrls.length).toBeGreaterThanOrEqual(2);
     expect(branchUrls[1]).toContain('cursor=branch-1');
 
-    const approveBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    await act(async () => {
-      approveBtn!.click();
-    });
-    await flushUi();
+    await openRequest(container);
 
     const branchSelect = container.querySelector('#join-new-profile-branch') as HTMLSelectElement;
     expect(branchSelect).not.toBeNull();
@@ -844,19 +815,9 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     await flushUi(2);
     expect(branchSelect.value).toBe('branch-2');
 
-    // Đóng hộp thoại và mở lại -> đặt lại từ đầu về mặc định theo người thân (branch-2) và hiện lại gợi ý
-    const cancelBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Hủy',
-    );
-    await act(async () => {
-      cancelBtn!.click();
-    });
-    await flushUi(2);
-
-    await act(async () => {
-      approveBtn!.click();
-    });
-    await flushUi();
+    // Quay lại danh sách rồi mở lại đơn -> đặt lại từ đầu về mặc định theo người thân (branch-2) và hiện lại gợi ý
+    await backToList(container);
+    await openRequest(container);
 
     const reopenedSelect = container.querySelector('#join-new-profile-branch') as HTMLSelectElement;
     expect(reopenedSelect.value).toBe('branch-2');
@@ -1007,13 +968,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     await flushUi();
 
     // 1. Yêu cầu targetScope.branchId = null -> chọn "" (toàn họ) thì không gửi branchId
-    const approveBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    await act(async () => {
-      approveBtn!.click();
-    });
-    await flushUi();
+    await openRequest(container);
 
     const branchSelect = container.querySelector('#join-new-profile-branch') as HTMLSelectElement;
     const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
@@ -1050,22 +1005,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     ).toBe(false);
 
     // 2. Chọn yêu cầu đã có targetScope.branchId = branch-1 -> không có lựa chọn toàn họ, mặc định theo chi yêu cầu
-    const secondRowBtn = Array.from(container.querySelectorAll('button.row-select')).find((b) =>
-      b.textContent?.includes('Nguyễn Có Chi'),
-    );
-    expect(secondRowBtn).toBeDefined();
-    await act(async () => {
-      (secondRowBtn as HTMLElement).click();
-    });
-    await flushUi(2);
-
-    const approveBtn2 = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    await act(async () => {
-      approveBtn2!.click();
-    });
-    await flushUi();
+    await openRequest(container, 'Nguyễn Có Chi');
 
     const branchSelect2 = container.querySelector('#join-new-profile-branch') as HTMLSelectElement;
     const optionValues2 = Array.from(branchSelect2.options).map((o) => o.value);
@@ -1132,13 +1072,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     });
     await flushUi();
 
-    const approveBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    await act(async () => {
-      approveBtn!.click();
-    });
-    await flushUi();
+    await openRequest(container);
 
     expect(container.querySelector('#join-new-profile-branch')).toBeNull();
     expect(container.textContent).toContain('Hồ sơ mới sẽ thuộc Chi Trưởng.');
@@ -1192,7 +1126,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
         <QueryClientProvider client={queryClient2}>
           <ToastProvider>
             <MeProvider>
-              <MemoryRouter initialEntries={['/join-requests']}>
+              <MemoryRouter key="clan-head" initialEntries={['/join-requests']}>
                 <JoinRequestsPage />
               </MemoryRouter>
             </MeProvider>
@@ -1202,13 +1136,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     });
     await flushUi();
 
-    const approveBtnHead = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    await act(async () => {
-      approveBtnHead!.click();
-    });
-    await flushUi();
+    await openRequest(container);
 
     expect(container.querySelector('#join-request-profile')).not.toBeNull();
     expect(container.querySelector('#join-new-profile-branch')).toBeNull();
@@ -1302,13 +1230,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     });
     await flushUi();
 
-    const approveBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Chấp thuận',
-    );
-    await act(async () => {
-      approveBtn!.click();
-    });
-    await flushUi();
+    await openRequest(container);
 
     const branchSelect = container.querySelector('#join-new-profile-branch') as HTMLSelectElement;
     expect(branchSelect).not.toBeNull();
@@ -1318,7 +1240,7 @@ describe('JoinRequestsPage — Cursor pagination (Xem thêm) & reset cursor khi 
     expect(branchErr?.textContent).toContain('Máy chủ chi tạm gián đoạn');
 
     const submitBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Xác nhận chấp thuận',
+      (b) => b.textContent?.trim() === 'Duyệt và tạo hồ sơ',
     ) as HTMLButtonElement | undefined;
     expect(submitBtn).toBeDefined();
     expect(submitBtn!.disabled).toBe(true);

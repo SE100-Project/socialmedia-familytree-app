@@ -1,18 +1,40 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ApiError } from '../../lib/api';
 import { genealogyApi } from '../../lib/genealogy-api';
+import { useT } from '../../lib/i18n';
+import { translateServerMessage } from '../../lib/i18n/server-messages';
 import {
   SUPPORT_CATEGORY_LABELS,
   SUPPORT_QUERY_KEYS,
   supportApi,
   validateCreateTicketForm,
   type CreateTicketFormErrors,
+  type CreateTicketFormValues,
   type SupportTicketCategory,
   type SupportTicketView,
 } from '../../lib/support-api';
 import { ProfilePicker } from '../genealogy/ProfilePicker';
-import { Button, FormField, Input, Modal, useToast } from '../ui';
+import { Button, Dialog, FormField, Input, useToast } from '../ui';
+import './support.css';
+
+const CATEGORIES = Object.keys(SUPPORT_CATEGORY_LABELS) as SupportTicketCategory[];
+
+const FIELD_IDS: Record<keyof CreateTicketFormErrors, string> = {
+  targetProfileId: 'ticket-profile',
+  title: 'ticket-title',
+  description: 'ticket-description',
+  reason: 'ticket-reason',
+};
+const FIELDS = Object.keys(FIELD_IDS) as (keyof CreateTicketFormErrors)[];
+
+const EMPTY: CreateTicketFormValues = {
+  category: 'PROFILE_DATA',
+  title: '',
+  description: '',
+  reason: '',
+  targetProfileId: '',
+};
 
 interface CreateTicketModalProps {
   isOpen: boolean;
@@ -21,357 +43,240 @@ interface CreateTicketModalProps {
   onCreated?: (ticket: SupportTicketView) => void;
 }
 
-const CATEGORIES: SupportTicketCategory[] = [
-  'PROFILE_DATA',
-  'ACCOUNT_LINK',
-  'SYSTEM_ERROR',
-  'OTHER',
-];
-
-function focusFirst(ids: Array<string | false | undefined | null>) {
-  const firstId = ids.find((id): id is string => Boolean(id));
-  if (!firstId) return;
-  window.setTimeout(() => document.getElementById(firstId)?.focus(), 0);
+/** Mỗi lần mở là một biểu mẫu trống. */
+export function CreateTicketModal({ isOpen, ...props }: CreateTicketModalProps) {
+  return isOpen ? <CreateTicketDialog {...props} /> : null;
 }
 
-export function CreateTicketModal({
-  isOpen,
+function CreateTicketDialog({
   onClose,
   hasProfile,
   onCreated,
-}: CreateTicketModalProps) {
-  const queryClient = useQueryClient();
+}: Omit<CreateTicketModalProps, 'isOpen'>) {
+  const t = useT();
   const toast = useToast();
-
-  const [category, setCategory] = useState<SupportTicketCategory>('PROFILE_DATA');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [reason, setReason] = useState('');
-  const [targetProfileId, setTargetProfileId] = useState('');
-  const [manualUuidMode, setManualUuidMode] = useState(false);
+  const queryClient = useQueryClient();
+  const [values, setValues] = useState(EMPTY);
+  const [manualCode, setManualCode] = useState(false);
   const [errors, setErrors] = useState<CreateTicketFormErrors>({});
-  const [submitError, setSubmitError] = useState('');
+  const [failure, setFailure] = useState('');
 
-  const wasOpenRef = useRef(false);
-  useEffect(() => {
-    const justOpened = isOpen && !wasOpenRef.current;
-    wasOpenRef.current = isOpen;
-    if (!justOpened) return;
-    setCategory('PROFILE_DATA');
-    setTitle('');
-    setDescription('');
-    setReason('');
-    setTargetProfileId('');
-    setManualUuidMode(false);
-    setErrors({});
-    setSubmitError('');
-  }, [isOpen]);
-
+  const pickFromList = hasProfile && !manualCode;
   const profilesQuery = useQuery({
     queryKey: ['profiles', 'support-ticket-picker'],
     queryFn: () => genealogyApi.listAllProfiles(),
-    enabled: isOpen && hasProfile && !manualUuidMode,
+    enabled: pickFromList,
     staleTime: 60_000,
   });
-
   const branchesQuery = useQuery({
     queryKey: ['branches', 'support-ticket-picker'],
     queryFn: () => genealogyApi.listBranches(100),
-    enabled: isOpen && hasProfile && !manualUuidMode,
+    enabled: pickFromList,
     staleTime: 60_000,
   });
-
   const profiles = useMemo(() => profilesQuery.data ?? [], [profilesQuery.data]);
   const branchNameById = useMemo(
-    () => new Map((branchesQuery.data?.items ?? []).map((b) => [b.id, b.name])),
+    () => new Map((branchesQuery.data?.items ?? []).map((branch) => [branch.id, branch.name])),
     [branchesQuery.data],
   );
 
+  // Mã nhập tay không có trong danh sách thì ô chọn không hiện được; bỏ đi để không gửi nhầm.
+  const code = values.targetProfileId.trim();
+  const hiddenCode =
+    pickFromList &&
+    profilesQuery.isSuccess &&
+    code !== '' &&
+    !profiles.some((profile) => profile.id === code);
   useEffect(() => {
-    if (!isOpen || manualUuidMode || !hasProfile || !profilesQuery.isSuccess) return;
-    const trimmed = targetProfileId.trim();
-    if (!trimmed) return;
-    if (!profiles.some((p) => p.id === trimmed)) {
-      setTargetProfileId('');
-    }
-  }, [isOpen, manualUuidMode, hasProfile, profilesQuery.isSuccess, profiles, targetProfileId]);
+    if (hiddenCode) setValues((previous) => ({ ...previous, targetProfileId: '' }));
+  }, [hiddenCode]);
 
   const mutation = useMutation({
-    mutationFn: async () => {
-      const validation = validateCreateTicketForm({
-        category,
-        title,
-        description,
-        reason,
-        targetProfileId,
-      });
-      if (!validation.valid) {
-        setErrors(validation.errors);
-        focusFirst([
-          validation.errors.targetProfileId && 'ticket-profile',
-          validation.errors.title && 'ticket-title',
-          validation.errors.description && 'ticket-description',
-          validation.errors.reason && 'ticket-reason',
-        ]);
-        throw new Error('VALIDATION_FAILED');
-      }
-      return supportApi.create({
-        category,
-        title: title.trim(),
-        description: description.trim(),
-        reason: reason.trim(),
-        targetProfileId: targetProfileId.trim() || null,
-      });
-    },
+    mutationFn: () =>
+      supportApi.create({
+        category: values.category,
+        title: values.title.trim(),
+        description: values.description.trim(),
+        reason: values.reason.trim(),
+        targetProfileId: code || null,
+      }),
     onSuccess: (created) => {
       toast.show(
         'success',
         created.status === 'CONFIRMED'
-          ? 'Phiếu đã được tự động xác nhận và chuyển sang hàng đợi Kỹ thuật viên.'
-          : 'Đã gửi phiếu hỗ trợ. Vui lòng chờ Trưởng chi hoặc Trưởng họ xác nhận.',
+          ? t('Đã gửi phiếu tới Kỹ thuật viên.')
+          : t('Đã gửi phiếu. Trưởng chi hoặc Trưởng họ sẽ xác nhận.'),
       );
       void queryClient.invalidateQueries({ queryKey: SUPPORT_QUERY_KEYS.all });
       onCreated?.(created);
       onClose();
     },
-    onError: (err) => {
-      if (err instanceof Error && err.message === 'VALIDATION_FAILED') return;
-      setSubmitError(
-        err instanceof ApiError
-          ? err.message
-          : 'Không thể gửi phiếu hỗ trợ. Vui lòng thử lại.',
-      );
-    },
+    onError: (error) =>
+      setFailure(
+        error instanceof ApiError
+          ? translateServerMessage(t, error.message)
+          : t('Chưa gửi được phiếu. Thử lại.'),
+      ),
   });
 
-  function handleBlur(field: keyof CreateTicketFormErrors) {
-    const check = validateCreateTicketForm({
-      category,
-      title,
-      description,
-      reason,
-      targetProfileId,
+  function update(patch: Partial<CreateTicketFormValues>) {
+    setValues((previous) => ({ ...previous, ...patch }));
+    setErrors((previous) => {
+      const next = { ...previous };
+      for (const field of FIELDS) {
+        // Đổi loại yêu cầu thì hồ sơ có thể thành không bắt buộc.
+        if (field in patch || (field === 'targetProfileId' && patch.category)) delete next[field];
+      }
+      return next;
     });
-    setErrors((prev) => ({ ...prev, [field]: check.errors[field] }));
   }
 
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    setErrors({});
-    setSubmitError('');
-    if (!mutation.isPending) mutation.mutate();
+  function checkField(field: keyof CreateTicketFormErrors) {
+    const { errors: found } = validateCreateTicketForm(values);
+    setErrors((previous) => ({ ...previous, [field]: found[field] }));
   }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (mutation.isPending) return;
+    setFailure('');
+    const check = validateCreateTicketForm(values);
+    setErrors(check.errors);
+    if (!check.valid) {
+      const first = FIELDS.find((field) => check.errors[field]);
+      if (first) document.getElementById(FIELD_IDS[first])?.focus();
+      return;
+    }
+    mutation.mutate();
+  }
+
+  const required = values.category === 'PROFILE_DATA';
+  const errorOf = (field: keyof CreateTicketFormErrors) =>
+    errors[field] ? t(errors[field]) : undefined;
+
+  const longText = (field: 'description' | 'reason', label: string, rows: number, max: number) => (
+    <FormField
+      label={label}
+      htmlFor={FIELD_IDS[field]}
+      errorId={`${FIELD_IDS[field]}-error`}
+      required
+      error={errorOf(field)}
+    >
+      <textarea
+        id={FIELD_IDS[field]}
+        className="textarea-input"
+        rows={rows}
+        maxLength={max}
+        value={values[field]}
+        aria-invalid={Boolean(errors[field]) || undefined}
+        aria-describedby={errors[field] ? `${FIELD_IDS[field]}-error` : undefined}
+        onChange={(event) => update({ [field]: event.target.value })}
+        onBlur={() => checkField(field)}
+      />
+    </FormField>
+  );
 
   return (
-    <Modal
-      isOpen={isOpen}
+    <Dialog
+      isOpen
       onClose={() => !mutation.isPending && onClose()}
-      title="Gửi phiếu hỗ trợ dữ liệu"
+      title={t('Gửi phiếu hỗ trợ')}
       footer={
-        <div className="funds-modal-footer">
-          <Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>
-            Hủy
+        <>
+          <Button type="button" variant="secondary" disabled={mutation.isPending} onClick={onClose}>
+            {t('Hủy')}
           </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            form="create-support-ticket-form"
-            isLoading={mutation.isPending}
-          >
-            Gửi phiếu hỗ trợ
+          <Button type="submit" form="create-support-ticket-form" isLoading={mutation.isPending}>
+            {t('Gửi phiếu')}
           </Button>
-        </div>
+        </>
       }
     >
-      <form
-        id="create-support-ticket-form"
-        onSubmit={handleSubmit}
-        noValidate
-        className="stack-md"
-      >
-        {submitError && (
-          <div className="alert alert-error" role="alert">
-            {submitError}
-          </div>
+      <form id="create-support-ticket-form" className="sp-form" noValidate onSubmit={submit}>
+        {failure && (
+          <p role="alert" className="alert alert-error sp-error">
+            {failure}
+          </p>
         )}
-
-        <FormField label="Loại yêu cầu" htmlFor="ticket-category" required>
+        <FormField label={t('Loại yêu cầu')} htmlFor="ticket-category">
           <select
             id="ticket-category"
-            className="ui-input"
-            value={category}
-            onChange={(e) => {
-              setCategory(e.target.value as SupportTicketCategory);
-              if (errors.targetProfileId) {
-                setErrors((prev) => ({ ...prev, targetProfileId: undefined }));
-              }
-            }}
+            className="select-input"
+            value={values.category}
+            onChange={(event) => update({ category: event.target.value as SupportTicketCategory })}
           >
-            {CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>
-                {SUPPORT_CATEGORY_LABELS[cat]}
+            {CATEGORIES.map((category) => (
+              <option key={category} value={category}>
+                {t(SUPPORT_CATEGORY_LABELS[category])}
               </option>
             ))}
           </select>
         </FormField>
 
-        <div className="stack-sm">
-          {!manualUuidMode && hasProfile ? (
-            <ProfilePicker
-              id="ticket-profile"
-              label={
-                category === 'PROFILE_DATA'
-                  ? 'Hồ sơ cần hỗ trợ'
-                  : 'Hồ sơ liên quan (tùy chọn)'
-              }
-              required={category === 'PROFILE_DATA'}
-              profiles={profiles}
-              branchNameById={branchNameById}
-              value={targetProfileId}
-              error={errors.targetProfileId}
-              hint={
-                profilesQuery.isError
-                  ? 'Không tải được danh sách hồ sơ. Bạn có thể chuyển sang nhập mã hồ sơ.'
-                  : 'Chọn đúng hồ sơ cần Kỹ thuật viên kiểm tra hoặc sửa dữ liệu.'
-              }
-              onChange={(val) => {
-                setTargetProfileId(val);
-                if (errors.targetProfileId) {
-                  setErrors((prev) => ({ ...prev, targetProfileId: undefined }));
-                }
-              }}
+        {pickFromList ? (
+          <ProfilePicker
+            id={FIELD_IDS.targetProfileId}
+            label={required ? t('Hồ sơ cần sửa') : t('Hồ sơ liên quan (không bắt buộc)')}
+            required={required}
+            profiles={profiles}
+            branchNameById={branchNameById}
+            value={values.targetProfileId}
+            error={
+              errorOf('targetProfileId') ??
+              (profilesQuery.isError
+                ? t('Chưa tải được danh sách hồ sơ. Bạn có thể nhập mã hồ sơ.')
+                : undefined)
+            }
+            onChange={(targetProfileId) => update({ targetProfileId })}
+          />
+        ) : (
+          <FormField
+            label={required ? t('Mã hồ sơ cần sửa') : t('Mã hồ sơ liên quan (không bắt buộc)')}
+            htmlFor={FIELD_IDS.targetProfileId}
+            errorId="ticket-profile-error"
+            required={required}
+            error={errorOf('targetProfileId')}
+          >
+            <Input
+              id={FIELD_IDS.targetProfileId}
+              value={values.targetProfileId}
+              hasError={Boolean(errors.targetProfileId)}
+              aria-describedby={errors.targetProfileId ? 'ticket-profile-error' : undefined}
+              onChange={(event) => update({ targetProfileId: event.target.value })}
+              onBlur={() => checkField('targetProfileId')}
             />
-          ) : (
-            <FormField
-              label={
-                category === 'PROFILE_DATA'
-                  ? 'Mã hồ sơ cần hỗ trợ'
-                  : 'Mã hồ sơ liên quan (tùy chọn)'
-              }
-              htmlFor="ticket-profile"
-              errorId="ticket-profile-error"
-              required={category === 'PROFILE_DATA'}
-              error={errors.targetProfileId}
-              hint="Nhập đúng mã định danh của hồ sơ trong dòng họ."
-            >
-              <Input
-                id="ticket-profile"
-                value={targetProfileId}
-                hasError={Boolean(errors.targetProfileId)}
-                aria-describedby={errors.targetProfileId ? 'ticket-profile-error' : undefined}
-                placeholder="VD: 550e8400-e29b-41d4-a716-446655440000"
-                onChange={(e) => {
-                  setTargetProfileId(e.target.value);
-                  if (errors.targetProfileId) {
-                    setErrors((prev) => ({ ...prev, targetProfileId: undefined }));
-                  }
-                }}
-                onBlur={() => handleBlur('targetProfileId')}
-              />
-            </FormField>
-          )}
-          {hasProfile && (
-            <button
-              type="button"
-              className="tx-history-link"
-              style={{ alignSelf: 'flex-start' }}
-              onClick={() => {
-                setManualUuidMode((prev) => {
-                  const next = !prev;
-                  if (!next && profilesQuery.isSuccess) {
-                    const trimmed = targetProfileId.trim();
-                    if (trimmed && !profiles.some((p) => p.id === trimmed)) {
-                      setTargetProfileId('');
-                    }
-                  }
-                  return next;
-                });
-              }}
-            >
-              {manualUuidMode ? 'Chọn từ danh sách hồ sơ' : 'Nhập mã hồ sơ thủ công'}
-            </button>
-          )}
-        </div>
+          </FormField>
+        )}
+        {hasProfile && (
+          <button
+            type="button"
+            className="sp-manual"
+            onClick={() => setManualCode((previous) => !previous)}
+          >
+            {manualCode ? t('Chọn từ danh sách hồ sơ') : t('Nhập mã hồ sơ')}
+          </button>
+        )}
 
         <FormField
-          label="Tiêu đề"
-          htmlFor="ticket-title"
+          label={t('Tiêu đề')}
+          htmlFor={FIELD_IDS.title}
           errorId="ticket-title-error"
           required
-          error={errors.title}
+          error={errorOf('title')}
         >
           <Input
-            id="ticket-title"
+            id={FIELD_IDS.title}
             maxLength={200}
-            value={title}
+            value={values.title}
             hasError={Boolean(errors.title)}
             aria-describedby={errors.title ? 'ticket-title-error' : undefined}
-            placeholder="VD: Đính chính ngày mất của cụ Nguyễn Văn A"
-            onChange={(e) => {
-              setTitle(e.target.value);
-              if (errors.title) setErrors((prev) => ({ ...prev, title: undefined }));
-            }}
-            onBlur={() => handleBlur('title')}
+            onChange={(event) => update({ title: event.target.value })}
+            onBlur={() => checkField('title')}
           />
-          <span className="funds-char-count" aria-hidden="true">
-            {title.length}/200
-          </span>
         </FormField>
-
-        <FormField
-          label="Mô tả lỗi và dữ liệu cần sửa"
-          htmlFor="ticket-description"
-          errorId="ticket-description-error"
-          required
-          error={errors.description}
-        >
-          <textarea
-            id="ticket-description"
-            className={`ui-input${errors.description ? ' has-error' : ''}`}
-            rows={3}
-            maxLength={3000}
-            value={description}
-            aria-invalid={Boolean(errors.description)}
-            aria-describedby={errors.description ? 'ticket-description-error' : undefined}
-            placeholder="Ghi rõ thông tin hiện tại bị sai và thông tin chính xác cần cập nhật..."
-            onChange={(e) => {
-              setDescription(e.target.value);
-              if (errors.description) setErrors((prev) => ({ ...prev, description: undefined }));
-            }}
-            onBlur={() => handleBlur('description')}
-          />
-          <span className="funds-char-count" aria-hidden="true">
-            {description.length}/3000
-          </span>
-        </FormField>
-
-        <FormField
-          label="Lý do cần Kỹ thuật viên can thiệp"
-          htmlFor="ticket-reason"
-          errorId="ticket-reason-error"
-          required
-          error={errors.reason}
-        >
-          <textarea
-            id="ticket-reason"
-            className={`ui-input${errors.reason ? ' has-error' : ''}`}
-            rows={2}
-            maxLength={1000}
-            value={reason}
-            aria-invalid={Boolean(errors.reason)}
-            aria-describedby={errors.reason ? 'ticket-reason-error' : undefined}
-            placeholder="VD: Hồ sơ đã mất nên không thể đề nghị sửa bằng luồng thông thường..."
-            onChange={(e) => {
-              setReason(e.target.value);
-              if (errors.reason) setErrors((prev) => ({ ...prev, reason: undefined }));
-            }}
-            onBlur={() => handleBlur('reason')}
-          />
-          <span className="funds-char-count" aria-hidden="true">
-            {reason.length}/1000
-          </span>
-        </FormField>
+        {longText('description', t('Đang sai gì, cần sửa thành gì'), 4, 3000)}
+        {longText('reason', t('Vì sao cần Kỹ thuật viên'), 2, 1000)}
       </form>
-    </Modal>
+    </Dialog>
   );
 }

@@ -1,0 +1,121 @@
+/* Ô mật khẩu (pw-) */
+.pw-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.pw-field .ui-input {
+  padding-right: 48px;
+}
+
+.pw-field input::-ms-reveal,
+.pw-field input::-ms-clear {
+  display: none;
+}
+
+.pw-field .ui-input:focus,
+.pw-field .ui-input--error,
+.pw-field .ui-input--error:focus {
+  padding-right: 47px;
+}
+
+.pw-toggle {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pw-toggle:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
+}
+
+/* Ô nhập mã 6 chữ số (code-) */
+.code-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.code-box {
+  width: 100%;
+  min-width: 0;
+  height: 60px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: 1.75rem;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  caret-color: var(--brand-primary);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    color 0.15s ease;
+}
+
+.code-box:focus {
+  outline: none;
+  border-color: var(--brand-primary);
+  box-shadow:
+    inset 0 0 0 1px var(--brand-primary),
+    0 0 0 4px var(--brand-primary-ring);
+}
+
+.code-box.is-error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.code-box.is-error:focus {
+  border-color: var(--danger);
+  box-shadow:
+    inset 0 0 0 1px var(--danger),
+    0 0 0 4px color-mix(in srgb, var(--danger) 28%, transparent);
+}
+
+.code-box:disabled {
+  background: var(--neutral-soft);
+  border-color: var(--border);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+@media (max-width: 419px) {
+  .code-grid {
+    gap: 6px;
+  }
+
+  .code-box {
+    height: 52px;
+    font-size: 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pw-toggle,
+  .code-box {
+    transition: none;
+  }
+}

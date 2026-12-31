@@ -33,6 +33,7 @@ export const NOTIFICATION_TYPES = {
   POST_REACTED: 'POST_REACTED',
   COMMENT_REACTED: 'COMMENT_REACTED',
   POST_MENTIONED: 'POST_MENTIONED',
+  POST_TAGGED: 'POST_TAGGED',
   POST_SHARED: 'POST_SHARED',
   CLAN_HEAD_TRANSFERRED: 'CLAN_HEAD_TRANSFERRED',
 } as const;
@@ -78,6 +79,7 @@ export type FeedGroupedNotificationType =
   | typeof NOTIFICATION_TYPES.POST_REACTED
   | typeof NOTIFICATION_TYPES.COMMENT_REACTED
   | typeof NOTIFICATION_TYPES.POST_MENTIONED
+  | typeof NOTIFICATION_TYPES.POST_TAGGED
   | typeof NOTIFICATION_TYPES.POST_SHARED;
 
 /**
@@ -100,6 +102,8 @@ export function buildFeedNotificationContent(
       return `Có ${count} người đã bày tỏ cảm xúc về bình luận của bạn.`;
     case NOTIFICATION_TYPES.POST_MENTIONED:
       return `Có ${count} người đã nhắc đến bạn trong một bài viết.`;
+    case NOTIFICATION_TYPES.POST_TAGGED:
+      return 'Bạn đã được gắn thẻ trong một bài viết, đang chờ xác nhận.';
     case NOTIFICATION_TYPES.POST_SHARED:
       return `Có ${count} người đã chia sẻ bài viết của bạn.`;
   }
