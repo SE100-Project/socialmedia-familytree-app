@@ -1,0 +1,289 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../components/ui';
+import { messagingApi, type ConversationDetail, type ConversationSummary, type MessageView } from '../lib/messaging-api';
+import { MessagesPage } from './MessagesPage';
+
+const sendMessageWs = vi.fn();
+const markReadWs = vi.fn();
+const startCall = vi.fn();
+const mockChatSocket = {
+  connected: true,
+  unreadConversations: 0,
+  unreadMessages: 0,
+  onlineIds: new Set(['acc-2']),
+  offlineIds: new Set<string>(),
+  setActiveConversationId: vi.fn(),
+  setUnreadTotal: vi.fn(),
+  syncMutedConversations: vi.fn(),
+  setConversationMutedUntil: vi.fn(),
+  refreshUnreadCount: vi.fn().mockResolvedValue(undefined),
+  onMessageNew: () => () => {},
+  onMessageRecalled: () => () => {},
+  onMessageReaction: () => () => {},
+  onConversationRead: () => () => {},
+  onTypingUpdate: () => () => {},
+  sendMessageWs,
+  markReadWs,
+  emitTypingStart: vi.fn(),
+  emitTypingStop: vi.fn(),
+};
+
+vi.mock('../lib/me', () => ({
+  useMe: () => ({
+    user: {
+      id: 'acc-1',
+      accountCode: 'ACC001',
+      profileId: 'prof-1',
+      clanId: 'clan-1',
+      roles: [],
+      displayName: 'Nguyễn A',
+    },
+    loading: false,
+  }),
+  isPureTechSupport: () => false,
+}));
+
+vi.mock('../lib/use-chat-socket', () => ({
+  useChatSocket: () => mockChatSocket,
+}));
+
+const mockCall = {
+  status: 'IDLE' as const,
+  callId: null,
+  conversationId: null,
+  kind: 'AUDIO' as const,
+  peer: null,
+  localStream: null,
+  remoteStream: null,
+  micMuted: false,
+  cameraOff: false,
+  elapsedSec: 0,
+  startCall,
+  acceptCall: vi.fn(),
+  rejectCall: vi.fn(),
+  endCall: vi.fn(),
+  toggleMic: vi.fn(),
+  toggleCamera: vi.fn(),
+};
+
+vi.mock('../lib/use-webrtc-call', () => ({
+  useCall: () => mockCall,
+}));
+
+const sampleConv: ConversationSummary = {
+  id: 'conv-1',
+  clanId: 'clan-1',
+  type: 'DIRECT',
+  name: 'Nguyễn B',
+  avatarUrl: null,
+  branchId: null,
+  onlyAdminsCanPost: false,
+  myRole: 'MEMBER',
+  mutedUntil: null,
+  lastReadAt: null,
+  lastReadMsgId: null,
+  unreadCount: 1,
+  memberCount: 2,
+  peer: {
+    accountId: 'acc-2',
+    fullName: 'Nguyễn B',
+    avatarUrl: null,
+    generation: 3,
+    branchName: 'Chi Nhất',
+    isOnline: true,
+  },
+  lastMessage: {
+    id: 'm1',
+    type: 'TEXT',
+    senderId: 'acc-2',
+    content: 'Gửi tài liệu nhé',
+    hasAttachments: true,
+    recalledAt: null,
+    deletedByModAt: null,
+    createdAt: '2026-12-30T08:00:00.000Z',
+  },
+  lastMessageAt: '2026-12-30T08:00:00.000Z',
+  createdAt: '2026-12-30T07:00:00.000Z',
+};
+
+const sampleDetail: ConversationDetail = {
+  ...sampleConv,
+  members: [
+    {
+      accountId: 'acc-1',
+      fullName: 'Nguyễn A',
+      avatarUrl: null,
+      generation: 3,
+      branchName: 'Chi Nhất',
+      role: 'MEMBER',
+    },
+    {
+      accountId: 'acc-2',
+      fullName: 'Nguyễn B',
+      avatarUrl: null,
+      generation: 3,
+      branchName: 'Chi Nhất',
+      role: 'MEMBER',
+      isOnline: true,
+    },
+  ],
+  blockStatus: { isBlocked: false, blockedByMe: false, blockedByOther: false },
+};
+
+const sampleMessage: MessageView = {
+  id: 'm1',
+  conversationId: 'conv-1',
+  senderId: 'acc-2',
+  senderName: 'Nguyễn B',
+  senderAvatarUrl: null,
+  type: 'TEXT',
+  clientMessageId: null,
+  content: 'Gửi tài liệu nhé',
+  replyTo: null,
+  callMeta: null,
+  attachments: [
+    {
+      id: 'att-1',
+      mediaAssetId: 'doc-1',
+      kind: 'DOCUMENT',
+      fileName: 'gia-pha-2026.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 2048,
+      width: null,
+      height: null,
+      durationSec: null,
+      url: 'https://example.com/gia-pha-2026.pdf',
+      thumbnailUrl: null,
+      sortOrder: 0,
+    },
+  ],
+  reactions: [],
+  recalledAt: null,
+  deletedByModAt: null,
+  createdAt: '2026-12-30T08:00:00.000Z',
+};
+
+function renderPage(initialEntry: string) {
+  return render(
+    <ToastProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path="/messages" element={<MessagesPage />} />
+          <Route path="/messages/:conversationId" element={<MessagesPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>,
+  );
+}
+
+describe('MessagesPage', () => {
+  afterEach(() => cleanup());
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    sendMessageWs.mockReset();
+    markReadWs.mockReset();
+    vi.spyOn(messagingApi, 'listConversations').mockResolvedValue({
+      items: [sampleConv],
+      nextCursor: null,
+      totalUnreadCount: 1,
+    });
+    vi.spyOn(messagingApi, 'getConversationDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(messagingApi, 'listMessages').mockResolvedValue({
+      items: [sampleMessage],
+      nextCursor: null,
+      prevCursor: null,
+    });
+    vi.spyOn(messagingApi, 'searchChatMembers').mockResolvedValue({ items: [] });
+  });
+
+  it('hiển thị danh sách hội thoại, thẻ tải tệp tài liệu và gửi tin nhắn qua Socket.IO', async () => {
+    sendMessageWs.mockResolvedValue({
+      ok: true,
+      message: { ...sampleMessage, id: 'm2', senderId: 'acc-1', content: 'Đã nhận được rồi', attachments: [] },
+    });
+
+    renderPage('/messages/conv-1');
+
+    expect(await screen.findByText('gia-pha-2026.pdf')).toBeTruthy();
+    const downloadLink = screen.getByRole('link', { name: /gia-pha-2026\.pdf/i });
+    expect(downloadLink.getAttribute('download')).toBe('gia-pha-2026.pdf');
+
+    const input = screen.getByLabelText('Nội dung tin nhắn');
+    fireEvent.change(input, { target: { value: 'Đã nhận được rồi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
+
+    await waitFor(() => {
+      expect(sendMessageWs).toHaveBeenCalledWith(
+        expect.objectContaining({ conversationId: 'conv-1', content: 'Đã nhận được rồi' }),
+      );
+    });
+    expect(await screen.findByText('Đã nhận được rồi')).toBeTruthy();
+  });
+
+  it('khóa khung nhập khi phòng bật chế độ chỉ quản trị viên nhắn', async () => {
+    vi.spyOn(messagingApi, 'getConversationDetail').mockResolvedValueOnce({
+      ...sampleDetail,
+      type: 'CLAN',
+      onlyAdminsCanPost: true,
+      myRole: 'MEMBER',
+    });
+
+    renderPage('/messages/conv-1');
+    expect(
+      await screen.findByText('Chỉ quản trị viên mới có thể gửi tin nhắn trong phòng này.'),
+    ).toBeTruthy();
+  });
+
+  it('khóa khung nhập và hiện nút Bỏ chặn khi đang chặn 1-1', async () => {
+    vi.spyOn(messagingApi, 'getConversationDetail').mockResolvedValueOnce({
+      ...sampleDetail,
+      blockStatus: { isBlocked: true, blockedByMe: true, blockedByOther: false },
+    });
+    renderPage('/messages/conv-1');
+    expect(await screen.findByRole('button', { name: 'Bỏ chặn' })).toBeTruthy();
+  });
+
+  it('hiển thị bubble CALL_LOG và kích hoạt gọi thoại từ header / nút Gọi lại', async () => {
+    startCall.mockReset();
+    vi.spyOn(messagingApi, 'listMessages').mockResolvedValueOnce({
+      items: [
+        {
+          ...sampleMessage,
+          id: 'call-log-1',
+          type: 'CALL_LOG',
+          content: null,
+          attachments: [],
+          callMeta: {
+            callId: 'c1',
+            kind: 'AUDIO',
+            status: 'MISSED',
+            durationSec: 0,
+            callerId: 'acc-2',
+            calleeId: 'acc-1',
+          },
+        },
+      ],
+      nextCursor: null,
+      prevCursor: null,
+    });
+
+    renderPage('/messages/conv-1');
+
+    expect(await screen.findByText('Cuộc gọi nhỡ')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Gọi thoại' }));
+    expect(startCall).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', kind: 'AUDIO' }),
+    );
+  });
+
+  it('mở dialog Tin nhắn mới', async () => {
+    renderPage('/messages');
+    const buttons = await screen.findAllByRole('button', { name: /Tin nhắn mới/i });
+    expect(buttons.length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(buttons[0]!);
+    expect(await screen.findByRole('dialog', { name: 'Tin nhắn mới' })).toBeTruthy();
+  });
+});

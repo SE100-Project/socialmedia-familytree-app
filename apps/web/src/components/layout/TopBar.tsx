@@ -1,8 +1,9 @@
-import { Search } from 'lucide-react';
+import { MessageCircle, Search } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useT } from '../../lib/i18n';
-import { getDefaultRouteForUser, useMe } from '../../lib/me';
+import { getDefaultRouteForUser, isPureTechSupport, useMe } from '../../lib/me';
+import { useUnreadMessagesCount } from '../../lib/use-chat-socket';
 import { NotificationBell } from '../notifications/NotificationBell';
 import { AccountMenu } from './AccountMenu';
 import { AllMenu } from './AllMenu';
@@ -20,6 +21,10 @@ export function TopBar({ nav }: { nav: Navigation }) {
   const [searchQuery, setSearchQuery] = useState('');
 
   const hasProfile = Boolean(user?.profileId);
+  const canUseMessages = hasProfile && !isPureTechSupport(user);
+  const unreadMessages = useUnreadMessagesCount();
+  const isMessagesActive =
+    location.pathname === '/messages' || location.pathname.startsWith('/messages/');
   const brandTarget = user ? getDefaultRouteForUser(user) : '/';
 
   function onQuickSearch(e: FormEvent) {
@@ -98,6 +103,26 @@ export function TopBar({ nav }: { nav: Navigation }) {
           <div className="topbar-desktop-only">
             <AllMenu nav={nav} />
           </div>
+        )}
+        {canUseMessages && (
+          <Link
+            to="/messages"
+            className={`topbar-msg-btn${isMessagesActive ? ' is-active' : ''}`}
+            aria-label={
+              unreadMessages > 0
+                ? t('Tin nhắn, {count} chưa đọc', { count: unreadMessages })
+                : t('Tin nhắn')
+            }
+            aria-current={isMessagesActive ? 'page' : undefined}
+            title={t('Tin nhắn')}
+          >
+            <MessageCircle size={20} aria-hidden="true" />
+            {unreadMessages > 0 && (
+              <span className="topbar-msg-badge" aria-hidden="true">
+                {unreadMessages > 99 ? '99+' : unreadMessages}
+              </span>
+            )}
+          </Link>
         )}
         <NotificationBell />
         <div className="topbar-desktop-only">

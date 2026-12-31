@@ -1,6 +1,6 @@
 import { api, isMockMode } from './api';
 
-export type MediaPurpose = 'AVATAR' | 'PORTRAIT' | 'POST_MEDIA' | 'VOUCHER';
+export type MediaPurpose = 'AVATAR' | 'PORTRAIT' | 'POST_MEDIA' | 'VOUCHER' | 'CHAT_ATTACHMENT';
 export type MediaKind = 'IMAGE' | 'VIDEO' | 'DOCUMENT';
 
 export interface PresignUploadResponse {
@@ -33,10 +33,35 @@ export interface MediaAssetView {
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm'] as const;
 export const ALLOWED_DOCUMENT_TYPES = ['application/pdf'] as const;
+export const ALLOWED_CHAT_DOCUMENT_TYPES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'text/plain',
+  'application/zip',
+] as const;
+export const ALLOWED_CHAT_ATTACHMENT_TYPES = [
+  ...ALLOWED_IMAGE_TYPES,
+  ...ALLOWED_VIDEO_TYPES,
+  ...ALLOWED_CHAT_DOCUMENT_TYPES,
+] as const;
 export const ALLOWED_VOUCHER_TYPES = [...ALLOWED_IMAGE_TYPES, ...ALLOWED_DOCUMENT_TYPES] as const;
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
 export const MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+export const MAX_CHAT_DOCUMENT_SIZE_BYTES = 25 * 1024 * 1024; // 25MB
 export const MAX_VIDEO_SIZE_BYTES = 100 * 1024 * 1024; // 100MB
+export const CHAT_ATTACHMENT_ACCEPT = [
+  ...ALLOWED_IMAGE_TYPES,
+  ...ALLOWED_VIDEO_TYPES,
+  ...ALLOWED_CHAT_DOCUMENT_TYPES,
+  '.pdf',
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.txt',
+  '.zip',
+].join(',');
 
 export function validateImageFile(file: File): string | null {
   if (!(ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)) {
@@ -88,6 +113,25 @@ export function validateVoucherFile(file: File): string | null {
     return null;
   }
   return 'Chứng từ chỉ hỗ trợ ảnh (JPEG, PNG, WebP) tối đa 5MB hoặc tệp PDF tối đa 10MB.';
+}
+
+export function validateChatAttachmentFile(file: File): string | null {
+  if ((ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)) {
+    return validateImageFile(file);
+  }
+  if ((ALLOWED_VIDEO_TYPES as readonly string[]).includes(file.type)) {
+    return validateVideoFile(file);
+  }
+  if ((ALLOWED_CHAT_DOCUMENT_TYPES as readonly string[]).includes(file.type)) {
+    if (file.size <= 0) {
+      return 'Tệp tài liệu trống hoặc không hợp lệ.';
+    }
+    if (file.size > MAX_CHAT_DOCUMENT_SIZE_BYTES) {
+      return 'Tệp tài liệu vượt quá giới hạn tối đa 25MB.';
+    }
+    return null;
+  }
+  return 'Chỉ hỗ trợ ảnh (JPEG, PNG, WebP), video (MP4, WebM) hoặc tệp PDF, DOCX, XLSX, PPTX, TXT, ZIP.';
 }
 
 export interface MockMediaMeta {
@@ -538,5 +582,72 @@ export const mediaApi = {
     if (signal?.aborted) throw new UploadAbortedError();
 
     return this.completeUpload(presigned.mediaId, { purpose: 'VOUCHER' });
+  },
+
+  /**
+   * Luồng tải ảnh, video hoặc tệp tài liệu (PDF, DOCX, XLSX, PPTX, TXT, ZIP ≤ 25MB) cho chat.
+   */
+  async uploadChatAttachment(
+    file: File,
+    onProgress?: (percent: number) => void,
+    signal?: AbortSignal,
+  ): Promise<MediaAssetView> {
+    const err = validateChatAttachmentFile(file);
+    if (err) throw new Error(err);
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    const isImage = (ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type);
+    const isVideo = (ALLOWED_VIDEO_TYPES as readonly string[]).includes(file.type);
+    const kind: MediaKind = isImage ? 'IMAGE' : isVideo ? 'VIDEO' : 'DOCUMENT';
+
+    if (isMockMode()) {
+      const url = isImage
+        ? await readFileAsDataUrl(file)
+        : typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file)
+          : `mock://chat/${encodeURIComponent(file.name)}`;
+      if (signal?.aborted) throw new UploadAbortedError();
+      const id = `mock-chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      mockMediaUrlRegistry.set(id, url);
+      mockMediaMetaRegistry.set(id, {
+        url,
+        kind,
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        durationSec: null,
+      });
+      onProgress?.(100);
+      return {
+        id,
+        clanId: null,
+        uploaderId: 'mock',
+        kind,
+        status: 'READY',
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        width: null,
+        height: null,
+        durationSec: null,
+        createdAt: new Date().toISOString(),
+        url,
+        thumbnailUrl: isImage ? url : null,
+        expiresInSeconds: 1800,
+      };
+    }
+
+    const presigned = await this.presignUpload({
+      fileName: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      purpose: 'CHAT_ATTACHMENT',
+    });
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    await putFileWithProgress(presigned.uploadUrl, file, onProgress, signal);
+    if (signal?.aborted) throw new UploadAbortedError();
+
+    return this.completeUpload(presigned.mediaId, { purpose: 'CHAT_ATTACHMENT' });
   },
 };

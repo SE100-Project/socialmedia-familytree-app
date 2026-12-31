@@ -212,6 +212,63 @@
   white-space: nowrap;
 }
 
+.topbar-msg-btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-on-chrome);
+  background: var(--bg-chrome-raised);
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: background-color 0.15s var(--ease-out), transform 0.15s var(--ease-out);
+}
+
+.topbar-msg-btn.is-active {
+  background: var(--brand-fill);
+  color: var(--text-on-fill);
+}
+
+.topbar-msg-btn:active {
+  transform: scale(0.95);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .topbar-msg-btn:hover:not(.is-active) {
+    background: var(--brand-fill-hover);
+    color: var(--text-on-fill);
+  }
+}
+
+.topbar-msg-badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger-fill);
+  color: var(--text-on-fill);
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--bg-chrome);
+}
+
+@media (pointer: coarse) {
+  .topbar-msg-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .nav-icon-wrap {
   position: relative;
   display: inline-flex;

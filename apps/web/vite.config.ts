@@ -64,6 +64,11 @@ export default defineConfig(({ mode }) => {
           target: env.API_PROXY_TARGET ?? 'http://localhost:3000',
           xfwd: true,
         },
+        '/socket.io': {
+          target: env.API_PROXY_TARGET ?? 'http://localhost:3000',
+          ws: true,
+          xfwd: true,
+        },
       },
     },
     test: {

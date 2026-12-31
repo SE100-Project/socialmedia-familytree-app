@@ -8,17 +8,19 @@ import {
   Heart,
   HeartCrack,
   Lock,
+  MessageCircle,
   MoreHorizontal,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import type { CalendarType, Gender } from '../../lib/genealogy-api';
 import { useT } from '../../lib/i18n';
 import { translateServerMessage } from '../../lib/i18n/server-messages';
-import { isClanHead, useMe } from '../../lib/me';
+import { isClanHead, isPureTechSupport, useMe } from '../../lib/me';
+import { messagingApi } from '../../lib/messaging-api';
 import {
   profileDetailApi,
   type ProfileRelationItem,
@@ -179,6 +181,8 @@ export function ProfileDetailDrawer({
   const toast = useToast();
   const navigate = useNavigate();
   const clanHead = isClanHead(user);
+  const canUseChat = Boolean(user?.profileId) && !isPureTechSupport(user);
+  const [openingChat, setOpeningChat] = useState(false);
 
   const viewerKey = `${user?.id ?? 'anon'}:${user?.clanId ?? 'none'}`;
   const panelRef = useRef<HTMLElement | null>(null);
@@ -569,6 +573,27 @@ export function ProfileDetailDrawer({
                   }
                 >
                   {t('Cập nhật hôn nhân')}
+                </DrawerMenuItem>
+              )}
+              {canUseChat && !detail.isOwner && detail.hasAccount && detail.status !== 'REMOVED' && (
+                <DrawerMenuItem
+                  icon={<MessageCircle size={16} />}
+                  onSelect={() => {
+                    if (openingChat) return;
+                    setOpeningChat(true);
+                    void messagingApi
+                      .openDirectConversation({ targetProfileId: detail.id })
+                      .then((conv) => {
+                        onClose();
+                        navigate(`/messages/${conv.id}`);
+                      })
+                      .catch((err) => {
+                        toast.show('error', (err as Error).message || t('Không mở được cuộc trò chuyện'));
+                      })
+                      .finally(() => setOpeningChat(false));
+                  }}
+                >
+                  {t('Nhắn tin')}
                 </DrawerMenuItem>
               )}
               {detail.status === 'ALIVE' && (

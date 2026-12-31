@@ -1,0 +1,178 @@
+/* Giao diện Cuộc gọi 1–1 Men Lam — tuân thủ impeccable + emil-design-eng + building-components */
+
+.call-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--bg-chrome) 72%, transparent);
+  opacity: 1;
+  transition: opacity 220ms var(--ease-out);
+}
+
+@starting-style {
+  .call-backdrop {
+    opacity: 0;
+  }
+}
+
+.call-stage {
+  position: relative;
+  width: min(760px, 100%);
+  min-height: 440px;
+  border-radius: 20px;
+  background: var(--bg-chrome);
+  color: var(--text-on-fill);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 36px 28px 32px;
+  overflow: hidden;
+  transform: scale(1);
+  opacity: 1;
+  transition: transform 240ms var(--ease-out), opacity 220ms var(--ease-out);
+}
+
+@starting-style {
+  .call-stage {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+}
+
+.call-remote-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: var(--bg-chrome);
+}
+
+.call-local-pip {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: 136px;
+  height: 180px;
+  border-radius: 14px;
+  object-fit: cover;
+  background: var(--bg-chrome-raised);
+  box-shadow: var(--shadow-md);
+  z-index: 2;
+}
+
+.call-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.call-peer-name {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-on-fill);
+}
+
+.call-status-line {
+  font-size: 0.9375rem;
+  color: var(--text-on-chrome);
+  font-variant-numeric: tabular-nums;
+}
+
+.call-controls {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+
+.call-btn {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-chrome-raised);
+  color: var(--text-on-fill);
+  cursor: pointer;
+  transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.call-btn:active {
+  transform: scale(0.95);
+}
+
+.call-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+
+.call-btn.is-toggled {
+  background: var(--text-on-fill);
+  color: var(--bg-chrome);
+}
+
+.call-btn.is-accept {
+  background: var(--success-fill);
+  color: var(--text-on-fill);
+}
+
+.call-btn.is-end {
+  background: var(--danger-fill);
+  color: var(--text-on-fill);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .call-btn:hover:not(.is-accept):not(.is-end):not(.is-toggled) {
+    background: var(--brand-fill);
+  }
+}
+
+.call-controls-scrim {
+  padding: 12px 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-chrome) 82%, transparent);
+}
+
+@media (max-width: 639px) {
+  .call-backdrop {
+    padding: 0;
+  }
+
+  .call-stage {
+    width: 100%;
+    height: 100%;
+    min-height: 100dvh;
+    border-radius: 0;
+    padding: 56px 20px 44px;
+  }
+
+  .call-local-pip {
+    width: 104px;
+    height: 140px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call-backdrop,
+  .call-stage,
+  .call-btn {
+    transition: none;
+  }
+}

@@ -1,10 +1,12 @@
-import { Camera, Eye, Network, Pencil, Plus } from 'lucide-react';
-import type { RefObject } from 'react';
+import { Camera, Eye, MessageCircle, Network, Pencil, Plus } from 'lucide-react';
+import { useState, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useT } from '../../lib/i18n';
+import { isPureTechSupport, useMe } from '../../lib/me';
+import { messagingApi } from '../../lib/messaging-api';
 import type { ProfileDetailView } from '../../lib/profile-detail-api';
 import { getInitials } from '../../lib/text';
-import { Avatar, Button, Tabs } from '../ui';
+import { Avatar, Button, Tabs, useToast } from '../ui';
 import { formatProfileDate, MarriageRingsIcon, type ProfileTabKey } from './profile-fields';
 
 export interface ProfileHeaderProps {
@@ -38,6 +40,25 @@ export function ProfileHeader({
 }: ProfileHeaderProps) {
   const t = useT();
   const navigate = useNavigate();
+  const { user } = useMe();
+  const { show } = useToast();
+  const [openingChat, setOpeningChat] = useState(false);
+
+  const canUseChat = Boolean(user?.profileId) && !isPureTechSupport(user);
+  const canMessage =
+    canUseChat && !isOwnProfile && detail.hasAccount && detail.status !== 'REMOVED' && !detail.isAnonymous;
+
+  async function handleStartDirectChat() {
+    setOpeningChat(true);
+    try {
+      const conv = await messagingApi.openDirectConversation({ targetProfileId: detail.id });
+      navigate(`/messages/${conv.id}`);
+    } catch (err) {
+      show('error', (err as Error).message || t('Không mở được cuộc trò chuyện'));
+    } finally {
+      setOpeningChat(false);
+    }
+  }
 
   const showOwnerControls = isOwnProfile && !viewAsOther;
   const avatarText = detail.isAnonymous ? '?' : getInitials(detail.displayName);
@@ -164,10 +185,24 @@ export function ProfileHeader({
                 </button>
               </>
             ) : !isOwnProfile ? (
-              <Link to="/tree" className="ui-btn ui-btn--primary ui-btn--lg">
-                <Network size={18} aria-hidden="true" />
-                <span>{t('Xem trên cây')}</span>
-              </Link>
+              <>
+                {canMessage && (
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="secondary"
+                    disabled={openingChat}
+                    onClick={() => void handleStartDirectChat()}
+                  >
+                    <MessageCircle size={18} aria-hidden="true" />
+                    <span>{t('Nhắn tin')}</span>
+                  </Button>
+                )}
+                <Link to="/tree" className="ui-btn ui-btn--primary ui-btn--lg">
+                  <Network size={18} aria-hidden="true" />
+                  <span>{t('Xem trên cây')}</span>
+                </Link>
+              </>
             ) : null}
           </div>
         </div>

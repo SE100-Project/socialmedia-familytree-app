@@ -1,5 +1,6 @@
 import { Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { CallOverlay } from './components/calling/CallOverlay';
 import { AppShell } from './components/layout/AppShell';
 import { RouteErrorBoundary } from './components/layout/RouteErrorBoundary';
 import { Spinner, ToastProvider } from './components/ui';
@@ -14,6 +15,8 @@ import {
   MeProvider,
   useMe,
 } from './lib/me';
+import { ChatSocketProvider } from './lib/use-chat-socket';
+import { CallProvider } from './lib/use-webrtc-call';
 import { initTheme } from './lib/theme';
 
 const AccountSecurityPage = lazyRoute(() =>
@@ -72,6 +75,9 @@ const JoinRequestsPage = lazyRoute(() =>
 );
 const LoginPage = lazyRoute(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const MenuPage = lazyRoute(() => import('./pages/MenuPage').then((m) => ({ default: m.MenuPage })));
+const MessagesPage = lazyRoute(() =>
+  import('./pages/MessagesPage').then((m) => ({ default: m.MessagesPage })),
+);
 const NotFoundPage = lazyRoute(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
@@ -181,6 +187,9 @@ export function App() {
   return (
     <ToastProvider>
       <MeProvider>
+        <ChatSocketProvider>
+        <CallProvider>
+        <CallOverlay />
         <Suspense fallback={<Spinner fullPage />}>
           <Routes>
             <Route
@@ -265,6 +274,8 @@ export function App() {
               />
               <Route path="/branches" element={<BranchesPage />} />
               <Route path="/profiles" element={<ProfilesPage />} />
+              <Route path="/messages" element={<MessagesPage />} />
+              <Route path="/messages/:conversationId" element={<MessagesPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/profile/:profileId" element={<ProfilePage />} />
               <Route path="/relationships" element={<RelationshipsPage />} />
@@ -340,6 +351,8 @@ export function App() {
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>
+        </CallProvider>
+        </ChatSocketProvider>
       </MeProvider>
     </ToastProvider>
   );
