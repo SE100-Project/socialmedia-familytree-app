@@ -11,10 +11,12 @@ import {
   ConversationType,
   MediaKind,
   MediaStatus,
+  MemberStatus,
   MessageType,
   Prisma,
 } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
+import { ANONYMOUS_MEMBER_NAME } from '../common/member-names';
 import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -108,6 +110,7 @@ const MESSAGE_INCLUDE = {
         select: {
           clanId: true,
           fullName: true,
+          status: true,
           portraitMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
         },
       },
@@ -123,7 +126,7 @@ const MESSAGE_INCLUDE = {
       sender: {
         select: {
           displayName: true,
-          profile: { select: { clanId: true, fullName: true } },
+          profile: { select: { clanId: true, fullName: true, status: true } },
         },
       },
     },
@@ -638,7 +641,7 @@ export class MessageService {
         sender: {
           select: {
             displayName: true,
-            profile: { select: { clanId: true, fullName: true } },
+            profile: { select: { clanId: true, fullName: true, status: true } },
           },
         },
       },
@@ -653,13 +656,16 @@ export class MessageService {
     return {
       items: page.map((r) => {
         const senderProfile = r.sender?.profile?.clanId === ctx.clanId ? r.sender.profile : null;
+        const senderRemoved = senderProfile?.status === MemberStatus.REMOVED;
         return {
           messageId: r.id,
           conversationId: r.conversationId,
           conversationName: r.conversation.name,
           conversationType: r.conversation.type,
           senderId: r.senderId,
-          senderName: senderProfile?.fullName ?? r.sender?.displayName ?? null,
+          senderName: senderRemoved
+            ? ANONYMOUS_MEMBER_NAME
+            : (senderProfile?.fullName ?? r.sender?.displayName ?? null),
           snippet: r.content ?? '',
           createdAt: r.createdAt,
         };
@@ -670,17 +676,24 @@ export class MessageService {
 
   private async hydrateMessage(ctx: ChatMemberContext, msg: HydratableMessage): Promise<MessageView> {
     const senderProfile = msg.sender?.profile?.clanId === ctx.clanId ? msg.sender.profile : null;
-    const senderAvatarAsset = msg.sender?.avatarMedia ?? senderProfile?.portraitMedia ?? null;
-    const senderAvatarUrl = await this.media.resolvePreferredSignedUrl(senderAvatarAsset, 'thumb');
+    const senderRemoved = senderProfile?.status === MemberStatus.REMOVED;
+    const senderAvatarAsset = senderRemoved
+      ? null
+      : (msg.sender?.avatarMedia ?? senderProfile?.portraitMedia ?? null);
+    const senderAvatarUrl = senderRemoved
+      ? null
+      : await this.media.resolvePreferredSignedUrl(senderAvatarAsset, 'thumb');
 
+    const replySenderProfile =
+      msg.replyTo?.sender?.profile?.clanId === ctx.clanId ? msg.replyTo.sender.profile : null;
+    const replySenderRemoved = replySenderProfile?.status === MemberStatus.REMOVED;
     const replyTo: MessageReplyPreview | null = msg.replyTo
       ? {
           id: msg.replyTo.id,
           senderId: msg.replyTo.senderId,
-          senderName:
-            (msg.replyTo.sender?.profile?.clanId === ctx.clanId
-              ? msg.replyTo.sender.profile.fullName
-              : msg.replyTo.sender?.displayName) ?? null,
+          senderName: replySenderRemoved
+            ? ANONYMOUS_MEMBER_NAME
+            : (replySenderProfile?.fullName ?? msg.replyTo.sender?.displayName ?? null),
           content: msg.replyTo.deletedByModAt
             ? MODERATED_MESSAGE_PLACEHOLDER
             : msg.replyTo.recalledAt
@@ -720,7 +733,9 @@ export class MessageService {
       id: msg.id,
       conversationId: msg.conversationId,
       senderId: msg.senderId,
-      senderName: senderProfile?.fullName ?? msg.sender?.displayName ?? null,
+      senderName: senderRemoved
+        ? ANONYMOUS_MEMBER_NAME
+        : (senderProfile?.fullName ?? msg.sender?.displayName ?? null),
       senderAvatarUrl,
       type: msg.type,
       clientMessageId: msg.clientMessageId,

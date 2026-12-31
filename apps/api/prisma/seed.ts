@@ -93,6 +93,12 @@ async function main() {
   await prisma.totpCredential.deleteMany({});
   await prisma.passwordResetRequest.deleteMany({});
   await prisma.memberProfile.deleteMany({});
+  await prisma.messageReaction.deleteMany({});
+  await prisma.messageAttachment.deleteMany({});
+  await prisma.message.deleteMany({});
+  await prisma.conversationMember.deleteMany({});
+  await prisma.conversation.deleteMany({});
+  await prisma.userBlock.deleteMany({});
   await prisma.mediaAsset.deleteMany({});
   await prisma.branch.deleteMany({});
   await prisma.clan.deleteMany({});

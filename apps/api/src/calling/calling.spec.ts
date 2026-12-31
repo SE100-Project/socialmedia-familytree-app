@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { ForbiddenException } from '@nestjs/common';
 import { CallEndReason, CallKind, MessageType } from '@prisma/client';
 import { ChatMemberContext } from '../messaging/chat-member.guard';
@@ -183,11 +184,16 @@ describe('CallingModule', () => {
     process.env.TURN_SECRET = 'super-secret-hmac';
     const turnCfg = controller.getIceServers(ctxA);
     expect(turnCfg.iceServers).toHaveLength(2);
-    expect(turnCfg.iceServers[1]).toMatchObject({
+    const turnServer = turnCfg.iceServers[1];
+    expect(turnServer).toMatchObject({
       urls: ['turn:turn.example.com:3478'],
       username: expect.stringMatching(/^\d+:acc-1$/),
       credential: expect.any(String),
     });
+    const expectedCredential = createHmac('sha1', 'super-secret-hmac')
+      .update(turnServer.username!)
+      .digest('base64');
+    expect(turnServer.credential).toBe(expectedCredential);
   });
 
   it('tự kết thúc FAILED nếu kẹt ở CONNECTING quá 30 giây', async () => {

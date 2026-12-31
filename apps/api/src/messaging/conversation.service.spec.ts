@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { ConversationMemberRole, ConversationType } from '@prisma/client';
+import { ConversationMemberRole, ConversationType, MemberStatus } from '@prisma/client';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlockService } from './block.service';
@@ -315,5 +315,66 @@ describe('ConversationService', () => {
     expect(res.lastReadAt).toEqual(newerReadAt);
     expect(res.lastReadMsgId).toBe('msg-new');
     expect(res.unreadCount).toBe(0);
+  });
+
+  it('ẩn danh BR-13 cho thành viên có hồ sơ MemberStatus.REMOVED trong chi tiết hội thoại', async () => {
+    prisma.conversation.findFirst.mockResolvedValue({
+      id: 'conv-dm-removed',
+      clanId: 'clan-1',
+      type: ConversationType.DIRECT,
+      name: null,
+      branchId: null,
+      onlyAdminsCanPost: false,
+      avatarMedia: null,
+      lastMessageAt: null,
+      createdAt: new Date(),
+      members: [
+        {
+          accountId: 'acc-1',
+          role: ConversationMemberRole.MEMBER,
+          mutedUntil: null,
+          lastReadAt: null,
+          lastReadMsgId: null,
+          account: { id: 'acc-1', displayName: 'Nguyễn A', avatarMedia: null, profile: null },
+        },
+        {
+          accountId: 'acc-removed',
+          role: ConversationMemberRole.MEMBER,
+          mutedUntil: null,
+          lastReadAt: null,
+          lastReadMsgId: null,
+          account: {
+            id: 'acc-removed',
+            displayName: 'Tên thật đã bị gỡ',
+            avatarMedia: { storageKey: 'avatars/removed.jpg', thumbnailKey: null, status: 'READY' },
+            profile: {
+              id: 'prof-removed',
+              clanId: 'clan-1',
+              fullName: 'Nguyễn Đã Gỡ',
+              generation: 3,
+              status: MemberStatus.REMOVED,
+              branch: { id: 'b-1', name: 'Chi Trưởng' },
+              portraitMedia: null,
+            },
+          },
+        },
+      ],
+      messages: [],
+    });
+
+    const detail = await service.getConversationDetail(ctx, 'conv-dm-removed');
+    expect(detail.peer).toMatchObject({
+      accountId: 'acc-removed',
+      fullName: 'Khuyết danh',
+      avatarUrl: null,
+      generation: null,
+      branchName: null,
+      isOnline: false,
+    });
+    expect(detail.name).toBe('Khuyết danh');
+    expect(media.resolvePreferredSignedUrl).not.toHaveBeenCalledWith(
+      expect.objectContaining({ storageKey: 'avatars/removed.jpg' }),
+      'thumb',
+    );
   });
 });

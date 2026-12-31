@@ -4,6 +4,7 @@ import {
   ConversationType,
   MediaKind,
   MediaStatus,
+  MemberStatus,
   MessageType,
   Prisma,
 } from '@prisma/client';
@@ -62,6 +63,7 @@ describe('MessageService', () => {
     },
     message: {
       findFirst: jest.fn(),
+      findMany: jest.fn(),
       findUnique: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
@@ -335,6 +337,75 @@ describe('MessageService', () => {
       actorAccountId: 'acc-1',
       emoji: '👍',
       reacted: true,
+    });
+  });
+
+  it('ẩn danh BR-13 cho người gửi và replyTo khi hồ sơ ở trạng thái REMOVED trong listMessages và searchMessages', async () => {
+    prisma.message.findMany.mockResolvedValueOnce([
+      makeDbMessage({
+        id: 'msg-removed',
+        senderId: 'acc-removed',
+        sender: {
+          id: 'acc-removed',
+          displayName: 'Display Removed',
+          avatarMedia: { storageKey: 'avatars/removed.jpg', thumbnailKey: null, status: 'READY' },
+          profile: {
+            clanId: 'clan-1',
+            fullName: 'Nguyễn Đã Gỡ',
+            status: MemberStatus.REMOVED,
+            portraitMedia: null,
+          },
+        },
+        replyTo: {
+          id: 'msg-parent',
+          senderId: 'acc-removed',
+          content: 'Tin cũ',
+          recalledAt: null,
+          deletedByModAt: null,
+          sender: {
+            displayName: 'Display Removed',
+            profile: {
+              clanId: 'clan-1',
+              fullName: 'Nguyễn Đã Gỡ',
+              status: MemberStatus.REMOVED,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const listRes = await service.listMessages(ctx, 'conv-1', {});
+    expect(listRes.items[0]).toMatchObject({
+      senderName: 'Khuyết danh',
+      senderAvatarUrl: null,
+      replyTo: expect.objectContaining({
+        senderName: 'Khuyết danh',
+      }),
+    });
+    expect(media.resolvePreferredSignedUrl).not.toHaveBeenCalled();
+
+    prisma.message.findMany.mockResolvedValueOnce([
+      {
+        id: 'msg-removed',
+        conversationId: 'conv-1',
+        senderId: 'acc-removed',
+        content: 'Xin chào',
+        createdAt: new Date('2026-12-30T08:00:00Z'),
+        conversation: { name: 'Cả họ', type: ConversationType.CLAN },
+        sender: {
+          displayName: 'Display Removed',
+          profile: {
+            clanId: 'clan-1',
+            fullName: 'Nguyễn Đã Gỡ',
+            status: MemberStatus.REMOVED,
+          },
+        },
+      },
+    ]);
+
+    const searchRes = await service.searchMessages(ctx, { q: 'chào' });
+    expect(searchRes.items[0]).toMatchObject({
+      senderName: 'Khuyết danh',
     });
   });
 });

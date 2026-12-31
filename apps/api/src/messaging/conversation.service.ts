@@ -14,6 +14,7 @@ import {
   MemberStatus,
   Prisma,
 } from '@prisma/client';
+import { ANONYMOUS_MEMBER_NAME } from '../common/member-names';
 import { assertNotVoucher, lockMediaForAttach } from '../media/media-lock';
 import { MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1044,6 +1045,16 @@ export class ConversationService {
 
   private async toMemberView(clanId: string, account: AccountWithProfile): Promise<ChatMemberView> {
     const profile = account.profile?.clanId === clanId ? account.profile : null;
+    if (profile?.status === MemberStatus.REMOVED) {
+      return {
+        accountId: account.id,
+        fullName: ANONYMOUS_MEMBER_NAME,
+        avatarUrl: null,
+        generation: null,
+        branchName: null,
+        isOnline: false,
+      };
+    }
     const avatarAsset = account.avatarMedia ?? profile?.portraitMedia ?? null;
     const avatarUrl = await this.media.resolvePreferredSignedUrl(avatarAsset, 'thumb');
     return {

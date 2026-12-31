@@ -1026,6 +1026,7 @@ export class ProfileUpdateRequestService {
     const clanId = resolveMemberClanId(this.policy, approver);
     const decisionReason = dto.reason?.trim() || 'Chấp thuận yêu cầu cập nhật phả hệ';
     let postCommitDeathEvent: MemberDeceasedEvent | null = null;
+    let postCommitRoomSync: { accountId: string; removed: boolean } | null = null;
 
     const result = await this.prisma.$transaction(async (tx) => {
       await acquireTxAdvisoryLock(tx, 'profile_update_request', requestId);
@@ -1076,19 +1077,10 @@ export class ProfileUpdateRequestService {
       );
 
       if (applied.profile?.accountId) {
-        if (applied.profile.status === MemberStatus.REMOVED) {
-          await this.conversationSync?.removeAccountFromAutoRooms(
-            applied.profile.accountId,
-            clanId,
-            tx,
-          );
-        } else {
-          await this.conversationSync?.syncAccountAutoRooms(
-            applied.profile.accountId,
-            clanId,
-            tx,
-          );
-        }
+        postCommitRoomSync = {
+          accountId: applied.profile.accountId,
+          removed: applied.profile.status === MemberStatus.REMOVED,
+        };
       }
 
       let decision: ApprovalDecision;
@@ -1179,6 +1171,16 @@ export class ProfileUpdateRequestService {
     // B2-08: Chỉ phát sự kiện nghiệp vụ cho lịch giỗ (UC-15 / B2-09) SAU KHI giao dịch DB commit thành công.
     if (postCommitDeathEvent) {
       this.domainEvents?.publishMemberDeceased(postCommitDeathEvent);
+    }
+
+    // Đồng bộ phòng chat & thao tác Socket.IO chỉ chạy sau khi giao dịch DB đã commit.
+    if (postCommitRoomSync) {
+      const syncTarget: { accountId: string; removed: boolean } = postCommitRoomSync;
+      if (syncTarget.removed) {
+        await this.conversationSync?.removeAccountFromAutoRooms(syncTarget.accountId, clanId);
+      } else {
+        await this.conversationSync?.syncAccountAutoRooms(syncTarget.accountId, clanId);
+      }
     }
 
     return result;
