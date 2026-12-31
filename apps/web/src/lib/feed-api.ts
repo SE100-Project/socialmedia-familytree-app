@@ -5,6 +5,7 @@ export type FeedPostScope = 'TOAN_HO' | 'TRONG_CHI';
 export type FeedReactionKind = 'LOVE' | 'LIKE' | 'CARE' | 'JOY';
 export type FeedPostEmbedType = 'NORMAL' | 'MEMORIAL' | 'EVENT' | 'FUNDRAISING' | 'SHARE';
 export type FeedPostCategory =
+  | 'KHONG_CHUYEN_MUC'
   | 'BAO_HY'
   | 'TIN_BUON'
   | 'KY_NIEM_GIA_DINH'
@@ -12,6 +13,7 @@ export type FeedPostCategory =
   | 'GOC_HOAI_NIEM';
 
 export const FEED_POST_CATEGORIES: readonly FeedPostCategory[] = [
+  'KHONG_CHUYEN_MUC',
   'KY_NIEM_GIA_DINH',
   'BAO_HY',
   'TIN_BUON',
@@ -20,6 +22,7 @@ export const FEED_POST_CATEGORIES: readonly FeedPostCategory[] = [
 ] as const;
 
 export const FEED_POST_CATEGORY_LABELS: Record<FeedPostCategory, string> = {
+  KHONG_CHUYEN_MUC: 'Không chọn chuyên mục',
   BAO_HY: 'Báo hỷ',
   TIN_BUON: 'Tin buồn',
   KY_NIEM_GIA_DINH: 'Kỷ niệm gia đình',
