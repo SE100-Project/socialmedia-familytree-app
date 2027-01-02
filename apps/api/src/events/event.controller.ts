@@ -20,6 +20,7 @@ import {
   CreateEventDto,
   ListEventsQueryDto,
   SyncMemorialEventsDto,
+  UpcomingBirthdaysQueryDto,
   UpcomingEventsQueryDto,
   UpdateEventDto,
 } from './dto';
@@ -54,6 +55,15 @@ export class EventsController {
   @ApiResponse({ status: 200, description: 'Danh sách các kỳ sự kiện sắp diễn ra' })
   listUpcomingEvents(@CurrentUser() user: AuthUser, @Query() query: UpcomingEventsQueryDto) {
     return this.eventService.listUpcomingEvents(user, query);
+  }
+
+  @Get('birthdays')
+  @ApiOperation({
+    summary: 'Xem danh sách sinh nhật thành viên còn sống trong tháng được chọn, tuân thủ riêng tư (UC-37)',
+  })
+  @ApiResponse({ status: 200, description: 'Danh sách sinh nhật theo tháng và năm' })
+  listUpcomingBirthdays(@CurrentUser() user: AuthUser, @Query() query: UpcomingBirthdaysQueryDto) {
+    return this.eventService.listUpcomingBirthdays(user, query);
   }
 
   @Get('calendar/convert')

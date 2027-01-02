@@ -339,3 +339,38 @@ export class SyncMemorialEventsDto {
   @Max(2200)
   targetYear?: number;
 }
+
+export class UpcomingBirthdaysQueryDto {
+  @ApiPropertyOptional({
+    example: 1,
+    minimum: 1,
+    maximum: 12,
+    description: 'Tháng dương lịch cần xem sinh nhật (1–12; mặc định tháng hiện tại theo giờ Việt Nam)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Tháng phải là số nguyên' })
+  @Min(1, { message: 'Tháng phải từ 1 đến 12' })
+  @Max(12, { message: 'Tháng phải từ 1 đến 12' })
+  month?: number;
+
+  @ApiPropertyOptional({
+    example: 2027,
+    minimum: 1900,
+    maximum: 2200,
+    description: 'Năm dương lịch cần xem (mặc định năm hiện tại theo giờ Việt Nam)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Năm phải là số nguyên' })
+  @Min(1900, { message: 'Năm phải từ 1900 đến 2200' })
+  @Max(2200, { message: 'Năm phải từ 1900 đến 2200' })
+  year?: number;
+
+  @ApiPropertyOptional({
+    description: 'Lọc theo chi phái cụ thể (trong phạm vi được phép xem)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'branchId phải là UUID hợp lệ' })
+  branchId?: string;
+}

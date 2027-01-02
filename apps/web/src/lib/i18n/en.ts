@@ -776,6 +776,13 @@ export const en: Record<string, string> = {
   'Ngày mất: {date} (Âm lịch)': 'Date of passing: {date} (Lunar)',
   'Ngày mất: {date}': 'Date of passing: {date}',
   'Mục tiêu: {amount}': 'Goal: {amount}',
+  'Sinh nhật trong tháng': 'Birthdays this month',
+  'Chọn tháng xem sinh nhật': 'Select month to view birthdays',
+  'Không tải được danh sách sinh nhật.': 'Could not load birthdays.',
+  'Không có sinh nhật nào trong tháng {month}.': 'No birthdays in month {month}.',
+  'Dưới 1 tuổi': 'Under 1 year old',
+  '{age} tuổi': '{age} years old',
+  'Sinh 29/02': 'Born Feb 29',
 
   // Giai đoạn 3 — Sửa lần 1 & Phần B: Trang cá nhân, ngăn kéo riêng tư, thông báo
   'Nhà mình có gì vui?': 'Any news from home?',

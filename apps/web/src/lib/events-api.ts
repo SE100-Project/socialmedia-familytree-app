@@ -78,6 +78,26 @@ export interface SyncMemorialsResult {
   skippedCount: number;
 }
 
+export interface BirthdayItem {
+  profileId: string;
+  fullName: string;
+  generation: number | null;
+  branchId: string | null;
+  branchName: string | null;
+  birthDay: number;
+  birthMonth: number;
+  birthYear: number;
+  occurrenceDate: string;
+  ageTurning: number;
+  leapDayAdjusted: boolean;
+}
+
+export interface UpcomingBirthdaysResult {
+  month: number;
+  year: number;
+  items: BirthdayItem[];
+}
+
 export const EVENT_PAGE_SIZE = 100;
 
 function toQuery(params: Record<string, string | number | boolean | undefined>): string {
@@ -126,6 +146,13 @@ export const eventsApi = {
       method: 'POST',
       body: JSON.stringify(branchId ? { branchId } : {}),
     }),
+  listBirthdays: (
+    params: { month?: number; year?: number; branchId?: string } = {},
+    signal?: AbortSignal,
+  ) =>
+    api<UpcomingBirthdaysResult>(`/events/birthdays${toQuery(params)}`, {
+      signal,
+    }),
 };
 
 export const EVENT_QUERY_KEYS = {
@@ -133,6 +160,7 @@ export const EVENT_QUERY_KEYS = {
   range: ({ from, to, ...filters }: EventRange) => ['events', 'range', from, to, filters] as const,
   list: (from: string, filters: EventFilters) => ['events', 'list', from, filters] as const,
   detail: (id: string) => ['events', 'detail', id] as const,
+  birthdays: (month: number, year: number) => ['events', 'birthdays', year, month] as const,
 };
 
 export function invalidateEvents(queryClient: QueryClient) {
