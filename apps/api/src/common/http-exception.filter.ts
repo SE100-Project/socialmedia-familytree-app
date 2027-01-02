@@ -64,6 +64,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // Bỏ query string: có thể chứa từ khóa tìm kiếm tên người, mã phân trang
     const path = request.url.split('?', 1)[0];
 
+    if (response.headersSent) {
+      this.logger.warn(
+        `[${request.method}] ${path} - Exception occurred after headers were already sent: ${
+          exception instanceof Error ? exception.message : String(exception)
+        }`,
+      );
+      return;
+    }
+
     let statusCode = HttpStatus.INTERNAL_SERVER_ERROR;
     let error = 'Internal Server Error';
     let message: string | string[] = 'Đã có lỗi xảy ra trên hệ thống, vui lòng thử lại sau';
@@ -98,6 +107,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
       this.logger.error(
         `[${request.method}] ${path} - Unhandled Exception: ${exception.message}`,
         exception.stack,
+      );
+    } else {
+      this.logger.error(
+        `[${request.method}] ${path} - Unhandled Non-Error Exception: ${String(exception)}`,
       );
     }
 

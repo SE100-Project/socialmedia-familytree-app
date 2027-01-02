@@ -55,6 +55,42 @@ export default defineConfig(({ mode }) => {
   const includeDemoAssets = mode === 'mock' || env.VITE_USE_MOCK === 'true';
   return {
     plugins: [react(), demoFamilyAssetsPlugin(includeDemoAssets)],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, '/');
+            if (!normalized.includes('/node_modules/')) return undefined;
+            if (
+              normalized.includes('/node_modules/@xyflow/') ||
+              normalized.includes('/node_modules/dagre') ||
+              normalized.includes('/node_modules/@dagrejs/') ||
+              normalized.includes('/node_modules/d3-')
+            ) {
+              return 'vendor-flow';
+            }
+            if (
+              normalized.includes('/node_modules/react/') ||
+              normalized.includes('/node_modules/react-dom/') ||
+              normalized.includes('/node_modules/react-router/') ||
+              normalized.includes('/node_modules/react-router-dom/') ||
+              normalized.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            if (normalized.includes('/node_modules/@tanstack/')) return 'vendor-query';
+            if (
+              normalized.includes('/node_modules/socket.io-client/') ||
+              normalized.includes('/node_modules/engine.io-client/')
+            ) {
+              return 'vendor-socket';
+            }
+            if (normalized.includes('/node_modules/lucide-react/')) return 'vendor-icons';
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       // Proxy /api cùng origin cho local và Docker; bật xfwd để chuyển tiếp X-Forwarded-For
@@ -74,6 +110,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: 'happy-dom',
       include: ['src/**/*.test.{ts,tsx}'],
+      setupFiles: ['./src/test-setup.ts'],
     },
   };
 });

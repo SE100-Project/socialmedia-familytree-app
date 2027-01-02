@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { CallOverlay } from './components/calling/CallOverlay';
 import { AppShell } from './components/layout/AppShell';
 import { RouteErrorBoundary } from './components/layout/RouteErrorBoundary';
-import { Spinner, ToastProvider } from './components/ui';
+import { OfflineBanner, Spinner, ToastProvider } from './components/ui';
 import { usePageHeading } from './hooks/usePageHeading';
 import { initFontSize } from './lib/font-size';
 import { initLanguage } from './lib/i18n';
@@ -190,6 +190,7 @@ export function App() {
         <ChatSocketProvider>
         <CallProvider>
         <CallOverlay />
+        <OfflineBanner />
         <Suspense fallback={<Spinner fullPage />}>
           <Routes>
             <Route

@@ -101,5 +101,28 @@ describe('HttpExceptionFilter (NFR-08)', () => {
     expect(mockJson.mock.calls[0][0].path).toBe('/api/profiles');
     expect(JSON.stringify(error.mock.calls)).not.toContain('Nguyen');
   });
+
+  it('bỏ qua ghi phản hồi nếu response.headersSent đã là true (vd SSE)', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const mockStatus = jest.fn();
+    const mockHost = {
+      switchToHttp: () => ({
+        getResponse: () => ({ headersSent: true, status: mockStatus }),
+        getRequest: () => ({ url: '/api/notifications/stream', method: 'GET' }),
+      }),
+    } as any;
+
+    filter.catch(new Error('stream aborted'), mockHost);
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('vẫn ghi log lỗi khi giá trị ném ra không phải thể hiện Error', () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { mockHost, mockStatus } = createMockArgumentsHost();
+    filter.catch('raw string throw', mockHost);
+    expect(mockStatus).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
 });
 

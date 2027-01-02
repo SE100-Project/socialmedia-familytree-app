@@ -31,6 +31,7 @@ const TYPING_THROTTLE_MS = 2000;
 export interface ChatSocketData {
   authUser?: AuthUser;
   chatMember?: ChatMemberContext;
+  token?: string;
   tokenExpMs?: number;
   sessionVersion?: number;
 }
@@ -44,6 +45,7 @@ interface WsAckError {
 interface VerifiedSession {
   authUser: AuthUser;
   chatMember: ChatMemberContext;
+  token: string;
   tokenExpMs: number;
   sessionVersion: number;
 }
@@ -126,6 +128,7 @@ export class ChatGateway
           const data = client.data as ChatSocketData;
           data.authUser = verified.authUser;
           data.chatMember = verified.chatMember;
+          data.token = verified.token;
           data.tokenExpMs = verified.tokenExpMs;
           data.sessionVersion = verified.sessionVersion;
           next();
@@ -139,10 +142,15 @@ export class ChatGateway
   async handleConnection(client: Socket): Promise<void> {
     const data = client.data as ChatSocketData;
     let verified: VerifiedSession | null =
-      data.authUser && data.chatMember && data.tokenExpMs !== undefined && data.sessionVersion !== undefined
+      data.authUser &&
+      data.chatMember &&
+      data.token !== undefined &&
+      data.tokenExpMs !== undefined &&
+      data.sessionVersion !== undefined
         ? {
             authUser: data.authUser,
             chatMember: data.chatMember,
+            token: data.token,
             tokenExpMs: data.tokenExpMs,
             sessionVersion: data.sessionVersion,
           }
@@ -168,6 +176,7 @@ export class ChatGateway
       }
       data.authUser = verified.authUser;
       data.chatMember = verified.chatMember;
+      data.token = verified.token;
       data.tokenExpMs = verified.tokenExpMs;
       data.sessionVersion = verified.sessionVersion;
     }
@@ -303,6 +312,7 @@ export class ChatGateway
       const data = client.data as ChatSocketData;
       data.authUser = verified.authUser;
       data.chatMember = verified.chatMember;
+      data.token = verified.token;
       data.tokenExpMs = verified.tokenExpMs;
       data.sessionVersion = verified.sessionVersion;
       if (!this.scheduleTokenExpiry(client, verified.tokenExpMs)) {
@@ -833,6 +843,9 @@ export class ChatGateway
 
     const data = client.data as ChatSocketData;
     try {
+      if (this.tokenRevocation && data.token && (await this.tokenRevocation.isRevoked(data.token))) {
+        throw new Error('Token revoked');
+      }
       const refreshed = await this.loadActiveSessionByAccountId(
         cached.accountId,
         data.sessionVersion ?? 0,
@@ -874,13 +887,13 @@ export class ChatGateway
   }
 
   private async verifyAndLoadSession(token: string): Promise<VerifiedSession> {
-    if (this.tokenRevocation && (await this.tokenRevocation.isRevoked(token))) {
-      throw new Error('Token revoked');
-    }
-
     const payload = await this.jwt.verifyAsync<AccessTokenPayload & { exp?: number }>(token);
     if (!payload.sub) {
       throw new Error('Missing sub claim');
+    }
+
+    if (this.tokenRevocation && (await this.tokenRevocation.isRevoked(token))) {
+      throw new Error('Token revoked');
     }
 
     const loaded = await this.loadActiveSessionByAccountId(payload.sub, payload.sv ?? 0);
@@ -888,6 +901,7 @@ export class ChatGateway
 
     return {
       ...loaded,
+      token,
       tokenExpMs,
     };
   }

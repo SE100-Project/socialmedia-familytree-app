@@ -389,5 +389,33 @@ describe('ChatGateway (Security & Realtime)', () => {
         jest.useRealTimers();
       }
     });
+
+    it('không truy vấn bảng thu hồi token khi JWT sai chữ ký', async () => {
+      jwt.verifyAsync.mockRejectedValueOnce(new Error('invalid signature'));
+      const badJwt = makeMockSocket({ id: 'bad-jwt', token: 'garbage.jwt' });
+
+      await gateway.handleConnection(badJwt.socket);
+
+      expect(badJwt.raw.disconnect).toHaveBeenCalledWith(true);
+      expect(tokenRevocation.isRevoked).not.toHaveBeenCalled();
+    });
+
+    it('ngắt socket đang mở ngay khi token bị thu hồi giữa phiên (assertFreshSession)', async () => {
+      const client = await connectValidSocket();
+      tokenRevocation.isRevoked.mockResolvedValueOnce(true);
+
+      const ack = await gateway.handleMessageSend(client.socket, {
+        conversationId: CONV_ID,
+        content: 'Tin nhắn sau khi đã đăng xuất',
+      });
+
+      expect(ack).toMatchObject({ ok: false, code: 'UNAUTHORIZED' });
+      expect(client.raw.emit).toHaveBeenCalledWith(
+        'auth:error',
+        expect.objectContaining({ code: 'UNAUTHORIZED' }),
+      );
+      expect(client.raw.disconnect).toHaveBeenCalledWith(true);
+      expect(messages.sendMessage).not.toHaveBeenCalled();
+    });
   });
 });

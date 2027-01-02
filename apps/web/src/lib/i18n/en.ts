@@ -3795,4 +3795,8 @@ export const en: Record<string, string> = {
   'Không thể thực hiện cuộc gọi': 'Could not place call',
   'Trình duyệt không hỗ trợ gọi thoại hoặc video': 'Your browser does not support voice or video calls',
   'Vui lòng cấp quyền micro/camera để thực hiện cuộc gọi': 'Please allow microphone/camera access to call',
+  'Đang mất kết nối mạng. Một số thao tác sẽ khả dụng lại khi có Internet.':
+    'You are offline. Some actions will be available again once connected.',
+  'Kết nối máy chủ tạm gián đoạn, đang giữ phiên hiện tại.':
+    'Server connection temporarily interrupted; keeping your current session.',
 };

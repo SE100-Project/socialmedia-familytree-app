@@ -137,6 +137,7 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(EmailOutboxService.name);
   private timer: NodeJS.Timeout | null = null;
   private isRunning = false;
+  private activeBatch: Promise<void> | null = null;
   private readonly sendTimeoutMs: number;
   private readonly preSendChecks = new Map<string, EmailPreSendCheck[]>();
 
@@ -175,10 +176,17 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
     this.timer.unref();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+    if (this.activeBatch) {
+      try {
+        await this.activeBatch;
+      } catch {
+        // Lỗi của lượt đang chạy đã được ghi log trong runScheduledBatch
+      }
     }
   }
 
@@ -571,24 +579,30 @@ export class EmailOutboxService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async runScheduledBatch(): Promise<void> {
+  private runScheduledBatch(): Promise<void> {
     if (this.isRunning) {
       this.logger.warn('Bỏ qua lượt gửi email outbox vì lượt trước chưa hoàn tất');
-      return;
+      return this.activeBatch ?? Promise.resolve();
     }
 
     this.isRunning = true;
-    try {
-      const result = await this.processBatch();
-      if (result.claimed > 0 || result.exhausted > 0) {
-        this.logger.log(
-          `Xử lý email outbox: nhận=${result.claimed}, đã gửi=${result.sent}, hẹn thử lại=${result.retried}, thất bại=${result.failed}, bỏ qua=${result.skipped}, hết lượt=${result.exhausted}`,
-        );
+    const batchPromise = (async () => {
+      try {
+        const result = await this.processBatch();
+        if (result.claimed > 0 || result.exhausted > 0) {
+          this.logger.log(
+            `Xử lý email outbox: nhận=${result.claimed}, đã gửi=${result.sent}, hẹn thử lại=${result.retried}, thất bại=${result.failed}, bỏ qua=${result.skipped}, hết lượt=${result.exhausted}`,
+          );
+        }
+      } catch (err) {
+        this.logger.warn(`Lỗi khi chạy lượt email outbox: ${formatSafeErrorCode(err)}`);
+      } finally {
+        this.isRunning = false;
+        this.activeBatch = null;
       }
-    } catch (err) {
-      this.logger.warn(`Lỗi khi chạy lượt email outbox: ${formatSafeErrorCode(err)}`);
-    } finally {
-      this.isRunning = false;
-    }
+    })();
+
+    this.activeBatch = batchPromise;
+    return batchPromise;
   }
 }

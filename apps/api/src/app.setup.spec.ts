@@ -45,12 +45,16 @@ describe('configureApp: CORS, Swagger và lỗi từ nội dung gửi lên', () 
     }
   });
 
-  it('production đóng Swagger và chỉ cho các địa chỉ trong WEB_ORIGIN', async () => {
+  it('production đóng Swagger, gắn security headers và chỉ cho các địa chỉ trong WEB_ORIGIN', async () => {
     const url = await start('production', 'https://a.example.test, https://b.example.test/');
     for (const path of ['/docs', '/docs-json']) {
       const res = await fetch(url + path);
       expect(res.status).toBe(404);
       expect(res.headers.has('x-powered-by')).toBe(false);
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(res.headers.get('x-frame-options')).toBe('DENY');
+      expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+      expect(res.headers.get('strict-transport-security')).toContain('max-age=31536000');
     }
     expect(await allowedOrigin(url, 'https://a.example.test')).toBe('https://a.example.test');
     expect(await allowedOrigin(url, 'https://b.example.test')).toBe('https://b.example.test');

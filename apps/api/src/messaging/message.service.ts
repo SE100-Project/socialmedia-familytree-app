@@ -180,6 +180,16 @@ export class MessageService {
   private assertSendRateLimit(accountId: string): void {
     const now = Date.now();
     const cutoff = now - MESSAGE_RATE_LIMIT_WINDOW_MS;
+    if (this.recentSendTimestamps.size >= 500) {
+      for (const [key, timestamps] of this.recentSendTimestamps) {
+        const fresh = timestamps.filter((ts) => ts > cutoff);
+        if (fresh.length === 0) {
+          this.recentSendTimestamps.delete(key);
+        } else if (fresh.length !== timestamps.length) {
+          this.recentSendTimestamps.set(key, fresh);
+        }
+      }
+    }
     const history = (this.recentSendTimestamps.get(accountId) ?? []).filter((ts) => ts > cutoff);
     if (history.length >= MESSAGE_RATE_LIMIT_MAX) {
       this.recentSendTimestamps.set(accountId, history);

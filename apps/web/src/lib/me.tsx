@@ -20,7 +20,13 @@ import {
   onCrossTabLogout,
   setToken,
 } from './api';
-import { clearTreeFallbackCache } from './tree-api';
+
+/** Tải lười để không kéo `tree-api` + `genealogy-api` vào chunk khởi động gốc. */
+function clearTreeCacheAsync(): void {
+  void import('./tree-api')
+    .then((m) => m.clearTreeFallbackCache())
+    .catch(() => undefined);
+}
 
 export type RoleType = 'CLAN_HEAD' | 'BRANCH_HEAD' | 'TECH_SUPPORT';
 
@@ -128,6 +134,8 @@ export function MeProvider({ children }: { children: ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const loggingOutRef = useRef(false);
   const userRef = useRef<Me | null>(null);
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
 
   const fetchMe = useCallback(async () => {
     if (!isMockMode() && !getToken()) {
@@ -145,9 +153,18 @@ export function MeProvider({ children }: { children: ReactNode }) {
       const me = await api<Me>('/auth/me');
       userRef.current = me;
       setUser(me);
-    } catch {
-      userRef.current = null;
-      setUser(null);
+    } catch (err) {
+      const isAuthFailure = err instanceof ApiError && (err.status === 401 || err.status === 403);
+      if (isAuthFailure || !userRef.current) {
+        userRef.current = null;
+        setUser(null);
+      } else {
+        // Lỗi mạng/5xx/timeout tạm thời trong lúc làm mới nền: giữ phiên hiện tại thay vì đá ra /login
+        toastRef.current?.show(
+          'warning',
+          'Kết nối máy chủ tạm gián đoạn, đang giữ phiên hiện tại.',
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -158,7 +175,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
       if (sameAccount) return;
       userRef.current = null;
       queryClient.clear();
-      clearTreeFallbackCache();
+      clearTreeCacheAsync();
       void fetchMe();
     });
     const unsubscribeCrossTab = onCrossTabLogout((targetAccountId) => {
@@ -204,7 +221,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
       setToken(null);
       broadcastLogout(currentAccountId);
       queryClient.clear();
-      clearTreeFallbackCache();
+      clearTreeCacheAsync();
       userRef.current = null;
       setUser(null);
       loggingOutRef.current = false;

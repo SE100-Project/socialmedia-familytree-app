@@ -27,8 +27,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return { hasError: true };
   }
 
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // Giữ lỗi trong phạm vi boundary, không lộ stack trace ra giao diện người dùng.
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    // Giữ lỗi trong phạm vi boundary, không lộ stack trace ra UI nhưng vẫn ghi log phục vụ chẩn đoán.
+    console.error('[ErrorBoundary]', error, info.componentStack);
   }
 
   componentDidUpdate(prevProps: ErrorBoundaryProps) {

@@ -1,5 +1,4 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { en } from './en';
 
 export const LANGUAGE_STORAGE_KEY = 'gp_lang_pref';
 
@@ -11,7 +10,16 @@ const VI_OVERRIDES: Record<string, string> = {
 
 let memoryLanguage: Language | null = null;
 let storageWriteFailed = false;
+let enDictionary: Record<string, string> | null = null;
+let enLoadPromise: Promise<void> | null = null;
+let dictRevision = 0;
 const listeners = new Set<() => void>();
+
+function notifyListeners(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
 
 function parseLanguage(value: string | null | undefined): Language {
   return value === 'en' ? 'en' : 'vi';
@@ -23,12 +31,40 @@ function applyDocumentLanguage(lang: Language): void {
   }
 }
 
+/**
+ * Tải lười từ điển tiếng Anh (chunk riêng) khi người dùng chọn ngôn ngữ `en`.
+ * Sau khi tải xong, tăng `dictRevision` và báo cho mọi component dùng `useT` tự vẽ lại.
+ */
+export function loadEnglishDictionary(): Promise<void> {
+  if (enDictionary) return Promise.resolve();
+  if (!enLoadPromise) {
+    enLoadPromise = import('./en')
+      .then((mod) => {
+        enDictionary = mod.en;
+        dictRevision += 1;
+        notifyListeners();
+      })
+      .catch(() => {
+        // Cho phép thử lại lần sau nếu mất mạng thoáng qua lúc tải chunk ngôn ngữ
+        enLoadPromise = null;
+      });
+  }
+  return enLoadPromise;
+}
+
+/** Chỉ dùng cho unit test kiểm tra luồng lazy-load từ điển tiếng Anh. */
+export function __resetEnglishDictionaryForTest(): void {
+  enDictionary = null;
+  enLoadPromise = null;
+  dictRevision += 1;
+}
+
 export function translate(
   lang: Language,
   text: string,
   params?: Record<string, string | number>,
 ): string {
-  let result = lang === 'en' ? (en[text] ?? text) : (VI_OVERRIDES[text] ?? text);
+  let result = lang === 'en' ? (enDictionary?.[text] ?? text) : (VI_OVERRIDES[text] ?? text);
   if (params) {
     // Số ít, số nhiều trong câu tiếng Anh: "{count} {count:post|posts}".
     result = result.replace(
@@ -66,9 +102,10 @@ export function setLanguage(next: Language): void {
     storageWriteFailed = true;
   }
   applyDocumentLanguage(normalized);
-  for (const listener of listeners) {
-    listener();
+  if (normalized === 'en' && !enDictionary) {
+    void loadEnglishDictionary();
   }
+  notifyListeners();
 }
 
 export function subscribeLanguage(listener: () => void): () => void {
@@ -79,7 +116,15 @@ export function subscribeLanguage(listener: () => void): () => void {
 }
 
 export function initLanguage(): void {
-  applyDocumentLanguage(getLanguage());
+  const lang = getLanguage();
+  applyDocumentLanguage(lang);
+  if (lang === 'en' && !enDictionary) {
+    void loadEnglishDictionary();
+  }
+}
+
+function getTranslationSnapshot(): string {
+  return `${getLanguage()}:${dictRevision}`;
 }
 
 export function useLanguage(): Language {
@@ -87,9 +132,11 @@ export function useLanguage(): Language {
 }
 
 export function useT(): (text: string, params?: Record<string, string | number>) => string {
-  const lang = useLanguage();
+  const snapshot = useSyncExternalStore(subscribeLanguage, getTranslationSnapshot, () => 'vi:0');
+  const lang: Language = snapshot.startsWith('en:') ? 'en' : 'vi';
   return useCallback(
     (text: string, params?: Record<string, string | number>) => translate(lang, text, params),
-    [lang],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [snapshot],
   );
 }
