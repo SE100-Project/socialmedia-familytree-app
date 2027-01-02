@@ -327,6 +327,7 @@ model Account {
   blocksReceived        UserBlock[]            @relation("UserBlocksReceived")
   createdPostTags       PostTag[]              @relation("PostTagCreator")
   removedPostTags       PostTag[]              @relation("PostTagRemover")
+  refreshTokens         RefreshToken[]
 }
 
 /// Bảo mật xác thực TOTP (Google Authenticator) - Bảng bảo mật riêng biệt
@@ -1052,6 +1053,26 @@ model RevokedToken {
   expiresAt DateTime
   revokedAt DateTime @default(now())
 
+  @@index([expiresAt])
+}
+
+/// Refresh token dài hạn lưu hash SHA-256 để hỗ trợ xoay vòng (rotation) và phát hiện dùng lại token cũ
+model RefreshToken {
+  id           String    @id @default(uuid())
+  accountId    String
+  familyId     String
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  replacedById String?
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, revokedAt])
+  @@index([familyId])
   @@index([expiresAt])
 }
 

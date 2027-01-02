@@ -1,6 +1,17 @@
-import { Body, Controller, Get, HttpCode, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Patch,
+  Post,
+  Req,
+  Res,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import {
   ChangePasswordDto,
@@ -18,6 +29,7 @@ import {
 } from './dto';
 import { AuthUser, JwtAuthGuard } from './auth.guard';
 import { CurrentUser } from './current-user.decorator';
+import { clearRefreshCookie, readRefreshCookie, setRefreshCookie } from './refresh-cookie';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -63,8 +75,20 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Đăng nhập thành công, trả về accessToken và thông tin cơ bản' })
   @ApiResponse({ status: 401, description: 'Sai thông tin đăng nhập hoặc tài khoản đã bị khóa' })
   @ApiResponse({ status: 429, description: 'Vượt quá giới hạn số lần nhập sai mật khẩu (5 lần / 15 phút)' })
-  login(@Body() dto: LoginDto, @Req() req?: Request) {
-    return this.auth.login(dto, this.extractClientIp(req));
+  async login(
+    @Body() dto: LoginDto,
+    @Req() req?: Request,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const result = await this.auth.login(dto, this.extractClientIp(req));
+    if (res && result?.user?.id) {
+      const session = await this.auth.issueRefreshSession(
+        result.user.id,
+        this.extractRefreshMeta(req),
+      );
+      setRefreshCookie(res, session.rawToken, session.ttlMs);
+    }
+    return result;
   }
 
   /**
@@ -77,15 +101,53 @@ export class AuthController {
     return raw ? raw.replace(/^::ffff:/, '').trim() : undefined;
   }
 
+  private extractRefreshMeta(req?: Request): { ipAddress?: string; userAgent?: string } {
+    const ipAddress = this.extractClientIp(req);
+    const rawUa = req?.headers?.['user-agent'];
+    const userAgent =
+      typeof rawUa === 'string' && rawUa.trim() ? rawUa.trim().slice(0, 512) : undefined;
+    return { ipAddress, userAgent };
+  }
+
+  @Post('refresh')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Xoay vòng refresh token (cookie HttpOnly) để cấp accessToken mới' })
+  @ApiResponse({ status: 200, description: 'Cấp accessToken và xoay vòng cookie refresh thành công' })
+  @ApiResponse({ status: 401, description: 'Thiếu, hết hạn hoặc phát hiện dùng lại refresh token' })
+  async refresh(@Req() req?: Request, @Res({ passthrough: true }) res?: Response) {
+    const rawToken = readRefreshCookie(req);
+    if (!rawToken) {
+      clearRefreshCookie(res);
+      throw new UnauthorizedException('Thiếu phiên làm mới');
+    }
+    try {
+      const session = await this.auth.refreshSession(rawToken, this.extractRefreshMeta(req));
+      setRefreshCookie(res, session.refreshToken, session.refreshTtlMs);
+      return {
+        accessToken: session.accessToken,
+        user: session.user,
+      };
+    } catch (err) {
+      clearRefreshCookie(res);
+      throw err;
+    }
+  }
+
   @Post('logout')
   @HttpCode(200)
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'UC-02 / FR-02. Đăng xuất và thu hồi phiên JWT hiện tại' })
   @ApiResponse({ status: 200, description: 'Đăng xuất thành công, token hiện tại không còn hiệu lực' })
-  logout(@Req() req: Request) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res?: Response) {
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
-    return this.auth.logout(token);
+    const rt = readRefreshCookie(req);
+    const result = await this.auth.logout(token);
+    if (rt) {
+      await this.auth.revokeRefreshToken(rt).catch(() => undefined);
+    }
+    clearRefreshCookie(res);
+    return result;
   }
 
   @Post('google')
@@ -94,8 +156,20 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Token không hợp lệ, sai ứng dụng hoặc email chưa xác minh' })
   @ApiResponse({ status: 429, description: 'Quá nhiều lượt thất bại từ cùng một IP (20 lần / 15 phút)' })
   @ApiResponse({ status: 503, description: 'Máy chủ chưa đặt GOOGLE_CLIENT_ID hoặc không gọi được Google' })
-  googleLogin(@Body() dto: GoogleLoginDto, @Req() req?: Request) {
-    return this.auth.googleLogin(dto, this.extractClientIp(req));
+  async googleLogin(
+    @Body() dto: GoogleLoginDto,
+    @Req() req?: Request,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const result = await this.auth.googleLogin(dto, this.extractClientIp(req));
+    if (res && 'user' in result && result.user?.id) {
+      const session = await this.auth.issueRefreshSession(
+        result.user.id,
+        this.extractRefreshMeta(req),
+      );
+      setRefreshCookie(res, session.rawToken, session.ttlMs);
+    }
+    return result;
   }
 
   @Get('me')
@@ -154,8 +228,18 @@ export class AuthController {
     status: 200,
     description: 'Mọi phiên khác bị đăng xuất; dùng accessToken trả về cho phiên hiện tại',
   })
-  changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto) {
-    return this.auth.changePassword(user.id, dto);
+  async changePassword(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: ChangePasswordDto,
+    @Req() req?: Request,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const result = await this.auth.changePassword(user.id, dto);
+    if (res && result.success) {
+      const session = await this.auth.issueRefreshSession(user.id, this.extractRefreshMeta(req));
+      setRefreshCookie(res, session.rawToken, session.ttlMs);
+    }
+    return result;
   }
 
   @Post('totp/setup')
