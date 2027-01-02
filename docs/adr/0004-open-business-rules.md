@@ -49,7 +49,7 @@ Tính đến 30/12/2026. Đồng ý với một điểm là bình luận/approve
 | 2. UC-23 | [#63](https://github.com/SE100-Project/socialmedia-familytree-app/pull/63) (API) | BE-1, BE-2, BE-3, FE-1, FE-2 | — | T23-1 đến T23-5: `apps/api/src/feed/feed-moderation.spec.ts` |
 | 3. UC-32 | [#60](https://github.com/SE100-Project/socialmedia-familytree-app/pull/60) (ràng buộc CSDL), [#67](https://github.com/SE100-Project/socialmedia-familytree-app/pull/67) (API), [#70](https://github.com/SE100-Project/socialmedia-familytree-app/pull/70) (giao diện) | BE-1, BE-2, FE-1, FE-2 | BE-3 | T32-1 đến T32-14: `apps/api/src/funds/expenses.postgres.spec.ts` |
 | 4. UC-35 | [#73](https://github.com/SE100-Project/socialmedia-familytree-app/pull/73) (API), [#111](https://github.com/SE100-Project/socialmedia-familytree-app/pull/111) (giao diện) | BE-1, BE-2, FE-1, FE-2 | BE-3 | T35-1 đến T35-5: `apps/api/src/reports/reports.postgres.spec.ts` |
-| 5. UC-41 | Mới có phần tự sửa thông tin cá nhân; chưa có xuất và xóa dữ liệu | BE-1, BE-2, FE-1, FE-2 | BE-3 | T41-4: `apps/api/src/genealogy/profile-detail.spec.ts`. T41-1, 2, 3, 5, 6 chưa có vì chưa có API |
+| 5. UC-41 | [#40](https://github.com/SE100-Project/socialmedia-familytree-app/pull/40) (tự sửa & 7 trường riêng tư), `GET /api/profiles/me/export` & `POST /api/profiles/me/anonymize` + UI `MyProfilePrivacyCard` | BE-1, BE-2, FE-1, FE-2 | BE-3 | T41-1 đến T41-6: `apps/api/src/genealogy/profile-detail.spec.ts` |
 
 ---
 

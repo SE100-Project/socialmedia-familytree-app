@@ -140,4 +140,108 @@ describe('MyProfilePrivacyCard (F2-05)', () => {
       ),
     );
   });
+
+  it('UC-41: hỗ trợ tải dữ liệu cá nhân (JSON) và mở hộp thoại xác nhận ẩn danh', async () => {
+    vi.spyOn(profileDetailApi, 'getProfileDetail').mockResolvedValue(sampleDetail);
+    vi.spyOn(profileDetailApi, 'getMyPrivacySettings').mockResolvedValue({
+      profileId: 'prof-1',
+      phoneScope: 'BRANCH',
+      emailScope: 'BRANCH',
+      addressScope: 'PRIVATE',
+      hometownScope: 'CLAN',
+      birthDateScope: 'CLAN',
+      bioScope: 'CLAN',
+      avatarScope: 'CLAN',
+      updatedAt: null,
+    });
+    const exportSpy = vi.spyOn(profileDetailApi, 'exportMyPersonalData').mockResolvedValue({
+      exportedAt: '2027-01-03T00:00:00.000Z',
+      retentionNotice: 'Giữ nguyên cây gia phả và audit.',
+      account: null,
+      profile: {
+        id: 'prof-1',
+        clanId: 'c-1',
+        clanName: 'Họ Nguyễn',
+        clanCode: 'CLAN-01',
+        branchId: 'b-1',
+        branchName: 'Chi Trưởng',
+        fullName: 'Nguyễn Phúc Hải',
+        gender: 'MALE',
+        status: 'ALIVE',
+        generation: 3,
+        phone: '0901000001',
+        email: 'hai@giapha.vn',
+        address: 'Hà Nội',
+        hometown: 'Hải Phòng',
+        birthDate: '1980-05-10',
+        bio: 'Kỹ sư xây dựng',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      privacy: {
+        profileId: 'prof-1',
+        phoneScope: 'BRANCH',
+        emailScope: 'BRANCH',
+        addressScope: 'PRIVATE',
+        hometownScope: 'CLAN',
+        birthDateScope: 'CLAN',
+        bioScope: 'CLAN',
+        avatarScope: 'CLAN',
+        updatedAt: null,
+      },
+      roles: [],
+      summary: { postCount: 0, commentCount: 0, contributionCount: 0 },
+    });
+    const anonymizeSpy = vi.spyOn(profileDetailApi, 'anonymizeMyPersonalData').mockResolvedValue({
+      profileId: 'prof-1',
+      accountId: 'acc-1',
+      profileStatus: 'REMOVED',
+      accountStatus: 'LOCKED',
+      revokedRoleCount: 0,
+      anonymizedAt: '2027-01-03T00:00:00.000Z',
+      preservedRecords: {
+        genealogyNodeAndEdges: true,
+        financialTransactions: true,
+        auditLogs: true,
+      },
+      message: 'Đã ẩn danh dữ liệu cá nhân và khóa tài khoản.',
+    });
+
+    const createObjectURL = vi.fn().mockReturnValue('blob:mock-uc41');
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ToastProvider>
+            <MyProfilePrivacyCard />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Tải dữ liệu cá nhân (JSON)' }));
+    await waitFor(() => expect(exportSpy).toHaveBeenCalledTimes(1));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Yêu cầu ẩn danh dữ liệu' }));
+    expect(screen.getByRole('dialog', { name: 'Xác nhận ẩn danh dữ liệu cá nhân' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Lý do (không bắt buộc)'), {
+      target: { value: 'Ngừng sử dụng' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận ẩn danh và khóa tài khoản' }));
+
+    await waitFor(() =>
+      expect(anonymizeSpy).toHaveBeenCalledWith({
+        confirm: true,
+        reason: 'Ngừng sử dụng',
+      }),
+    );
+  });
 });

@@ -464,4 +464,81 @@ export const profileDetailApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  exportMyPersonalData(profileId?: string) {
+    const qs = profileId ? `?profileId=${encodeURIComponent(profileId)}` : '';
+    return api<PersonalDataExportView>(`/profiles/me/export${qs}`);
+  },
+
+  anonymizeMyPersonalData(payload: { confirm: true; reason?: string; profileId?: string }) {
+    return api<PersonalDataAnonymizationResult>('/profiles/me/anonymize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
+
+export interface PersonalDataExportView {
+  exportedAt: string;
+  retentionNotice: string;
+  account: {
+    id: string;
+    accountCode: string;
+    displayName: string | null;
+    phone: string;
+    email: string | null;
+    authType: string;
+    status: string;
+    gender: string | null;
+    birthDate: string | null;
+    createdAt: string;
+  } | null;
+  profile: {
+    id: string;
+    clanId: string;
+    clanName: string | null;
+    clanCode: string | null;
+    branchId: string | null;
+    branchName: string | null;
+    fullName: string;
+    gender: string;
+    status: string;
+    generation: number | null;
+    phone: string | null;
+    email: string | null;
+    address: string | null;
+    hometown: string | null;
+    birthDate: string | null;
+    bio: string | null;
+    createdAt: string;
+    updatedAt: string;
+  };
+  privacy: ProfilePrivacySettingsView;
+  roles: Array<{
+    type: string;
+    clanId: string;
+    branchId: string | null;
+    validFrom: string;
+    validTo: string | null;
+  }>;
+  summary: {
+    postCount: number;
+    commentCount: number;
+    contributionCount: number;
+  };
+}
+
+export interface PersonalDataAnonymizationResult {
+  profileId: string;
+  accountId: string;
+  profileStatus: string;
+  accountStatus: string;
+  revokedRoleCount: number;
+  anonymizedAt: string;
+  preservedRecords: {
+    genealogyNodeAndEdges: true;
+    financialTransactions: true;
+    auditLogs: true;
+  };
+  message: string;
+}

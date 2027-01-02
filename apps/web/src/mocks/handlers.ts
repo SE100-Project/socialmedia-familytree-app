@@ -3808,6 +3808,144 @@ async function executeMockApi<T>(
     } as T;
   }
 
+  if (pathname === '/profiles/me/export' && method === 'GET') {
+    const requestedProfileId = url.searchParams.get('profileId')?.trim().toLowerCase();
+    if (requestedProfileId && user.profileId && requestedProfileId !== user.profileId.toLowerCase()) {
+      throw new ApiError('Bạn chỉ có thể xuất dữ liệu cá nhân của chính mình', 403);
+    }
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const target = db.profiles.find((p) => p.id === user.profileId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy hồ sơ thành viên của bạn', 404);
+    const contact = db.profileContacts[user.profileId];
+    const extraStore = (db as unknown as Record<string, Record<string, Record<string, string>>>)[
+      '__mockPrivacyExtra__'
+    ];
+    const extra = extraStore?.[user.profileId];
+    const nowIso = new Date().toISOString();
+    return {
+      exportedAt: nowIso,
+      retentionNotice:
+        'Bản xuất gồm thông tin tài khoản, hồ sơ và cài đặt riêng tư của chính bạn. Khi yêu cầu ẩn danh, nút cầu nối trên cây gia phả (BR-13), lịch sử giao dịch sổ quỹ và nhật ký kiểm toán (NFR-10) vẫn được giữ nguyên.',
+      account: {
+        id: user.id,
+        accountCode: user.accountCode ?? 'ACC-MOCK',
+        displayName: user.displayName ?? null,
+        phone: user.phone ?? '',
+        email: user.email ?? null,
+        authType: 'LOCAL',
+        status: 'ACTIVE',
+        gender: target.gender ?? null,
+        birthDate: target.birthDate ?? null,
+        createdAt: nowIso,
+      },
+      profile: {
+        id: target.id,
+        clanId: target.clanId,
+        clanName: db.clan?.name ?? null,
+        clanCode: db.clan?.clanCode ?? null,
+        branchId: target.branchId ?? null,
+        branchName: db.branches.find((b) => b.id === target.branchId)?.name ?? null,
+        fullName: target.fullName,
+        gender: target.gender,
+        status: target.status,
+        generation: target.generation ?? null,
+        phone: contact?.phone ?? null,
+        email: user.email ?? null,
+        address: contact?.address ?? null,
+        hometown: null,
+        birthDate: target.birthDate ?? null,
+        bio: target.bio ?? null,
+        createdAt: target.createdAt,
+        updatedAt: target.updatedAt,
+      },
+      privacy: {
+        profileId: target.id,
+        phoneScope: contact?.phoneScope ?? 'BRANCH',
+        addressScope: contact?.addressScope ?? 'BRANCH',
+        emailScope: (extra?.emailScope ?? 'BRANCH') as 'PRIVATE' | 'BRANCH' | 'CLAN',
+        hometownScope: (extra?.hometownScope ?? 'CLAN') as 'PRIVATE' | 'BRANCH' | 'CLAN',
+        birthDateScope: (extra?.birthDateScope ?? 'CLAN') as 'PRIVATE' | 'BRANCH' | 'CLAN',
+        bioScope: (extra?.bioScope ?? 'CLAN') as 'PRIVATE' | 'BRANCH' | 'CLAN',
+        avatarScope: (extra?.avatarScope ?? 'CLAN') as 'PRIVATE' | 'BRANCH' | 'CLAN',
+        updatedAt: nowIso,
+      },
+      roles: user.roles.map((r) => ({
+        type: r.type,
+        clanId: r.clanId,
+        branchId: r.branchId ?? null,
+        validFrom: nowIso,
+        validTo: null,
+      })),
+      summary: {
+        postCount: 0,
+        commentCount: 0,
+        contributionCount: db.contributions.filter((c) => c.requesterId === user.id).length,
+      },
+    } as T;
+  }
+
+  if (pathname === '/profiles/me/anonymize' && method === 'POST') {
+    const body = parseBody<{ confirm?: boolean; reason?: string; profileId?: string }>(init);
+    if (body.confirm !== true) {
+      throw new ApiError('Vui lòng xác nhận yêu cầu ẩn danh dữ liệu cá nhân (confirm = true)', 400);
+    }
+    const requestedProfileId = body.profileId?.trim().toLowerCase();
+    if (requestedProfileId && user.profileId && requestedProfileId !== user.profileId.toLowerCase()) {
+      throw new ApiError('Bạn chỉ có thể yêu cầu xóa dữ liệu cá nhân của chính mình', 403);
+    }
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const target = db.profiles.find((p) => p.id === user.profileId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy hồ sơ thành viên của bạn', 404);
+    if (target.status === 'REMOVED') {
+      throw new ApiError('Hồ sơ của bạn đã được ẩn danh trước đó', 409);
+    }
+    if (user.roles.some((r) => r.type === 'CLAN_HEAD' && r.clanId === user.clanId)) {
+      throw new ApiError(
+        'Trưởng họ đang đương nhiệm không thể tự xóa dữ liệu cá nhân. Vui lòng hoàn tất chuyển quyền Trưởng họ trước.',
+        409,
+      );
+    }
+    const revokedRoleCount = user.roles.length;
+    target.status = 'REMOVED';
+    target.fullName = ANONYMOUS_MEMBER_NAME;
+    target.birthDate = null;
+    target.bio = null;
+    target.updatedAt = new Date().toISOString();
+    if (db.profileContacts[target.id]) {
+      db.profileContacts[target.id]!.phone = null;
+      db.profileContacts[target.id]!.address = null;
+    }
+    const acc = db.accounts.find((a) => a.id === user.id);
+    if (acc) {
+      acc.phone = `anon_${user.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 24)}`;
+      acc.email = null;
+      acc.displayName = ANONYMOUS_MEMBER_NAME;
+      acc.roles = [];
+    }
+    for (const b of db.branches) {
+      if (b.headAccountId === user.id) b.headAccountId = null;
+    }
+    return {
+      profileId: target.id,
+      accountId: user.id,
+      profileStatus: 'REMOVED',
+      accountStatus: 'LOCKED',
+      revokedRoleCount,
+      anonymizedAt: new Date().toISOString(),
+      preservedRecords: {
+        genealogyNodeAndEdges: true,
+        financialTransactions: true,
+        auditLogs: true,
+      },
+      message:
+        'Đã ẩn danh dữ liệu cá nhân và khóa tài khoản. Nút cầu nối trên cây gia phả, lịch sử giao dịch sổ quỹ và nhật ký kiểm toán vẫn được giữ nguyên.',
+    } as T;
+  }
+
   if (pathname === '/profiles/me' && method === 'PATCH') {
     if (!user.profileId || !user.clanId) {
       throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
