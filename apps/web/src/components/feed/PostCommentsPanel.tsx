@@ -119,6 +119,7 @@ function CommentItemRow({
   const [editDraft, setEditDraft] = useState(comment.content);
   const [hideOpen, setHideOpen] = useState(false);
   const [hideReason, setHideReason] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const replyInputRef = useRef<HTMLInputElement>(null);
 
   const effectiveDepth = comment.depth ?? depth;
@@ -301,6 +302,40 @@ function CommentItemRow({
     },
   });
 
+  const deleteCommentMutation = useMutation({
+    mutationFn: () => feedApi.deleteComment(postId, comment.id),
+    onSuccess: (deleted) => {
+      queryClient.setQueryData<InfiniteData<PaginatedResult<FeedCommentView>, string | undefined>>(
+        listQueryKey,
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: old.pages.map((page) => ({
+              ...page,
+              items: deleted.preservedChildren
+                ? page.items.map((item) =>
+                    item.id === deleted.id
+                      ? { ...item, status: 'DELETED', isDeleted: true, content: '' }
+                      : item,
+                  )
+                : page.items.filter((item) => item.id !== deleted.id),
+            })),
+          };
+        },
+      );
+      setConfirmDeleteOpen(false);
+      if (!deleted.preservedChildren) {
+        void queryClient.invalidateQueries({ queryKey: ['feed', 'posts'] });
+        void queryClient.invalidateQueries({ queryKey: ['feed', 'profile-posts'] });
+      }
+      toast.show('success', t('Đã xóa bình luận'));
+    },
+    onError: (err) => {
+      toast.show('error', translateServerMessage(t, formatCommentError(err)));
+    },
+  });
+
   function onSubmitReply(e: FormEvent) {
     e.preventDefault();
     const trimmed = replyDraft.trim();
@@ -426,11 +461,43 @@ function CommentItemRow({
                 className="fd-cmt-action"
                 onClick={() => {
                   setEditDraft(comment.content);
+                  setConfirmDeleteOpen(false);
                   setEditOpen(true);
                 }}
               >
                 {t('Sửa')}
               </button>
+            )}
+
+            {canEditComment && !editOpen && !confirmDeleteOpen && (
+              <button
+                type="button"
+                className="fd-cmt-action"
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
+                {t('Xóa')}
+              </button>
+            )}
+
+            {canEditComment && confirmDeleteOpen && (
+              <>
+                <button
+                  type="button"
+                  className="fd-cmt-action"
+                  disabled={deleteCommentMutation.isPending}
+                  onClick={() => deleteCommentMutation.mutate()}
+                >
+                  {deleteCommentMutation.isPending ? t('Đang xóa…') : t('Xác nhận xóa')}
+                </button>
+                <button
+                  type="button"
+                  className="fd-cmt-action"
+                  disabled={deleteCommentMutation.isPending}
+                  onClick={() => setConfirmDeleteOpen(false)}
+                >
+                  {t('Hủy')}
+                </button>
+              </>
             )}
 
             {canHideComment && (

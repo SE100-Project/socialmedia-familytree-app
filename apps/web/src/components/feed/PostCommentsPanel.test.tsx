@@ -164,4 +164,63 @@ describe('PostCommentsPanel (F2-15)', () => {
     );
     await waitFor(() => expect(screen.getByText('Nội dung đã chỉnh sửa')).toBeTruthy());
   });
+
+  it('UC-24: xóa hẳn bình luận không có phản hồi con (preservedChildren=false) và hỗ trợ hủy xác nhận', async () => {
+    vi.spyOn(feedApi, 'listComments').mockResolvedValue({
+      items: [{ ...rootComment, replyCount: 0 }],
+      nextCursor: null,
+    });
+    const deleteSpy = vi.spyOn(feedApi, 'deleteComment').mockResolvedValue({
+      id: 'c-1',
+      postId: 'p-1',
+      status: 'DELETED',
+      preservedChildren: false,
+      replyCount: 0,
+    });
+
+    renderWithProviders(
+      <PostCommentsPanel postId="p-1" meAccountId="u-1" onCommentAdded={() => {}} />,
+    );
+
+    expect(await screen.findByText('Bình luận gốc')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    expect(screen.getByRole('button', { name: 'Xác nhận xóa' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(screen.getByText('Bình luận gốc')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa' }));
+
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('p-1', 'c-1'));
+    await waitFor(() => expect(screen.queryByText('Bình luận gốc')).toBeNull());
+  });
+
+  it('UC-24: giữ khung đã xóa khi bình luận có phản hồi con (preservedChildren=true)', async () => {
+    vi.spyOn(feedApi, 'listComments').mockResolvedValue({
+      items: [{ ...rootComment, replyCount: 1 }],
+      nextCursor: null,
+    });
+    const deleteSpy = vi.spyOn(feedApi, 'deleteComment').mockResolvedValue({
+      id: 'c-1',
+      postId: 'p-1',
+      status: 'DELETED',
+      preservedChildren: true,
+      replyCount: 1,
+    });
+
+    renderWithProviders(
+      <PostCommentsPanel postId="p-1" meAccountId="u-1" onCommentAdded={() => {}} />,
+    );
+
+    expect(await screen.findByText('Bình luận gốc')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa' }));
+
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('p-1', 'c-1'));
+    await waitFor(() => expect(screen.getByText('Bình luận này đã bị xóa.')).toBeTruthy());
+    expect(screen.queryByText('Bình luận gốc')).toBeNull();
+  });
 });
