@@ -46,9 +46,6 @@ export class JwtAuthGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest();
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     if (!token) throw new UnauthorizedException();
-    if (this.tokenRevocation && (await this.tokenRevocation.isRevoked(token))) {
-      throw new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại');
-    }
     let payload: AccessTokenPayload;
     try {
       payload = await this.jwt.verifyAsync<AccessTokenPayload>(token);
@@ -57,6 +54,10 @@ export class JwtAuthGuard implements CanActivate {
     }
     // Cùng khóa ký còn có token xác minh đăng ký (không có `sub`), không phải access token
     if (!payload.sub) throw new UnauthorizedException();
+    // Chỉ tra bảng RevokedToken sau khi chữ ký và hạn JWT đã hợp lệ để tránh truy vấn DB với token rác
+    if (this.tokenRevocation && (await this.tokenRevocation.isRevoked(token))) {
+      throw new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại');
+    }
     const acc = await this.prisma.account.findUnique({
       where: { id: payload.sub },
       // Chạy ở mọi request: chỉ lấy cột cần dùng, không kéo passwordHash hay googleSub vào bộ nhớ

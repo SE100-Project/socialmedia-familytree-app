@@ -454,6 +454,16 @@ export class CallRegistryService implements OnModuleDestroy {
   private assertInviteRateLimit(accountId: string): void {
     const now = Date.now();
     const cutoff = now - CALL_INVITE_RATE_WINDOW_MS;
+    if (this.inviteTimestampsByAccount.size >= 500) {
+      for (const [key, timestamps] of this.inviteTimestampsByAccount) {
+        const fresh = timestamps.filter((ts) => ts > cutoff);
+        if (fresh.length === 0) {
+          this.inviteTimestampsByAccount.delete(key);
+        } else if (fresh.length !== timestamps.length) {
+          this.inviteTimestampsByAccount.set(key, fresh);
+        }
+      }
+    }
     const recent = (this.inviteTimestampsByAccount.get(accountId) ?? []).filter((ts) => ts > cutoff);
     if (recent.length >= CALL_INVITE_RATE_LIMIT) {
       this.inviteTimestampsByAccount.set(accountId, recent);

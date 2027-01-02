@@ -99,6 +99,8 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
   const { user } = useMe();
   const { show } = useToast();
   const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const canUseChat = Boolean(user?.profileId) && !isPureTechSupport(user);
   const [connected, setConnected] = useState(false);
@@ -208,6 +210,14 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
 
     socket.on('connect', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
+    socket.on('connect_error', (err: Error) => {
+      setConnected(false);
+      const code = err?.message?.trim().toUpperCase() ?? '';
+      if (code === 'UNAUTHORIZED' || code === 'TOKEN_EXPIRED' || code === '401') {
+        // Dừng vòng lặp tự kết nối lại khi token không còn hợp lệ
+        socket.disconnect();
+      }
+    });
 
     socket.on('message:new', (data: { message?: MessageView }) => {
       const msg = data?.message;
@@ -218,9 +228,12 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
         void refreshUnreadCount();
         const mutedUntilMs = mutedUntilByConvRef.current.get(msg.conversationId) ?? 0;
         if (mutedUntilMs <= Date.now()) {
+          const translateNow = tRef.current;
           show(
             'info',
-            t('Tin nhắn mới từ {name}', { name: msg.senderName ?? t('Thành viên') }),
+            translateNow('Tin nhắn mới từ {name}', {
+              name: msg.senderName ?? translateNow('Thành viên'),
+            }),
           );
         }
       }
@@ -321,7 +334,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       setOnlineIds(new Set());
       setOfflineIds(new Set());
     };
-  }, [canUseChat, refreshUnreadCount, show, syncMutedConversations, t]);
+  }, [canUseChat, refreshUnreadCount, show, syncMutedConversations]);
 
   const onMessageNew = useCallback((cb: (message: MessageView) => void) => {
     messageNewListeners.current.add(cb);

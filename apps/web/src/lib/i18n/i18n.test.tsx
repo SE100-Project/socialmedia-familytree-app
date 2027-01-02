@@ -1,9 +1,11 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  __resetEnglishDictionaryForTest,
   getLanguage,
   initLanguage,
   LANGUAGE_STORAGE_KEY,
+  loadEnglishDictionary,
   setLanguage,
   translate,
   useT,
@@ -96,5 +98,23 @@ describe('i18n', () => {
     expect(getLanguage()).toBe('vi');
     initLanguage();
     expect(document.documentElement.lang).toBe('vi');
+  });
+
+  it('tự tải lười từ điển tiếng Anh và vẽ lại component khi chuyển sang en lúc chưa có sẵn từ điển', async () => {
+    __resetEnglishDictionaryForTest();
+    render(<SampleLabel />);
+    expect(screen.getByTestId('feed').textContent).toBe('Bảng tin');
+
+    act(() => {
+      setLanguage('en');
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('feed').textContent).toBe('Feed');
+    });
+    expect(screen.getByTestId('role').textContent).toBe('Member');
+
+    // Khôi phục từ điển cho các test khác nếu chạy chung worker
+    await loadEnglishDictionary();
   });
 });

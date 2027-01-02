@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useLanguage } from '../lib/i18n';
 
 export const APP_NAME = 'Gia Phả Số';
 
@@ -20,14 +21,26 @@ function focusHeading(heading: HTMLElement) {
 /**
  * Tiêu đề trình duyệt đi theo `h1` của trang. Đổi trang thì tiêu điểm về `h1` của trang mới;
  * đổi tham số trên đường dẫn thì giữ nguyên tiêu điểm.
+ * Sau khi tìm thấy `main h1`, chỉ theo dõi đúng phần tử `h1` thay vì quan sát toàn bộ `#root`.
  */
 export function usePageHeading() {
   const { pathname } = useLocation();
+  const lang = useLanguage();
   const previousPathname = useRef(pathname);
   const waitingForHeading = useRef(false);
 
   useEffect(() => {
     let timerId: number | null = null;
+    let observedHeading: HTMLElement | null = null;
+    let observer: MutationObserver | null = null;
+
+    const attachHeadingObserver = (heading: HTMLElement) => {
+      if (observedHeading === heading) return;
+      observedHeading = heading;
+      observer?.disconnect();
+      observer = new MutationObserver(scheduleSync);
+      observer.observe(heading, { childList: true, subtree: true, characterData: true });
+    };
 
     const sync = () => {
       const heading = document.querySelector<HTMLElement>(HEADING_SELECTOR);
@@ -35,9 +48,12 @@ export function usePageHeading() {
       const title = text ? `${text} | ${APP_NAME}` : APP_NAME;
       if (document.title !== title) document.title = title;
 
-      if (heading && waitingForHeading.current) {
-        waitingForHeading.current = false;
-        if (!isUserBusy()) focusHeading(heading);
+      if (heading) {
+        if (waitingForHeading.current) {
+          waitingForHeading.current = false;
+          if (!isUserBusy()) focusHeading(heading);
+        }
+        attachHeadingObserver(heading);
       }
     };
 
@@ -55,15 +71,18 @@ export function usePageHeading() {
     }
     sync();
 
-    const target = document.getElementById('root') ?? document.body;
-    const observer = new MutationObserver(scheduleSync);
-    observer.observe(target, { childList: true, subtree: true, characterData: true });
+    if (!observedHeading) {
+      const target = document.querySelector('main') ?? document.getElementById('root') ?? document.body;
+      observer = new MutationObserver(scheduleSync);
+      observer.observe(target, { childList: true, subtree: true });
+    }
+
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       if (timerId !== null) {
         window.clearTimeout(timerId);
         timerId = null;
       }
     };
-  }, [pathname]);
+  }, [pathname, lang]);
 }
