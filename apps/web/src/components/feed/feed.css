@@ -1300,8 +1300,16 @@
   background: var(--brand-accent-soft);
 }
 
+.fd-embed--event .fd-embed-head svg {
+  color: var(--brand-accent);
+}
+
 .fd-embed--fundraising {
   background: var(--success-soft);
+}
+
+.fd-embed--fundraising .fd-embed-head svg {
+  color: var(--success);
 }
 
 .fd-embed--memorial {
@@ -1324,6 +1332,7 @@
   width: 56px;
   height: 56px;
   border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
@@ -1411,16 +1420,19 @@
 
 .fd-embed-status.is-open {
   background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--success) 24%, transparent);
   color: var(--success);
 }
 
 .fd-embed-status.is-closed {
   background: var(--bg-surface);
+  border: 1px solid var(--border);
   color: var(--text-secondary);
 }
 
 .fd-embed-status.is-neutral {
   background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--brand-primary) 24%, transparent);
   color: var(--brand-primary);
 }
 
@@ -1430,6 +1442,7 @@
   margin-top: 4px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
   background: var(--bg-surface);
 }
 
@@ -1466,6 +1479,13 @@
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--success-fill);
+  transition: width 240ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-embed-progress-fill {
+    transition: none;
+  }
 }
 
 .fd-embed-honors {

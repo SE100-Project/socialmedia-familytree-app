@@ -20,6 +20,7 @@ body {
   line-height: 1.5rem;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  caret-color: var(--brand-primary);
 }
 
 ::selection {
@@ -36,6 +37,7 @@ body {
 a {
   color: var(--brand-primary);
   text-decoration: none;
+  text-underline-offset: 3px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -56,6 +58,7 @@ h1,
 h2,
 h3 {
   font-family: var(--font-heading);
+  text-wrap: balance;
 }
 
 h1 {
@@ -153,13 +156,13 @@ h1[tabindex='-1']:focus {
     border-color 0.15s ease,
     color 0.15s ease,
     box-shadow 0.15s ease,
-    scale 0.08s ease;
+    scale 160ms var(--ease-out);
 }
 
 /* Dùng `scale` để không đè `transform` riêng của từng nút. */
 @media (prefers-reduced-motion: no-preference) {
   :where(button:not(:disabled), .ui-btn):active {
-    scale: 0.98;
+    scale: 0.97;
   }
 }
 
@@ -1078,8 +1081,9 @@ html.font-size-large {
   left: 8px;
   right: 8px;
   bottom: -1px;
-  border-top: 3px solid var(--brand-primary);
-  border-radius: 3px 3px 0 0;
+  height: 3px;
+  background: var(--brand-primary);
+  border-radius: var(--radius-pill);
 }
 
 .ui-tab-badge {
