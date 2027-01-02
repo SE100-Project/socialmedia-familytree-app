@@ -1239,4 +1239,236 @@ describe('ProfileService Personal Self-Update & 7-Field Privacy (B3-06 / UC-11, 
       expect(detailRemoved.portraitUrl).toBeNull();
     });
   });
+
+  describe('UC-41: Xuất & Ẩn/ẩn danh dữ liệu cá nhân (T41-1..T41-6)', () => {
+    function makePrivacyExportMocks(options?: {
+      profileStatus?: MemberStatus;
+      activeRoles?: Array<{ type: RoleType; clanId: string; branchId: string | null }>;
+    }) {
+      const profileStatus = options?.profileStatus ?? MemberStatus.ALIVE;
+      const activeRoles = options?.activeRoles ?? [];
+      const baseProfile = {
+        ...createBaseTarget(),
+        status: profileStatus,
+        phone: '0909123456',
+        email: 'an.nguyen@giapha.vn',
+        address: '123 Lê Lợi',
+        hometown: 'Nam Định',
+        bio: 'Tiểu sử thử nghiệm',
+        birthDate: new Date('1995-03-10T00:00:00.000Z'),
+        clan: { id: clanId, name: 'Họ Nguyễn', clanCode: 'CLAN-01' },
+        branch: { name: 'Chi Trưởng' },
+        privacy: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const accountRecord = {
+        id: 'acc-owner',
+        accountCode: 'ACC00010',
+        displayName: 'Nguyễn Văn An',
+        phone: '0909123456',
+        email: 'an.nguyen@giapha.vn',
+        authType: 'LOCAL',
+        status: 'ACTIVE',
+        gender: Gender.MALE,
+        birthDate: new Date('1995-03-10T00:00:00.000Z'),
+        createdAt: now,
+      };
+      const audit = { log: jest.fn().mockResolvedValue(undefined) };
+      const roleFindFirst = jest.fn().mockImplementation(async ({ where }: { where: { type?: RoleType } }) => {
+        if (!where?.type) return activeRoles[0] ?? null;
+        return activeRoles.find((r) => r.type === where.type) ?? null;
+      });
+      const roleUpdateMany = jest.fn().mockResolvedValue({ count: activeRoles.length });
+      const profileUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const accountUpdate = jest.fn().mockResolvedValue({ ...accountRecord, status: 'LOCKED' });
+      const profileDelete = jest.fn();
+      const relationshipDeleteMany = jest.fn();
+      const fundTxDeleteMany = jest.fn();
+      const auditDeleteMany = jest.fn();
+
+      const tx = {
+        $executeRaw: jest.fn().mockResolvedValue(1),
+        memberProfile: {
+          findUnique: jest.fn().mockResolvedValue(baseProfile),
+          updateMany: profileUpdateMany,
+          delete: profileDelete,
+        },
+        roleAssignment: {
+          findFirst: roleFindFirst,
+          updateMany: roleUpdateMany,
+        },
+        account: {
+          update: accountUpdate,
+        },
+        relationship: { deleteMany: relationshipDeleteMany },
+        fundTransaction: { deleteMany: fundTxDeleteMany },
+        auditLog: { deleteMany: auditDeleteMany },
+      };
+
+      const prisma = {
+        $transaction: jest.fn((fn: (client: typeof tx) => unknown) => fn(tx)),
+        memberProfile: {
+          findUnique: jest.fn().mockResolvedValue(baseProfile),
+        },
+        account: {
+          findUnique: jest.fn().mockResolvedValue(accountRecord),
+        },
+        roleAssignment: {
+          findMany: jest.fn().mockResolvedValue(
+            activeRoles.map((r) => ({ ...r, validFrom: now, validTo: null })),
+          ),
+        },
+        post: { count: jest.fn().mockResolvedValue(3) },
+        comment: { count: jest.fn().mockResolvedValue(5) },
+        contributionRequest: { count: jest.fn().mockResolvedValue(2) },
+      } as unknown as PrismaService;
+
+      const service = new ProfileService(
+        prisma,
+        new PolicyService(),
+        audit as unknown as AuditService,
+      );
+
+      return {
+        service,
+        audit,
+        roleUpdateMany,
+        profileUpdateMany,
+        accountUpdate,
+        profileDelete,
+        relationshipDeleteMany,
+        fundTxDeleteMany,
+        auditDeleteMany,
+      };
+    }
+
+    it('T41-1: chủ hồ sơ xuất dữ liệu cá nhân của chính mình (không lộ mật khẩu) và ghi audit', async () => {
+      const { service, audit } = makePrivacyExportMocks();
+      const result = await service.exportMyPersonalData(ownerUser);
+
+      expect(result.profile.id).toBe(targetId);
+      expect(result.account?.id).toBe('acc-owner');
+      expect((result.account as Record<string, unknown>)['passwordHash']).toBeUndefined();
+      expect(result.privacy.phoneScope).toBe(VisibilityScope.BRANCH);
+      expect(result.summary).toEqual({ postCount: 3, commentCount: 5, contributionCount: 2 });
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: 'acc-owner',
+          action: 'EXPORT_PERSONAL_DATA',
+          entityId: targetId,
+        }),
+      );
+    });
+
+    it('T41-2: chặn xuất dữ liệu cá nhân của người khác hoặc tài khoản chưa liên kết (403)', async () => {
+      const { service } = makePrivacyExportMocks();
+
+      await expect(
+        service.exportMyPersonalData(ownerUser, { profileId: viewerProfileId }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.exportMyPersonalData(unlinkedUser)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it('T41-3: ẩn danh dữ liệu cá nhân thành viên thường mà KHÔNG xóa cứng cây/quỹ/audit', async () => {
+      const {
+        service,
+        audit,
+        profileUpdateMany,
+        accountUpdate,
+        profileDelete,
+        relationshipDeleteMany,
+        fundTxDeleteMany,
+        auditDeleteMany,
+      } = makePrivacyExportMocks();
+
+      await expect(
+        service.anonymizeMyPersonalData(ownerUser, { confirm: false }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      const res = await service.anonymizeMyPersonalData(ownerUser, {
+        confirm: true,
+        reason: 'Rời khỏi nền tảng',
+      });
+
+      expect(res.profileStatus).toBe(MemberStatus.REMOVED);
+      expect(res.accountStatus).toBe('LOCKED');
+      expect(res.preservedRecords).toEqual({
+        genealogyNodeAndEdges: true,
+        financialTransactions: true,
+        auditLogs: true,
+      });
+      expect(profileUpdateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: MemberStatus.REMOVED,
+            fullName: 'Khuyết danh',
+            phone: null,
+            email: null,
+            address: null,
+            hometown: null,
+            bio: null,
+          }),
+        }),
+      );
+      expect(accountUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'LOCKED',
+            email: null,
+            sessionVersion: { increment: 1 },
+          }),
+        }),
+      );
+      expect(profileDelete).not.toHaveBeenCalled();
+      expect(relationshipDeleteMany).not.toHaveBeenCalled();
+      expect(fundTxDeleteMany).not.toHaveBeenCalled();
+      expect(auditDeleteMany).not.toHaveBeenCalled();
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: 'acc-owner',
+          action: 'ANONYMIZE_PERSONAL_DATA',
+          entityId: targetId,
+        }),
+      );
+    });
+
+    it('T41-5: Trưởng họ đang đương nhiệm tự yêu cầu xóa bị chặn 409 Conflict', async () => {
+      const { service, profileUpdateMany, accountUpdate, roleUpdateMany } = makePrivacyExportMocks({
+        activeRoles: [{ type: RoleType.CLAN_HEAD, clanId, branchId: null }],
+      });
+
+      await expect(
+        service.anonymizeMyPersonalData(ownerUser, { confirm: true }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(profileUpdateMany).not.toHaveBeenCalled();
+      expect(accountUpdate).not.toHaveBeenCalled();
+      expect(roleUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it('T41-6: Trưởng chi ẩn danh sẽ đóng vai trò BRANCH_HEAD, khóa tài khoản và tăng sessionVersion', async () => {
+      const { service, roleUpdateMany, accountUpdate } = makePrivacyExportMocks({
+        activeRoles: [{ type: RoleType.BRANCH_HEAD, clanId, branchId: branchA }],
+      });
+
+      const res = await service.anonymizeMyPersonalData(ownerUser, { confirm: true });
+
+      expect(res.revokedRoleCount).toBe(1);
+      expect(roleUpdateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ validTo: expect.any(Date) }),
+        }),
+      );
+      expect(accountUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'LOCKED',
+            sessionVersion: { increment: 1 },
+          }),
+        }),
+      );
+    });
+  });
 });

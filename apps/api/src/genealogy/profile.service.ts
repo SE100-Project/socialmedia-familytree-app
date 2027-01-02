@@ -32,8 +32,12 @@ import { ConversationSyncService } from '../messaging/conversation-sync.service'
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateProfileDto,
+  ExportPersonalDataQueryDto,
   FindDuplicateProfilesQueryDto,
   ListProfilesQueryDto,
+  PersonalDataAnonymizationResultDto,
+  PersonalDataExportDto,
+  RequestPersonalDataDeletionDto,
   UpdateMyPersonalInfoDto,
   UpdateMyPrivacySettingsDto,
   UpdateProfileDto,
@@ -56,6 +60,7 @@ import {
   toUtcDateKey,
 } from './genealogy.helpers';
 import {
+  ANONYMOUS_PROFILE_NAME,
   DEFAULT_PRIVACY_SCOPES,
   isProfileOwner,
   mapPrivacySettingsDto,
@@ -716,6 +721,301 @@ export class ProfileService {
     }
 
     return mapPrivacySettingsDto(profileId, profile.privacy);
+  }
+
+  /**
+   * UC-41 (T41-1, T41-2): `GET /api/profiles/me/export`
+   * Xuất gói dữ liệu cá nhân của chính tài khoản/hồ sơ đang đăng nhập (không bao gồm mật khẩu/bí mật).
+   */
+  async exportMyPersonalData(
+    user: AuthUser,
+    query: ExportPersonalDataQueryDto = {},
+  ): Promise<PersonalDataExportDto> {
+    const requestedProfileId = query.profileId?.trim().toLowerCase();
+    if (requestedProfileId && user.profileId && requestedProfileId !== user.profileId.toLowerCase()) {
+      throw new ForbiddenException('Bạn chỉ có thể xuất dữ liệu cá nhân của chính mình');
+    }
+
+    const { clanId, profileId } = this.resolveOwnProfileScope(user);
+    if (requestedProfileId && requestedProfileId !== profileId.toLowerCase()) {
+      throw new ForbiddenException('Bạn chỉ có thể xuất dữ liệu cá nhân của chính mình');
+    }
+
+    const profile = await this.prisma.memberProfile.findUnique({
+      where: { id: profileId },
+      select: {
+        id: true,
+        clanId: true,
+        branchId: true,
+        accountId: true,
+        fullName: true,
+        gender: true,
+        status: true,
+        generation: true,
+        phone: true,
+        email: true,
+        address: true,
+        hometown: true,
+        birthDate: true,
+        bio: true,
+        createdAt: true,
+        updatedAt: true,
+        clan: { select: { id: true, name: true, clanCode: true } },
+        branch: { select: { name: true } },
+        privacy: true,
+      },
+    });
+
+    if (!profile || profile.clanId !== clanId) {
+      throw new NotFoundException('Không tìm thấy hồ sơ thành viên của bạn');
+    }
+
+    const account = this.prisma.account?.findUnique
+      ? await this.prisma.account.findUnique({
+          where: { id: user.id },
+          select: {
+            id: true,
+            accountCode: true,
+            displayName: true,
+            phone: true,
+            email: true,
+            authType: true,
+            status: true,
+            gender: true,
+            birthDate: true,
+            createdAt: true,
+          },
+        })
+      : null;
+
+    const roles = this.prisma.roleAssignment?.findMany
+      ? await this.prisma.roleAssignment.findMany({
+          where: { accountId: user.id, clanId },
+          select: { type: true, clanId: true, branchId: true, validFrom: true, validTo: true },
+        })
+      : [];
+
+    const [postCount, commentCount, contributionCount] = await Promise.all([
+      this.prisma.post?.count
+        ? this.prisma.post.count({ where: { clanId, authorId: user.id } })
+        : Promise.resolve(0),
+      this.prisma.comment?.count
+        ? this.prisma.comment.count({ where: { authorId: user.id } })
+        : Promise.resolve(0),
+      this.prisma.contributionRequest?.count
+        ? this.prisma.contributionRequest.count({ where: { requesterId: user.id } })
+        : Promise.resolve(0),
+    ]);
+
+    const privacyDto = mapPrivacySettingsDto(profileId, profile.privacy);
+    const exportedAt = new Date().toISOString();
+
+    await this.audit.log({
+      actorId: user.id,
+      action: 'EXPORT_PERSONAL_DATA',
+      entityType: AUDIT_ENTITY_TYPES.MEMBER_PROFILE,
+      entityId: profileId,
+      after: { exportedAt, profileId },
+    });
+
+    return {
+      exportedAt,
+      retentionNotice:
+        'Bản xuất gồm thông tin tài khoản, hồ sơ và cài đặt riêng tư của chính bạn. Khi yêu cầu ẩn danh, nút cầu nối trên cây gia phả (BR-13), lịch sử giao dịch sổ quỹ và nhật ký kiểm toán (NFR-10) vẫn được giữ nguyên.',
+      account: account
+        ? {
+            id: account.id,
+            accountCode: account.accountCode,
+            displayName: account.displayName ?? null,
+            phone: account.phone,
+            email: account.email ?? null,
+            authType: account.authType,
+            status: account.status,
+            gender: account.gender ?? null,
+            birthDate: account.birthDate ? toUtcDateKey(account.birthDate) : null,
+            createdAt: account.createdAt.toISOString(),
+          }
+        : null,
+      profile: {
+        id: profile.id,
+        clanId: profile.clanId,
+        clanName: profile.clan?.name ?? null,
+        clanCode: profile.clan?.clanCode ?? null,
+        branchId: profile.branchId ?? null,
+        branchName: profile.branch?.name ?? null,
+        fullName: profile.fullName,
+        gender: profile.gender,
+        status: profile.status,
+        generation: profile.generation ?? null,
+        phone: profile.phone ?? null,
+        email: profile.email ?? null,
+        address: profile.address ?? null,
+        hometown: profile.hometown ?? null,
+        birthDate: profile.birthDate ? toUtcDateKey(profile.birthDate) : null,
+        bio: profile.bio ?? null,
+        createdAt: profile.createdAt.toISOString(),
+        updatedAt: profile.updatedAt.toISOString(),
+      },
+      privacy: {
+        profileId: privacyDto.profileId,
+        phoneScope: privacyDto.phoneScope,
+        emailScope: privacyDto.emailScope,
+        addressScope: privacyDto.addressScope,
+        hometownScope: privacyDto.hometownScope,
+        birthDateScope: privacyDto.birthDateScope,
+        bioScope: privacyDto.bioScope,
+        avatarScope: privacyDto.avatarScope,
+        updatedAt: privacyDto.updatedAt,
+      },
+      roles: roles.map((r) => ({
+        type: r.type,
+        clanId: r.clanId,
+        branchId: r.branchId ?? null,
+        validFrom: r.validFrom.toISOString(),
+        validTo: r.validTo ? r.validTo.toISOString() : null,
+      })),
+      summary: {
+        postCount,
+        commentCount,
+        contributionCount,
+      },
+    };
+  }
+
+  /**
+   * UC-41 (T41-3, T41-5, T41-6): `POST /api/profiles/me/anonymize`
+   * Ẩn danh dữ liệu cá nhân, chuyển hồ sơ sang REMOVED (giữ nguyên nút & cạnh cây theo BR-13),
+   * đóng toàn bộ vai trò đang hiệu lực, khóa tài khoản (LOCKED) và thu hồi session cũ.
+   * Trưởng họ đang đương nhiệm bị chặn (409 Conflict).
+   */
+  async anonymizeMyPersonalData(
+    user: AuthUser,
+    dto: RequestPersonalDataDeletionDto,
+  ): Promise<PersonalDataAnonymizationResultDto> {
+    if (dto.confirm !== true) {
+      throw new BadRequestException(
+        'Vui lòng xác nhận yêu cầu ẩn danh dữ liệu cá nhân (confirm = true)',
+      );
+    }
+
+    const requestedProfileId = dto.profileId?.trim().toLowerCase();
+    if (requestedProfileId && user.profileId && requestedProfileId !== user.profileId.toLowerCase()) {
+      throw new ForbiddenException('Bạn chỉ có thể yêu cầu xóa dữ liệu cá nhân của chính mình');
+    }
+
+    const { clanId, profileId } = this.resolveOwnProfileScope(user);
+    if (requestedProfileId && requestedProfileId !== profileId.toLowerCase()) {
+      throw new ForbiddenException('Bạn chỉ có thể yêu cầu xóa dữ liệu cá nhân của chính mình');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await acquireProfileLifecycleLocks(tx, [profileId]);
+
+      const existing = await tx.memberProfile.findUnique({ where: { id: profileId } });
+      if (!existing || existing.clanId !== clanId) {
+        throw new NotFoundException('Không tìm thấy hồ sơ thành viên của bạn');
+      }
+
+      if (existing.status === MemberStatus.REMOVED) {
+        throw new ConflictException('Hồ sơ của bạn đã được ẩn danh trước đó');
+      }
+
+      if (existing.status === MemberStatus.DECEASED) {
+        throw new ConflictException('Không thể tự ẩn danh hồ sơ đã ghi nhận qua đời');
+      }
+
+      const now = new Date();
+      const activeClanHead = await tx.roleAssignment.findFirst({
+        where: {
+          clanId,
+          accountId: user.id,
+          type: RoleType.CLAN_HEAD,
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
+        },
+      });
+      if (activeClanHead) {
+        throw new ConflictException(
+          'Trưởng họ đang đương nhiệm không thể tự xóa dữ liệu cá nhân. Vui lòng hoàn tất chuyển quyền Trưởng họ trước.',
+        );
+      }
+
+      const profileUpdate = await tx.memberProfile.updateMany({
+        where: { id: profileId, clanId, status: MemberStatus.ALIVE },
+        data: {
+          status: MemberStatus.REMOVED,
+          fullName: ANONYMOUS_PROFILE_NAME,
+          phone: null,
+          email: null,
+          address: null,
+          hometown: null,
+          bio: null,
+          birthDate: null,
+          portraitMediaId: null,
+          version: { increment: 1 },
+        },
+      });
+      if (profileUpdate.count === 0) {
+        throw new ConflictException(
+          'Hồ sơ đã thay đổi trạng thái bởi thao tác khác, vui lòng tải lại',
+        );
+      }
+
+      const roleRevoke = await tx.roleAssignment.updateMany({
+        where: {
+          clanId,
+          accountId: user.id,
+          OR: [{ validTo: null }, { validTo: { gt: now } }],
+        },
+        data: { validTo: now },
+      });
+
+      const anonPhone = `anon_${user.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 24)}`;
+      await tx.account.update({
+        where: { id: user.id },
+        data: {
+          phone: anonPhone,
+          email: null,
+          displayName: ANONYMOUS_PROFILE_NAME,
+          gender: null,
+          birthDate: null,
+          avatarMediaId: null,
+          googleSub: null,
+          status: AccountStatus.LOCKED,
+          sessionVersion: { increment: 1 },
+        },
+      });
+
+      await this.audit.log({
+        actorId: user.id,
+        action: 'ANONYMIZE_PERSONAL_DATA',
+        entityType: AUDIT_ENTITY_TYPES.MEMBER_PROFILE,
+        entityId: profileId,
+        before: { status: existing.status, branchId: existing.branchId },
+        after: {
+          status: MemberStatus.REMOVED,
+          accountStatus: AccountStatus.LOCKED,
+          revokedRoleCount: roleRevoke.count,
+          reason: dto.reason?.trim() || null,
+        },
+        tx,
+      });
+
+      return {
+        profileId,
+        accountId: user.id,
+        profileStatus: MemberStatus.REMOVED,
+        accountStatus: AccountStatus.LOCKED,
+        revokedRoleCount: roleRevoke.count,
+        anonymizedAt: now.toISOString(),
+        preservedRecords: {
+          genealogyNodeAndEdges: true,
+          financialTransactions: true,
+          auditLogs: true,
+        },
+        message:
+          'Đã ẩn danh dữ liệu cá nhân và khóa tài khoản. Nút cầu nối trên cây gia phả, lịch sử giao dịch sổ quỹ và nhật ký kiểm toán vẫn được giữ nguyên.',
+      };
+    });
   }
 
   /**

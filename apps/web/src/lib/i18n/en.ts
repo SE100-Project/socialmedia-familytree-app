@@ -3795,4 +3795,15 @@ export const en: Record<string, string> = {
   'Không thể thực hiện cuộc gọi': 'Could not place call',
   'Trình duyệt không hỗ trợ gọi thoại hoặc video': 'Your browser does not support voice or video calls',
   'Vui lòng cấp quyền micro/camera để thực hiện cuộc gọi': 'Please allow microphone/camera access to call',
+  'Dữ liệu cá nhân': 'Personal data',
+  'Bạn có thể tải bản sao dữ liệu cá nhân của chính mình hoặc yêu cầu ẩn danh và khóa tài khoản. Nút cầu nối trên cây gia phả, lịch sử giao dịch sổ quỹ và nhật ký kiểm toán vẫn được giữ nguyên.':
+    'You can download a copy of your own personal data or request anonymization and account lock. Tree bridge nodes, financial ledger history, and audit logs remain preserved.',
+  'Tải dữ liệu cá nhân (JSON)': 'Download personal data (JSON)',
+  'Yêu cầu ẩn danh dữ liệu': 'Request data anonymization',
+  'Xác nhận ẩn danh dữ liệu cá nhân': 'Confirm personal data anonymization',
+  'Xác nhận ẩn danh và khóa tài khoản': 'Confirm anonymize & lock account',
+  'Hồ sơ sẽ chuyển sang Khuyết danh, các thông tin liên hệ bị xóa và tài khoản bị khóa ngay. Nút cầu nối trên cây gia phả (BR-13), giao dịch sổ quỹ và nhật ký kiểm toán không bị xóa cứng. Trưởng họ đang đương nhiệm cần chuyển quyền trước.':
+    'Your profile will be marked Anonymous, contact details cleared, and your account locked immediately. Tree bridge nodes (BR-13), financial records, and audit logs are not hard-deleted. Active Clan Heads must transfer leadership first.',
+  'Lý do (không bắt buộc)': 'Reason (optional)',
+  'Ví dụ: Không còn sử dụng nền tảng': 'e.g. No longer using the platform',
 };

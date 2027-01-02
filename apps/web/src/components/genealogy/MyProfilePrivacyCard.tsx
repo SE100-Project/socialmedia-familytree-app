@@ -11,7 +11,7 @@ import {
   type UpdateMyPrivacyPayload,
   type VisibilityScope,
 } from '../../lib/profile-detail-api';
-import { Button, FormField, HelpTip, Input, Spinner, useToast } from '../ui';
+import { Button, Dialog, FormField, HelpTip, Input, Spinner, useToast } from '../ui';
 
 const SCOPE_OPTIONS: ReadonlyArray<{ value: VisibilityScope; label: string }> = [
   { value: 'PRIVATE', label: 'Chỉ mình tôi' },
@@ -43,7 +43,7 @@ function formatError(err: unknown): string {
  */
 export function MyProfilePrivacyCard() {
   const t = useT();
-  const { user, refreshMe } = useMe();
+  const { user, refreshMe, logout } = useMe();
   const toast = useToast();
   const queryClient = useQueryClient();
   const profileId = user?.profileId ?? null;
@@ -67,6 +67,10 @@ export function MyProfilePrivacyCard() {
     avatarScope: 'CLAN',
   });
   const [privacyError, setPrivacyError] = useState('');
+  const [exportingData, setExportingData] = useState(false);
+  const [anonymizeOpen, setAnonymizeOpen] = useState(false);
+  const [anonymizeReason, setAnonymizeReason] = useState('');
+  const [anonymizeError, setAnonymizeError] = useState('');
 
   const detailQuery = useQuery({
     queryKey: ['profile-detail', 'self-edit', profileId],
@@ -155,6 +159,47 @@ export function MyProfilePrivacyCard() {
       setPrivacyError(formatError(err));
     },
   });
+
+  const anonymizeMutation = useMutation({
+    mutationFn: () =>
+      profileDetailApi.anonymizeMyPersonalData({
+        confirm: true,
+        ...(anonymizeReason.trim() ? { reason: anonymizeReason.trim() } : {}),
+      }),
+    onSuccess: (res) => {
+      setAnonymizeError('');
+      setAnonymizeOpen(false);
+      toast.show('success', translateServerMessage(t, res.message));
+      void logout();
+    },
+    onError: (err) => {
+      setAnonymizeError(formatError(err));
+    },
+  });
+
+  async function handleExportPersonalData() {
+    setExportingData(true);
+    try {
+      const data = await profileDetailApi.exportMyPersonalData();
+      const fileName = `du-lieu-ca-nhan-${getTodayVietnamDateKey()}.json`;
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.show('success', t('Đã tải xuống {file}', { file: fileName }));
+    } catch (err) {
+      toast.show('error', translateServerMessage(t, formatError(err)));
+    } finally {
+      setExportingData(false);
+    }
+  }
 
   if (!profileId) return null;
 
@@ -341,6 +386,88 @@ export function MyProfilePrivacyCard() {
           </form>
         )}
       </div>
+
+      <div className="ac-section">
+        <div className="ac-section-head">
+          <h3 className="ac-section-title">{t('Dữ liệu cá nhân')}</h3>
+        </div>
+        <p className="muted-text">
+          {t(
+            'Bạn có thể tải bản sao dữ liệu cá nhân của chính mình hoặc yêu cầu ẩn danh và khóa tài khoản. Nút cầu nối trên cây gia phả, lịch sử giao dịch sổ quỹ và nhật ký kiểm toán vẫn được giữ nguyên.',
+          )}
+        </p>
+        <div className="ac-form-end" style={{ flexWrap: 'wrap', gap: 10, justifyContent: 'flex-start' }}>
+          <Button
+            type="button"
+            variant="secondary"
+            isLoading={exportingData}
+            onClick={() => void handleExportPersonalData()}
+          >
+            {t('Tải dữ liệu cá nhân (JSON)')}
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            onClick={() => {
+              setAnonymizeError('');
+              setAnonymizeReason('');
+              setAnonymizeOpen(true);
+            }}
+          >
+            {t('Yêu cầu ẩn danh dữ liệu')}
+          </Button>
+        </div>
+      </div>
+
+      <Dialog
+        isOpen={anonymizeOpen}
+        onClose={() => !anonymizeMutation.isPending && setAnonymizeOpen(false)}
+        title={t('Xác nhận ẩn danh dữ liệu cá nhân')}
+        size="md"
+        footer={
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={anonymizeMutation.isPending}
+              onClick={() => setAnonymizeOpen(false)}
+            >
+              {t('Hủy')}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              isLoading={anonymizeMutation.isPending}
+              onClick={() => anonymizeMutation.mutate()}
+            >
+              {t('Xác nhận ẩn danh và khóa tài khoản')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="ac-form">
+          <p className="muted-text">
+            {t(
+              'Hồ sơ sẽ chuyển sang Khuyết danh, các thông tin liên hệ bị xóa và tài khoản bị khóa ngay. Nút cầu nối trên cây gia phả (BR-13), giao dịch sổ quỹ và nhật ký kiểm toán không bị xóa cứng. Trưởng họ đang đương nhiệm cần chuyển quyền trước.',
+            )}
+          </p>
+          <FormField label={t('Lý do (không bắt buộc)')} htmlFor="uc41-anonymize-reason">
+            <Input
+              id="uc41-anonymize-reason"
+              maxLength={300}
+              value={anonymizeReason}
+              disabled={anonymizeMutation.isPending}
+              placeholder={t('Ví dụ: Không còn sử dụng nền tảng')}
+              onChange={(e) => setAnonymizeReason(e.target.value)}
+            />
+          </FormField>
+          {anonymizeError && (
+            <p role="alert" className="alert alert-error">
+              {translateServerMessage(t, anonymizeError)}
+            </p>
+          )}
+        </div>
+      </Dialog>
     </section>
   );
 }

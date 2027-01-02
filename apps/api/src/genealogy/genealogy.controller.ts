@@ -21,11 +21,13 @@ import {
   ClanStatsDto,
   CreateBranchDto,
   CreateClanDto,
+  ExportPersonalDataQueryDto,
   FindDuplicateProfilesQueryDto,
   ListBranchesQueryDto,
   ListProfilesQueryDto,
   ListRelationshipsQueryDto,
   PlaceProfileDto,
+  RequestPersonalDataDeletionDto,
   TransferClanHeadDto,
   UpdateBranchDto,
   UpdateMyPersonalInfoDto,
@@ -226,6 +228,36 @@ export class ProfilesController {
   @ApiResponse({ status: 403, description: 'Tài khoản chưa liên kết hồ sơ thành viên' })
   updateMyPrivacySettings(@CurrentUser() user: AuthUser, @Body() dto: UpdateMyPrivacySettingsDto) {
     return this.profileService.updateMyPrivacySettings(user, dto);
+  }
+
+  @Get('me/export')
+  @ApiOperation({
+    summary: 'Xuất gói dữ liệu cá nhân của chính tài khoản/hồ sơ đang đăng nhập (UC-41)',
+  })
+  @ApiResponse({ status: 200, description: 'Gói dữ liệu cá nhân JSON (không gồm mật khẩu/bí mật)' })
+  @ApiResponse({ status: 403, description: 'Chưa liên kết hồ sơ hoặc cố xuất dữ liệu người khác' })
+  exportMyPersonalData(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ExportPersonalDataQueryDto,
+  ) {
+    return this.profileService.exportMyPersonalData(user, query);
+  }
+
+  @Post('me/anonymize')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Yêu cầu ẩn danh dữ liệu cá nhân và khóa tài khoản, giữ nguyên nút cây (BR-13), sổ quỹ và audit (UC-41)',
+  })
+  @ApiResponse({ status: 200, description: 'Đã ẩn danh dữ liệu cá nhân, đóng vai trò và khóa tài khoản' })
+  @ApiResponse({ status: 400, description: 'Chưa xác nhận confirm = true' })
+  @ApiResponse({ status: 403, description: 'Chưa liên kết hồ sơ hoặc cố xóa dữ liệu người khác' })
+  @ApiResponse({ status: 409, description: 'Trưởng họ đang đương nhiệm không thể tự xóa dữ liệu cá nhân' })
+  anonymizeMyPersonalData(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: RequestPersonalDataDeletionDto,
+  ) {
+    return this.profileService.anonymizeMyPersonalData(user, dto);
   }
 
   @Get(':id/detail')

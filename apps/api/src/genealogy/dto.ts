@@ -3,6 +3,7 @@ import { CalendarType, Gender, MemberStatus, RelationType, VisibilityScope } fro
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  Equals,
   IsArray,
   IsBoolean,
   IsEmail,
@@ -880,4 +881,123 @@ export class ClanStatsDto {
   @ApiProperty() branchCount: number;
   @ApiProperty() relationshipCount: number;
   @ApiProperty() maxGeneration: number;
+}
+
+/**
+ * UC-41 (T41-1, T41-2): Query tùy chọn cho `GET /api/profiles/me/export`.
+ * Nếu client truyền `profileId` khác với hồ sơ của chính mình -> trả `403 Forbidden`.
+ */
+export class ExportPersonalDataQueryDto {
+  @ApiPropertyOptional({
+    description: 'Chỉ dùng để kiểm tra phạm vi; nếu khác hồ sơ của chính mình sẽ trả 403',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'profileId phải là UUID hợp lệ' })
+  profileId?: string;
+}
+
+/**
+ * UC-41 (T41-3, T41-5, T41-6): Body cho `POST /api/profiles/me/anonymize`.
+ */
+export class RequestPersonalDataDeletionDto {
+  @ApiPropertyOptional({
+    description: 'Chỉ dùng để kiểm tra phạm vi; nếu khác hồ sơ của chính mình sẽ trả 403',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'profileId phải là UUID hợp lệ' })
+  profileId?: string;
+
+  @ApiProperty({
+    example: true,
+    description: 'Xác nhận hiểu rằng dữ liệu cá nhân sẽ bị ẩn danh và tài khoản sẽ bị khóa',
+  })
+  @IsBoolean({ message: 'confirm phải là kiểu boolean' })
+  @Equals(true, {
+    message: 'Vui lòng xác nhận yêu cầu ẩn danh dữ liệu cá nhân (confirm = true)',
+  })
+  confirm!: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Lý do yêu cầu ẩn danh dữ liệu cá nhân (tùy chọn, tối đa 300 ký tự)',
+  })
+  @IsOptional()
+  @trimString()
+  @IsString()
+  @MaxLength(300, { message: 'Lý do tối đa 300 ký tự' })
+  reason?: string;
+}
+
+export interface PersonalDataExportDto {
+  exportedAt: string;
+  retentionNotice: string;
+  account: {
+    id: string;
+    accountCode: string;
+    displayName: string | null;
+    phone: string;
+    email: string | null;
+    authType: string;
+    status: string;
+    gender: string | null;
+    birthDate: string | null;
+    createdAt: string;
+  } | null;
+  profile: {
+    id: string;
+    clanId: string;
+    clanName: string | null;
+    clanCode: string | null;
+    branchId: string | null;
+    branchName: string | null;
+    fullName: string;
+    gender: string;
+    status: string;
+    generation: number | null;
+    phone: string | null;
+    email: string | null;
+    address: string | null;
+    hometown: string | null;
+    birthDate: string | null;
+    bio: string | null;
+    createdAt: string;
+    updatedAt: string;
+  };
+  privacy: {
+    profileId: string;
+    phoneScope: VisibilityScope;
+    emailScope: VisibilityScope;
+    addressScope: VisibilityScope;
+    hometownScope: VisibilityScope;
+    birthDateScope: VisibilityScope;
+    bioScope: VisibilityScope;
+    avatarScope: VisibilityScope;
+    updatedAt: string | null;
+  };
+  roles: Array<{
+    type: string;
+    clanId: string;
+    branchId: string | null;
+    validFrom: string;
+    validTo: string | null;
+  }>;
+  summary: {
+    postCount: number;
+    commentCount: number;
+    contributionCount: number;
+  };
+}
+
+export interface PersonalDataAnonymizationResultDto {
+  profileId: string;
+  accountId: string;
+  profileStatus: MemberStatus;
+  accountStatus: string;
+  revokedRoleCount: number;
+  anonymizedAt: string;
+  preservedRecords: {
+    genealogyNodeAndEdges: true;
+    financialTransactions: true;
+    auditLogs: true;
+  };
+  message: string;
 }
