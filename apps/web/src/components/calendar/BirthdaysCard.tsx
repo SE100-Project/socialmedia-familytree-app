@@ -58,7 +58,7 @@ export function BirthdaysCard({ today }: { today: string }) {
             return (
               <li key={item.profileId} className="cal-row">
                 <Link
-                  to={`/profiles/${item.profileId}`}
+                  to={`/profile/${encodeURIComponent(item.profileId)}`}
                   className="cal-row-link"
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', textDecoration: 'none', color: 'inherit', width: '100%' }}
                 >
@@ -66,7 +66,9 @@ export function BirthdaysCard({ today }: { today: string }) {
                     <div className="cal-row-title">{item.fullName}</div>
                     <div className="cal-row-sub">
                       {t('Sinh nhật')} ·{' '}
-                      {t('{age} tuổi', { age: item.ageTurning })}
+                      {item.ageTurning === 0
+                        ? t('Dưới 1 tuổi')
+                        : t('{age} tuổi', { age: item.ageTurning })}
                       {item.branchName ? ` · ${item.branchName}` : ''}
                       {item.leapDayAdjusted ? ` · ${t('Sinh 29/02')}` : ''}
                     </div>

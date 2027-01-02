@@ -5,7 +5,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { CalendarType, Event, MemberStatus, RoleType } from '@prisma/client';
+import { CalendarType, Event, MemberStatus, RoleType, VisibilityScope } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
@@ -846,5 +846,190 @@ describe('EventService (B2-10 / UC-25, UC-26 & Scheduler Contract B1-12)', () =>
       const idxRecurring = res.items.findIndex((i) => i.id === pastRecurringId);
       expect(idxOneTime).toBeLessThan(idxRecurring);
     }
+  });
+
+  describe('listUpcomingBirthdays (UC-37)', () => {
+    const buildBirthdayService = (rows: Array<Record<string, unknown>>) => {
+      const mockPrisma = {
+        memberProfile: {
+          findMany: jest.fn(async ({ where }: any) =>
+            rows.filter((p) => {
+              if (where.clanId && p.clanId !== where.clanId) return false;
+              if (where.status && p.status !== where.status) return false;
+              if (where.birthDate?.not === null && !p.birthDate) return false;
+              if (where.branchId && p.branchId !== where.branchId) return false;
+              return true;
+            }),
+          ),
+          findUnique: jest.fn(async ({ where }: any) => {
+            const hit = rows.find((p) => p.id === where.id);
+            if (hit) return hit;
+            if (where.id === 'prof-member-a') {
+              return { id: 'prof-member-a', clanId: CLAN_ID, branchId: BRANCH_A_ID, status: MemberStatus.ALIVE };
+            }
+            if (where.id === 'prof-member-b') {
+              return { id: 'prof-member-b', clanId: CLAN_ID, branchId: BRANCH_B_ID, status: MemberStatus.ALIVE };
+            }
+            return null;
+          }),
+        },
+        roleAssignment: {
+          findMany: jest.fn(async () => []),
+        },
+        accountProfileLink: {
+          findMany: jest.fn(async () => []),
+        },
+      } as unknown as PrismaService;
+      const mockPolicy = new PolicyService();
+      return new EventService(mockPrisma, mockPolicy, state.auditService as unknown as AuditService);
+    };
+
+    const sampleProfiles = [
+      {
+        id: 'p-clan-public',
+        clanId: CLAN_ID,
+        accountId: null,
+        fullName: 'Nguyễn An',
+        generation: 3,
+        branchId: BRANCH_A_ID,
+        birthDate: new Date('1990-02-15T00:00:00.000Z'),
+        status: MemberStatus.ALIVE,
+        branch: { name: 'Chi Trưởng' },
+        privacy: { birthDateScope: VisibilityScope.CLAN },
+      },
+      {
+        id: 'p-same-day',
+        clanId: CLAN_ID,
+        accountId: null,
+        fullName: 'Nguyễn Bình',
+        generation: 3,
+        branchId: BRANCH_A_ID,
+        birthDate: new Date('1995-02-15T00:00:00.000Z'),
+        status: MemberStatus.ALIVE,
+        branch: { name: 'Chi Trưởng' },
+        privacy: { birthDateScope: VisibilityScope.CLAN },
+      },
+      {
+        id: 'p-branch-a-only',
+        clanId: CLAN_ID,
+        accountId: null,
+        fullName: 'Nguyễn Chi A',
+        generation: 4,
+        branchId: BRANCH_A_ID,
+        birthDate: new Date('2000-02-10T00:00:00.000Z'),
+        status: MemberStatus.ALIVE,
+        branch: { name: 'Chi Trưởng' },
+        privacy: { birthDateScope: VisibilityScope.BRANCH },
+      },
+      {
+        id: 'p-private-owner',
+        clanId: CLAN_ID,
+        accountId: 'acc-member-b',
+        fullName: 'Nguyễn Riêng Tư',
+        generation: 4,
+        branchId: BRANCH_B_ID,
+        birthDate: new Date('2001-02-20T00:00:00.000Z'),
+        status: MemberStatus.ALIVE,
+        branch: { name: 'Chi Thứ' },
+        privacy: { birthDateScope: VisibilityScope.PRIVATE },
+      },
+      {
+        id: 'p-leap-day',
+        clanId: CLAN_ID,
+        accountId: null,
+        fullName: 'Nguyễn Nhuận',
+        generation: 4,
+        branchId: BRANCH_A_ID,
+        birthDate: new Date('2000-02-29T00:00:00.000Z'),
+        status: MemberStatus.ALIVE,
+        branch: { name: 'Chi Trưởng' },
+        privacy: { birthDateScope: VisibilityScope.CLAN },
+      },
+      {
+        id: 'p-deceased',
+        clanId: CLAN_ID,
+        accountId: null,
+        fullName: 'Cụ Đã Mất',
+        generation: 1,
+        branchId: BRANCH_A_ID,
+        birthDate: new Date('1930-02-05T00:00:00.000Z'),
+        status: MemberStatus.DECEASED,
+        branch: { name: 'Chi Trưởng' },
+        privacy: { birthDateScope: VisibilityScope.CLAN },
+      },
+      {
+        id: 'p-removed',
+        clanId: CLAN_ID,
+        accountId: null,
+        fullName: 'Hồ Sơ Đã Gỡ',
+        generation: 2,
+        branchId: BRANCH_A_ID,
+        birthDate: new Date('1960-02-05T00:00:00.000Z'),
+        status: MemberStatus.REMOVED,
+        branch: { name: 'Chi Trưởng' },
+        privacy: { birthDateScope: VisibilityScope.CLAN },
+      },
+      {
+        id: 'p-no-birthdate',
+        clanId: CLAN_ID,
+        accountId: null,
+        fullName: 'Thiếu Ngày Sinh',
+        generation: 4,
+        branchId: BRANCH_A_ID,
+        birthDate: null,
+        status: MemberStatus.ALIVE,
+        branch: { name: 'Chi Trưởng' },
+        privacy: { birthDateScope: VisibilityScope.CLAN },
+      },
+    ];
+
+    it('chỉ lấy ALIVE có birthDate, giữ riêng người trùng ngày và quy đổi 29/02 năm thường/nhuận', async () => {
+      const svc = buildBirthdayService(sampleProfiles);
+
+      const nonLeap = await svc.listUpcomingBirthdays(clanHead, { month: 2, year: 2027 });
+      const idsNonLeap = nonLeap.items.map((i) => i.profileId);
+      expect(idsNonLeap).not.toContain('p-deceased');
+      expect(idsNonLeap).not.toContain('p-removed');
+      expect(idsNonLeap).not.toContain('p-no-birthdate');
+      expect(idsNonLeap).toContain('p-clan-public');
+      expect(idsNonLeap).toContain('p-same-day');
+      expect(idsNonLeap).toContain('p-private-owner');
+
+      const leapNonLeap = nonLeap.items.find((i) => i.profileId === 'p-leap-day')!;
+      expect(leapNonLeap.occurrenceDate).toBe('2027-02-28');
+      expect(leapNonLeap.leapDayAdjusted).toBe(true);
+
+      const leapYear = await svc.listUpcomingBirthdays(clanHead, { month: 2, year: 2028 });
+      const leapIn2028 = leapYear.items.find((i) => i.profileId === 'p-leap-day')!;
+      expect(leapIn2028.occurrenceDate).toBe('2028-02-29');
+      expect(leapIn2028.leapDayAdjusted).toBe(false);
+    });
+
+    it('tuân thủ quyền riêng tư birthDateScope (PRIVATE / BRANCH / CLAN)', async () => {
+      const svc = buildBirthdayService(sampleProfiles);
+      const memberB = makeUser({
+        id: 'acc-member-b',
+        profileId: 'prof-member-b',
+        profileLinks: [{ clanId: CLAN_ID, profileId: 'prof-member-b' }],
+        roles: [],
+      });
+      const memberAUser = makeUser({
+        id: 'acc-member-a',
+        profileId: 'prof-member-a',
+        profileLinks: [{ clanId: CLAN_ID, profileId: 'prof-member-a' }],
+        roles: [],
+      });
+
+      const asMemberB = await svc.listUpcomingBirthdays(memberB, { month: 2, year: 2027 });
+      const bIds = asMemberB.items.map((i) => i.profileId);
+      expect(bIds).toContain('p-clan-public');
+      expect(bIds).toContain('p-private-owner'); // chính chủ xem được của mình
+      expect(bIds).not.toContain('p-branch-a-only'); // khác chi
+
+      const asMemberA = await svc.listUpcomingBirthdays(memberAUser, { month: 2, year: 2027 });
+      const aIds = asMemberA.items.map((i) => i.profileId);
+      expect(aIds).toContain('p-branch-a-only'); // cùng chi A
+      expect(aIds).not.toContain('p-private-owner'); // PRIVATE của người khác
+    });
   });
 });
