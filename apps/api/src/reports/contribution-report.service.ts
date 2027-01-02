@@ -131,7 +131,7 @@ export class ContributionReportService {
           rows.map((row) => row.requesterId),
         );
         return {
-          report: await this.summarize(tx, clanId, where, people),
+          report: this.buildSummaryFromRows(rows, people),
           items: this.toItems(rows, people),
           fund: query.fundId
             ? await tx.fund.findUnique({ where: { id: query.fundId }, select: { name: true } })
@@ -229,6 +229,67 @@ export class ContributionReportService {
     };
   }
 
+  private buildSummaryFromGroups(
+    groups: Array<{
+      requesterId: string;
+      totalAmount: Prisma.Decimal;
+      contributionCount: number;
+    }>,
+    people: Map<string, Contributor>,
+  ): ContributionReportDto {
+    const contributors = groups
+      .map((group) => {
+        const person = people.get(group.requesterId) ?? UNKNOWN_CONTRIBUTOR;
+        return {
+          contributorId: group.requesterId,
+          contributorName: person.name,
+          branchName: person.branchName,
+          generation: person.generation,
+          totalAmount: toMoneyNumber(group.totalAmount),
+          contributionCount: group.contributionCount,
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.contributorName.localeCompare(b.contributorName, 'vi') ||
+          a.contributorId.localeCompare(b.contributorId),
+      );
+    return {
+      groupBy: 'person',
+      generatedAt: new Date().toISOString(),
+      currency: 'VND',
+      totalAmount: toMoneyNumber(
+        groups.reduce((total, group) => total.plus(group.totalAmount), new Prisma.Decimal(0)),
+      ),
+      contributionCount: contributors.reduce((count, row) => count + row.contributionCount, 0),
+      contributors,
+    };
+  }
+
+  private buildSummaryFromRows(
+    rows: Array<{ requesterId: string; amount: Prisma.Decimal }>,
+    people: Map<string, Contributor>,
+  ): ContributionReportDto {
+    const grouped = new Map<
+      string,
+      { requesterId: string; totalAmount: Prisma.Decimal; contributionCount: number }
+    >();
+    for (const row of rows) {
+      const existing = grouped.get(row.requesterId);
+      if (existing) {
+        existing.totalAmount = existing.totalAmount.plus(row.amount);
+        existing.contributionCount += 1;
+      } else {
+        grouped.set(row.requesterId, {
+          requesterId: row.requesterId,
+          totalAmount: new Prisma.Decimal(row.amount),
+          contributionCount: 1,
+        });
+      }
+    }
+    return this.buildSummaryFromGroups(Array.from(grouped.values()), people);
+  }
+
   private async summarize(
     db: Db,
     clanId: string,
@@ -248,36 +309,14 @@ export class ContributionReportService {
         clanId,
         groups.map((group) => group.requesterId),
       ));
-    const contributors = groups
-      .map((group) => {
-        const person = people.get(group.requesterId) ?? UNKNOWN_CONTRIBUTOR;
-        return {
-          contributorId: group.requesterId,
-          contributorName: person.name,
-          branchName: person.branchName,
-          generation: person.generation,
-          totalAmount: toMoneyNumber(group._sum.amount),
-          contributionCount: group._count._all,
-        };
-      })
-      .sort(
-        (a, b) =>
-          a.contributorName.localeCompare(b.contributorName, 'vi') ||
-          a.contributorId.localeCompare(b.contributorId),
-      );
-    return {
-      groupBy: 'person',
-      generatedAt: new Date().toISOString(),
-      currency: 'VND',
-      totalAmount: toMoneyNumber(
-        groups.reduce(
-          (total, group) => total.plus(group._sum.amount ?? 0),
-          new Prisma.Decimal(0),
-        ),
-      ),
-      contributionCount: contributors.reduce((count, row) => count + row.contributionCount, 0),
-      contributors,
-    };
+    return this.buildSummaryFromGroups(
+      groups.map((group) => ({
+        requesterId: group.requesterId,
+        totalAmount: group._sum.amount ?? new Prisma.Decimal(0),
+        contributionCount: group._count._all,
+      })),
+      people,
+    );
   }
 
   private toItems(
@@ -304,21 +343,30 @@ export class ContributionReportService {
     clanId: string,
     accountIds: string[],
   ): Promise<Map<string, Contributor>> {
-    if (accountIds.length === 0) return new Map();
-    const where = { clanId, accountId: { in: [...new Set(accountIds)] } };
+    const uniqueIds = [...new Set(accountIds)];
+    if (uniqueIds.length === 0) return new Map();
     const links = await db.accountProfileLink.findMany({
-      where,
+      where: { clanId, accountId: { in: uniqueIds } },
       select: { accountId: true, profile: { select: CONTRIBUTOR_PROFILE } },
     });
+    const result = new Map<string, Contributor>();
+    for (const link of links) {
+      result.set(link.accountId, toContributor(link.profile));
+    }
     // Dữ liệu cũ chỉ liên kết qua `MemberProfile.accountId` (ADR-0002)
-    const ownProfiles = await db.memberProfile.findMany({
-      where,
-      select: { accountId: true, ...CONTRIBUTOR_PROFILE },
-    });
-    return new Map([
-      ...ownProfiles.map((own) => [own.accountId!, toContributor(own)] as const),
-      ...links.map((link) => [link.accountId, toContributor(link.profile)] as const),
-    ]);
+    const missingAccountIds = uniqueIds.filter((id) => !result.has(id));
+    if (missingAccountIds.length > 0) {
+      const ownProfiles = await db.memberProfile.findMany({
+        where: { clanId, accountId: { in: missingAccountIds } },
+        select: { accountId: true, ...CONTRIBUTOR_PROFILE },
+      });
+      for (const own of ownProfiles) {
+        if (own.accountId) {
+          result.set(own.accountId, toContributor(own));
+        }
+      }
+    }
+    return result;
   }
 
   /** Điều kiện lấy các dòng sau con trỏ, theo `transferredAt desc, id desc`. */

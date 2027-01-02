@@ -417,12 +417,21 @@ export class TreeRepository implements TreeAncestorChecker {
 
         SELECT next_m."id" AS id
         FROM connected c
-        INNER JOIN "Relationship" r
-          ON r."active" = true
-         AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
-         AND (r."fromId" = c.id OR r."toId" = c.id)
+        CROSS JOIN LATERAL (
+          SELECT r."toId" AS next_id
+          FROM "Relationship" r
+          WHERE r."fromId" = c.id
+            AND r."active" = true
+            AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
+          UNION ALL
+          SELECT r."fromId" AS next_id
+          FROM "Relationship" r
+          WHERE r."toId" = c.id
+            AND r."active" = true
+            AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
+        ) edge
         INNER JOIN "MemberProfile" next_m
-          ON next_m."id" = CASE WHEN r."fromId" = c.id THEN r."toId" ELSE r."fromId" END
+          ON next_m."id" = edge.next_id
          AND next_m."clanId" = ${normalizedClanId}
       )
       SELECT
@@ -503,12 +512,21 @@ export class TreeRepository implements TreeAncestorChecker {
 
         SELECT next_m."id" AS id
         FROM connected c
-        INNER JOIN "Relationship" r
-          ON r."active" = true
-         AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
-         AND (r."fromId" = c.id OR r."toId" = c.id)
+        CROSS JOIN LATERAL (
+          SELECT r."toId" AS next_id
+          FROM "Relationship" r
+          WHERE r."fromId" = c.id
+            AND r."active" = true
+            AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
+          UNION ALL
+          SELECT r."fromId" AS next_id
+          FROM "Relationship" r
+          WHERE r."toId" = c.id
+            AND r."active" = true
+            AND r."type" IN ('PARENT_CHILD'::"RelationType", 'SPOUSE'::"RelationType")
+        ) edge
         INNER JOIN "MemberProfile" next_m
-          ON next_m."id" = CASE WHEN r."fromId" = c.id THEN r."toId" ELSE r."fromId" END
+          ON next_m."id" = edge.next_id
          AND next_m."clanId" = ${normalizedClanId}
       )
       SELECT

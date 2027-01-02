@@ -62,6 +62,7 @@ describe('ConversationService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.$queryRaw.mockResolvedValue([]);
     prisma.$transaction.mockImplementation((cb: (tx: typeof prisma) => unknown) => cb(prisma));
     service = new ConversationService(
       prisma as unknown as PrismaService,
@@ -376,5 +377,149 @@ describe('ConversationService', () => {
       expect.objectContaining({ storageKey: 'avatars/removed.jpg' }),
       'thumb',
     );
+  });
+
+  it('listConversations gọi $queryRaw đúng 1 lần (không gọi message.count), chỉ hydrate peer cho phòng DIRECT và dùng _count.members', async () => {
+    const now = new Date('2026-12-30T10:00:00.000Z');
+    prisma.conversation.findMany.mockResolvedValueOnce([
+      {
+        id: 'conv-group',
+        clanId: 'clan-1',
+        type: ConversationType.GROUP,
+        name: 'Nhóm họ',
+        branchId: null,
+        onlyAdminsCanPost: false,
+        avatarMedia: null,
+        lastMessageAt: now,
+        createdAt: now,
+        members: [
+          {
+            accountId: 'acc-1',
+            role: ConversationMemberRole.ADMIN,
+            mutedUntil: null,
+            lastReadAt: null,
+            lastReadMsgId: null,
+          },
+        ],
+        _count: { members: 42 },
+        messages: [],
+      },
+      {
+        id: 'conv-direct',
+        clanId: 'clan-1',
+        type: ConversationType.DIRECT,
+        name: null,
+        branchId: null,
+        onlyAdminsCanPost: false,
+        avatarMedia: null,
+        lastMessageAt: now,
+        createdAt: now,
+        members: [
+          {
+            accountId: 'acc-1',
+            role: ConversationMemberRole.MEMBER,
+            mutedUntil: null,
+            lastReadAt: null,
+            lastReadMsgId: null,
+          },
+        ],
+        _count: { members: 2 },
+        messages: [],
+      },
+    ]);
+    prisma.$queryRaw.mockResolvedValueOnce([
+      { conversationId: 'conv-group', unreadCount: 3 },
+      { conversationId: 'conv-direct', unreadCount: 2 },
+      { conversationId: 'conv-other-page', unreadCount: 5 },
+    ]);
+    prisma.conversationMember.findMany.mockResolvedValueOnce([
+      {
+        conversationId: 'conv-direct',
+        accountId: 'acc-2',
+        account: { id: 'acc-2', displayName: 'Nguyễn B', avatarMedia: null, profile: null },
+      },
+    ]);
+
+    const res = await service.listConversations(ctx, { limit: 20 });
+
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.message.count).not.toHaveBeenCalled();
+    expect(prisma.conversationMember.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.conversationMember.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          conversationId: { in: ['conv-direct'] },
+          accountId: { not: 'acc-1' },
+          leftAt: null,
+        },
+      }),
+    );
+    expect(res.totalUnreadCount).toBe(10);
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0]).toMatchObject({
+      id: 'conv-group',
+      memberCount: 42,
+      unreadCount: 3,
+      peer: null,
+    });
+    expect(res.items[1]).toMatchObject({
+      id: 'conv-direct',
+      name: 'Nguyễn B',
+      memberCount: 2,
+      unreadCount: 2,
+      peer: expect.objectContaining({ accountId: 'acc-2', fullName: 'Nguyễn B' }),
+    });
+  });
+
+  it('listConversations không gọi conversationMember.findMany khi không có phòng DIRECT', async () => {
+    const now = new Date('2026-12-30T10:00:00.000Z');
+    prisma.conversation.findMany.mockResolvedValueOnce([
+      {
+        id: 'conv-clan',
+        clanId: 'clan-1',
+        type: ConversationType.CLAN,
+        name: 'Phòng toàn họ',
+        branchId: null,
+        onlyAdminsCanPost: false,
+        avatarMedia: null,
+        lastMessageAt: now,
+        createdAt: now,
+        members: [
+          {
+            accountId: 'acc-1',
+            role: ConversationMemberRole.MEMBER,
+            mutedUntil: null,
+            lastReadAt: null,
+            lastReadMsgId: null,
+          },
+        ],
+        _count: { members: 120 },
+        messages: [],
+      },
+    ]);
+    prisma.$queryRaw.mockResolvedValueOnce([]);
+
+    const res = await service.listConversations(ctx, {});
+
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.message.count).not.toHaveBeenCalled();
+    expect(prisma.conversationMember.findMany).not.toHaveBeenCalled();
+    expect(res.items[0]).toMatchObject({ id: 'conv-clan', memberCount: 120, unreadCount: 0 });
+    expect(res.totalUnreadCount).toBe(0);
+  });
+
+  it('getUnreadCount tổng hợp từ 1 truy vấn $queryRaw duy nhất', async () => {
+    prisma.$queryRaw.mockResolvedValueOnce([
+      { conversationId: 'conv-1', unreadCount: 4 },
+      { conversationId: 'conv-2', unreadCount: 0 },
+      { conversationId: 'conv-3', unreadCount: 7 },
+    ]);
+
+    const res = await service.getUnreadCount(ctx);
+
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.conversationMember.findMany).not.toHaveBeenCalled();
+    expect(prisma.message.count).not.toHaveBeenCalled();
+    expect(res).toEqual({ unreadConversations: 2, unreadMessages: 11 });
   });
 });
