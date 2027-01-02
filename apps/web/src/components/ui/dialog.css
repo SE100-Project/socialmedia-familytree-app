@@ -10,7 +10,7 @@
 @keyframes dlgPanelIn {
   from {
     opacity: 0;
-    scale: 0.98;
+    scale: 0.96;
   }
   to {
     opacity: 1;
@@ -39,7 +39,7 @@
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
-  animation: dlgPanelIn 150ms var(--ease-out);
+  animation: dlgPanelIn 200ms var(--ease-out);
 }
 
 .dlg-panel--md {
@@ -155,6 +155,16 @@
 
   .dlg-backdrop--mobile-full .dlg-footer > .ui-btn {
     flex: 1 1 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlg-panel {
+    animation: dlgBackdropIn 150ms ease;
+  }
+
+  .dlg-close {
+    transition: none;
   }
 }
 
