@@ -26,6 +26,7 @@ export function configureApp(app: NestExpressApplication): void {
     origin: (webOrigins.length > 0 ? webOrigins : [DEFAULT_WEB_ORIGIN]).map(
       (value) => new URL(value).origin,
     ),
+    credentials: true,
     exposedHeaders: [REQUEST_ID_HEADER],
   });
 

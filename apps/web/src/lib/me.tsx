@@ -19,6 +19,7 @@ import {
   onAuthChange,
   onCrossTabLogout,
   setToken,
+  tryRefreshAccessToken,
 } from './api';
 import { clearTreeFallbackCache } from './tree-api';
 
@@ -131,10 +132,13 @@ export function MeProvider({ children }: { children: ReactNode }) {
 
   const fetchMe = useCallback(async () => {
     if (!isMockMode() && !getToken()) {
-      userRef.current = null;
-      setUser(null);
-      setLoading(false);
-      return;
+      const refreshed = await tryRefreshAccessToken();
+      if (!refreshed) {
+        userRef.current = null;
+        setUser(null);
+        setLoading(false);
+        return;
+      }
     }
     // Chỉ bật loading toàn trang khi chưa có phiên người dùng (tải lần đầu hoặc sau đổi tài khoản).
     // Làm mới nền (refreshMe) không unmount trang hiện tại để giữ trạng thái kết quả vừa thao tác.

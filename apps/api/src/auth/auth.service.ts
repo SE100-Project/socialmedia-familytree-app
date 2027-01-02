@@ -41,6 +41,7 @@ import { DEFAULT_WEB_ORIGIN, parseWebOrigins } from '../common/web-origins';
 import { AccessTokenPayload } from './access-token';
 import { GoogleTokenVerifier } from './google-token-verifier.service';
 import { LoginRateLimitService, RateLimitEntry } from './login-rate-limit.service';
+import { RefreshTokenMeta, RefreshTokenService } from './refresh-token.service';
 import { TokenRevocationService } from './token-revocation.service';
 import {
   decryptTotpSecret,
@@ -115,6 +116,7 @@ export class AuthService implements OnModuleDestroy {
   private readonly tokenRevocation: TokenRevocationService;
   private readonly loginRateLimit: LoginRateLimitService;
   private readonly googleTokens: GoogleTokenVerifier;
+  private readonly refreshTokens: RefreshTokenService;
   /** Email khôi phục đang gửi nền, chờ xong trước khi tắt ứng dụng. */
   private readonly pendingRecoveryEmails = new Set<Promise<void>>();
 
@@ -127,6 +129,7 @@ export class AuthService implements OnModuleDestroy {
     @Optional() private readonly media?: MediaService,
     @Optional() private readonly mail?: MailTransport,
     @Optional() googleTokens?: GoogleTokenVerifier,
+    @Optional() refreshTokens?: RefreshTokenService,
   ) {
     this.appSecret = this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
     this.totpEncryptionKey =
@@ -137,6 +140,7 @@ export class AuthService implements OnModuleDestroy {
     this.tokenRevocation = tokenRevocation ?? new TokenRevocationService(prisma);
     this.loginRateLimit = loginRateLimit ?? new LoginRateLimitService(prisma);
     this.googleTokens = googleTokens ?? new GoogleTokenVerifier(config);
+    this.refreshTokens = refreshTokens ?? new RefreshTokenService(prisma);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -531,6 +535,38 @@ export class AuthService implements OnModuleDestroy {
     const decoded = this.jwt.decode(token) as { exp?: number } | null;
     await this.tokenRevocation.revoke(token, decoded?.exp);
     return { success: true, message: 'Đăng xuất thành công' };
+  }
+
+  /** Cấp refresh token dài hạn (lưu SHA-256 hash) cho phiên đăng nhập mới. */
+  issueRefreshSession(accountId: string, meta?: RefreshTokenMeta) {
+    return this.refreshTokens.issue(accountId, meta);
+  }
+
+  /** Xoay vòng refresh token và cấp access token mới cho người dùng. */
+  async refreshSession(rawToken: string, meta?: Pick<RefreshTokenMeta, 'ipAddress' | 'userAgent'>) {
+    const rotated = await this.refreshTokens.rotate(rawToken, meta);
+    const accessToken = await this.issueAccessToken(rotated.account);
+    return {
+      accessToken,
+      user: {
+        id: rotated.account.id,
+        accountCode: rotated.account.accountCode,
+        phone: rotated.account.phone,
+        email: rotated.account.email,
+      },
+      refreshToken: rotated.rawToken,
+      refreshTtlMs: rotated.ttlMs,
+    };
+  }
+
+  /** Thu hồi một refresh token theo giá trị raw (dùng khi đăng xuất). */
+  revokeRefreshToken(rawToken: string) {
+    return this.refreshTokens.revokeByRawToken(rawToken);
+  }
+
+  /** Thu hồi toàn bộ refresh token đang hiệu lực của một tài khoản. */
+  revokeAllRefreshTokens(accountId: string) {
+    return this.refreshTokens.revokeAllForAccount(accountId);
   }
 
   /** UC-02. Đăng nhập bằng Số điện thoại hoặc Email (CSDL v1.2 §6.2) */
@@ -1243,6 +1279,12 @@ export class AuthService implements OnModuleDestroy {
       where: { accountId, usedAt: null },
       data: { usedAt: new Date() },
     });
+    if (this.prisma.refreshToken && tx.refreshToken?.updateMany) {
+      await tx.refreshToken.updateMany({
+        where: { accountId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
     return tx.account.update({
       where: { id: accountId },
       data: { passwordHash, sessionVersion: { increment: 1 } },

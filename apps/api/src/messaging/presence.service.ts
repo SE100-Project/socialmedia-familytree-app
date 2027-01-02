@@ -1,12 +1,39 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import * as crypto from 'crypto';
+import { PRESENCE_STORE, PresenceStore, RedisPresenceStore } from './presence-store';
 
 export const MAX_SOCKETS_PER_USER = 10;
 
 @Injectable()
-export class PresenceService {
+export class PresenceService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(PresenceService.name);
+  private readonly instanceId = crypto.randomUUID();
   private readonly socketsByAccount = new Map<string, Set<string>>();
   private readonly clanByAccount = new Map<string, string>();
   private readonly lastSeenByAccount = new Map<string, Date>();
+  private store?: PresenceStore;
+
+  constructor(@Optional() @Inject(PRESENCE_STORE) store?: PresenceStore) {
+    this.store = store;
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (!this.store && process.env.NODE_ENV !== 'test') {
+      const redisUrl = process.env.REDIS_URL?.trim();
+      if (redisUrl) {
+        this.store = new RedisPresenceStore(redisUrl);
+      }
+    }
+    if (this.store?.connect) {
+      await this.store.connect();
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.store?.disconnect) {
+      await this.store.disconnect();
+    }
+  }
 
   canRegisterSocket(accountId: string): boolean {
     return this.getSocketCount(accountId) < MAX_SOCKETS_PER_USER;
@@ -29,7 +56,17 @@ export class PresenceService {
     }
     set.add(socketId);
     this.clanByAccount.set(accountId, clanId);
-    return { becameOnline: !wasOnline, count: set.size };
+
+    const becameOnline = !wasOnline;
+    if (becameOnline && this.store) {
+      void this.store.setOnline(clanId, accountId, this.instanceId).catch((err) => {
+        this.logger.warn(
+          `Lỗi đồng bộ setOnline (accountId=${accountId}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    }
+
+    return { becameOnline, count: set.size };
   }
 
   unregisterSocket(
@@ -48,6 +85,15 @@ export class PresenceService {
     this.socketsByAccount.delete(accountId);
     const lastSeenAt = new Date();
     this.lastSeenByAccount.set(accountId, lastSeenAt);
+
+    if (clanId && this.store) {
+      void this.store.setOffline(clanId, accountId, this.instanceId, lastSeenAt).catch((err) => {
+        this.logger.warn(
+          `Lỗi đồng bộ setOffline (accountId=${accountId}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    }
+
     return { becameOffline: true, lastSeenAt, clanId };
   }
 
@@ -67,5 +113,22 @@ export class PresenceService {
       }
     }
     return online;
+  }
+
+  async getOnlineAccountIdsInClanAsync(clanId: string): Promise<string[]> {
+    const merged = new Set<string>(this.getOnlineAccountIdsInClan(clanId));
+    if (this.store) {
+      try {
+        const remote = await this.store.getOnlineAccountIdsInClan(clanId);
+        for (const accountId of remote) {
+          merged.add(accountId);
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Không thể đọc danh sách online từ presence store (clanId=${clanId}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    return [...merged];
   }
 }

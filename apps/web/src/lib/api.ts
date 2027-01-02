@@ -13,6 +13,53 @@ export interface AuthChange {
 
 const AUTH_SYNC_CHANNEL = 'giapha-auth-sync';
 export const DEFAULT_API_TIMEOUT_MS = 20_000;
+let inFlightRefresh: Promise<string | null> | null = null;
+
+/** Đặt lại trạng thái single-flight refresh giữa các ca kiểm thử. */
+export function __resetRefreshStateForTest(): void {
+  inFlightRefresh = null;
+}
+
+function isAuthEndpointNoRefresh(path: string): boolean {
+  const cleanPath = path.split('?')[0];
+  return (
+    cleanPath === '/auth/refresh' ||
+    cleanPath === '/auth/logout' ||
+    cleanPath === '/auth/login' ||
+    cleanPath === '/auth/google'
+  );
+}
+
+/**
+ * Thử xin accessToken mới từ cookie HttpOnly refresh token.
+ * Gộp các lượt gọi đồng thời thành một request POST /api/auth/refresh duy nhất (single-flight).
+ */
+export async function tryRefreshAccessToken(): Promise<string | null> {
+  if (inFlightRefresh) return inFlightRefresh;
+
+  const task = (async (): Promise<string | null> => {
+    try {
+      const res = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!res.ok) return null;
+      const data = (await res.json().catch(() => null)) as { accessToken?: unknown } | null;
+      if (typeof data?.accessToken === 'string' && data.accessToken.trim()) {
+        replaceToken(data.accessToken);
+        return data.accessToken;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  inFlightRefresh = task;
+  return task;
+}
 
 export interface ApiRequestInit extends RequestInit {
   /**
@@ -247,13 +294,38 @@ export async function api<T>(path: string, init: ApiRequestInit = {}): Promise<T
       : null;
 
   try {
-    const res = await fetch(`/api${path}`, {
+    let res = await fetch(`/api${path}`, {
       ...fetchInit,
+      credentials: fetchInit.credentials ?? 'include',
       headers,
       ...(effectiveSignal ? { signal: effectiveSignal } : {}),
     });
 
-    if (res.status === 401) maybeResetAuthOn401();
+    if (res.status === 401) {
+      if (!skipAuthReset && requestToken !== null && !isAuthEndpointNoRefresh(path)) {
+        const nextToken = await tryRefreshAccessToken();
+        if (nextToken) {
+          const retryHeaders: Record<string, string> = { ...headers };
+          for (const key of Object.keys(retryHeaders)) {
+            if (key.toLowerCase() === 'authorization') delete retryHeaders[key];
+          }
+          retryHeaders['Authorization'] = `Bearer ${nextToken}`;
+          res = await fetch(`/api${path}`, {
+            ...fetchInit,
+            credentials: fetchInit.credentials ?? 'include',
+            headers: retryHeaders,
+            ...(effectiveSignal ? { signal: effectiveSignal } : {}),
+          });
+          if (res.status === 401 && token === nextToken) {
+            setToken(null);
+          }
+        } else {
+          maybeResetAuthOn401();
+        }
+      } else {
+        maybeResetAuthOn401();
+      }
+    }
     if (!res.ok) {
       const body = await raceWithSignal(res.json(), effectiveSignal).catch((parseErr) => {
         if (timedOut || effectiveSignal?.aborted) throw parseErr;
