@@ -325,6 +325,10 @@ function CommentItemRow({
         },
       );
       setConfirmDeleteOpen(false);
+      if (!deleted.preservedChildren) {
+        void queryClient.invalidateQueries({ queryKey: ['feed', 'posts'] });
+        void queryClient.invalidateQueries({ queryKey: ['feed', 'profile-posts'] });
+      }
       toast.show('success', t('Đã xóa bình luận'));
     },
     onError: (err) => {
