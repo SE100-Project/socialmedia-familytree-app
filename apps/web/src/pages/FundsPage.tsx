@@ -42,6 +42,7 @@ export function FundsPage() {
   const rawTab = searchParams.get('tab');
   const rawScope = searchParams.get('scope');
   const fundIdParam = searchParams.get('fundId') ?? '';
+  const contributeCampaignParam = searchParams.get('contribute');
   const selectedContributionId = searchParams.get('contributionId');
   const selectedTransactionId = searchParams.get('transactionId');
 
@@ -143,6 +144,22 @@ export function FundsPage() {
     queryFn: () => fundsApi.listCampaigns({ limit: 100 }),
     staleTime: 30_000,
   });
+
+  // Mở sẵn hộp thoại đóng góp khi đi từ thẻ gây quỹ trên Bảng tin (?contribute=<campaignId>)
+  // Chờ danh sách đợt huy động tải xong để tránh race condition khi chọn sẵn đợt.
+  useEffect(() => {
+    if (!contributeCampaignParam || allCampaignsQuery.isPending) return;
+    setContribDefaultCampaignId(contributeCampaignParam);
+    setContribModalOpen(true);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('contribute');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [contributeCampaignParam, allCampaignsQuery.isPending, setSearchParams]);
 
   const allFunds = useMemo(() => allFundsQuery.data?.items ?? [], [allFundsQuery.data]);
   const manageableFunds = useMemo(() => allFunds.filter((f) => f.canManage), [allFunds]);

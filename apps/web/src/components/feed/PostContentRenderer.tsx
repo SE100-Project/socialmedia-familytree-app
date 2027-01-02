@@ -7,6 +7,7 @@ import {
   type FeedPostView,
 } from '../../lib/feed-api';
 import { useT } from '../../lib/i18n';
+import { EventEmbedCard, FundraisingEmbedCard, MemorialEmbedCard } from './FeedEmbedCards';
 import { getPostCategoryDisplayLabel } from './feed-labels';
 import './feed.css';
 
@@ -388,9 +389,9 @@ function DefaultEmbedCard({
 
 export const DEFAULT_POST_EMBED_RENDERERS: PostEmbedRendererRegistry = {
   NORMAL: () => null,
-  MEMORIAL: (post) => <DefaultEmbedCard embedType="MEMORIAL" post={post} />,
-  EVENT: (post) => <DefaultEmbedCard embedType="EVENT" post={post} />,
-  FUNDRAISING: (post) => <DefaultEmbedCard embedType="FUNDRAISING" post={post} />,
+  MEMORIAL: (post) => <MemorialEmbedCard post={post} />,
+  EVENT: (post) => <EventEmbedCard post={post} />,
+  FUNDRAISING: (post) => <FundraisingEmbedCard post={post} />,
   SHARE: (post) => <DefaultEmbedCard embedType="SHARE" post={post} />,
 };
 
