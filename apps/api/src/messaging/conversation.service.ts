@@ -161,9 +161,19 @@ export class ConversationService {
       include: {
         avatarMedia: { select: { storageKey: true, thumbnailKey: true, status: true } },
         members: {
-          where: { leftAt: null },
-          include: {
-            account: { select: ACCOUNT_PROFILE_SELECT },
+          where: { accountId: ctx.accountId, leftAt: null },
+          take: 1,
+          select: {
+            accountId: true,
+            role: true,
+            mutedUntil: true,
+            lastReadAt: true,
+            lastReadMsgId: true,
+          },
+        },
+        _count: {
+          select: {
+            members: { where: { leftAt: null } },
           },
         },
         messages: {
@@ -189,19 +199,37 @@ export class ConversationService {
       ? encodeCursor(page[page.length - 1]!.lastMessageAt, page[page.length - 1]!.id)
       : null;
 
-    const unreadCounts = await this.computeUnreadCounts(ctx.accountId, ctx.clanId, page.map((r) => ({
-      id: r.id,
-      lastReadAt: r.members.find((m) => m.accountId === ctx.accountId)?.lastReadAt ?? null,
-    })));
+    const directConvIds = page
+      .filter((conv) => conv.type === ConversationType.DIRECT)
+      .map((conv) => conv.id);
+
+    const [unreadCounts, directPeers] = await Promise.all([
+      this.computeAllUnreadCounts(ctx.accountId, ctx.clanId),
+      directConvIds.length > 0
+        ? this.prisma.conversationMember.findMany({
+            where: {
+              conversationId: { in: directConvIds },
+              accountId: { not: ctx.accountId },
+              leftAt: null,
+            },
+            include: {
+              account: { select: ACCOUNT_PROFILE_SELECT },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const peerByConvId = new Map<string, AccountWithProfile>();
+    for (const member of directPeers) {
+      peerByConvId.set(member.conversationId, member.account);
+    }
 
     const items = await Promise.all(
       page.map(async (conv) => {
-        const myMembership = conv.members.find((m) => m.accountId === ctx.accountId)!;
-        const peerMember =
-          conv.type === ConversationType.DIRECT
-            ? conv.members.find((m) => m.accountId !== ctx.accountId) ?? null
-            : null;
-        const peer = peerMember ? await this.toMemberView(ctx.clanId, peerMember.account) : null;
+        const myMembership = conv.members[0]!;
+        const peerAccount =
+          conv.type === ConversationType.DIRECT ? (peerByConvId.get(conv.id) ?? null) : null;
+        const peer = peerAccount ? await this.toMemberView(ctx.clanId, peerAccount) : null;
         const avatarUrl = conv.avatarMedia
           ? await this.media.resolvePreferredSignedUrl(conv.avatarMedia, 'thumb')
           : peer?.avatarUrl ?? null;
@@ -220,7 +248,7 @@ export class ConversationService {
           lastReadAt: myMembership.lastReadAt,
           lastReadMsgId: myMembership.lastReadMsgId,
           unreadCount: unreadCounts.get(conv.id) ?? 0,
-          memberCount: conv.members.length,
+          memberCount: conv._count.members,
           peer,
           lastMessage: latest ? this.toLastMessagePreview(latest) : null,
           lastMessageAt: conv.lastMessageAt,
@@ -229,42 +257,22 @@ export class ConversationService {
       }),
     );
 
-    const { unreadMessages } = await this.getUnreadCount(ctx);
+    let totalUnreadCount = 0;
+    for (const c of unreadCounts.values()) {
+      if (c > 0) totalUnreadCount += c;
+    }
 
     return {
       items,
       nextCursor,
-      totalUnreadCount: unreadMessages,
+      totalUnreadCount,
     };
   }
 
   async getUnreadCount(
     ctx: ChatMemberContext,
   ): Promise<{ unreadConversations: number; unreadMessages: number }> {
-    const memberships = await this.prisma.conversationMember.findMany({
-      where: {
-        accountId: ctx.accountId,
-        leftAt: null,
-        conversation: {
-          clanId: ctx.clanId,
-          archivedAt: null,
-        },
-      },
-      select: {
-        conversationId: true,
-        lastReadAt: true,
-      },
-    });
-
-    if (memberships.length === 0) {
-      return { unreadConversations: 0, unreadMessages: 0 };
-    }
-
-    const counts = await this.computeUnreadCounts(
-      ctx.accountId,
-      ctx.clanId,
-      memberships.map((m) => ({ id: m.conversationId, lastReadAt: m.lastReadAt })),
-    );
+    const counts = await this.computeAllUnreadCounts(ctx.accountId, ctx.clanId);
 
     let unreadConversations = 0;
     let unreadMessages = 0;
@@ -1025,20 +1033,57 @@ export class ConversationService {
   ): Promise<Map<string, number>> {
     const result = new Map<string, number>();
     if (rooms.length === 0) return result;
+    const roomIds = rooms.map((r) => r.id);
 
-    await Promise.all(
-      rooms.map(async (room) => {
-        const count = await this.prisma.message.count({
-          where: {
-            conversationId: room.id,
-            conversation: { clanId, archivedAt: null },
-            senderId: { not: accountId },
-            ...(room.lastReadAt ? { createdAt: { gt: room.lastReadAt } } : {}),
-          },
-        });
-        result.set(room.id, count);
-      }),
-    );
+    const rows = await this.prisma.$queryRaw<
+      Array<{ conversationId: string; unreadCount: number }>
+    >(Prisma.sql`
+      SELECT cm."conversationId" AS "conversationId", COUNT(m."id")::int AS "unreadCount"
+      FROM "ConversationMember" cm
+      INNER JOIN "Conversation" c ON c."id" = cm."conversationId"
+      INNER JOIN "Message" m ON m."conversationId" = cm."conversationId"
+      WHERE cm."accountId" = ${accountId}
+        AND cm."leftAt" IS NULL
+        AND c."clanId" = ${clanId}
+        AND c."archivedAt" IS NULL
+        AND cm."conversationId" = ANY(${roomIds}::text[])
+        AND (m."senderId" IS NULL OR m."senderId" <> ${accountId})
+        AND (cm."lastReadAt" IS NULL OR m."createdAt" > cm."lastReadAt")
+      GROUP BY cm."conversationId"
+    `);
+
+    for (const row of rows) {
+      result.set(row.conversationId, Number(row.unreadCount));
+    }
+
+    return result;
+  }
+
+  private async computeAllUnreadCounts(
+    accountId: string,
+    clanId: string,
+  ): Promise<Map<string, number>> {
+    const result = new Map<string, number>();
+
+    const rows = await this.prisma.$queryRaw<
+      Array<{ conversationId: string; unreadCount: number }>
+    >(Prisma.sql`
+      SELECT cm."conversationId" AS "conversationId", COUNT(m."id")::int AS "unreadCount"
+      FROM "ConversationMember" cm
+      INNER JOIN "Conversation" c ON c."id" = cm."conversationId"
+      INNER JOIN "Message" m ON m."conversationId" = cm."conversationId"
+      WHERE cm."accountId" = ${accountId}
+        AND cm."leftAt" IS NULL
+        AND c."clanId" = ${clanId}
+        AND c."archivedAt" IS NULL
+        AND (m."senderId" IS NULL OR m."senderId" <> ${accountId})
+        AND (cm."lastReadAt" IS NULL OR m."createdAt" > cm."lastReadAt")
+      GROUP BY cm."conversationId"
+    `);
+
+    for (const row of rows) {
+      result.set(row.conversationId, Number(row.unreadCount));
+    }
 
     return result;
   }

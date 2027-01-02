@@ -317,6 +317,31 @@ describe('TreeRepository (unit)', () => {
     expect(query.values).toContain(6);
   });
 
+  it('getPlacementSummary và listUnplacedProfiles dùng CROSS JOIN LATERAL thay vì điều kiện OR trên Relationship', async () => {
+    const mockPrisma = createMockPrisma();
+    mockPrisma.$queryRaw
+      .mockResolvedValueOnce([
+        { connectedProfiles: 1, unconnectedCount: 0, viewerConnected: false },
+      ])
+      .mockResolvedValueOnce([]);
+    const repo = new TreeRepository(mockPrisma as unknown as PrismaService);
+
+    await repo.getPlacementSummary('clan-1', 'root-1', null);
+    await repo.listUnplacedProfiles({
+      clanId: 'clan-1',
+      rootId: 'root-1',
+      managedBranchIds: null,
+      cursor: null,
+      limit: 10,
+    });
+
+    for (const call of mockPrisma.$queryRaw.mock.calls) {
+      const query = call[0] as Prisma.Sql;
+      expect(query.sql).toContain('CROSS JOIN LATERAL');
+      expect(query.sql).not.toContain('r."fromId" = c.id OR r."toId" = c.id');
+    }
+  });
+
   it('khử trùng lặp phòng thủ, ánh xạ đúng TreeMemberNode và che tên nút REMOVED thành Khuyết danh', async () => {
     const mockPrisma = createMockPrisma();
     mockPrisma.$queryRaw.mockResolvedValue([

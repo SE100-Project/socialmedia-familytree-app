@@ -272,6 +272,7 @@ model MemberProfile {
   postTags               PostTag[]
 
   @@index([clanId, fullName])
+  @@index([clanId, status, birthDate])
   @@index([branchId])
 }
 
@@ -395,6 +396,8 @@ model Relationship {
   @@unique([type, fromId, toId])
   @@index([fromId])
   @@index([toId])
+  @@index([fromId, active, type])
+  @@index([toId, active, type])
 }
 
 /// 3.8 Bảng cau_hinh_rieng_tu (7 trường cá nhân: SĐT, Email, Địa chỉ, Quê quán, Ngày sinh, Tiểu sử, Ảnh đại diện)
@@ -745,6 +748,8 @@ model Event {
 
   @@unique([clanId, sourceProfileId])
   @@index([clanId, solarDate])
+  @@index([clanId, cancelled, solarDate])
+  @@index([clanId, cancelled, recurringYearly])
   @@index([branchId])
 }
 
@@ -911,6 +916,7 @@ model ContributionRequest {
 
   @@index([campaignId, status])
   @@index([requesterId])
+  @@index([status, transferredAt, id])
 }
 
 /// 3.27 Bảng giao_dich_quy
@@ -1147,6 +1153,7 @@ model Message {
 
   @@unique([conversationId, senderId, clientMessageId])
   @@index([conversationId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([conversationId, senderId, createdAt])
 }
 
 model MessageAttachment {

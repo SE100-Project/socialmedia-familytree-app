@@ -594,6 +594,53 @@ describe('DemographicReportService — B2-13 (UC-36 / FR-42, FR-43)', () => {
           statuses.includes(p.status) &&
           (!targetBranchIds || (p.branchId !== null && targetBranchIds.includes(p.branchId)));
 
+        if (text.includes('"missingBirthDateCount"')) {
+          const dates = values.filter((v) => v instanceof Date) as Date[];
+          const start = dates[0]?.getTime() ?? 0;
+          const end = dates[1]?.getTime() ?? Infinity;
+          const countMissingDeath = text.includes('mp."deathDate" IS NULL');
+          const countHiddenBirth = text.includes('ps."birthDateScope" = \'PRIVATE\'');
+          let viewerAccId: string | null = null;
+          let ownedProfileIds: string[] = [];
+          if (countHiddenBirth) {
+            const accountNeqIdx = text.indexOf('mp."accountId" <> ?');
+            if (accountNeqIdx !== -1) {
+              const prefix = text.slice(0, accountNeqIdx);
+              const paramIndex = (prefix.match(/\?/g) ?? []).length;
+              viewerAccId = values[paramIndex] ?? null;
+            }
+            if (text.includes('mp."id" NOT IN (')) {
+              ownedProfileIds = values.filter(
+                (v) => typeof v === 'string' && allProfileIds.has(v),
+              );
+            }
+          }
+
+          let missingBirthDateCount = 0;
+          let missingDeathDateCount = 0;
+          let hiddenBirthCount = 0;
+          for (const p of data.profiles) {
+            if (!matchesFilteredProfile(p)) continue;
+            if (p.birthDate === null) missingBirthDateCount += 1;
+            if (countMissingDeath && p.status === MemberStatus.DECEASED && p.deathDate === null) {
+              missingDeathDateCount += 1;
+            }
+            if (countHiddenBirth && p.birthDate) {
+              const t = p.birthDate.getTime();
+              if (
+                t >= start &&
+                t < end &&
+                p.privacy?.birthDateScope === VisibilityScope.PRIVATE &&
+                (p.accountId === null || p.accountId !== viewerAccId) &&
+                !ownedProfileIds.includes(p.id)
+              ) {
+                hiddenBirthCount += 1;
+              }
+            }
+          }
+          return [{ missingBirthDateCount, missingDeathDateCount, hiddenBirthCount }];
+        }
+
         if (text.includes('FROM "MemberProfile" mp')) {
           const dates = values.filter((v) => v instanceof Date) as Date[];
           const start = dates[0]?.getTime() ?? 0;

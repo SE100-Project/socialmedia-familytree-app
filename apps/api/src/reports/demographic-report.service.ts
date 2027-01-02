@@ -470,12 +470,6 @@ export class DemographicReportService {
       status: { in: activeStatuses },
     };
 
-    const privateBirthFilter: Prisma.MemberProfileWhereInput = {
-      privacy: { is: { birthDateScope: VisibilityScope.PRIVATE } },
-      ...(viewerOwnedProfileIds.length > 0 ? { id: { notIn: viewerOwnedProfileIds } } : {}),
-      OR: [{ accountId: null }, { accountId: { not: user.id } }],
-    };
-
     const visibleBirthWhere: Prisma.MemberProfileWhereInput = isClanHead
       ? {
           ...filteredProfileWhere,
@@ -514,6 +508,17 @@ export class DemographicReportService {
       : viewerOwnedProfileIds.length > 0
         ? Prisma.sql`AND (ps."profileId" IS NULL OR ps."birthDateScope" <> 'PRIVATE'::"VisibilityScope" OR mp."accountId" = ${user.id} OR mp."id" IN (${Prisma.join(viewerOwnedProfileIds)}))`
         : Prisma.sql`AND (ps."profileId" IS NULL OR ps."birthDateScope" <> 'PRIVATE'::"VisibilityScope" OR mp."accountId" = ${user.id})`;
+    const missingDeathDateAggSql =
+      statusFilter === 'ALIVE'
+        ? Prisma.sql`0::int`
+        : Prisma.sql`COUNT(*) FILTER (WHERE mp."status" = 'DECEASED'::"MemberStatus" AND mp."deathDate" IS NULL)::int`;
+    const hiddenBirthConditionSql =
+      viewerOwnedProfileIds.length > 0
+        ? Prisma.sql`ps."birthDateScope" = 'PRIVATE'::"VisibilityScope" AND (mp."accountId" IS NULL OR mp."accountId" <> ${user.id}) AND mp."id" NOT IN (${Prisma.join(viewerOwnedProfileIds)})`
+        : Prisma.sql`ps."birthDateScope" = 'PRIVATE'::"VisibilityScope" AND (mp."accountId" IS NULL OR mp."accountId" <> ${user.id})`;
+    const hiddenBirthAggSql = isClanHead
+      ? Prisma.sql`0::int`
+      : Prisma.sql`COUNT(*) FILTER (WHERE mp."birthDate" >= ${yearStart}::date AND mp."birthDate" < ${yearEndExclusive}::date AND ${hiddenBirthConditionSql})::int`;
 
     const snapshot = await this.prisma.$transaction(
       async (tx) => {
@@ -547,20 +552,27 @@ export class DemographicReportService {
           _count: { _all: true },
         });
 
-        const missingBirthDateCount = await tx.memberProfile.count({
-          where: { ...filteredProfileWhere, birthDate: null },
-        });
+        const [profileChangeCountRow] = await tx.$queryRaw<
+          Array<{
+            missingBirthDateCount: number;
+            missingDeathDateCount: number;
+            hiddenBirthCount: number;
+          }>
+        >(Prisma.sql`
+          SELECT
+            COUNT(*) FILTER (WHERE mp."birthDate" IS NULL)::int AS "missingBirthDateCount",
+            ${missingDeathDateAggSql} AS "missingDeathDateCount",
+            ${hiddenBirthAggSql} AS "hiddenBirthCount"
+          FROM "MemberProfile" mp
+          LEFT JOIN "PrivacySetting" ps ON ps."profileId" = mp."id"
+          WHERE mp."clanId" = ${scope.clanId}
+            AND mp."status" IN (${statusSqlList})
+            ${branchFilterSql('mp')}
+        `);
 
-        const missingDeathDateCount =
-          statusFilter === 'ALIVE'
-            ? 0
-            : await tx.memberProfile.count({
-                where: {
-                  ...filteredProfileWhere,
-                  status: MemberStatus.DECEASED,
-                  deathDate: null,
-                },
-              });
+        const missingBirthDateCount = Number(profileChangeCountRow?.missingBirthDateCount ?? 0);
+        const missingDeathDateCount = Number(profileChangeCountRow?.missingDeathDateCount ?? 0);
+        const hiddenBirthCount = Number(profileChangeCountRow?.hiddenBirthCount ?? 0);
 
         const deathRows =
           statusFilter === 'ALIVE'
@@ -589,16 +601,6 @@ export class DemographicReportService {
                 },
                 orderBy: [{ deathDate: 'asc' }, { id: 'asc' }],
               });
-
-        const hiddenBirthCount = isClanHead
-          ? 0
-          : await tx.memberProfile.count({
-              where: {
-                ...filteredProfileWhere,
-                birthDate: { gte: yearStart, lt: yearEndExclusive },
-                ...privateBirthFilter,
-              },
-            });
 
         const birthMonthSqlRows = await tx.$queryRaw<Array<{ month: number; count: number }>>(
           Prisma.sql`
