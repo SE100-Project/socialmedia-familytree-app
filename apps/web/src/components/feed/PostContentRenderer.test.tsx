@@ -227,6 +227,24 @@ describe('PostContentRenderer (F2-14 & hợp đồng mở rộng F1-20)', () => 
       <PostContentRenderer
         post={{
           ...openPost,
+          embedPayload: {
+            ...openPost.embedPayload!,
+            isClosed: false,
+            endAt: '2020-01-01T00:00:00.000Z',
+          },
+        }}
+        onOpenLightbox={() => {}}
+      />,
+    );
+    expect(screen.getByText('Đã hết hạn')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Đóng góp ngay' }).getAttribute('href')).toBe(
+      '/funds?contribute=camp-open',
+    );
+
+    rerender(
+      <PostContentRenderer
+        post={{
+          ...openPost,
           embedPayload: { ...openPost.embedPayload!, isClosed: true },
         }}
         onOpenLightbox={() => {}}

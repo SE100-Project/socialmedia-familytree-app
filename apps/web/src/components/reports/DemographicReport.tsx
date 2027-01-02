@@ -61,6 +61,8 @@ export function DemographicReport({ clanHead, managedBranchIds }: DemographicRep
     return items.filter((b) => managedBranchIds.includes(b.id));
   }, [branchesQuery.data?.items, clanHead, managedBranchIds]);
 
+  const needsBranchSelection = clanHead && scope === 'BRANCH' && !branchId;
+
   const effectiveQuery = useMemo<DemographicReportQuery>(
     () => ({
       year,
@@ -74,6 +76,7 @@ export function DemographicReport({ clanHead, managedBranchIds }: DemographicRep
   const reportQuery = useQuery({
     queryKey: REPORT_QUERY_KEYS.demographics(effectiveQuery),
     queryFn: ({ signal }) => reportsApi.getDemographicReport(effectiveQuery, signal),
+    enabled: !needsBranchSelection,
   });
 
   const report = reportQuery.data;
@@ -137,7 +140,11 @@ export function DemographicReport({ clanHead, managedBranchIds }: DemographicRep
             onChange={(e) => {
               const next = e.target.value as DemographicScope;
               setScope(next);
-              if (next === 'CLAN') setBranchId('');
+              if (next === 'CLAN') {
+                setBranchId('');
+              } else if (clanHead && !branchId) {
+                setBranchId(availableBranches[0]?.id ?? '');
+              }
             }}
           >
             {clanHead && <option value="CLAN">{t('Toàn họ')}</option>}
@@ -189,7 +196,7 @@ export function DemographicReport({ clanHead, managedBranchIds }: DemographicRep
             type="button"
             variant="primary"
             size="md"
-            disabled={exporting || reportQuery.isLoading || reportQuery.isError}
+            disabled={exporting || needsBranchSelection || reportQuery.isLoading || reportQuery.isError}
             isLoading={exporting}
             onClick={() => void handleExportCsv()}
           >
@@ -199,7 +206,11 @@ export function DemographicReport({ clanHead, managedBranchIds }: DemographicRep
         </div>
       </div>
 
-      {reportQuery.isLoading ? (
+      {needsBranchSelection ? (
+        <div className="rpt-card" role="status">
+          {t('Vui lòng chọn chi phái để xem báo cáo nhân khẩu.')}
+        </div>
+      ) : reportQuery.isLoading ? (
         <div className="rpt-card" role="status">
           {t('Đang tải báo cáo nhân khẩu…')}
         </div>
@@ -505,6 +516,14 @@ export function DemographicReport({ clanHead, managedBranchIds }: DemographicRep
                   })}
                 </p>
               )}
+              {report.changes.birthsTruncated && (
+                <p className="rpt-demo-kpi-sub">
+                  {t('Đang hiển thị {shown}/{total} bản ghi mới sinh gần nhất.', {
+                    shown: report.changes.births.length,
+                    total: report.changes.birthCount,
+                  })}
+                </p>
+              )}
             </section>
 
             <section className="rpt-card stack-sm" aria-label={t('Mới kết hôn trong năm')}>
@@ -552,6 +571,14 @@ export function DemographicReport({ clanHead, managedBranchIds }: DemographicRep
                     </li>
                   ))}
                 </ul>
+              )}
+              {report.changes.marriagesTruncated && (
+                <p className="rpt-demo-kpi-sub">
+                  {t('Đang hiển thị {shown}/{total} bản ghi kết hôn gần nhất.', {
+                    shown: report.changes.marriages.length,
+                    total: report.changes.marriageCount,
+                  })}
+                </p>
               )}
             </section>
           </div>

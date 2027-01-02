@@ -7,12 +7,11 @@ import {
   type FeedPostView,
 } from '../../lib/feed-api';
 import { useT } from '../../lib/i18n';
+import { EventEmbedCard, FundraisingEmbedCard, MemorialEmbedCard } from './FeedEmbedCards';
 import { getPostCategoryDisplayLabel } from './feed-labels';
 import './feed.css';
 
 export const FEED_MEDIA_STALE_TIME_MS = 20 * 60 * 1000;
-
-import { EventEmbedCard, FundraisingEmbedCard, MemorialEmbedCard } from './FeedEmbedCards';
 
 export interface LightboxItem {
   mediaKey?: string;

@@ -268,6 +268,86 @@ describe('ReportsPage (Giai đoạn 5C)', () => {
     expect(screen.getByTestId('location-probe').textContent).toBe('/reports?tab=engagement');
   });
 
+  it('UC-36: Trưởng họ chuyển sang Theo chi sẽ tự chọn chi đầu tiên, xóa chi sẽ không gọi API thiếu branchId và khóa Xuất CSV', async () => {
+    session.user = clanHead;
+    vi.spyOn(fundsApi, 'listFunds').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(genealogyApi, 'listBranches').mockResolvedValue({
+      items: [{ id: 'br-1', name: 'Chi Trưởng' } as never],
+      nextCursor: null,
+    });
+    const demoSpy = vi.spyOn(reportsApi, 'getDemographicReport').mockResolvedValue({
+      clanId: 'clan-1',
+      scope: 'CLAN',
+      scopeLabel: 'Toàn họ',
+      branchId: null,
+      branchName: null,
+      managedBranchIds: [],
+      statusFilter: 'ALL',
+      year: 2026,
+      yearDefaulted: false,
+      scopeTotals: { totalOfficial: 10, aliveCount: 8, deceasedCount: 2, removedCount: 0 },
+      summary: {
+        totalProfiles: 10,
+        aliveCount: 8,
+        deceasedCount: 2,
+        removedCount: 0,
+        linkedAccountCount: 5,
+        unlinkedProfileCount: 5,
+        branchCount: 1,
+        maxGeneration: 3,
+        unknownGenerationCount: 0,
+      },
+      byGender: [],
+      byGeneration: [],
+      byBranch: [],
+      changes: {
+        year: 2026,
+        yearDefaulted: false,
+        birthCount: 0,
+        hiddenBirthCount: 0,
+        marriageCount: 0,
+        deathCount: 0,
+        missingBirthDateCount: 0,
+        missingMarriageDateCount: 0,
+        missingDeathDateCount: 0,
+        birthsTruncated: false,
+        marriagesTruncated: false,
+        byMonth: [],
+        births: [],
+        marriages: [],
+      },
+      countingRule: 'Chỉ đếm hồ sơ chính thức.',
+      generatedAt: '2026-12-30T10:00:00.000Z',
+    });
+
+    renderPage('/reports?tab=demographics');
+    expect(await screen.findByText('Chỉ đếm hồ sơ chính thức.')).toBeTruthy();
+
+    demoSpy.mockClear();
+    fireEvent.change(screen.getByLabelText('Phạm vi'), { target: { value: 'BRANCH' } });
+
+    await waitFor(() => {
+      expect(demoSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: 'BRANCH', branchId: 'br-1' }),
+        expect.anything(),
+      );
+    });
+    expect(
+      demoSpy.mock.calls.some(([params]) => params?.scope === 'BRANCH' && !params?.branchId),
+    ).toBe(false);
+
+    demoSpy.mockClear();
+    fireEvent.change(screen.getByLabelText('Chi phái'), { target: { value: '' } });
+
+    expect(
+      await screen.findByText('Vui lòng chọn chi phái để xem báo cáo nhân khẩu.'),
+    ).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Xuất CSV' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(demoSpy).not.toHaveBeenCalled();
+  });
+
   it('Tài chính: không hiện ô tổng khi nhiều quỹ, chọn 1 quỹ mới hiện 3 ô và biểu đồ, kiểm lỗi ngày, đóng khung kỳ bằng Escape và xuất CSV', async () => {
     session.user = clanHead;
     const fund1 = {

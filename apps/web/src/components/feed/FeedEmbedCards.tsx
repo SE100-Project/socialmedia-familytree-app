@@ -67,9 +67,14 @@ function formatVnd(amount: number): string {
   return `${Math.round(amount).toLocaleString('vi-VN')} đ`;
 }
 
-function isCampaignEnded(payload: Record<string, unknown>): boolean {
+function isCampaignClosed(payload: Record<string, unknown>): boolean {
   if (payload.isClosed === true) return true;
-  if (typeof payload.closedAt === 'string' && payload.closedAt.trim()) return true;
+  if (typeof payload.closedAt === 'string' && Boolean(payload.closedAt.trim())) return true;
+  return readString(payload, ['status'])?.toUpperCase() === 'CLOSED';
+}
+
+function isCampaignPastDue(payload: Record<string, unknown>): boolean {
+  if (isCampaignClosed(payload)) return false;
   const endAt = readString(payload, ['endAt']);
   if (!endAt) return false;
   const endMs = new Date(endAt).getTime();
@@ -111,7 +116,8 @@ export function FundraisingEmbedCard({ post }: { post: FeedPostView }) {
   const raisedAmount = readNumber(payload, 'raisedAmount');
   const contributionCount = readNumber(payload, 'contributionCount');
   const honoredContributors = readStringArray(payload, 'honoredContributors');
-  const closed = isCampaignEnded(payload);
+  const closed = isCampaignClosed(payload);
+  const pastDue = isCampaignPastDue(payload);
 
   const hasTarget = targetAmount != null && targetAmount > 0;
   const hasProgressData = raisedAmount != null;
@@ -148,7 +154,7 @@ export function FundraisingEmbedCard({ post }: { post: FeedPostView }) {
           ) : (
             <CheckCircle2 size={12} aria-hidden="true" />
           )}
-          <span>{closed ? t('Đã đóng') : t('Đang mở')}</span>
+          <span>{closed ? t('Đã đóng') : pastDue ? t('Đã hết hạn') : t('Đang mở')}</span>
         </span>
       </div>
 

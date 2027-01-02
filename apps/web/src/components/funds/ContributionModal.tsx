@@ -76,12 +76,14 @@ export function ContributionModal({
   const [submitError, setSubmitError] = useState('');
 
   const wasOpenRef = useRef(false);
+  const hasAutoSelectedRef = useRef(false);
   useEffect(() => {
     const justOpened = isOpen && !wasOpenRef.current;
     wasOpenRef.current = isOpen;
     if (!justOpened) return;
     const initialCampaign =
       openCampaigns.find((c) => c.id === defaultCampaignId) ?? openCampaigns[0];
+    hasAutoSelectedRef.current = Boolean(initialCampaign);
     setCampaignId(initialCampaign?.id ?? '');
     setAmount('');
     setTransferredDate(defaultTransferDate(initialCampaign));
@@ -91,6 +93,18 @@ export function ContributionModal({
     setErrors({});
     setSubmitError('');
   }, [isOpen, defaultCampaignId, openCampaigns]);
+
+  useEffect(() => {
+    if (!isOpen || hasAutoSelectedRef.current || campaignId || openCampaigns.length === 0) {
+      return;
+    }
+    const fallback =
+      openCampaigns.find((c) => c.id === defaultCampaignId) ?? openCampaigns[0];
+    if (!fallback) return;
+    hasAutoSelectedRef.current = true;
+    setCampaignId(fallback.id);
+    setTransferredDate(defaultTransferDate(fallback));
+  }, [isOpen, campaignId, defaultCampaignId, openCampaigns]);
 
   const selectedCampaign = useMemo(
     () => openCampaigns.find((c) => c.id === campaignId),
