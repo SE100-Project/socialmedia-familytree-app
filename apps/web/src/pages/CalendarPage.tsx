@@ -16,6 +16,7 @@ import {
 } from '../components/calendar/calendar-model';
 import { CalendarError, EventList } from '../components/calendar/EventList';
 import { MonthGrid } from '../components/calendar/MonthGrid';
+import { BirthdaysCard } from '../components/calendar/BirthdaysCard';
 import { UpcomingCard } from '../components/calendar/UpcomingCard';
 import { YearRing } from '../components/calendar/YearRing';
 import {
@@ -170,7 +171,10 @@ function YearView({ today }: { today: string }) {
           <YearRing items={items} today={today} />
         )}
       </section>
-      <UpcomingCard items={items} today={today} isLoading={query.isLoading} />
+      <div className="stack-md">
+        <UpcomingCard items={items} today={today} isLoading={query.isLoading} />
+        <BirthdaysCard today={today} />
+      </div>
     </div>
   );
 }

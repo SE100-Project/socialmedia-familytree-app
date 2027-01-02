@@ -8,7 +8,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { CalendarType, Event, MemberStatus, Prisma, RoleType } from '@prisma/client';
+import { CalendarType, Event, MemberStatus, Prisma, RoleType, VisibilityScope } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../auth/auth.guard';
 import { PolicyService } from '../auth/policy.service';
@@ -32,6 +32,7 @@ import {
   ConvertCalendarQueryDto,
   CreateEventDto,
   ListEventsQueryDto,
+  UpcomingBirthdaysQueryDto,
   UpcomingEventsQueryDto,
   UpdateEventDto,
 } from './dto';
@@ -114,6 +115,26 @@ export interface UpcomingEventsResultDto {
   from: string;
   to: string;
   items: ScheduledEventOccurrence[];
+}
+
+export interface BirthdayItemDto {
+  profileId: string;
+  fullName: string;
+  generation: number | null;
+  branchId: string | null;
+  branchName: string | null;
+  birthDay: number;
+  birthMonth: number;
+  birthYear: number;
+  occurrenceDate: string;
+  ageTurning: number;
+  leapDayAdjusted: boolean;
+}
+
+export interface UpcomingBirthdaysResultDto {
+  month: number;
+  year: number;
+  items: BirthdayItemDto[];
 }
 
 export interface ConvertCalendarResultDto {
@@ -746,6 +767,92 @@ export class EventService implements EventScheduleProvider {
       to: toDate,
       items: items.slice(0, limit),
     };
+  }
+
+  /**
+   * UC-37: Liệt kê sinh nhật sắp tới trong tháng được chọn từ hồ sơ thành viên chính thức đang còn sống.
+   * Tuân thủ cài đặt quyền riêng tư `birthDateScope` và không gộp các thành viên trùng ngày.
+   */
+  async listUpcomingBirthdays(
+    user: AuthUser,
+    query: UpcomingBirthdaysQueryDto = {},
+  ): Promise<UpcomingBirthdaysResultDto> {
+    const viewer = await this.resolveViewerContext(user);
+    const today = getTodayVietnamDateKey();
+    const defaultYear = Number(today.slice(0, 4));
+    const defaultMonth = Number(today.slice(5, 7));
+    const year = query.year ?? defaultYear;
+    const month = query.month ?? defaultMonth;
+
+    if (query.branchId) {
+      this.assertCanViewBranchFilter(viewer, query.branchId);
+    }
+
+    const isLeapYear = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    const profiles = await this.prisma.memberProfile.findMany({
+      where: {
+        clanId: viewer.clanId,
+        status: MemberStatus.ALIVE,
+        birthDate: { not: null },
+        ...(query.branchId ? { branchId: query.branchId } : {}),
+      },
+      select: {
+        id: true,
+        accountId: true,
+        fullName: true,
+        generation: true,
+        branchId: true,
+        birthDate: true,
+        branch: { select: { name: true } },
+        privacy: { select: { birthDateScope: true } },
+      },
+    });
+
+    const items: BirthdayItemDto[] = [];
+    for (const profile of profiles) {
+      if (!profile.birthDate) continue;
+      const scope = profile.privacy?.birthDateScope ?? VisibilityScope.CLAN;
+      const isOwner = Boolean(profile.accountId && profile.accountId === user.id);
+      const canSeeBirthDate =
+        isOwner ||
+        viewer.isClanHead ||
+        scope === VisibilityScope.CLAN ||
+        (scope === VisibilityScope.BRANCH &&
+          Boolean(profile.branchId && viewer.allowedBranchIds.includes(profile.branchId)));
+      if (!canSeeBirthDate) continue;
+
+      const birthKey = toUtcDateKey(profile.birthDate);
+      const birthYear = Number(birthKey.slice(0, 4));
+      const birthMonth = Number(birthKey.slice(5, 7));
+      const birthDay = Number(birthKey.slice(8, 10));
+      if (birthMonth !== month || birthYear > year) continue;
+
+      const leapDayAdjusted = birthMonth === 2 && birthDay === 29 && !isLeapYear;
+      const displayDay = leapDayAdjusted ? 28 : birthDay;
+      const occurrenceDate = `${year}-${String(month).padStart(2, '0')}-${String(displayDay).padStart(2, '0')}`;
+
+      items.push({
+        profileId: profile.id,
+        fullName: profile.fullName,
+        generation: profile.generation,
+        branchId: profile.branchId,
+        branchName: profile.branch?.name ?? null,
+        birthDay,
+        birthMonth,
+        birthYear,
+        occurrenceDate,
+        ageTurning: year - birthYear,
+        leapDayAdjusted,
+      });
+    }
+
+    items.sort(
+      (a, b) =>
+        a.occurrenceDate.localeCompare(b.occurrenceDate) ||
+        a.fullName.localeCompare(b.fullName, 'vi'),
+    );
+
+    return { month, year, items };
   }
 
   /**
