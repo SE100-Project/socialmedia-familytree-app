@@ -7,6 +7,7 @@ import {
   ContributionReport,
   type SelectedContributor,
 } from '../components/reports/ContributionReport';
+import { DemographicReport } from '../components/reports/DemographicReport';
 import { EngagementReport } from '../components/reports/EngagementReport';
 import { FinancialReport } from '../components/reports/FinancialReport';
 import {
@@ -27,7 +28,7 @@ import {
 } from '../lib/reports-api';
 import '../components/reports/reports.css';
 
-type ReportsTab = 'financial' | 'contributions' | 'engagement';
+type ReportsTab = 'financial' | 'contributions' | 'demographics' | 'engagement';
 
 const ITEMS_PAGE_LIMIT = 20;
 
@@ -45,13 +46,20 @@ export function ReportsPage() {
   const activeTab: ReportsTab =
     rawTab === 'contributions'
       ? 'contributions'
-      : rawTab === 'engagement'
-        ? 'engagement'
-        : 'financial';
+      : rawTab === 'demographics'
+        ? 'demographics'
+        : rawTab === 'engagement'
+          ? 'engagement'
+          : 'financial';
 
-  // Các tab đang ẩn (?tab=demographics) chuyển về Tài chính
   useEffect(() => {
-    if (rawTab && rawTab !== 'financial' && rawTab !== 'contributions' && rawTab !== 'engagement') {
+    if (
+      rawTab &&
+      rawTab !== 'financial' &&
+      rawTab !== 'contributions' &&
+      rawTab !== 'demographics' &&
+      rawTab !== 'engagement'
+    ) {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -336,6 +344,7 @@ export function ReportsPage() {
     () => [
       { id: 'financial', label: t('Tài chính') },
       { id: 'contributions', label: t('Đóng góp') },
+      { id: 'demographics', label: t('Nhân khẩu') },
       { id: 'engagement', label: t('Tương tác') },
     ],
     [t],
@@ -352,7 +361,7 @@ export function ReportsPage() {
         <header className="rpt-head">
           <div className="rpt-head-top">
             <h1 className="rpt-title">{t('Báo cáo')}</h1>
-            {canViewReports && activeTab !== 'engagement' && (
+            {canViewReports && activeTab !== 'engagement' && activeTab !== 'demographics' && (
               <Button
                 type="button"
                 variant="primary"
@@ -394,7 +403,7 @@ export function ReportsPage() {
                 />
               </div>
 
-              {activeTab !== 'engagement' && (
+              {activeTab !== 'engagement' && activeTab !== 'demographics' && (
                 <ReportFilters
                   funds={managedFunds}
                   selectedFundId={fundIdParam}
@@ -418,7 +427,9 @@ export function ReportsPage() {
               )}
             </div>
 
-            {activeTab !== 'engagement' && <ReportDateErrorBanner error={dateError} />}
+            {activeTab !== 'engagement' && activeTab !== 'demographics' && (
+              <ReportDateErrorBanner error={dateError} />
+            )}
 
             {activeTab === 'financial' && !dateError && (
               <div {...tabPanelProps('reports', 'financial')}>
@@ -453,6 +464,12 @@ export function ReportsPage() {
                   onSelectContributor={setSelectedContributor}
                   onCopyId={(val, label) => void handleCopyId(val, label)}
                 />
+              </div>
+            )}
+
+            {activeTab === 'demographics' && (
+              <div {...tabPanelProps('reports', 'demographics')}>
+                <DemographicReport clanHead={clanHead} managedBranchIds={managedBranchIds} />
               </div>
             )}
 

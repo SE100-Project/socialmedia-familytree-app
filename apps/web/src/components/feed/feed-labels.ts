@@ -88,6 +88,8 @@ export function matchesPostCategory(
   selectedCategory: FeedPostCategory | '',
 ): boolean {
   if (!selectedCategory) return true;
+  const postCode = post.category?.trim().toUpperCase();
+  if (postCode && postCode === selectedCategory) return true;
   const postResolved = normalizeCategoryDisplayKey(
     resolvePostCategoryLabel(post.category, post.categoryLabel),
   );

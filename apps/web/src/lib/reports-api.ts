@@ -121,6 +121,113 @@ export interface EngagementReportResponse {
   generatedAt: string;
 }
 
+export type DemographicScope = 'CLAN' | 'BRANCH';
+export type DemographicStatusFilter = 'ALL' | 'ALIVE' | 'DECEASED';
+
+export interface DemographicReportQuery {
+  scope?: DemographicScope;
+  branchId?: string;
+  status?: DemographicStatusFilter;
+  year?: number;
+}
+
+export interface DemographicReportResponse {
+  clanId: string;
+  scope: DemographicScope;
+  scopeLabel: string;
+  branchId: string | null;
+  branchName: string | null;
+  managedBranchIds: string[];
+  statusFilter: DemographicStatusFilter;
+  year: number;
+  yearDefaulted: boolean;
+  scopeTotals: {
+    totalOfficial: number;
+    aliveCount: number;
+    deceasedCount: number;
+    removedCount: number;
+  };
+  summary: {
+    totalProfiles: number;
+    aliveCount: number;
+    deceasedCount: number;
+    removedCount: number;
+    linkedAccountCount: number;
+    unlinkedProfileCount: number;
+    branchCount: number;
+    maxGeneration: number;
+    unknownGenerationCount: number;
+  };
+  byGender: Array<{
+    gender: 'MALE' | 'FEMALE' | 'OTHER' | 'UNKNOWN';
+    label: string;
+    count: number;
+    aliveCount: number;
+    deceasedCount: number;
+    percentage: number;
+  }>;
+  byGeneration: Array<{
+    generation: number | null;
+    label: string;
+    count: number;
+    maleCount: number;
+    femaleCount: number;
+    otherCount: number;
+    aliveCount: number;
+    deceasedCount: number;
+  }>;
+  byBranch: Array<{
+    branchId: string | null;
+    branchName: string;
+    count: number;
+    maleCount: number;
+    femaleCount: number;
+    otherCount: number;
+    aliveCount: number;
+    deceasedCount: number;
+    linkedAccountCount: number;
+    unlinkedProfileCount: number;
+  }>;
+  changes: {
+    year: number;
+    yearDefaulted: boolean;
+    birthCount: number;
+    hiddenBirthCount: number;
+    marriageCount: number;
+    deathCount: number;
+    missingBirthDateCount: number;
+    missingMarriageDateCount: number;
+    missingDeathDateCount: number;
+    birthsTruncated: boolean;
+    marriagesTruncated: boolean;
+    byMonth: Array<{
+      month: string;
+      label: string;
+      birthCount: number;
+      marriageCount: number;
+    }>;
+    births: Array<{
+      profileId: string;
+      fullName: string;
+      gender: string;
+      birthDate: string;
+      generation: number | null;
+      branchId: string | null;
+      branchName: string | null;
+      status: string;
+      hasAccount: boolean;
+    }>;
+    marriages: Array<{
+      relationshipId: string;
+      marriageDate: string;
+      spouseA: { profileId: string | null; fullName: string; isAnonymous: boolean };
+      spouseB: { profileId: string | null; fullName: string; isAnonymous: boolean };
+    }>;
+  };
+  countingRule: string;
+  generatedAt: string;
+}
+
 export const REPORT_QUERY_KEYS = {
   all: ['reports'] as const,
   financial: (query: FinancialReportQuery) =>
@@ -157,6 +264,15 @@ export const REPORT_QUERY_KEYS = {
       query.toMonth ?? '',
       query.scope ?? 'ALL',
       query.branchId ?? '',
+    ] as const,
+  demographics: (query: DemographicReportQuery) =>
+    [
+      'reports',
+      'demographics',
+      query.scope ?? '',
+      query.branchId ?? '',
+      query.status ?? 'ALL',
+      query.year ?? '',
     ] as const,
 };
 
@@ -434,5 +550,31 @@ export const reportsApi = {
       `/reports/engagement${queryString ? `?${queryString}` : ''}`,
       { signal },
     );
+  },
+
+  getDemographicReport(
+    query: DemographicReportQuery = {},
+    signal?: AbortSignal,
+  ): Promise<DemographicReportResponse> {
+    const qs = new URLSearchParams();
+    if (query.scope) qs.set('scope', query.scope);
+    if (query.branchId) qs.set('branchId', query.branchId);
+    if (query.status) qs.set('status', query.status);
+    if (query.year !== undefined) qs.set('year', String(query.year));
+    const queryString = qs.toString();
+    return api<DemographicReportResponse>(
+      `/reports/demographics${queryString ? `?${queryString}` : ''}`,
+      { signal },
+    );
+  },
+
+  exportDemographicCsv(query: DemographicReportQuery = {}): Promise<{ fileName: string }> {
+    const qs = new URLSearchParams();
+    if (query.scope) qs.set('scope', query.scope);
+    if (query.branchId) qs.set('branchId', query.branchId);
+    if (query.status) qs.set('status', query.status);
+    if (query.year !== undefined) qs.set('year', String(query.year));
+    qs.set('format', 'csv');
+    return downloadReportCsv(`/reports/demographics/export?${qs.toString()}`, 'bao-cao-nhan-khau.csv');
   },
 };
