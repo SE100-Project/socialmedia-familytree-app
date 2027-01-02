@@ -53,9 +53,7 @@ export async function tryRefreshAccessToken(): Promise<string | null> {
     } catch {
       return null;
     } finally {
-      if (inFlightRefresh === task) {
-        inFlightRefresh = null;
-      }
+      inFlightRefresh = null;
     }
   })();
 

@@ -27,8 +27,7 @@ export function parseCookieHeader(cookieHeader?: string): Record<string, string>
 
 /** Đọc refresh token từ cookie HttpOnly trên request hiện tại. */
 export function readRefreshCookie(req?: Request): string | null {
-  const header = req?.headers?.cookie;
-  const raw = typeof header === 'string' ? header : Array.isArray(header) ? header.join('; ') : '';
+  const raw = typeof req?.headers?.cookie === 'string' ? req.headers.cookie : '';
   const cookies = parseCookieHeader(raw);
   const value = cookies[REFRESH_COOKIE_NAME]?.trim();
   return value ? value : null;
