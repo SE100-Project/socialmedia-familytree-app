@@ -1292,6 +1292,208 @@ async function executeMockApi<T>(
         generatedAt: new Date().toISOString(),
       } as T;
     }
+
+    if (
+      (pathname === '/reports/demographics' || pathname === '/reports/demographics/export') &&
+      method === 'GET'
+    ) {
+      const todayKey = getTodayVietnamDateKey();
+      const yearParam = Number(url.searchParams.get('year')) || Number(todayKey.slice(0, 4));
+      const scopeParam = (url.searchParams.get('scope') ??
+        (isReportClanHead ? 'CLAN' : 'BRANCH')) as 'CLAN' | 'BRANCH';
+      const branchIdParam = url.searchParams.get('branchId');
+      const statusParam = (url.searchParams.get('status') ?? 'ALL') as
+        | 'ALL'
+        | 'ALIVE'
+        | 'DECEASED';
+
+      if (scopeParam === 'BRANCH' && isReportClanHead && !branchIdParam) {
+        throw new ApiError('Vui lòng chọn branchId khi lọc phạm vi theo chi (BRANCH)', 400);
+      }
+
+      const targetBranchId =
+        scopeParam === 'BRANCH'
+          ? (branchIdParam ?? Array.from(reportManagedBranches)[0] ?? null)
+          : null;
+      const targetBranch = targetBranchId
+        ? db.branches.find((b) => b.id === targetBranchId && b.clanId === user.clanId) ?? null
+        : null;
+
+      const scopedAll = db.profiles.filter(
+        (p) =>
+          p.clanId === user.clanId &&
+          (scopeParam === 'CLAN' || !targetBranchId || p.branchId === targetBranchId),
+      );
+      const removedCount = scopedAll.filter((p) => p.status === 'REMOVED').length;
+      const official = scopedAll.filter((p) => p.status === 'ALIVE' || p.status === 'DECEASED');
+      const aliveTotal = official.filter((p) => p.status === 'ALIVE').length;
+      const deceasedTotal = official.filter((p) => p.status === 'DECEASED').length;
+      const filtered =
+        statusParam === 'ALL' ? official : official.filter((p) => p.status === statusParam);
+
+      const linkedAccountCount = filtered.filter((p) => Boolean(p.accountId)).length;
+      const unlinkedProfileCount = filtered.length - linkedAccountCount;
+      const maxGeneration = filtered.reduce(
+        (max, p) => (typeof p.generation === 'number' && p.generation > max ? p.generation : max),
+        0,
+      );
+      const unknownGenerationCount = filtered.filter((p) => p.generation == null).length;
+
+      const genderLabels: Record<'MALE' | 'FEMALE' | 'OTHER' | 'UNKNOWN', string> = {
+        MALE: 'Nam',
+        FEMALE: 'Nữ',
+        OTHER: 'Khác',
+        UNKNOWN: 'Chưa rõ',
+      };
+      const byGender = (['MALE', 'FEMALE', 'OTHER', 'UNKNOWN'] as const)
+        .map((gender) => {
+          const rows = filtered.filter((p) => {
+            if (gender === 'UNKNOWN') return !p.gender;
+            return p.gender === gender;
+          });
+          return {
+            gender,
+            label: genderLabels[gender],
+            count: rows.length,
+            aliveCount: rows.filter((p) => p.status === 'ALIVE').length,
+            deceasedCount: rows.filter((p) => p.status === 'DECEASED').length,
+            percentage: filtered.length ? Math.round((rows.length / filtered.length) * 1000) / 10 : 0,
+          };
+        })
+        .filter((g) => g.count > 0 || g.gender === 'MALE' || g.gender === 'FEMALE');
+
+      const genSet = new Set<number | null>(filtered.map((p) => p.generation ?? null));
+      const byGeneration = Array.from(genSet)
+        .sort((a, b) => (a ?? 999) - (b ?? 999))
+        .map((gen) => {
+          const rows = filtered.filter((p) => (p.generation ?? null) === gen);
+          return {
+            generation: gen,
+            label: gen != null ? `Đời ${gen}` : 'Chưa rõ đời',
+            count: rows.length,
+            maleCount: rows.filter((p) => p.gender === 'MALE').length,
+            femaleCount: rows.filter((p) => p.gender === 'FEMALE').length,
+            otherCount: rows.filter((p) => p.gender !== 'MALE' && p.gender !== 'FEMALE').length,
+            aliveCount: rows.filter((p) => p.status === 'ALIVE').length,
+            deceasedCount: rows.filter((p) => p.status === 'DECEASED').length,
+          };
+        });
+
+      const clanBranches = db.branches.filter(
+        (b) => b.clanId === user.clanId && (scopeParam === 'CLAN' || b.id === targetBranchId),
+      );
+      const byBranch = clanBranches.map((br) => {
+        const rows = filtered.filter((p) => p.branchId === br.id);
+        const linked = rows.filter((p) => Boolean(p.accountId)).length;
+        return {
+          branchId: br.id,
+          branchName: br.name,
+          count: rows.length,
+          maleCount: rows.filter((p) => p.gender === 'MALE').length,
+          femaleCount: rows.filter((p) => p.gender === 'FEMALE').length,
+          otherCount: rows.filter((p) => p.gender !== 'MALE' && p.gender !== 'FEMALE').length,
+          aliveCount: rows.filter((p) => p.status === 'ALIVE').length,
+          deceasedCount: rows.filter((p) => p.status === 'DECEASED').length,
+          linkedAccountCount: linked,
+          unlinkedProfileCount: rows.length - linked,
+        };
+      });
+
+      const births = filtered
+        .filter((p) => p.birthDate && p.birthDate.startsWith(`${yearParam}-`))
+        .map((p) => ({
+          profileId: p.id,
+          fullName: p.fullName,
+          gender: p.gender ?? 'UNKNOWN',
+          birthDate: p.birthDate!.slice(0, 10),
+          generation: p.generation ?? null,
+          branchId: p.branchId ?? null,
+          branchName: db.branches.find((b) => b.id === p.branchId)?.name ?? null,
+          status: p.status,
+          hasAccount: Boolean(p.accountId),
+        }));
+
+      const byMonth = Array.from({ length: 12 }, (_, idx) => {
+        const m = String(idx + 1).padStart(2, '0');
+        const prefix = `${yearParam}-${m}`;
+        return {
+          month: prefix,
+          label: `${m}/${yearParam}`,
+          birthCount: births.filter((b) => b.birthDate.startsWith(prefix)).length,
+          marriageCount: 0,
+        };
+      });
+
+      if (pathname === '/reports/demographics/export') {
+        const lines: unknown[][] = [
+          ['Hạng mục', 'Số lượng'],
+          ['Hồ sơ chính thức', filtered.length],
+          ['Còn sống', filtered.filter((p) => p.status === 'ALIVE').length],
+          ['Đã mất', filtered.filter((p) => p.status === 'DECEASED').length],
+          ['Khuyết danh (BR-13)', removedCount],
+          ['Mới sinh trong năm', births.length],
+        ];
+        const csv = '\uFEFF' + lines.map((row) => row.map(escapeMockCsvCell).join(',')).join('\r\n');
+        return {
+          fileName: `bao-cao-nhan-khau-${yearParam}.csv`,
+          content: csv,
+        } as T;
+      }
+
+      return {
+        clanId: user.clanId,
+        scope: scopeParam,
+        scopeLabel: scopeParam === 'CLAN' ? 'Toàn họ' : (targetBranch?.name ?? 'Theo chi'),
+        branchId: targetBranchId,
+        branchName: targetBranch?.name ?? null,
+        managedBranchIds: Array.from(reportManagedBranches),
+        statusFilter: statusParam,
+        year: yearParam,
+        yearDefaulted: !url.searchParams.get('year'),
+        scopeTotals: {
+          totalOfficial: official.length,
+          aliveCount: aliveTotal,
+          deceasedCount: deceasedTotal,
+          removedCount,
+        },
+        summary: {
+          totalProfiles: filtered.length,
+          aliveCount: filtered.filter((p) => p.status === 'ALIVE').length,
+          deceasedCount: filtered.filter((p) => p.status === 'DECEASED').length,
+          removedCount,
+          linkedAccountCount,
+          unlinkedProfileCount,
+          branchCount: byBranch.length,
+          maxGeneration,
+          unknownGenerationCount,
+        },
+        byGender,
+        byGeneration,
+        byBranch,
+        changes: {
+          year: yearParam,
+          yearDefaulted: !url.searchParams.get('year'),
+          birthCount: births.length,
+          hiddenBirthCount: 0,
+          marriageCount: 0,
+          deathCount: filtered.filter(
+            (p) => p.deathDate && p.deathDate.startsWith(`${yearParam}-`),
+          ).length,
+          missingBirthDateCount: filtered.filter((p) => !p.birthDate).length,
+          missingMarriageDateCount: 0,
+          missingDeathDateCount: filtered.filter((p) => p.status === 'DECEASED' && !p.deathDate)
+            .length,
+          birthsTruncated: false,
+          marriagesTruncated: false,
+          byMonth,
+          births,
+          marriages: [],
+        },
+        countingRule:
+          'Chỉ tính hồ sơ chính thức (ALIVE/DECEASED); hồ sơ khuyết danh (REMOVED theo BR-13) được tách riêng.',
+        generatedAt: new Date().toISOString(),
+      } as T;
+    }
   }
 
   if (pathname === '/events' || pathname.startsWith('/events/')) {
@@ -4906,6 +5108,38 @@ async function executeMockApi<T>(
     if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
     target.status = 'DELETED';
     return { id: postId, status: 'DELETED', message: 'Đã xóa bài viết.' } as T;
+  }
+
+  const deletePostCommentMatch = pathname.match(/^\/posts\/([^/]+)\/comments\/([^/]+)$/);
+  if (deletePostCommentMatch && method === 'DELETE') {
+    if (!user.profileId || !user.clanId) {
+      throw new ApiError('Bạn chưa liên kết hồ sơ thành viên', 403);
+    }
+    const postId = decodeURIComponent(deletePostCommentMatch[1]);
+    const commentId = decodeURIComponent(deletePostCommentMatch[2]);
+    const target = feedPosts.find((p) => p.id === postId && p.clanId === user.clanId);
+    if (!target) throw new ApiError('Không tìm thấy bài viết', 404);
+    const idx = target.comments.findIndex((c) => c.id === commentId);
+    if (idx === -1) throw new ApiError('Không tìm thấy bình luận', 404);
+    const comment = target.comments[idx]!;
+    if (comment.authorId !== user.id) {
+      throw new ApiError('Bạn chỉ có thể xóa bình luận của chính mình', 403);
+    }
+    const replyCount = target.comments.filter((c) => c.parentCommentId === commentId).length;
+    const preservedChildren = replyCount > 0;
+    if (preservedChildren) {
+      comment.status = 'DELETED';
+      comment.content = '';
+    } else {
+      target.comments.splice(idx, 1);
+    }
+    return {
+      id: commentId,
+      postId,
+      status: 'DELETED',
+      preservedChildren,
+      replyCount,
+    } as T;
   }
 
   const singleCommentMatch = pathname.match(/^\/comments\/([^/]+)$/);
