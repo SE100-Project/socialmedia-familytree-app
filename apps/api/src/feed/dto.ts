@@ -28,3 +28,4 @@ export * from './dto/tag.dto';
 export * from './dto/post.dto';
 export * from './dto/reaction.dto';
 export * from './dto/share.dto';
+export * from './dto/wall.dto';
